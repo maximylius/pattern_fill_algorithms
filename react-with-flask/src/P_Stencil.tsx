@@ -1,30 +1,58 @@
-import { Col, ListGroup } from 'react-bootstrap';
+import { useState } from 'react';
+import { Col, ListGroup, Button, Card, Form } from 'react-bootstrap';
 import 'bootstrap/dist/css/bootstrap.min.css';
 
-//  TODO: make functions accept the creation and deletion of multiple shapes at once for better undo/redo performance
+// TODO: Implement stencil preview and export.
 function P_Stencil() {
+  const [holes, setHoles] = useState<boolean>(false);
+
   return (
     <>
       {/* LEFT PANEL */}
-        <Col md={3} lg={2} className="bg-light border-end p-3 shadow-sm">
-            <h5 className="mb-4">Tools</h5>
-            <ListGroup variant="flush">
-            </ListGroup>
-        </Col>
+      <Col md={3} lg={2} className="bg-light border-end p-3 shadow-sm">
+        <h5 className="mb-4">Tools</h5>
+        <ListGroup variant="flush">
+          <ListGroup.Item>
+            <Form.Check
+              type="switch"
+              id="holes-switch"
+              label="With holes"
+              checked={holes}
+              onChange={e => setHoles(e.target.checked)}
+            />
+          </ListGroup.Item>
+          <ListGroup.Item>
+            <Button size="sm" className="w-100" onClick={() => console.log('Generate stencil', { holes })}>
+              Generate Stencil
+            </Button>
+          </ListGroup.Item>
+        </ListGroup>
+      </Col>
 
-        {/* CANVAS */}
-        <Col md={6} lg={8} className="position-relative bg-white">
-            <h1 className="mb-4">Stencil Creation</h1>
-        </Col>
+      {/* CANVAS */}
+      <Col md={6} lg={8} className="position-relative bg-white">
+        <h1 className="mb-4">Stencil Creation</h1>
+        <Card className="h-100">
+          <Card.Body className="d-flex flex-column justify-content-center align-items-center">
+            <Card.Text className="text-muted text-center">
+              Stencil preview will appear here once you generate a design.
+            </Card.Text>
+            <div className="w-100" style={{ height: 300, background: '#f8f9fa', borderRadius: 8 }}>
+              {/* placeholder */}
+            </div>
+          </Card.Body>
+        </Card>
+      </Col>
 
-        {/* RIGHT PANEL */}
-        <Col md={3} lg={2} className="position-relative bg-light border-end p-3 shadow-sm">
-            <h5 className="mb-4">Shapes</h5>
-            <ListGroup variant="flush" className="border rounded">
-            </ListGroup>
-        </Col>
+      {/* RIGHT PANEL */}
+      <Col md={3} lg={2} className="position-relative bg-light border-end p-3 shadow-sm">
+        <h5 className="mb-4">Shapes</h5>
+        <ListGroup variant="flush" className="border rounded">
+          <ListGroup.Item className="text-muted">No shape selected.</ListGroup.Item>
+        </ListGroup>
+      </Col>
     </>
-  )
+  );
 }
 
 export default P_Stencil

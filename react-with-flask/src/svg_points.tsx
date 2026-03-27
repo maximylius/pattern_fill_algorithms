@@ -7,46 +7,56 @@ interface SvgPointsProps {
   svgRef: SVGSVGElement;
   selectedShapeIds: SelectedShapeEntry[];
   filteredShapes: Record<string, ShapeRecord>;
-  selectedPtsRef: RefObject<SVGGElement | null>;
+  selectedVerticesRef: RefObject<SVGGElement | null>;
+  zoom: number;
 }
 
-const SvgPoints = memo(function SvgPoints({ svgRef, selectedShapeIds, filteredShapes, selectedPtsRef }: SvgPointsProps) {
+const SvgPoints = memo(function SvgPoints({ svgRef, selectedShapeIds, filteredShapes, selectedVerticesRef, zoom }: SvgPointsProps) {
     const renderCount = useRef(0);
     renderCount.current += 1;
 
-    console.log(`Render-count: ${renderCount.current}`);
-
     useEffect(() => {
-        if (selectedPtsRef.current && svgRef) {
-            svgRef.appendChild(selectedPtsRef.current);
+        if (selectedVerticesRef.current && svgRef) {
+            svgRef.appendChild(selectedVerticesRef.current);
         }
     }, [selectedShapeIds, svgRef])
 
-    // TODO: implement drag handler
-    const handleDrag = (_e: React.DragEvent<SVGCircleElement>) => {};
-
     return createPortal(
-        <>
-            <g className="svg-points" ref={selectedPtsRef}>
-                {selectedShapeIds.filter(([id, pts]) => id in filteredShapes && pts.length > 0).map(([id, pts, ptids]) => (
-                    <g key={"sg"+id} className="shape-points">
-                        {ptids.map(
-                            ptid => filteredShapes[id].shapeInstance._array[ptid]
-                        ).map(([x, y], i) => (
-                            <circle
-                                key={"sg"+id+"_pt"+i}
-                                cx={x}
-                                cy={y}
-                                r="6"
-                                fill="red"
-                                style={{ cursor: 'move' }}
-                                onDrag={(e) => handleDrag(e)}
-                            />
-                        ))}
-                    </g>
-                ))}
-            </g>
-        </>, svgRef
+        <g className="svg-points" ref={selectedVerticesRef}>
+            {selectedShapeIds
+                .filter(([id]) => id in filteredShapes && filteredShapes[id].shapeClass === 'dumb-shape')
+                .map(([id, , ptids]) => {
+                    const shape = filteredShapes[id];
+                    const allPts: [number, number][] = shape.shapeInstance.rings[0]?.exterior ?? [];
+                    const selectedSet = new Set(ptids);
+                    return (
+                        <g key={"sg" + id} className="shape-points">
+                            {/* All vertices: small background dots (non-interactive) */}
+                            {allPts.map(([x, y], i) => !selectedSet.has(i) && (
+                                <circle
+                                    key={"sg" + id + "_bg" + i}
+                                    cx={x} cy={y} r={30/zoom}
+                                    className="unselected-vertex"
+                                />
+                            ))}
+                            {/* Selected vertices: large interactive dots */}
+                            {ptids.map(ptid => {
+                                const pt = allPts[ptid];
+                                if (!pt) return null;
+                                const [x, y] = pt;
+                                return (
+                                    <circle
+                                        key={"sg" + id + "_sel" + ptid}
+                                        cx={x} cy={y} r={60/zoom}
+                                        className="selected-vertex"
+                                    />
+                                );
+                            })}
+                        </g>
+                    );
+                })}
+        </g>,
+        svgRef
     );
 });
 

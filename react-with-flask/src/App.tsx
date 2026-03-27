@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Navbar, Nav, NavDropdown, Container, Row } from 'react-bootstrap';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap/dist/js/bootstrap.bundle.min.js';
+import './App.css';
 import P_Shapes from './P_Shapes';
 import P_ImageProcessing from './P_ImageProcessing';
 import P_Repetition from './P_Repetition';
@@ -33,8 +34,8 @@ function App() {
           </Container>
         </Navbar>
       </header>
-      <div className="editor-container" style={{ display: 'flex', justifyContent: 'center', gap: '15px' }}>
-        <Row className="flex-grow-1">
+      <Container fluid className="flex-grow-1 d-flex flex-column" style={{ overflow: 'hidden', padding: 0, minHeight: 0 }}>
+        <Row style={{ margin: 0, overflow: 'hidden', flex: '1 1 0', minHeight: 0, flexWrap: 'nowrap' }}>
          <Routes>
           <Route path="" element={<P_Shapes />} />
           <Route path="/image/*" element={<P_ImageProcessing />} />
@@ -43,7 +44,7 @@ function App() {
           <Route path="/stencil/*" element={<P_Stencil />} />
          </Routes>
         </Row>
-      </div>
+      </Container>
     </BrowserRouter>
   )
 }

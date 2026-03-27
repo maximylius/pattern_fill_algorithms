@@ -1,0 +1,386 @@
+import { useState } from 'react';
+import { Button, Form, InputGroup } from 'react-bootstrap';
+import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
+import { GiRollingDices } from 'react-icons/gi';
+import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams } from './SmartShapeForm';
+
+type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom';
+
+interface ShapePropsPanelProps {
+  selectedCount: number;
+  onCopy: () => void;
+  onCut: () => void;
+  onRotate: (angleDeg: number) => void;
+  onScale: (xfact: number, yfact: number) => void;
+  onSkew: (xs: number, ys: number) => void;
+  onBuffer: (distance: number) => void;
+  onSimplify: (tolerance: number) => void;
+  onSkeleton: (kwargs: { progress: number; hole_bias: number; join_style: number; mitre_limit: number; resolution: number; simplify_tolerance: number; dist_factor: number }) => void;
+  onRemoveCollinear: (kwargs: { tolerance: number }) => void;
+  onDensifyPolygon: (kwargs: { points_per_segment: number }) => void;
+  onDensifySmart: (kwargs: { iterations: number; curvature_influence: number; sharp_corner_threshold: number }) => void;
+  rotCenterMode: RotCenterMode;
+  setRotCenterMode: (mode: RotCenterMode) => void;
+  customRotCenter: [number, number];
+  setCustomRotCenter: (center: [number, number]) => void;
+  pickingRotCenter: boolean;
+  onStartPickCenter: () => void;
+  onDeselect: () => void;
+  selectedSmartOrigin?: { shapeName: string; args: Record<string, unknown> };
+  onReroll?: () => void;
+  onUpdateSmartShape?: (polygons: number[][][][], dumb?: boolean, shapeName?: string, args?: Record<string, unknown>) => void;
+  onPreviewSmartUpdate?: (polygons: number[][][][]) => void;
+  preloadedShapesData?: SmartShapesData;
+  preloadedRandomizersData?: RandomizersData;
+  preloadedWiggleDefaults?: ShapeParams;
+}
+
+export default function ShapePropsPanel({
+  selectedCount,
+  onCopy,
+  onCut,
+  onRotate,
+  onScale,
+  onSkew,
+  onBuffer,
+  onSimplify,
+  onSkeleton,
+  onRemoveCollinear,
+  onDensifyPolygon,
+  onDensifySmart,
+  rotCenterMode,
+  setRotCenterMode,
+  customRotCenter,
+  setCustomRotCenter,
+  pickingRotCenter,
+  onStartPickCenter,
+  onDeselect,
+  selectedSmartOrigin,
+  onReroll,
+  onUpdateSmartShape,
+  onPreviewSmartUpdate,
+  preloadedShapesData,
+  preloadedRandomizersData,
+  preloadedWiggleDefaults,
+}: ShapePropsPanelProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [editSmartExpanded, setEditSmartExpanded] = useState(false);
+  const [rotateAngle, setRotateAngle] = useState(45);
+  const [scaleX, setScaleX] = useState(1);
+  const [scaleY, setScaleY] = useState(1);
+  const [skewX, setSkewX] = useState(0);
+  const [skewY, setSkewY] = useState(0);
+  const [bufferDist, setBufferDist] = useState(10);
+  const [simplifyTol, setSimplifyTol] = useState(5);
+  const [skelMoreExpanded, setSkelMoreExpanded] = useState(false);
+  const [skelProgress, setSkelProgress] = useState(0.01);
+  const [skelHoleBias, setSkelHoleBias] = useState(1.0);
+  const [skelJoinStyle, setSkelJoinStyle] = useState(2);
+  const [skelMitreLimit, setSkelMitreLimit] = useState(5.0);
+  const [skelResolution, setSkelResolution] = useState(16);
+  const [skelSimplifyTol, setSkelSimplifyTol] = useState(0.001);
+  const [skelDistFactor, setSkelDistFactor] = useState(0.9999);
+  const [rcpTolerance, setRcpTolerance] = useState(1e-9);
+  const [dpPPS, setDpPPS] = useState(1);
+  const [dsIterations, setDsIterations] = useState(3);
+  const [dsCurvature, setDsCurvature] = useState(0.5);
+  const [dsThreshold, setDsThreshold] = useState(45.0);
+
+  const labelStyle = { width: '4.5rem', flexShrink: 0, color: '#555', fontSize: '0.78rem' } as const;
+  const applyBtn = (onClick: () => void) => (
+    <Button size="sm" variant="outline-primary" onClick={onClick}
+      style={{ flexShrink: 0, fontSize: '0.72rem', padding: '1px 6px', lineHeight: 1.6 }}>
+      Apply
+    </Button>
+  );
+
+  return (
+    <div className="border rounded p-2 mb-2 bg-white shadow-sm" style={{ fontSize: '0.8rem' }}>
+      {/* Header */}
+      <div className="d-flex justify-content-between align-items-center mb-2">
+        <span className="fw-semibold" style={{ fontSize: '0.85rem' }}>
+          {selectedCount} shape{selectedCount !== 1 ? 's' : ''} selected
+        </span>
+        <div className="d-flex gap-1">
+          <Button variant="outline-secondary" size="sm" onClick={onCopy}
+            title="Copy (Ctrl/Cmd+C)" style={{ padding: '2px 7px' }}>
+            <FaCopy style={{ fontSize: '0.8rem' }} />
+          </Button>
+          <Button variant="outline-secondary" size="sm" onClick={onCut}
+            title="Cut (Ctrl/Cmd+X)" style={{ padding: '2px 7px' }}>
+            <FaCut style={{ fontSize: '0.8rem' }} />
+          </Button>
+          <Button variant="outline-secondary" size="sm" onClick={() => setCollapsed(c => !c)}
+            title={collapsed ? 'Expand' : 'Minimize'} style={{ padding: '2px 7px', fontWeight: 'bold' }}>
+            {collapsed ? '+' : '−'}
+          </Button>
+          <Button variant="outline-secondary" size="sm" onClick={onDeselect}
+            title="Clear selection" style={{ padding: '2px 7px' }}>
+            ×
+          </Button>
+        </div>
+      </div>
+
+      {!collapsed && <>{selectedSmartOrigin && (
+      <div className="d-flex align-items-center gap-1 mb-2 pb-2 border-bottom">
+        <GiRollingDices style={{ color: '#888', fontSize: '1rem', flexShrink: 0 }} />
+        <span style={{ flex: 1, fontSize: '0.72rem', color: '#555' }}>
+          <span style={{ fontWeight: 600 }}>{selectedSmartOrigin.shapeName}</span>
+        </span>
+        <Button size="sm" variant="outline-primary" onClick={onReroll}
+          style={{ fontSize: '0.72rem', padding: '1px 8px', lineHeight: 1.6, flexShrink: 0 }}
+          title="Re-generate with new random values">
+          <GiRollingDices style={{ marginRight: '3px' }} />Re-roll
+        </Button>
+      </div>
+      )}{/* Rotate */}
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={labelStyle}>Rotate</span>
+        <InputGroup size="sm" style={{ flex: 1 }}>
+          <Form.Control type="number" value={rotateAngle} step="1"
+            onChange={e => setRotateAngle(parseFloat(e.target.value) || 0)}
+            style={{ fontSize: '0.75rem' }} />
+          <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
+        </InputGroup>
+        <Form.Select size="sm" value={rotCenterMode} onChange={e => setRotCenterMode(e.target.value as RotCenterMode)}
+          style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
+          <option value="shape">Centroid</option>
+          {selectedCount > 1 && <option value="group">Group ctr</option>}
+          <option value="origin">Origin</option>
+          <option value="custom">Custom</option>
+        </Form.Select>
+        {applyBtn(() => onRotate(rotateAngle))}
+      </div>
+      {rotCenterMode === 'custom' && (
+        <div className="d-flex align-items-center gap-1 mb-1 ms-1">
+          <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: '#888' }}>Center</span>
+          <InputGroup size="sm" style={{ flex: 1 }}>
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+            <Form.Control type="number" value={customRotCenter[0]} step="any"
+              onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+          <InputGroup size="sm" style={{ flex: 1 }}>
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+            <Form.Control type="number" value={customRotCenter[1]} step="any"
+              onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+          <Button size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
+            onClick={onStartPickCenter} title="Click a point on the canvas"
+            style={{ flexShrink: 0, padding: '1px 6px' }}>
+            <FaCrosshairs style={{ fontSize: '0.8rem' }} />
+          </Button>
+        </div>
+      )}
+
+      {/* Scale */}
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={labelStyle}>Scale</span>
+        <div className="d-flex gap-1" style={{ flex: 1 }}>
+          <InputGroup size="sm">
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+            <Form.Control type="number" value={scaleX} step="0.1"
+              onChange={e => setScaleX(parseFloat(e.target.value) || 1)}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+          <InputGroup size="sm">
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+            <Form.Control type="number" value={scaleY} step="0.1"
+              onChange={e => setScaleY(parseFloat(e.target.value) || 1)}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+        </div>
+        {applyBtn(() => onScale(scaleX, scaleY))}
+      </div>
+
+      {/* Skew */}
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={labelStyle}>Skew</span>
+        <div className="d-flex gap-1" style={{ flex: 1 }}>
+          <InputGroup size="sm">
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+            <Form.Control type="number" value={skewX} step="1"
+              onChange={e => setSkewX(parseFloat(e.target.value) || 0)}
+              style={{ fontSize: '0.75rem' }} />
+            <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
+          </InputGroup>
+          <InputGroup size="sm">
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+            <Form.Control type="number" value={skewY} step="1"
+              onChange={e => setSkewY(parseFloat(e.target.value) || 0)}
+              style={{ fontSize: '0.75rem' }} />
+            <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
+          </InputGroup>
+        </div>
+        {applyBtn(() => onSkew(skewX, skewY))}
+      </div>
+
+      {/* Buffer */}
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={labelStyle}>Buffer</span>
+        <InputGroup size="sm" style={{ flex: 1 }}>
+          <Form.Control type="number" value={bufferDist} step="any"
+            onChange={e => setBufferDist(parseFloat(e.target.value) || 0)}
+            style={{ fontSize: '0.75rem' }} />
+        </InputGroup>
+        {applyBtn(() => onBuffer(bufferDist))}
+      </div>
+
+      {/* More — collapsible */}
+      <div className="border-top mt-1">
+        <div className="d-flex align-items-center gap-1 pt-1" style={{ cursor: 'pointer' }}
+          onClick={() => setSkelMoreExpanded(x => !x)}>
+          <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>More</span>
+          <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{skelMoreExpanded ? '−' : '+'}</span>
+        </div>
+        {skelMoreExpanded && (
+          <div className="mt-1">
+            {/* Simplify */}
+            <div className="d-flex align-items-center gap-1 mb-2">
+              <span style={{ ...labelStyle, fontSize: '0.7rem' }}>Simplify</span>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <Form.Control type="number" value={simplifyTol} step="any" min="0"
+                  onChange={e => setSimplifyTol(parseFloat(e.target.value) || 0)}
+                  style={{ fontSize: '0.75rem' }} />
+              </InputGroup>
+              {applyBtn(() => onSimplify(simplifyTol))}
+            </div>
+            <div className="mb-1 pt-1"><span style={{ ...labelStyle, fontSize: '0.7rem', fontWeight: 600 }}>Skeleton</span></div>
+            {/* Row 1: progress, hole_bias, join_style */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="progress (0–1)">prog</InputGroup.Text>
+                <Form.Control type="number" value={skelProgress} step="0.01" min="0.001" max="0.999"
+                  onChange={e => setSkelProgress(parseFloat(e.target.value) || 0.01)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="hole_bias">hole</InputGroup.Text>
+                <Form.Control type="number" value={skelHoleBias} step="0.1" min="0"
+                  onChange={e => setSkelHoleBias(parseFloat(e.target.value) || 1)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="join_style (1=round 2=mitre 3=bevel)">join</InputGroup.Text>
+                <Form.Control type="number" value={skelJoinStyle} step="1" min="1" max="3"
+                  onChange={e => setSkelJoinStyle(parseInt(e.target.value) || 2)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+            </div>
+            {/* Row 2: mitre_limit, resolution, simplify_tolerance, dist_factor */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="mitre_limit">mtre</InputGroup.Text>
+                <Form.Control type="number" value={skelMitreLimit} step="0.5" min="1"
+                  onChange={e => setSkelMitreLimit(parseFloat(e.target.value) || 5)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="resolution">res</InputGroup.Text>
+                <Form.Control type="number" value={skelResolution} step="4" min="4"
+                  onChange={e => setSkelResolution(parseInt(e.target.value) || 16)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="simplify_tolerance">simp</InputGroup.Text>
+                <Form.Control type="number" value={skelSimplifyTol} step="0.001" min="0"
+                  onChange={e => setSkelSimplifyTol(parseFloat(e.target.value) || 0.001)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="dist_factor">dist</InputGroup.Text>
+                <Form.Control type="number" value={skelDistFactor} step="0.001" min="0.5" max="1"
+                  onChange={e => setSkelDistFactor(parseFloat(e.target.value) || 0.9999)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+            </div>
+            <div className="mb-1">
+              <Button size="sm" variant="outline-primary"
+                onClick={() => onSkeleton({ progress: skelProgress, hole_bias: skelHoleBias, join_style: skelJoinStyle, mitre_limit: skelMitreLimit, resolution: skelResolution, simplify_tolerance: skelSimplifyTol, dist_factor: skelDistFactor })}
+                style={{ fontSize: '0.72rem', padding: '1px 6px', lineHeight: 1.6 }}>
+                Add skeleton
+              </Button>
+            </div>
+
+            {/* remove_collinear_points */}
+            <div className="d-flex align-items-center gap-1 mb-1 border-top pt-1">
+              <span style={{ ...labelStyle, fontSize: '0.7rem' }}>Rm. collinear</span>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="tolerance">tol</InputGroup.Text>
+                <Form.Control type="number" value={rcpTolerance} step="1e-9" min="0"
+                  onChange={e => setRcpTolerance(parseFloat(e.target.value) || 1e-9)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+              {applyBtn(() => onRemoveCollinear({ tolerance: rcpTolerance }))}
+            </div>
+            {/* densify_polygon */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <span style={{ ...labelStyle, fontSize: '0.7rem' }}>Densify</span>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="points_per_segment">pts</InputGroup.Text>
+                <Form.Control type="number" value={dpPPS} step="1" min="1"
+                  onChange={e => setDpPPS(parseInt(e.target.value) || 1)}
+                  style={{ fontSize: '0.72rem' }} />
+              </InputGroup>
+              {applyBtn(() => onDensifyPolygon({ points_per_segment: dpPPS }))}
+            </div>
+            {/* densify_smart */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <span style={{ ...labelStyle, fontSize: '0.7rem' }}>Densify smart</span>
+              <div className="d-flex gap-1 flex-wrap" style={{ flex: 1 }}>
+                <InputGroup size="sm" style={{ flex: 1, minWidth: '3.5rem' }}>
+                  <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="iterations">iter</InputGroup.Text>
+                  <Form.Control type="number" value={dsIterations} step="1" min="1"
+                    onChange={e => setDsIterations(parseInt(e.target.value) || 3)}
+                    style={{ fontSize: '0.72rem' }} />
+                </InputGroup>
+                <InputGroup size="sm" style={{ flex: 1, minWidth: '3.5rem' }}>
+                  <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="curvature_influence (0–1)">curv</InputGroup.Text>
+                  <Form.Control type="number" value={dsCurvature} step="0.1" min="0" max="1"
+                    onChange={e => setDsCurvature(parseFloat(e.target.value) || 0.5)}
+                    style={{ fontSize: '0.72rem' }} />
+                </InputGroup>
+                <InputGroup size="sm" style={{ flex: 1, minWidth: '3.5rem' }}>
+                  <InputGroup.Text style={{ fontSize: '0.6rem', padding: '1px 3px' }} title="sharp_corner_threshold (°)">thr</InputGroup.Text>
+                  <Form.Control type="number" value={dsThreshold} step="5" min="0" max="180"
+                    onChange={e => setDsThreshold(parseFloat(e.target.value) || 45)}
+                    style={{ fontSize: '0.72rem' }} />
+                </InputGroup>
+              </div>
+              {applyBtn(() => onDensifySmart({ iterations: dsIterations, curvature_influence: dsCurvature, sharp_corner_threshold: dsThreshold }))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Edit Smart Shape — collapsible, only when a smart shape is selected */}
+      {selectedSmartOrigin && (
+        <div className="border-top mt-2 pt-1">
+          <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
+            onClick={() => setEditSmartExpanded(x => !x)}>
+            <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Edit Smart Shape</span>
+            <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{editSmartExpanded ? '−' : '+'}</span>
+          </div>
+          {editSmartExpanded && (
+            <div className="mt-1">
+              <SmartShapeForm
+                mode="update"
+                initialShapeName={selectedSmartOrigin.shapeName}
+                initialArgs={selectedSmartOrigin.args}
+                onPreviewUpdate={onPreviewSmartUpdate ?? (() => {})}
+                onInsert={(polygons, _label, dumb, shapeName, args) =>
+                  onUpdateSmartShape?.(polygons, dumb, shapeName, args)
+                }
+                preloadedShapesData={preloadedShapesData}
+                preloadedRandomizersData={preloadedRandomizersData}
+                preloadedWiggleDefaults={preloadedWiggleDefaults}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      </>}
+    </div>
+  );
+}

@@ -1,0 +1,156 @@
+import React, { useMemo } from 'react';
+import type { ShapesDict, SelectedShapeEntry } from './types';
+import { allExteriorPoints } from './svg_shape';
+
+interface BoundingBox {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+}
+
+interface BboxDragState {
+    corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
+    startX: number;
+    startY: number;
+    startBbox: BoundingBox;
+}
+
+interface BoundingBoxOverlayProps {
+    selectedShapeIds: SelectedShapeEntry[];
+    shapes: ShapesDict;
+    zoom: number;
+    viewBoxCenter: { x: number; y: number };
+    onDragStart: (dragState: BboxDragState) => void;
+    onDragEnd?: () => void;  // Called when mouse is released
+    dragPreview?: BoundingBox | null;  // Shows new bbox while dragging
+}
+
+/** Compute bounding box from selected shapes */
+function computeBoundingBox(shapes: ShapesDict, selectedIds: (string | number)[]): BoundingBox | null {
+    if (selectedIds.length === 0) return null;
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const id of selectedIds) {
+        if (!(id in shapes)) continue;
+        const allPts = allExteriorPoints(shapes[id].shapeInstance.rings);
+        for (const [x, y] of allPts) {
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+        }
+    }
+
+    if (minX === Infinity) return null;
+    return { minX, maxX, minY, maxY };
+}
+
+export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
+    selectedShapeIds,
+    shapes,
+    zoom,
+    viewBoxCenter,
+    onDragStart,
+    onDragEnd,
+    dragPreview,
+}) => {
+    const ids = useMemo(
+        () => selectedShapeIds.map(([id]) => id).filter(id => id in shapes),
+        [selectedShapeIds, shapes]
+    );
+
+    const bbox = useMemo(() => computeBoundingBox(shapes, ids), [shapes, ids]);
+
+    // Set up global mouseup listener to end drag
+    React.useEffect(() => {
+        if (!dragPreview) return; // Only listen when actively dragging
+
+        const handleMouseUp = () => {
+            onDragEnd?.();
+        };
+
+        window.addEventListener('mouseup', handleMouseUp);
+        return () => window.removeEventListener('mouseup', handleMouseUp);
+    }, [dragPreview, onDragEnd]);
+
+    if (ids.length < 2 || !bbox) return null;
+
+    const vbSize = 10000 / zoom;
+    const vbX = viewBoxCenter.x - vbSize / 2;
+    const vbY = viewBoxCenter.y - vbSize / 2;
+    const handleSize = vbSize * 0.006;
+
+    const handleMouseDown = (corner: BboxDragState['corner']) => (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onDragStart({
+            corner,
+            startX: e.clientX,
+            startY: e.clientY,
+            startBbox: bbox,
+        });
+    };
+
+    const make_bbox_handle = (pos: BboxDragState['corner'], cx: number, cy: number) => (
+        <circle
+            key={pos}
+            className={'bbox-handle ' + pos}
+            cx={cx}
+            cy={cy}
+            r={handleSize}
+            strokeWidth={handleSize / 5}
+            onMouseDown={handleMouseDown(pos)}
+            style={{ pointerEvents: 'auto' }}
+        />
+    );
+
+    const displayBbox = dragPreview || bbox;
+
+    return (
+        <svg
+            className='selected-bbox'
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 9 }}
+            viewBox={`${vbX} ${vbY} ${vbSize} ${vbSize}`}
+        >
+            <g>
+                {/* Old bounding box (greyed out during drag) */}
+                {dragPreview && (
+                    <rect
+                        className="bbox-rect"
+                        x={bbox.minX}
+                        y={bbox.minY}
+                        width={bbox.maxX - bbox.minX}
+                        height={bbox.maxY - bbox.minY}
+                        strokeWidth={handleSize / 5}
+                        opacity={0.3}
+                        stroke="#999"
+                    />
+                )}
+
+                {/* Current/new bounding box rect */}
+                <rect
+                    className="bbox-rect"
+                    x={displayBbox.minX}
+                    y={displayBbox.minY}
+                    width={displayBbox.maxX - displayBbox.minX}
+                    height={displayBbox.maxY - displayBbox.minY}
+                    strokeWidth={handleSize / 5}
+                />
+
+                {/* Corner handles */}
+                {make_bbox_handle('nw', displayBbox.minX, displayBbox.minY)}
+                {make_bbox_handle('ne', displayBbox.maxX, displayBbox.minY)}
+                {make_bbox_handle('sw', displayBbox.minX, displayBbox.maxY)}
+                {make_bbox_handle('se', displayBbox.maxX, displayBbox.maxY)}
+                {/* Edge midpoint handles */}
+                {make_bbox_handle('n', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.minY)}
+                {make_bbox_handle('s', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.maxY)}
+                {make_bbox_handle('e', displayBbox.maxX, (displayBbox.minY + displayBbox.maxY) / 2)}
+                {make_bbox_handle('w', displayBbox.minX, (displayBbox.minY + displayBbox.maxY) / 2)}
+            </g>
+        </svg>
+    );
+};
+
+export default BoundingBoxOverlay;

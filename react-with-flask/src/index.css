@@ -18,16 +18,19 @@ a {
   color: #646cff;
   text-decoration: inherit;
 }
+
+#root {
+  width: 100%;
+}
 a:hover {
   color: #535bf2;
 }
 
 body {
   margin: 0;
-  display: flex;
-  place-items: center;
   min-width: 320px;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
 h1 {
@@ -65,4 +68,265 @@ button:focus-visible {
   button {
     background-color: #f9f9f9;
   }
+}
+
+#drawing-area > svg > :is(path, polygon):not(.grid-bg) {
+  /* Base Styles */
+  stroke: #000000;
+  stroke-width: 2;
+  fill-opacity: 0.5;
+  transition: fill-opacity 0.2s ease-out, stroke-width 0.2s ease-out;
+
+  /* State: Hovered */
+  &.hovered {
+    stroke-width: 5;
+    fill-opacity: 0.7;
+    transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
+  }
+
+  /* State: Selected */
+  &.selected {
+    stroke-width: 4;
+    fill-opacity: 0.8;
+    
+    &.hovered {
+      fill-opacity: 1;
+    }
+  }
+
+  /* Shape Variations using Variables for cleaner fill management */
+  &.dumb-shape   { fill: rgba(106, 146, 255, 0.4); }
+  &.smart-shape  { fill: rgba(100, 200, 130, 0.4); }
+  &.chain-shape  { fill: rgba(255, 150, 40, 0.4); }
+  &.selection    { fill: rgba(248, 236, 60, 0.35); }
+}
+
+/* Vertex Styles */
+#drawing-area > svg > g > g > circle {
+  cursor: move;
+  
+  &.selected-vertex   { fill: red; }
+  &.unselected-vertex { fill: black; }
+}
+
+
+.shape-list-item {
+  transition: background-color 0.2s ease-out;
+  display: 'flex';
+  justify-content: 'space-between';
+  padding: '5px';
+  border-bottom: '1px solid #444';
+  background-color: #ffad6a88;
+}
+.shape-list-item.hovered {
+  transition: background-color 0.01s ease-in;
+  background-color: #ffad6abb;
+}
+.shape-list-item.freehand {
+  background-color: #63afff88;
+}
+.shape-list-item.hovered.freehand {
+  background-color: #63afffbb;
+}
+.shape-list-item.selected {
+  background-color: #ffad6add;
+}
+.shape-list-item.selected.freehand {
+  background-color: #63afffdd;
+}
+.shape-list-item.hovered.selected {
+  background-color: #ffad6aff;
+}
+.shape-list-item.hovered.selected.freehand {
+  background-color: #63afffff;
+}
+
+.shape-list-item.dumb-shape {
+  background-color: rgba(106, 146, 255, 0.15);
+}
+.shape-list-item.dumb-shape.hovered {
+  background-color: rgba(106, 146, 255, 0.3);
+}
+.shape-list-item.dumb-shape.selected {
+  background-color: rgba(106, 146, 255, 0.5);
+}
+.shape-list-item.dumb-shape.selected.hovered {
+  background-color: rgba(106, 146, 255, 0.7);
+}
+
+.shape-list-item.smart-shape {
+  background-color: rgba(100, 200, 130, 0.15);
+}
+.shape-list-item.smart-shape.hovered {
+  background-color: rgba(100, 200, 130, 0.3);
+}
+.shape-list-item.smart-shape.selected {
+  background-color: rgba(100, 200, 130, 0.5);
+}
+.shape-list-item.smart-shape.selected.hovered {
+  background-color: rgba(100, 200, 130, 0.7);
+}
+
+.shape-list-item.chain-shape {
+  background-color: rgba(255, 150, 40, 0.15);
+}
+.shape-list-item.chain-shape.hovered {
+  background-color: rgba(255, 150, 40, 0.3);
+}
+.shape-list-item.chain-shape.selected {
+  background-color: rgba(255, 150, 40, 0.5);
+}
+.shape-list-item.chain-shape.selected.hovered {
+  background-color: rgba(255, 150, 40, 0.7);
+}
+
+.shape-id {
+  font-size: clamp(0.5rem, 1vw, 1rem);
+}
+
+line.bg-coord-axis {
+  fill: none;
+  stroke: #000;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+/* Grid dot base styles (inside each pattern).
+   r scales inversely with zoom so dots maintain a roughly constant screen size,
+   with a minimum of 2px so they remain visible when zoomed in. */
+#drawing-area > svg > defs > pattern > circle.grid {
+  fill: #c0c0c0;
+  r: max(10px, calc(5px + 2px / (var(--zoom, 1))));
+  opacity: clamp(0, calc((2.0 - 1/var(--zoom, 1)) * 1000), 1);
+}
+
+/* Dot fill by role: finest in set = lightest, middle = medium, coarsest = darkest.
+   Zoomed-out states show coarse grids; zoomed-in states show fine grids.
+   zoom-025+050 share visible set {300,500,1000}; zoom-500+1000 share {025,050,100}. */
+
+#drawing-area.zoom-025 > svg > defs > pattern > circle.grid.zoom-500,
+#drawing-area.zoom-050 > svg > defs > pattern > circle.grid.zoom-500,
+#drawing-area.zoom-100 > svg > defs > pattern > circle.grid.zoom-300,
+#drawing-area.zoom-200 > svg > defs > pattern > circle.grid.zoom-200,
+#drawing-area.zoom-300 > svg > defs > pattern > circle.grid.zoom-100,
+#drawing-area.zoom-500 > svg > defs > pattern > circle.grid.zoom-050,
+#drawing-area.zoom-1000 > svg > defs > pattern > circle.grid.zoom-050 {
+  fill: #999;
+}
+
+#drawing-area.zoom-025 > svg > defs > pattern > circle.grid.zoom-1000,
+#drawing-area.zoom-050 > svg > defs > pattern > circle.grid.zoom-1000,
+#drawing-area.zoom-100 > svg > defs > pattern > circle.grid.zoom-500,
+#drawing-area.zoom-200 > svg > defs > pattern > circle.grid.zoom-300,
+#drawing-area.zoom-300 > svg > defs > pattern > circle.grid.zoom-200,
+#drawing-area.zoom-500 > svg > defs > pattern > circle.grid.zoom-100,
+#drawing-area.zoom-1000 > svg > defs > pattern > circle.grid.zoom-100 {
+  fill: #666;
+}
+
+/* Base: hide all background rects */
+#drawing-area > svg > rect.grid-bg {
+  display: block;
+}
+
+/* Show 3 appropriate grid layers per zoom state.
+   Coarse grids when zoomed out, fine grids when zoomed in.
+   zoom-025 + zoom-050 share visible set {300, 500, 1000}.
+   zoom-500 + zoom-1000 share visible set {025, 050, 100}. */
+
+#drawing-area.zoom-025 > svg > rect.grid-bg.zoom-300,
+#drawing-area.zoom-025 > svg > rect.grid-bg.zoom-500,
+#drawing-area.zoom-025 > svg > rect.grid-bg.zoom-1000,
+#drawing-area.zoom-050 > svg > rect.grid-bg.zoom-300,
+#drawing-area.zoom-050 > svg > rect.grid-bg.zoom-500,
+#drawing-area.zoom-050 > svg > rect.grid-bg.zoom-1000 { display: block; }
+
+#drawing-area.zoom-100 > svg > rect.grid-bg.zoom-200,
+#drawing-area.zoom-100 > svg > rect.grid-bg.zoom-300,
+#drawing-area.zoom-100 > svg > rect.grid-bg.zoom-500 { display: block; }
+
+#drawing-area.zoom-200 > svg > rect.grid-bg.zoom-100,
+#drawing-area.zoom-200 > svg > rect.grid-bg.zoom-200,
+#drawing-area.zoom-200 > svg > rect.grid-bg.zoom-300 { display: block; }
+
+#drawing-area.zoom-300 > svg > rect.grid-bg.zoom-050,
+#drawing-area.zoom-300 > svg > rect.grid-bg.zoom-100,
+#drawing-area.zoom-300 > svg > rect.grid-bg.zoom-200 { display: block; }
+
+#drawing-area.zoom-500 > svg > rect.grid-bg.zoom-025,
+#drawing-area.zoom-500 > svg > rect.grid-bg.zoom-050,
+#drawing-area.zoom-500 > svg > rect.grid-bg.zoom-100,
+#drawing-area.zoom-1000 > svg > rect.grid-bg.zoom-025,
+#drawing-area.zoom-1000 > svg > rect.grid-bg.zoom-050,
+#drawing-area.zoom-1000 > svg > rect.grid-bg.zoom-100 { display: block; }
+
+/* Bounding Box Styles for Multiple Selection */
+svg.selected-bbox > * {
+    opacity: 0.5;
+}
+svg.selected-bbox:has(> :hover) > * {
+    opacity: 0.9;
+}
+svg.selected-bbox:has(> :active) > * {
+    opacity: 1;
+}
+.bbox-rect {
+  fill: none;
+  stroke: black;
+  stroke-dasharray: 4, 6;
+  pointer-events: stroke;
+}
+
+.bbox-handle {
+  fill: white;
+  stroke: black;
+  cursor: move;
+
+  &:hover {
+    fill: #ccc;
+    /* opacity: 0.9; */
+  }
+
+  &:active {
+    fill: #aaa;
+    opacity: 1;
+  }
+}
+
+.bbox-handle.nw { cursor: nwse-resize; }
+.bbox-handle.ne { cursor: nesw-resize; }
+.bbox-handle.sw { cursor: nesw-resize; }
+.bbox-handle.se { cursor: nwse-resize; }
+
+.bbox-handle.n { cursor: ns-resize; }
+.bbox-handle.s { cursor: ns-resize; }
+.bbox-handle.e { cursor: ew-resize; }
+.bbox-handle.w { cursor: ew-resize; }
+
+/* Lattice Element Styles */
+path.lattice-element {
+  fill: none;
+  stroke: #999;
+  stroke-width: 1;
+  stroke-dasharray: 2, 4;
+  opacity: 0.6;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+}
+
+path.lattice-element.center-element {
+  stroke: #0d6efd;
+  stroke-width: 2;
+  opacity: 0.9;
+}
+
+/* Hole (Substract Polygon Tool) Styles */
+path.hole {
+  fill: #ff1493;
+  fill-opacity: 0.25;
+  stroke: #ff0000;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.4;
+  vector-effect: non-scaling-stroke;
 }

@@ -1,6 +1,7 @@
 from shapely.geometry import Polygon, MultiPolygon
 from shapely.affinity import translate, rotate
 from geopandas import GeoSeries
+from ..randomizer import Randomizer
 
 # create grid with repeating increasing width
 def create_shaded_grid(
@@ -41,6 +42,25 @@ def create_shaded_grid(
     maybe use 
     
     """
+    if type(angle)==Randomizer:
+        angle = angle.run()
+    if type(scale)==Randomizer:
+        scale = scale.run()
+    if type(origin)==Randomizer:
+        origin = origin.run()
+    if type(nreps_h)==Randomizer:
+        nreps_h = nreps_h.run()
+    if type(nreps_v)==Randomizer:
+        nreps_v = nreps_v.run()
+    if type(ncols)==Randomizer:
+        ncols = ncols.run()
+    if type(nrows)==Randomizer:
+        nrows = nrows.run()
+
+
+
+
+
     dx,dy = 1*scale,1*scale
     w=0.01
     lines = []
