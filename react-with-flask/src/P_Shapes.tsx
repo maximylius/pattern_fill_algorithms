@@ -1567,6 +1567,7 @@ function P_Shapes() {
         let deletedShapeIds: ShapeId[] = [];
         let modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings }> = [];
         let eraserPathElement: any = null;
+        let cursorCircle: any = null;
 
         const handleEraserMouseDown = (e: MouseEvent) => {
             e.preventDefault();
@@ -1724,14 +1725,51 @@ function P_Shapes() {
             affectedShapeIds.clear();
         };
 
+        const handleCursorMovement = (e: MouseEvent) => {
+            // Create or update cursor circle for vertices mode
+            if (eraserMode === 'vertices') {
+                const rect = drawingArea.getBoundingClientRect();
+                const vb = drawInstance.current!.viewbox();
+                const x = vb.x + ((e.clientX - rect.left) / rect.width) * vb.width;
+                const y = vb.y + ((e.clientY - rect.top) / rect.height) * vb.height;
+
+                if (!cursorCircle) {
+                    cursorCircle = drawInstance.current!.circle(vertexRemovalRadius * 2);
+                    cursorCircle.fill('none');
+                    cursorCircle.stroke({ color: '#ff0000', width: 2 });
+                    cursorCircle.addClass('eraser-cursor');
+                }
+                cursorCircle.center(x, y);
+            } else if (cursorCircle) {
+                // Remove circle if not in vertices mode
+                cursorCircle.remove();
+                cursorCircle = null;
+            }
+        };
+
+        const handleMouseLeave = () => {
+            if (cursorCircle) {
+                cursorCircle.remove();
+                cursorCircle = null;
+            }
+        };
+
         drawingArea.addEventListener('mousedown', handleEraserMouseDown);
         drawingArea.addEventListener('mousemove', handleEraserMouseMove);
+        drawingArea.addEventListener('mousemove', handleCursorMovement);
         drawingArea.addEventListener('mouseup', handleEraserMouseUp);
+        drawingArea.addEventListener('mouseleave', handleMouseLeave);
 
         return () => {
             drawingArea.removeEventListener('mousedown', handleEraserMouseDown);
             drawingArea.removeEventListener('mousemove', handleEraserMouseMove);
+            drawingArea.removeEventListener('mousemove', handleCursorMovement);
             drawingArea.removeEventListener('mouseup', handleEraserMouseUp);
+            drawingArea.removeEventListener('mouseleave', handleMouseLeave);
+            if (cursorCircle) {
+                cursorCircle.remove();
+                cursorCircle = null;
+            }
         };
     }, [shapeType, eraserMode, vertexRemovalRadius]);
 
