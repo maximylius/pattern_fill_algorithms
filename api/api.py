@@ -41,13 +41,39 @@ def geometry_to_coords(geom):
 
 
 def rings_to_polygon(rings):
-    """Convert rings [exterior, hole1, ...] to Shapely Polygon."""
-    if not rings or len(rings[0]) < 3:
+    """Convert rings {exterior, holes} OR [exterior, hole1, ...] to Shapely Polygon."""
+    if not rings:
+        return None
+
+    # Handle new format: {exterior: [...], holes: [...]}
+    if isinstance(rings, dict):
+        exterior = rings.get('exterior', [])
+        holes = rings.get('holes', [])
+        if not isinstance(exterior, list) or len(exterior) < 3:
+            return None
+        try:
+            p = Polygon(exterior, holes)
+            return p.buffer(0) if not p.is_valid else p
+        except Exception as e:
+            print(f"[DEBUG] Error in rings_to_polygon (dict format): {e}", file=sys.stderr)
+            return None
+
+    # Handle old format: [exterior, hole1, ...]
+    if isinstance(rings, list) and len(rings) == 0:
+        return None
+    if not isinstance(rings, list):
+        print(f"[DEBUG] Unexpected rings type: {type(rings)}, value: {rings}", file=sys.stderr)
+        return None
+
+    exterior = rings[0]
+    if not isinstance(exterior, list) or len(exterior) < 3:
         return None
     try:
-        p = Polygon(rings[0], rings[1:])
+        holes = rings[1:] if len(rings) > 1 else []
+        p = Polygon(exterior, holes)
         return p.buffer(0) if not p.is_valid else p
-    except Exception:
+    except Exception as e:
+        print(f"[DEBUG] Error in rings_to_polygon (list format): {e}, rings[0] type: {type(rings[0])}", file=sys.stderr)
         return None
 
 
@@ -466,11 +492,16 @@ def union_shapes():
 def subtract_hole():
     try:
         data = request.get_json()
+        print(f"[DEBUG] Received data: {type(data)}", file=sys.stderr)
         if not data:
             return jsonify({'error': 'No JSON data provided'}), 400
 
         shapes_data = data.get('shapes', [])
         hole_path = data.get('hole_path', [])
+
+        print(f"[DEBUG] shapes_data count: {len(shapes_data)}, hole_path points: {len(hole_path)}", file=sys.stderr)
+        print(f"[DEBUG] First shape: {shapes_data[0] if shapes_data else 'none'}", file=sys.stderr)
+        print(f"[DEBUG] hole_path sample: {hole_path[:3] if len(hole_path) > 3 else hole_path}", file=sys.stderr)
 
         def to_coords(geom):
             """Return [[exterior, hole1, ...], ...] — one sub-list per polygon part."""
@@ -544,8 +575,10 @@ def subtract_hole():
 
         return jsonify({'results': results})
     except Exception as e:
-        print(f"Error in hole subtraction: {e}", file=sys.stderr)
-        return jsonify({'error': str(e)}), 500
+        import traceback
+        print(f"[ERROR] Hole subtraction failed: {e}", file=sys.stderr)
+        print(traceback.format_exc(), file=sys.stderr)
+        return jsonify({'error': str(e), 'type': type(e).__name__}), 500
 
 
 @app.route('/api/chain/execute', methods=['POST'])
