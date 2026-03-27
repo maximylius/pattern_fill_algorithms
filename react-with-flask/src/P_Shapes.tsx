@@ -303,6 +303,7 @@ function P_Shapes() {
     const eraserMenuRef = useRef<HTMLDivElement>(null);
     const eraserActionsRef = useRef<Array<{ type: string; data: any }>>([]);
     const isErasingRef = useRef(false);
+    const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
     const [latticeMenuOpen, setLatticeMenuOpen] = useState(false);
     const latticeMenuRef = useRef<HTMLDivElement>(null);
     const [selectVertices, setSelectVertices] = useState<boolean>(true);
@@ -1637,7 +1638,7 @@ function P_Shapes() {
         const handleRemoveVertices = () => {
             const lastPoint = eraserPath[eraserPath.length - 1];
             if (!lastPoint) return;
-            const tolerance = 20;
+            const tolerance = vertexRemovalRadius;
 
             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
                 if (shapeRecord.shapeClass !== 'dumb-shape') continue;
@@ -1732,7 +1733,7 @@ function P_Shapes() {
             drawingArea.removeEventListener('mousemove', handleEraserMouseMove);
             drawingArea.removeEventListener('mouseup', handleEraserMouseUp);
         };
-    }, [shapeType, eraserMode]);
+    }, [shapeType, eraserMode, vertexRemovalRadius]);
 
     // Helper function to get bounding box of a shape
     const getShapeBoundingBox = (shape: SvgShape): { minX: number; maxX: number; minY: number; maxY: number } => {
@@ -2914,6 +2915,7 @@ function P_Shapes() {
                 eraserMode={eraserMode} setEraserMode={setEraserMode}
                 eraserMenuOpen={eraserMenuOpen} setEraserMenuOpen={setEraserMenuOpen}
                 eraserMenuRef={eraserMenuRef}
+                vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
             />
 
             {/* CANVAS */}

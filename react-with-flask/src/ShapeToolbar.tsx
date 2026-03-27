@@ -122,6 +122,8 @@ interface ShapeToolbarProps {
     eraserMenuOpen: boolean;
     setEraserMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
     eraserMenuRef: React.RefObject<HTMLDivElement | null>;
+    vertexRemovalRadius: number;
+    setVertexRemovalRadius: (r: number) => void;
 }
 
 const DRAWING_TOOLS: { kind: DrawingTool; label: string; icon: React.ReactNode }[] = [
@@ -144,7 +146,9 @@ export default function ShapeToolbar({
     setSelectedShapeIds,
     onRotateAll, onEndClickPolygon,
     eraserMode, setEraserMode, eraserMenuOpen, setEraserMenuOpen, eraserMenuRef,
+    vertexRemovalRadius, setVertexRemovalRadius,
 }: ShapeToolbarProps) {
+    const [vertexSubmenuOpen, setVertexSubmenuOpen] = React.useState(false);
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
     const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection' || shapeType === 'click-only-selection';
     const drawingActive = shapeType === 'freehand' || shapeType === 'click-poly';
@@ -330,18 +334,45 @@ export default function ShapeToolbar({
                 </OverlayTrigger>
                 <button onClick={() => setEraserMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
                 {eraserMenuOpen && (
-                    <div style={{ ...dropdownStyle, minWidth: '140px' }}>
-                        {([
-                            { mode: 'shapes' as const, label: 'Remove Shapes', icon: '🗑️' },
-                            { mode: 'vertices' as const, label: 'Remove Vertices', icon: '✕' },
-                            { mode: 'outline' as const, label: 'Substract Polygon', icon: '⭕' },
-                        ]).map(({ mode, label, icon }) => (
-                            <button key={mode} onClick={() => { setEraserMode(mode); setShapeType('eraser'); setEraserMenuOpen(false); }}
-                                style={menuItemStyle(eraserMode === mode)}>
-                                <span style={{ fontSize: '0.9rem' }}>{icon}</span>
-                                {label}
-                            </button>
-                        ))}
+                    <div style={{ ...dropdownStyle, minWidth: '140px', display: 'flex' }}>
+                        <div>
+                            {([
+                                { mode: 'shapes' as const, label: 'Remove Shapes', icon: '🗑️' },
+                                { mode: 'vertices' as const, label: 'Remove Vertices', icon: '✕' },
+                                { mode: 'outline' as const, label: 'Substract Polygon', icon: '⭕' },
+                            ]).map(({ mode, label, icon }) => (
+                                <button key={mode}
+                                    onClick={() => {
+                                        setEraserMode(mode);
+                                        setShapeType('eraser');
+                                        if (mode === 'vertices') {
+                                            setVertexSubmenuOpen(true);
+                                        } else {
+                                            setEraserMenuOpen(false);
+                                            setVertexSubmenuOpen(false);
+                                        }
+                                    }}
+                                    style={menuItemStyle(eraserMode === mode)}>
+                                    <span style={{ fontSize: '0.9rem' }}>{icon}</span>
+                                    {label}
+                                    {mode === 'vertices' && <span style={{ marginLeft: 'auto', fontSize: '0.7rem' }}>▶</span>}
+                                </button>
+                            ))}
+                        </div>
+                        {vertexSubmenuOpen && eraserMode === 'vertices' && (
+                            <div style={{ borderLeft: '1px solid #ddd', paddingLeft: '12px', paddingRight: '12px', minWidth: '120px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '8px' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 'bold', margin: 0 }}>Radius</label>
+                                <input
+                                    type="range"
+                                    min="5"
+                                    max="100"
+                                    value={vertexRemovalRadius}
+                                    onChange={(e) => setVertexRemovalRadius(Number(e.target.value))}
+                                    style={{ width: '100%' }}
+                                />
+                                <div style={{ fontSize: '0.75rem', textAlign: 'center' }}>{vertexRemovalRadius}px</div>
+                            </div>
+                        )}
                     </div>
                 )}
             </div>
