@@ -26,8 +26,6 @@ interface ShapesListProps {
     onToggleGroupUnlock: (id: ShapeId) => void;
     onToggleAllGroupLock: () => void;
     onClearAll: () => void;
-    substractMode: boolean;
-    setSubstractMode: (v: boolean) => void;
 }
 
 export default function ShapesList({
@@ -38,7 +36,6 @@ export default function ShapesList({
     hiddenShapeIds, onToggleVisibility, onToggleAllVisibility,
     unlockedGroupIds, onToggleGroupUnlock, onToggleAllGroupLock,
     onClearAll,
-    substractMode, setSubstractMode,
 }: ShapesListProps) {
     const selectedIds = selectedShapeIds.map(([sid]) => sid);
     const allIds = Object.keys(shapes);
@@ -161,16 +158,6 @@ export default function ShapesList({
                     })}
                 </ListGroup>
             )}
-            <div style={{ borderTop: '1px solid #ddd', padding: '8px 12px', backgroundColor: '#f8f9fa' }}>
-                <Button
-                    size="sm"
-                    variant={substractMode ? 'danger' : 'success'}
-                    onClick={() => setSubstractMode(!substractMode)}
-                    style={{ width: '100%' }}
-                >
-                    {substractMode ? 'Mode: Substract' : 'Mode: Add'}
-                </Button>
-            </div>
         </div>
     );
 }

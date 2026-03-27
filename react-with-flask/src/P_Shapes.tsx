@@ -2959,6 +2959,7 @@ function P_Shapes() {
                 eraserMenuOpen={eraserMenuOpen} setEraserMenuOpen={setEraserMenuOpen}
                 eraserMenuRef={eraserMenuRef}
                 vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
+                substractMode={substractMode} setSubstractMode={setSubstractMode}
             />
 
             {/* CANVAS */}
@@ -3294,8 +3295,6 @@ function P_Shapes() {
                     onToggleGroupUnlock={toggleGroupUnlock}
                     onToggleAllGroupLock={toggleAllGroupLock}
                     onClearAll={() => clearAll('action')}
-                    substractMode={substractMode}
-                    setSubstractMode={setSubstractMode}
                 />
             </Col>
         </>

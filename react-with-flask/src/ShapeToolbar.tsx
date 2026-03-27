@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { MdOutlineRectangle, MdOutlineSquare, MdPanTool, MdOutlineTabUnselected } from 'react-icons/md';
+import { MdOutlineRectangle, MdOutlineSquare, MdPanTool, MdOutlineTabUnselected, MdAdd, MdRemove } from 'react-icons/md';
 import { FaPen, FaMousePointer } from 'react-icons/fa';
 import { TbGeometry } from 'react-icons/tb';
 import { RxDrawingPin, RxDrawingPinFilled } from 'react-icons/rx';
@@ -123,6 +123,8 @@ interface ShapeToolbarProps {
     eraserMenuRef: React.RefObject<HTMLDivElement | null>;
     vertexRemovalRadius: number;
     setVertexRemovalRadius: (r: number) => void;
+    substractMode: boolean;
+    setSubstractMode: (v: boolean) => void;
 }
 
 const DRAWING_TOOLS: { kind: DrawingTool; label: string; icon: React.ReactNode }[] = [
@@ -146,6 +148,7 @@ export default function ShapeToolbar({
     onEndClickPolygon,
     eraserMode, setEraserMode, eraserMenuOpen, setEraserMenuOpen, eraserMenuRef,
     vertexRemovalRadius, setVertexRemovalRadius,
+    substractMode, setSubstractMode,
 }: ShapeToolbarProps) {
     const [vertexSubmenuOpen, setVertexSubmenuOpen] = React.useState(false);
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
@@ -277,6 +280,24 @@ export default function ShapeToolbar({
             </ToolBtn>
 
             <ToolSep />
+
+            {/* Add/Substract mode toggle button */}
+            <OverlayTrigger placement="right" overlay={
+                <Tooltip>
+                    {substractMode ? 'Mode: Substract' : 'Mode: Add'}
+                </Tooltip>
+            }>
+                <Button variant="link" onClick={() => setSubstractMode(!substractMode)} style={{
+                    width: '2.25rem', height: '2.25rem',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                    color: substractMode ? '#dc3545' : '#28a745',
+                    background: substractMode ? 'rgba(220,53,69,0.12)' : 'rgba(40,167,69,0.12)',
+                    borderRadius: '4px',
+                }}>
+                    {substractMode ? <MdRemove /> : <MdAdd />}
+                </Button>
+            </OverlayTrigger>
 
             {/* Eraser split button */}
             <div ref={eraserMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
