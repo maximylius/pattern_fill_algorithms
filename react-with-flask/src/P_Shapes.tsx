@@ -2954,7 +2954,6 @@ function P_Shapes() {
                 latticeMenuOpen={latticeMenuOpen} setLatticeMenuOpen={setLatticeMenuOpen}
                 latticeMenuRef={latticeMenuRef}
                 setSelectedShapeIds={setSelectedShapeIds}
-                onRotateAll={() => rotateAll(45, 'action')}
                 onEndClickPolygon={endClickPolygon}
                 eraserMode={eraserMode} setEraserMode={setEraserMode}
                 eraserMenuOpen={eraserMenuOpen} setEraserMenuOpen={setEraserMenuOpen}

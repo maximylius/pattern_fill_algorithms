@@ -2,7 +2,7 @@ import React from 'react';
 import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdOutlineRectangle, MdOutlineSquare, MdPanTool, MdOutlineTabUnselected } from 'react-icons/md';
 import { FaPen, FaMousePointer } from 'react-icons/fa';
-import { TbRotateClockwise2, TbGeometry } from 'react-icons/tb';
+import { TbGeometry } from 'react-icons/tb';
 import { RxDrawingPin, RxDrawingPinFilled } from 'react-icons/rx';
 import { GiLasso } from 'react-icons/gi';
 import { SiJfrogpipelines } from 'react-icons/si';
@@ -115,7 +115,6 @@ interface ShapeToolbarProps {
     setLatticeMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
     latticeMenuRef: React.RefObject<HTMLDivElement | null>;
     setSelectedShapeIds: React.Dispatch<React.SetStateAction<SelectedShapeEntry[]>>;
-    onRotateAll: () => void;
     onEndClickPolygon: React.MouseEventHandler;
     eraserMode: EraserMode;
     setEraserMode: (m: EraserMode) => void;
@@ -144,7 +143,7 @@ export default function ShapeToolbar({
     latticeElementType, setLatticeElementType,
     latticeMenuOpen, setLatticeMenuOpen, latticeMenuRef,
     setSelectedShapeIds,
-    onRotateAll, onEndClickPolygon,
+    onEndClickPolygon,
     eraserMode, setEraserMode, eraserMenuOpen, setEraserMenuOpen, eraserMenuRef,
     vertexRemovalRadius, setVertexRemovalRadius,
 }: ShapeToolbarProps) {
@@ -160,6 +159,53 @@ export default function ShapeToolbar({
             <ToolBtn tip="Pan" active={shapeType === 'pan'} onClick={() => setShapeType('pan')}>
                 <MdPanTool />
             </ToolBtn>
+
+            {/* Selection split button (moved to 2nd position) */}
+            <div ref={selectionMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
+                <OverlayTrigger placement="right" overlay={
+                    <Tooltip>
+                        {selectionTool === 'freehand-selection' ? 'Select (Freehand)' : selectionTool === 'click-only-selection' ? 'Select (Click)' : 'Select (Rectangle)'} · {selectionMode}
+                    </Tooltip>
+                }>
+                    <Button variant="link" onClick={() => setShapeType(selectionTool)} style={{
+                        flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                        color: selActive ? '#0d6efd' : '#555',
+                        background: selActive ? 'rgba(13,110,253,0.12)' : 'transparent',
+                    }}>
+                        {selectionTool === 'freehand-selection' ? <GiLasso /> : selectionTool === 'click-only-selection' ? <FaMousePointer /> : <MdOutlineTabUnselected />}
+                    </Button>
+                </OverlayTrigger>
+                <button onClick={() => setSelectionMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                {selectionMenuOpen && (
+                    <div style={dropdownStyle}>
+                        {([
+                            { kind: 'rectangle-selection' as const,  label: 'Rectangle', icon: <MdOutlineTabUnselected /> },
+                            { kind: 'freehand-selection' as const,   label: 'Freehand',  icon: <GiLasso /> },
+                            { kind: 'click-only-selection' as const, label: 'Click Only', icon: <FaMousePointer /> },
+                        ]).map(({ kind, label, icon }) => (
+                            <button key={kind}
+                                onClick={() => { setSelectionTool(kind); setShapeType(kind); setSelectionMenuOpen(false); }}
+                                style={menuItemStyle(selectionTool === kind)}>
+                                <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
+                                {label}
+                            </button>
+                        ))}
+                        <div style={{ borderTop: '1px solid #e5e5e5', margin: '4px 0' }} />
+                        <div style={{ padding: '2px 12px 4px', fontSize: '0.68rem', color: '#999', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                            Selection Mode
+                        </div>
+                        {(['touched', 'contained', 'majority'] as SelectionMode[]).map(mode => (
+                            <button key={mode} onClick={() => { setSelectionMode(mode); setShapeType(selectionTool); setSelectionMenuOpen(false); }}
+                                style={menuItemStyle(selectionMode === mode)}>
+                                <span style={{ fontSize: '1rem', lineHeight: 1 }}>{SELECTION_MODE_ICONS[mode]}</span>
+                                <span style={{ textTransform: 'capitalize' }}>{mode}</span>
+                            </button>
+                        ))}
+                    </div>
+                )}
+            </div>
 
             {/* Drawing tool split button (Freehand / Click Polygon) */}
             <div ref={drawingMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
@@ -232,89 +278,6 @@ export default function ShapeToolbar({
 
             <ToolSep />
 
-            {/* Lattice Element split button */}
-            <div ref={latticeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
-                <OverlayTrigger placement="right" overlay={<Tooltip>{LATTICE_ELEMENTS.find(e => e.kind === latticeElementType)?.label ?? 'Lattice'}</Tooltip>}>
-                    <Button variant="link" onClick={() => setShowLatticeElement(v => !v)} style={{
-                        flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                        color: showLatticeElement ? '#0d6efd' : '#555',
-                        background: showLatticeElement ? 'rgba(13,110,253,0.12)' : 'transparent',
-                    }}>
-                        {LATTICE_ELEMENTS.find(e => e.kind === latticeElementType)?.icon}
-                    </Button>
-                </OverlayTrigger>
-                <button onClick={() => setLatticeMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
-                {latticeMenuOpen && (
-                    <div style={{ ...dropdownStyle, minWidth: '160px' }}>
-                        {LATTICE_ELEMENTS.map(({ kind, label, icon }) => (
-                            <button key={kind} onClick={() => { setLatticeElementType(kind); setShowLatticeElement(true); setLatticeMenuOpen(false); }}
-                                style={menuItemStyle(latticeElementType === kind && showLatticeElement)}>
-                                <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
-                                {label}
-                            </button>
-                        ))}
-                        <div style={{ borderTop: '1px solid #e5e5e5', margin: '4px 0' }} />
-                        <button onClick={() => { setShowLatticeElement(true); setLatticeMenuOpen(false); }}
-                            style={{ ...menuItemStyle(false), justifyContent: 'center', fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', color: '#666' }}>
-                            ⚙️ Configure
-                        </button>
-                    </div>
-                )}
-            </div>
-
-            <ToolSep />
-
-            {/* Selection split button */}
-            <div ref={selectionMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
-                <OverlayTrigger placement="right" overlay={
-                    <Tooltip>
-                        {selectionTool === 'freehand-selection' ? 'Select (Freehand)' : selectionTool === 'click-only-selection' ? 'Select (Click)' : 'Select (Rectangle)'} · {selectionMode}
-                    </Tooltip>
-                }>
-                    <Button variant="link" onClick={() => setShapeType(selectionTool)} style={{
-                        flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                        color: selActive ? '#0d6efd' : '#555',
-                        background: selActive ? 'rgba(13,110,253,0.12)' : 'transparent',
-                    }}>
-                        {selectionTool === 'freehand-selection' ? <GiLasso /> : selectionTool === 'click-only-selection' ? <FaMousePointer /> : <MdOutlineTabUnselected />}
-                    </Button>
-                </OverlayTrigger>
-                <button onClick={() => setSelectionMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
-                {selectionMenuOpen && (
-                    <div style={dropdownStyle}>
-                        {([
-                            { kind: 'rectangle-selection' as const,  label: 'Rectangle', icon: <MdOutlineTabUnselected /> },
-                            { kind: 'freehand-selection' as const,   label: 'Freehand',  icon: <GiLasso /> },
-                            { kind: 'click-only-selection' as const, label: 'Click Only', icon: <FaMousePointer /> },
-                        ]).map(({ kind, label, icon }) => (
-                            <button key={kind}
-                                onClick={() => { setSelectionTool(kind); setShapeType(kind); setSelectionMenuOpen(false); }}
-                                style={menuItemStyle(selectionTool === kind)}>
-                                <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
-                                {label}
-                            </button>
-                        ))}
-                        <div style={{ borderTop: '1px solid #e5e5e5', margin: '4px 0' }} />
-                        <div style={{ padding: '2px 12px 4px', fontSize: '0.68rem', color: '#999', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Selection Mode
-                        </div>
-                        {(['touched', 'contained', 'majority'] as SelectionMode[]).map(mode => (
-                            <button key={mode} onClick={() => { setSelectionMode(mode); setShapeType(selectionTool); setSelectionMenuOpen(false); }}
-                                style={menuItemStyle(selectionMode === mode)}>
-                                <span style={{ fontSize: '1rem', lineHeight: 1 }}>{SELECTION_MODE_ICONS[mode]}</span>
-                                <span style={{ textTransform: 'capitalize' }}>{mode}</span>
-                            </button>
-                        ))}
-                    </div>
-                )}
-            </div>
-
-            <ToolSep />
-
             {/* Eraser split button */}
             <div ref={eraserMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={
@@ -378,7 +341,37 @@ export default function ShapeToolbar({
 
             <ToolSep />
 
-            <ToolBtn tip="Rotate 45°" onClick={onRotateAll}><TbRotateClockwise2 /></ToolBtn>
+            {/* Lattice Element split button (moved to bottom) */}
+            <div ref={latticeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
+                <OverlayTrigger placement="right" overlay={<Tooltip>{LATTICE_ELEMENTS.find(e => e.kind === latticeElementType)?.label ?? 'Lattice'}</Tooltip>}>
+                    <Button variant="link" onClick={() => setShowLatticeElement(v => !v)} style={{
+                        flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                        color: showLatticeElement ? '#0d6efd' : '#555',
+                        background: showLatticeElement ? 'rgba(13,110,253,0.12)' : 'transparent',
+                    }}>
+                        {LATTICE_ELEMENTS.find(e => e.kind === latticeElementType)?.icon}
+                    </Button>
+                </OverlayTrigger>
+                <button onClick={() => setLatticeMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                {latticeMenuOpen && (
+                    <div style={{ ...dropdownStyle, minWidth: '160px' }}>
+                        {LATTICE_ELEMENTS.map(({ kind, label, icon }) => (
+                            <button key={kind} onClick={() => { setLatticeElementType(kind); setShowLatticeElement(true); setLatticeMenuOpen(false); }}
+                                style={menuItemStyle(latticeElementType === kind && showLatticeElement)}>
+                                <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
+                                {label}
+                            </button>
+                        ))}
+                        <div style={{ borderTop: '1px solid #e5e5e5', margin: '4px 0' }} />
+                        <button onClick={() => { setShowLatticeElement(true); setLatticeMenuOpen(false); }}
+                            style={{ ...menuItemStyle(false), justifyContent: 'center', fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', color: '#666' }}>
+                            ⚙️ Configure
+                        </button>
+                    </div>
+                )}
+            </div>
         </div>
     );
 }
