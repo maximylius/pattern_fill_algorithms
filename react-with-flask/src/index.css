@@ -319,8 +319,8 @@ path.lattice-element.center-element {
   opacity: 0.9;
 }
 
-/* Hole (Substract Polygon Tool) Styles */
-path.hole {
+/* Substract Polygon Shape Styles */
+path.substract-shape, polygon.substract-shape {
   fill: #ff1493;
   fill-opacity: 0.25;
   stroke: #ff0000;
@@ -329,4 +329,18 @@ path.hole {
   stroke-linejoin: round;
   opacity: 0.4;
   vector-effect: non-scaling-stroke;
+}
+
+/* Fade out animation for substract shape after drawing */
+path.substract-shape.fade-out, polygon.substract-shape.fade-out {
+  animation: fadeOutSubstractShape 1s ease-out forwards;
+}
+
+@keyframes fadeOutSubstractShape {
+  0% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 0;
+  }
 }

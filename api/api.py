@@ -7,6 +7,7 @@ import locale
 import inspect
 import traceback
 from shapely.affinity import translate, scale
+from shapely.geometry import Polygon, MultiPolygon, LinearRing
 
 # Ensure "." is used as decimal separator everywhere
 try:
@@ -463,7 +464,6 @@ def union_shapes():
 
 @app.route('/api/subtract-hole', methods=['POST'])
 def subtract_hole():
-    from shapely.geometry import Polygon, MultiPolygon, LinearRing
     data = request.get_json()
     shapes_data = data.get('shapes', [])
     hole_path = data.get('hole_path', [])

@@ -1589,7 +1589,7 @@ function P_Shapes() {
             // Only create path element for "Substract Polygon" mode
             if (eraserMode === 'outline') {
                 eraserPathElement = drawInstance.current!.polyline(eraserPath);
-                eraserPathElement.addClass('hole');
+                eraserPathElement.addClass('substract-shape');
             }
         };
 
@@ -1672,13 +1672,19 @@ function P_Shapes() {
             isErasingRef.current = false;
             e.stopPropagation();
 
-            // Remove the temporary eraser path element
-            if (eraserPathElement) {
-                eraserPathElement.remove();
-                eraserPathElement = null;
-            }
-
             if (eraserMode === 'outline') {
+                // Apply fade-out animation to the path element
+                if (eraserPathElement) {
+                    eraserPathElement.addClass('fade-out');
+                    // Remove after animation completes (1 second)
+                    setTimeout(() => {
+                        if (eraserPathElement) {
+                            eraserPathElement.remove();
+                            eraserPathElement = null;
+                        }
+                    }, 1000);
+                }
+
                 // Subtract hole from shapes using backend geometric operations
                 const affectedShapeIds: ShapeId[] = [];
                 const pathBounds = getPathBoundingBox(eraserPath);
@@ -1696,6 +1702,10 @@ function P_Shapes() {
                     // Send to backend for geometric subtraction
                     performHoleSubtraction(affectedShapeIds, eraserPath);
                 }
+            } else if (eraserPathElement) {
+                // For non-outline modes, remove the element immediately
+                eraserPathElement.remove();
+                eraserPathElement = null;
             } else if (eraserMode === 'shapes' && deletedShapeIds.length > 0) {
                 const deletedRecords = deletedShapeIds
                     .map(id => {
