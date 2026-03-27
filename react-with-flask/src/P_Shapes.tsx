@@ -812,7 +812,7 @@ function P_Shapes() {
     useEffect(() => {
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
-        if (shapeType === 'pan' || shapeType === 'eraser') return;
+        if (shapeType === 'pan') return;
 
         const getCoords = (e: MouseEvent): Point => {
             const svgEl = drawInstance.current!.node as SVGSVGElement;
@@ -963,9 +963,13 @@ function P_Shapes() {
                 if (e.target instanceof Element && e.target.classList.contains('bbox-handle')) return; // Skip if clicking bbox handle
                 // Let body-drag take over when clicking on a selected shape
                 if (e.target instanceof SVGPathElement && selectedShapeIdsRef.current.some(([id]) => (shapesRef.current[id]?.shapeInstance?.node as unknown as Element) === e.target)) return;
+                e.preventDefault();
+                e.stopPropagation();
                 points = [getCoords(e)];
                 poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
-                poly.node.classList.add(toShapeClass(shapeType));
+                // Use different class for eraser outline mode
+                const className = shapeType === 'eraser' && eraserMode === 'outline' ? 'substract-shape' : toShapeClass(shapeType);
+                poly.node.classList.add(className);
                 timestamp.t0 = Date.now();
             };
 
@@ -983,8 +987,36 @@ function P_Shapes() {
                 if (Date.now() - timestamp.t0 < 300 && points.length < 10) {
                     (poly.node as unknown as Element).remove();
                 } else {
-                    console.log("create freehand shape");
-                    createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }]);
+                    // Handle eraser outline mode (Substract Polygon)
+                    if (shapeType === 'eraser' && eraserMode === 'outline') {
+                        // Apply fade-out animation
+                        poly.node.classList.add('fade-out');
+
+                        // Perform subtraction after animation starts
+                        const affectedShapeIds: ShapeId[] = [];
+                        const pathBounds = getPathBoundingBox(points);
+
+                        for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                            if (shapeRecord.shapeClass !== 'dumb-shape') continue;
+                            const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
+                            if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
+                                affectedShapeIds.push(shapeId as ShapeId);
+                            }
+                        }
+
+                        if (affectedShapeIds.length > 0) {
+                            performHoleSubtraction(affectedShapeIds, points);
+                        }
+
+                        // Remove element after fade-out animation
+                        setTimeout(() => {
+                            (poly.node as unknown as Element).remove();
+                        }, 1000);
+                    } else {
+                        // Normal shape creation for freehand and other modes
+                        console.log("create freehand shape");
+                        createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }]);
+                    }
                 }
                 poly = null;
                 points = [];
@@ -1000,7 +1032,7 @@ function P_Shapes() {
                 drawingArea.removeEventListener('mouseup', handleMouseUp);
             };
         }
-    }, [shapeType, drawInstance]);
+    }, [shapeType, drawInstance, eraserMode]);
 
     useEffect(() => {
         if (selectedShapeIds.length === 0) return;
@@ -1556,9 +1588,9 @@ function P_Shapes() {
         }
     };
 
-    // Eraser tool
+    // Eraser tool for shapes and vertices modes
     useEffect(() => {
-        if (shapeType !== 'eraser' || !drawingAreaRef.current || !drawInstance.current) return;
+        if (shapeType !== 'eraser' || eraserMode === 'outline' || !drawingAreaRef.current || !drawInstance.current) return;
         const drawingArea = drawingAreaRef.current;
 
         let isDrawing = false;
@@ -1585,12 +1617,6 @@ function P_Shapes() {
             const x = vb.x + ((e.clientX - rect.left) / rect.width) * vb.width;
             const y = vb.y + ((e.clientY - rect.top) / rect.height) * vb.height;
             eraserPath.push([x, y]);
-
-            // Only create path element for "Substract Polygon" mode
-            if (eraserMode === 'outline') {
-                eraserPathElement = drawInstance.current!.polyline(eraserPath);
-                eraserPathElement.addClass('substract-shape');
-            }
         };
 
         const handleEraserMouseMove = (e: MouseEvent) => {
@@ -1602,11 +1628,6 @@ function P_Shapes() {
             const x = vb.x + ((e.clientX - rect.left) / rect.width) * vb.width;
             const y = vb.y + ((e.clientY - rect.top) / rect.height) * vb.height;
             eraserPath.push([x, y]);
-
-            // Update path element for outline eraser
-            if (eraserMode === 'outline' && eraserPathElement) {
-                eraserPathElement.plot(eraserPath);
-            }
 
             // Real-time deletion for shapes and vertices modes
             if (eraserMode === 'shapes') {
@@ -1672,41 +1693,7 @@ function P_Shapes() {
             isErasingRef.current = false;
             e.stopPropagation();
 
-            if (eraserMode === 'outline') {
-                // Apply fade-out animation to the path element
-                if (eraserPathElement) {
-                    eraserPathElement.addClass('fade-out');
-                    // Remove after animation completes (1 second)
-                    setTimeout(() => {
-                        if (eraserPathElement) {
-                            eraserPathElement.remove();
-                            eraserPathElement = null;
-                        }
-                    }, 1000);
-                }
-
-                // Subtract hole from shapes using backend geometric operations
-                const affectedShapeIds: ShapeId[] = [];
-                const pathBounds = getPathBoundingBox(eraserPath);
-
-                for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                    if (shapeRecord.shapeClass !== 'dumb-shape') continue;
-
-                    const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
-                    if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
-                        affectedShapeIds.push(shapeId as ShapeId);
-                    }
-                }
-
-                if (affectedShapeIds.length > 0 && eraserPath.length > 2) {
-                    // Send to backend for geometric subtraction
-                    performHoleSubtraction(affectedShapeIds, eraserPath);
-                }
-            } else if (eraserPathElement) {
-                // For non-outline modes, remove the element immediately
-                eraserPathElement.remove();
-                eraserPathElement = null;
-            } else if (eraserMode === 'shapes' && deletedShapeIds.length > 0) {
+            if (eraserMode === 'shapes' && deletedShapeIds.length > 0) {
                 const deletedRecords = deletedShapeIds
                     .map(id => {
                         const rec = shapesRef.current[id];
