@@ -1568,12 +1568,17 @@ function P_Shapes() {
                     shapeRecord.shapeInstance.remove();
                     delete shapesRef.current[shapeId];
                 } else if (result.rings) {
+                    // Convert API format [[exterior, hole1, ...], ...] to ShapeRings format
+                    const newRings: ShapeRings = result.rings.map((ring: any) => ({
+                        exterior: ring[0] as Point[],
+                        holes: ring.slice(1) as Point[][]
+                    }));
                     const oldRings = shapeRecord.shapeInstance.rings;
-                    shapeRecord.shapeInstance.plot(result.rings);
+                    shapeRecord.shapeInstance.plot(newRings);
                     modifications.push({
                         shapeId,
                         oldRings,
-                        newRings: result.rings
+                        newRings
                     });
                 }
             }
