@@ -464,35 +464,41 @@ def union_shapes():
 
 @app.route('/api/subtract-hole', methods=['POST'])
 def subtract_hole():
-    data = request.get_json()
-    shapes_data = data.get('shapes', [])
-    hole_path = data.get('hole_path', [])
-
-    def to_coords(geom):
-        """Return [[exterior, hole1, ...], ...] — one sub-list per polygon part."""
-        if geom is None or geom.is_empty:
-            return None
-        if isinstance(geom, MultiPolygon):
-            return [
-                [list(map(list, p.exterior.coords))] + [list(map(list, h.coords)) for h in p.interiors]
-                for p in geom.geoms if not p.is_empty
-            ]
-        if isinstance(geom, Polygon):
-            if geom.is_empty:
-                return None
-            return [
-                [list(map(list, geom.exterior.coords))] + [list(map(list, h.coords)) for h in geom.interiors]
-            ]
-        return None
-
-    if len(hole_path) < 3:
-        return jsonify({'error': 'Hole path must have at least 3 points'}), 400
-
     try:
+        data = request.get_json()
+        if not data:
+            return jsonify({'error': 'No JSON data provided'}), 400
+
+        shapes_data = data.get('shapes', [])
+        hole_path = data.get('hole_path', [])
+
+        def to_coords(geom):
+            """Return [[exterior, hole1, ...], ...] — one sub-list per polygon part."""
+            if geom is None or geom.is_empty:
+                return None
+            if isinstance(geom, MultiPolygon):
+                return [
+                    [list(map(list, p.exterior.coords))] + [list(map(list, h.coords)) for h in p.interiors]
+                    for p in geom.geoms if not p.is_empty
+                ]
+            if isinstance(geom, Polygon):
+                if geom.is_empty:
+                    return None
+                return [
+                    [list(map(list, geom.exterior.coords))] + [list(map(list, h.coords)) for h in geom.interiors]
+                ]
+            return None
+
+        if not hole_path or len(hole_path) < 3:
+            return jsonify({'error': 'Hole path must have at least 3 points'}), 400
+
         # Create the hole polygon
         hole_poly = Polygon(hole_path)
         if not hole_poly.is_valid:
             hole_poly = hole_poly.buffer(0)
+
+        if hole_poly.is_empty:
+            return jsonify({'error': 'Hole polygon is empty after validation'}), 400
 
         results = []
 

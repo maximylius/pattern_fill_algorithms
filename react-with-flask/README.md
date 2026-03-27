@@ -41,9 +41,7 @@ think through sensible propagation of random seeds
 create pattern repetion. alternate checkbox, drodown by rows (default) or columns. 
 cmd+a should not use default behaviour but select all shapes    
 
-add line-based drawing and line based split. add this option to eraser tool. Line based should again allow to open a submenu when clicked on small arrow that allow to set scale x and y of pen. Allow to adjust tip shape: from preset: circle, square or select any of currently open dumb shapes. Allow to rotate tip.
-
-add a eraser tool with options to the left toolbar: remove every shape touched, remove every vertex touched, outline eraser (good to draw holes). Only dump shapes should be allowed be modified this way.
+add line-based drawing and line based split. add this option to eraser tool. Line based should again allow to open a submenu when clicked on small arrow that allow to set scale x and y of pen. Allow to adjust tip shape: from preset: circle, square or select any of currently open dumb shapes. Allow to rotate tip. Allow advanced options that make it that upon start and release the width scales from and to 0%-100% for the first or last x seconds (default=0.5). Rename "Freehand" to "Draw Outline". Rename "Click Polygon" to "Click Outline". Add "Draw Line" under the draw options. Add option and functionality to draw the line based on clicks "Click Line". 
 
 why does outer radius have no effect on circular sectors
 
@@ -58,6 +56,10 @@ Disallow shape modification of smart shapes outside of the chain module process?
 
 Add shape smoothing algorithms to ui.
 
+Rename "More" expandable sections to "Show More" and toggle to "Show Less" when opened.
+
+
+When clicking in an empty space of the canvas - if no drawing is made and no shape is clicked the current selection shall be removed (unless ctrl is hold)
 
 Create expandable "Style" section at the bottom of Lattice element configuration aswell as the shapepropspanel. When multiple selected it should allow to set a cmap. It should have toggle apply only to selected - apply to more. When apply to more it should have checkboxes: "Current" "Future" "Dump" "Smart" "Module" all preselected as true. Style attributes: Color, Edgecolor, Linewidth, Linestyle, Opacity. Color can be either cmap or with color picker.
 Write css s.t. it overwrite the default colors if there is a specified one.
@@ -67,5 +69,10 @@ Write functions s.t. the allowed value range for arguments can be extracted with
 
 
 Setup testing process that automates clicking all the options and creating shapes etc.
+
+
+
+Add axis ticks. Add the coordinate of the current cursor position in svg somewhere. 
+
 
 

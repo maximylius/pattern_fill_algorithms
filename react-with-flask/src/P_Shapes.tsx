@@ -1009,8 +1009,9 @@ function P_Shapes() {
                         }
 
                         // Remove element after fade-out animation
+                        const polyElement = poly.node as unknown as Element;
                         setTimeout(() => {
-                            (poly.node as unknown as Element).remove();
+                            polyElement.remove();
                         }, 1000);
                     } else {
                         // Normal shape creation for freehand and other modes
