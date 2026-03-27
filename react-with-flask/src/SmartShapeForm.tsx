@@ -50,10 +50,12 @@ function detectMode(val: unknown): ParamMode {
 // ---------------------------------------------------------------------------
 // RandomizerPicker — searchable list of randomizer classes + sub-param form
 // ---------------------------------------------------------------------------
-export function RandomizerPicker({ value, onChange, randomizersData }: {
+export function RandomizerPicker({ value, onChange, randomizersData, parentParamType, parentDefaultValue }: {
     value: unknown;
     onChange: (v: unknown) => void;
     randomizersData: RandomizersData;
+    parentParamType?: string;
+    parentDefaultValue?: unknown;
 }) {
     const rv = isRandomizerValue(value) ? value : null;
     const currentType = rv?.__type__ ?? '';
@@ -74,7 +76,14 @@ export function RandomizerPicker({ value, onChange, randomizersData }: {
     const selectType = (typeName: string) => {
         const params = randomizersData[typeName] ?? [];
         const init: RandomizerValue = { __type__: typeName };
-        for (const p of params) init[p.name] = p.default ?? null;
+        for (const p of params) {
+            // Pre-populate 'n' or 'n_steps' with list length if parent is a list type
+            if ((p.name === 'n' || p.name === 'n_steps') && parentParamType === 'list' && Array.isArray(parentDefaultValue)) {
+                init[p.name] = parentDefaultValue.length;
+            } else {
+                init[p.name] = p.default ?? null;
+            }
+        }
         onChange(init);
         setOpen(false);
         setSearch('');
@@ -130,12 +139,18 @@ export function RandomizerPicker({ value, onChange, randomizersData }: {
             {/* Sub-form */}
             {currentType && randParams.length > 0 && (
                 <div className="ms-1 border-start ps-2">
-                    {randParams.map(p => (
-                        <div key={p.name} className="d-flex align-items-center gap-1 mb-1">
-                            <span style={{ minWidth: '3.5rem', fontSize: '0.7rem', color: '#555' }}>{p.name}</span>
-                            {renderSimpleInput(p, rv?.[p.name] ?? p.default, v => updateParam(p.name, v))}
-                        </div>
-                    ))}
+                    {randParams.map(p => {
+                        // Hide 'n' or 'n_steps' parameter if parent type is not 'list'
+                        if ((p.name === 'n' || p.name === 'n_steps') && parentParamType !== 'list') {
+                            return null;
+                        }
+                        return (
+                            <div key={p.name} className="d-flex align-items-center gap-1 mb-1">
+                                <span style={{ minWidth: '3.5rem', fontSize: '0.7rem', color: '#555' }}>{p.name}</span>
+                                {renderSimpleInput(p, rv?.[p.name] ?? p.default, v => updateParam(p.name, v))}
+                            </div>
+                        );
+                    })}
                 </div>
             )}
         </div>
@@ -244,7 +259,7 @@ function renderInput(
     wiggleDefaults: ShapeParams,
 ) {
     if (mode === 'random') {
-        return <RandomizerPicker value={val} onChange={onChange} randomizersData={randomizersData} />;
+        return <RandomizerPicker value={val} onChange={onChange} randomizersData={randomizersData} parentParamType={info.type} parentDefaultValue={info.default} />;
     }
     if (mode === 'reactive') {
         return <span style={{ fontSize: '0.72rem', color: '#888', fontStyle: 'italic' }}>Reactive modules not yet available</span>;
