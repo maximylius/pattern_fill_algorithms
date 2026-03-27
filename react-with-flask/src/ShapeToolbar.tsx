@@ -80,7 +80,7 @@ const arrowBtnStyle: React.CSSProperties = {
 };
 
 type DrawingTool = 'freehand' | 'click-poly';
-type EraserMode = 'shapes' | 'vertices' | 'outline';
+type EraserMode = 'shapes' | 'vertices';
 
 interface ShapeToolbarProps {
     shapeType: string;
@@ -319,7 +319,7 @@ export default function ShapeToolbar({
             <div ref={eraserMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={
                     <Tooltip>
-                        Eraser ({eraserMode === 'shapes' ? 'Shapes' : eraserMode === 'vertices' ? 'Vertices' : 'Subtract Polygon'})
+                        Eraser ({eraserMode === 'shapes' ? 'Shapes' : 'Vertices'})
                     </Tooltip>
                 }>
                     <Button variant="link" onClick={() => setShapeType('eraser')} style={{
@@ -339,7 +339,6 @@ export default function ShapeToolbar({
                             {([
                                 { mode: 'shapes' as const, label: 'Remove Shapes', icon: '🗑️' },
                                 { mode: 'vertices' as const, label: 'Remove Vertices', icon: '✕' },
-                                { mode: 'outline' as const, label: 'Substract Polygon', icon: '⭕' },
                             ]).map(({ mode, label, icon }) => (
                                 <button key={mode}
                                     onClick={() => {

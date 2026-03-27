@@ -298,12 +298,13 @@ function P_Shapes() {
     const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
     const selectionMenuRef = useRef<HTMLDivElement>(null);
     const selectionModeRef = useRef<SelectionMode>('touched');
-    const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices' | 'outline'>('shapes');
+    const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices'>('shapes');
     const [eraserMenuOpen, setEraserMenuOpen] = useState(false);
     const eraserMenuRef = useRef<HTMLDivElement>(null);
     const eraserActionsRef = useRef<Array<{ type: string; data: any }>>([]);
     const isErasingRef = useRef(false);
     const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
+    const [substractMode, setSubstractMode] = useState(false);
     const [latticeMenuOpen, setLatticeMenuOpen] = useState(false);
     const latticeMenuRef = useRef<HTMLDivElement>(null);
     const [selectVertices, setSelectVertices] = useState<boolean>(true);
@@ -813,8 +814,8 @@ function P_Shapes() {
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
         if (shapeType === 'pan') return;
-        // Only allow drawing for eraser outline mode, skip for shapes/vertices modes
-        if (shapeType === 'eraser' && eraserMode !== 'outline') return;
+        // Skip drawing listeners if eraser tool is active (handles its own drawing)
+        if (shapeType === 'eraser') return;
 
         const getCoords = (e: MouseEvent): Point => {
             const svgEl = drawInstance.current!.node as SVGSVGElement;
@@ -969,8 +970,8 @@ function P_Shapes() {
                 e.stopPropagation();
                 points = [getCoords(e)];
                 poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
-                // Use different class for eraser outline mode
-                const className = shapeType === 'eraser' && eraserMode === 'outline' ? 'substract-shape' : toShapeClass(shapeType);
+                // Use different class for substract mode
+                const className = substractMode ? 'substract-shape' : toShapeClass(shapeType);
                 poly.node.classList.add(className);
                 timestamp.t0 = Date.now();
             };
@@ -989,8 +990,8 @@ function P_Shapes() {
                 if (Date.now() - timestamp.t0 < 300 && points.length < 10) {
                     (poly.node as unknown as Element).remove();
                 } else {
-                    // Handle eraser outline mode (Substract Polygon)
-                    if (shapeType === 'eraser' && eraserMode === 'outline') {
+                    // Handle substract mode (Substract Polygon)
+                    if (substractMode) {
                         // Apply fade-out animation
                         poly.node.classList.add('fade-out');
 
@@ -1035,7 +1036,7 @@ function P_Shapes() {
                 drawingArea.removeEventListener('mouseup', handleMouseUp);
             };
         }
-    }, [shapeType, drawInstance, eraserMode]);
+    }, [shapeType, drawInstance, substractMode]);
 
     useEffect(() => {
         if (selectedShapeIds.length === 0) return;
@@ -1598,7 +1599,7 @@ function P_Shapes() {
 
     // Eraser tool for shapes and vertices modes
     useEffect(() => {
-        if (shapeType !== 'eraser' || eraserMode === 'outline' || !drawingAreaRef.current || !drawInstance.current) return;
+        if (shapeType !== 'eraser' || !drawingAreaRef.current || !drawInstance.current) return;
         const drawingArea = drawingAreaRef.current;
 
         let isDrawing = false;
@@ -3294,6 +3295,8 @@ function P_Shapes() {
                     onToggleGroupUnlock={toggleGroupUnlock}
                     onToggleAllGroupLock={toggleAllGroupLock}
                     onClearAll={() => clearAll('action')}
+                    substractMode={substractMode}
+                    setSubstractMode={setSubstractMode}
                 />
             </Col>
         </>
