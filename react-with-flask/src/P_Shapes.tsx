@@ -330,7 +330,8 @@ function P_Shapes() {
     const bboxDragRef = useRef<{ corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: {minX: number, maxX: number, minY: number, maxY: number} } | null>(null);
     const bboxOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
     const [bboxDragPreview, setBboxDragPreview] = useState<{minX: number, maxX: number, minY: number, maxY: number} | null>(null);
-    const [showLatticeElement, setShowLatticeElement] = useState<boolean>(false);
+    const [showLatticeElement, setShowLatticeElement] = useState<boolean>(true);
+    const [latticePanelCollapsed, setLatticePanelCollapsed] = useState<boolean>(false);
     const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Kairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
     const [latticeElementParams, setLatticeElementParams] = useState<Record<string, any>>({});
     const [preGeneratedLattices, setPreGeneratedLattices] = useState<Record<string, { polygons: number[][][][]; centered_index: number }>>({});
@@ -1778,6 +1779,13 @@ function P_Shapes() {
             }
         };
     }, [shapeType, eraserMode, vertexRemovalRadius]);
+
+    // Auto-collapse lattice panel when other panels open
+    useEffect(() => {
+        if (showSmartShapeForm || showChainModules || selectedShapeIds.length >= 2) {
+            setLatticePanelCollapsed(true);
+        }
+    }, [showSmartShapeForm, showChainModules, selectedShapeIds.length]);
 
     // Helper function to get bounding box of a shape
     const getShapeBoundingBox = (shape: SvgShape): { minX: number; maxX: number; minY: number; maxY: number } => {
@@ -3237,26 +3245,6 @@ function P_Shapes() {
                     />
                 )}
 
-                {showLatticeElement && (
-                    <LatticeElementPanel
-                        show={showLatticeElement}
-                        onClose={() => setShowLatticeElement(false)}
-                        preloadedLatticesData={preloadedLatticesData}
-                        onUpdate={(latticeData) => {
-                            setLatticeElementParams(prev => ({
-                                ...prev,
-                                ...latticeData,
-                            }));
-                        }}
-                        onInsertCenterElement={(polygons, latticeName) => {
-                            handleInsertLatticeAsDumbShapes(polygons, latticeName, true);
-                        }}
-                        onInsertLattice={(polygons, latticeName) => {
-                            handleInsertLatticeAsDumbShapes(polygons, latticeName, false);
-                        }}
-                    />
-                )}
-
                 {selectedShapeIds.length >= 2 && (
                     <CombinationPanel
                         selectedShapeIds={selectedShapeIds}
@@ -3296,6 +3284,28 @@ function P_Shapes() {
                     onToggleAllGroupLock={toggleAllGroupLock}
                     onClearAll={() => clearAll('action')}
                 />
+
+                {showLatticeElement && (
+                    <LatticeElementPanel
+                        show={showLatticeElement}
+                        onClose={() => setShowLatticeElement(false)}
+                        collapsed={latticePanelCollapsed}
+                        setCollapsed={setLatticePanelCollapsed}
+                        preloadedLatticesData={preloadedLatticesData}
+                        onUpdate={(latticeData) => {
+                            setLatticeElementParams(prev => ({
+                                ...prev,
+                                ...latticeData,
+                            }));
+                        }}
+                        onInsertCenterElement={(polygons, latticeName) => {
+                            handleInsertLatticeAsDumbShapes(polygons, latticeName, true);
+                        }}
+                        onInsertLattice={(polygons, latticeName) => {
+                            handleInsertLatticeAsDumbShapes(polygons, latticeName, false);
+                        }}
+                    />
+                )}
             </Col>
         </>
     );
