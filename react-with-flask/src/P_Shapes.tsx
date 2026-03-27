@@ -813,6 +813,8 @@ function P_Shapes() {
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
         if (shapeType === 'pan') return;
+        // Only allow drawing for eraser outline mode, skip for shapes/vertices modes
+        if (shapeType === 'eraser' && eraserMode !== 'outline') return;
 
         const getCoords = (e: MouseEvent): Point => {
             const svgEl = drawInstance.current!.node as SVGSVGElement;
