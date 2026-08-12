@@ -3,6 +3,58 @@
 Items are numbered `section.item` (e.g. "implement 1.2, 1.3 and 2.4") so they're easy to refer to.
 Numbering never changes, even when an item is finished and moves to `CHANGELOG.md`.
 
+## Overnight autonomous pass — morning report
+
+You asked me to work through everything I could reasonably fix overnight and report back here.
+This covers the whole session, including a few real bugs you found live while I was working (not
+roadmap items, listed separately at the end) and then the roadmap sweep itself.
+
+**Bugs you reported live, fixed and verified:**
+- "Pick shape from canvas" (module picker) silently failed for any multi-ring shape (circle_segments,
+  circle_sectors, ngon-with-cuts, ...) — fixed the click-target lookup to walk up the DOM instead of
+  an exact-node match.
+- The "Move" (translate) operation in chain modules was a silent no-op — `SHAPE_OPERATIONS` was
+  missing a `translate` entry even though the underlying function existed. Also hardened the same
+  dispatch path to drop stale kwargs instead of crashing (this is what caused the `zfact` error you
+  hit after editing Scale's params).
+- Roadmap 2.39 ("subtract mode for simple shapes/lines") turned out to be genuinely broken for the
+  simple-shape and click-poly tools, not "already fine" as an earlier note claimed — fixed, and while
+  verifying it I found and fixed a real root-cause bug where click-poly could only ever place its
+  first point (a `pointer-events` effect was missing `svgIsReady` from its dependency array and so
+  never actually ran). Full detail in `CHANGELOG.md`.
+
+**Roadmap items done this pass** (each individually verified — typecheck, and e2e or a direct
+Python check where relevant — and committed separately; full detail in `CHANGELOG.md`):
+2.6 / the README's former "input fields" to-do (numeric inputs + list dropdown positioning),
+2.43 (New/Link/Copy modal row), 1.6 (image rotation slider), 2.2 (finished + hardened a
+startup image auto-load that was already in-progress, uncommitted, before I started), 2.28
+(bind-to-cell single-select), 2.15 (lattice pre-sets), 2.7 (list[T] badges + Seq defaults).
+
+**Verified already implemented, no changes needed:** 2.24 (axis ticks + cursor coordinate footer),
+2.8 (chain-module live preview), 2.10 (shape smoothing in UI), 0.11 (circular sectors outer-radius
+— re-tested directly, scales correctly now).
+
+**Investigated, deliberately not applied — genuinely needs your decision, not a guess:** 1.10
+(hide/show-all sync between the layers panel and shapes list). See the "Notes" section near the
+bottom for why — it's the same category as 2.14, which was already flagged the same way before this
+session.
+
+**Not attempted:** everything tagged `Large` or `Unclear` in the Overview table below, and anything
+requiring a product/UX decision I couldn't make on your behalf. I stayed within Easy/Medium items
+that had a concrete, checkable "done" state.
+
+**Worth knowing about, found along the way (not fixed, no action taken):** `useImageLayers.ts` and
+`P_ImageProcessing.tsx` appear to be dead code — neither is imported/mounted anywhere in the running
+app (the live image-layer feature is `useUnifiedLayers`, used by `P_Shapes.tsx`). Also, `npx tsc
+--noEmit` has had the same 26-line baseline of pre-existing type errors (ChainModulesPanel.tsx,
+SmartShapeForm.tsx, ReactivePicker.tsx, P_Shapes.tsx, line-polygon.ts) throughout this whole
+session, unrelated to anything I touched — left alone since fixing them wasn't part of what was
+asked, but flagging in case you want a dedicated pass on it.
+
+Ports 5173/5000 were never touched (nothing was listening on them for this whole session — your dev
+server wasn't running). All e2e tests pass; the ad-hoc probe specs used to verify things along the
+way were deleted before finishing.
+
 ## Overview
 
 | # | Item | Status |
@@ -17,7 +69,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 0.8 | Random seed propagation strategy | Large |
 | 0.9 | Pattern repetition (alternate/rows/cols) | Medium |
 | 0.10 | Cmd+A selects all shapes | Done |
-| 0.11 | Circular sectors outer-radius bug | Medium |
+| 0.11 | Circular sectors outer-radius bug | Already fine |
 | 0.12 | Mirror function / locked-proportion scale default | Done |
 | 1.1 | Multi-shape input field = ext_MultiPolygon shorthand | Medium |
 | 1.2 | Toolbar submenu closes on other button click | Done |
@@ -28,7 +80,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 1.7 | SVG-on-top-of-picture default toggle | Medium |
 | 1.8 | Layer color picker/opacity + centroid markers overlay | Medium |
 | 1.9 | Image layer "Fit to Size" button | Done |
-| 1.10 | Hide/show-all sync (layers vs shapes list) | Medium |
+| 1.10 | Hide/show-all sync (layers vs shapes list) | Needs decision |
 | 1.11 | Custom .py script upload UI | Large |
 | 1.12 | Randomness/scaling design question | Large |
 | 2.1 | Improve UI for Polygon N side | Medium |
@@ -37,10 +89,10 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 2.4 | Performance question (truncated) | Unclear |
 | 2.5 | Auto-close empty chain-module panel | Already fine |
 | 2.6 | Invalid-input-until-blur + red border | Done |
-| 2.7 | list[T] type display + default Seq range | Medium |
-| 2.8 | Chain Module live preview | Medium |
+| 2.7 | list[T] type display + default Seq range | Done |
+| 2.8 | Chain Module live preview | Already fine |
 | 2.9 | Convert smart shape to dumb (undo-aware) | Large |
-| 2.10 | Shape smoothing algorithms in UI | Medium |
+| 2.10 | Shape smoothing algorithms in UI | Already fine |
 | 2.11 | make_valid on received polygons (truncated) | Unclear |
 | 2.12 | Sensible py/svg scaling factor | Large |
 | 2.13 | "Show More"/"Show Less" labels | Done |
@@ -108,8 +160,6 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 
 0.9. create pattern repetion. alternate checkbox, drodown by rows (default) or columns.
 
-0.11. why does outer radius have no effect on circular sectors? Maybe it makes more sense have this parameter fixed to 1 and add the additional scale_x and scale_y. Also think whether it would make sense to pass
-
 ## 1. High priority
 
 1.1. When in Shape Module multiple shapes are entered into the same input field: then this is the shorthand to apply shape_operations.py: ext_MultiPolygon on them. Only dump shapes can be put into the same input field.
@@ -141,8 +191,6 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 2.5. in the shape layer: if another tools panel or side panel is opened close the chain module panel if it empty
 
 2.6. Input field value: They should allow to type invalid inputs. Validation shall only be applied once the focus leaves the input field. They should get red borders while the input is not valid.
-
-2.7. input list inputs should know to be a list of what. Show list[float] instead of only list. Default Seq should go from 0.25 to 0.75 with 3 steps.
 
 2.8. Chain Module shall show a preview when the inputs are changed and valid.
 
@@ -309,17 +357,25 @@ wasn't — the simple-shape tool (rectangle/circle/ellipse/square/triangle) only
 
 **Found, deliberately not applied — needs a decision:** 2.14 (only true today for the
 `click-only-selection` tool variant; extending to all tools touches drag-select interaction code
-that's easy to get wrong unsupervised)
+that's easy to get wrong unsupervised), 1.10 (layers panel and shapes list have two genuinely
+different visibility models — layer visibility hides every shape in a whole layer at once via a
+per-layer `<g class="hidden">`, while the Shapes List's own "hide all" only affects individual
+shapes within the *active* layer via a `hiddenShapeIds` set; "syncing" them requires deciding what
+that should mean across layers, not just wiring two existing toggle functions together — investigated,
+intentionally not guessed at)
+
+**Already fine, no action needed (continued):** 0.11 — re-tested directly: `create_circle_sectors(r_outer=650)`
+vs `r_outer=1300` produces bounds and area that scale exactly proportionally (4x area for 2x radius),
+so the reported "no effect" bug no longer reproduces, likely fixed as a side effect of this session's
+circle_sectors `center_mode` work. The item's second half (a design suggestion to fix `r_outer` at 1
+and add `scale_x`/`scale_y` instead) is a preference, not a bug, and the sentence is cut off
+mid-thought in the source — not acted on.
 
 **Medium items with extra context:** 1.7 (turned out to be about image-layer z-order/stacking on
 the Image Processing page, not the existing `showImageBackground` toggle which is a different,
 single-reference-photo feature on the drawing canvas — needs the layer-stacking model investigated
 before implementing), 1.8 (layer color picker/opacity may partially exist per the CSS layer-color
-vars already in `index.css`; centroid markers overlay is the more novel part), 1.10 (layers panel
-and shapes list have two genuinely different visibility models — per-layer vs per-shape — true sync
-means deciding how "hide all" in one should affect the other, not just wiring two existing toggles
-together), 2.8 (check `ChainModulesPanel.tsx`'s existing debounced-preview code first, may be
-partially there already), 2.10 (backend `smooth_geom` already exists, this is mostly wiring), 2.27's
+vars already in `index.css`; centroid markers overlay is the more novel part), 2.27's
 n-gon special case (needs `ngon.py` param inspection)
 
 **Large items with extra context:** 1.3/2.29 are duplicate asks (auto-pre-select Randomizer type by

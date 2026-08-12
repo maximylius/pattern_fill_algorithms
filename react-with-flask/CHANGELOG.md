@@ -30,6 +30,12 @@ or listed as done here.
 
 2.47. Right-clicking a toolbar split-button now does the same thing as clicking its dropdown arrow (all 5), instead of showing the browser's context menu.
 
+2.7. `get_detailed_params` (backend) now extracts an `element_type` for plain `list[Y]`/`List[Y]` annotations, not just the `Union[float, List[float]]` pattern it already covered — so the frontend type badge shows `list[float]` instead of a bare `list` for most list params (widths, heights, angles, shifts, ...). The Sequence tab's default start/stop/num changed from (0, 1, 5) to (0.25, 0.75, 3).
+
+2.8. Verified already fully implemented and working — `ChainModulesPanel.tsx`'s debounced preview effect (guards on `chainIsValid`, caches, dedupes in-flight requests) feeds `onPreviewUpdate` → `setGhostPolygons`, rendered as a live preview overlay on the canvas. No changes needed.
+
+2.10. Verified already fully implemented — `smooth_geom` is both registered in the backend's `SHAPE_OPERATIONS` dispatch and selectable as "Smooth" in ChainModulesPanel's operation list. No changes needed.
+
 2.6. `renderSimpleInput` (randomizer sub-form) and `TupleEditor` now route through the existing `NumericInput` component instead of a native `<Form.Control type="number">`, so every numeric input in the app consistently accepts `.`/`,` as the decimal separator and stays invalid-with-red-border until blur instead of silently reverting mid-typing.
 
 1.6. Image layers can now be rotated (-180 to 180) via a slider in the layers panel, applied as an SVG `rotate()` transform around the layer's own center.
