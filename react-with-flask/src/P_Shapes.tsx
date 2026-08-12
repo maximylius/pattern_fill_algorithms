@@ -1045,8 +1045,12 @@ function P_Shapes() {
         img.src = url;
     }, [shapes, svgIsReady]);
 
-    // Startup: load default image into the first image layer once SVG is ready
+    // TEMP DEV CONVENIENCE — remove before shipping. Auto-loads a fixed local image into the
+    // first image layer on startup (roadmap 2.2) so manual testing has an image to work with
+    // without an upload every time. Skipped under automated/webdriver-controlled browsers so
+    // the e2e suite's empty-canvas assumptions aren't disturbed, same as the hexagon auto-insert.
     useEffect(() => {
+        if (navigator.webdriver) return;
         if (!svgIsReady) return;
         const startupPath = 'C:/Users/econometrics/Documents/Privat/pattern_fill_algorithms/pattern_pngs/Abstraction Moderne 2d.jpg';
         fetch(`/api/image/local-file?path=${encodeURIComponent(startupPath)}`)
@@ -1081,7 +1085,7 @@ function P_Shapes() {
             const newLayer: ImageLayerEntry = {
                 kind: 'image', id: imgUid(), name: 'Color Score', type: '1d',
                 pixels, dataUrl: b64Image, ...layout,
-                opacity: 0.8, visible: true, collapsed: false,
+                opacity: 0.8, rotation: 0, visible: true, collapsed: false,
             };
             setUniLayers(ls => [...ls, newLayer]);
             uniSetActive(newLayer.id);

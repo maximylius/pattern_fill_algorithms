@@ -224,11 +224,22 @@ def _flatten_lattice_result(result):
 
 
 
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+
 @app.route('/api/image/local-file', methods=['GET'])
 def serve_local_image():
     path = request.args.get('path', '')
-    if not path or not os.path.isfile(path):
+    if not path:
         return jsonify({'error': 'File not found'}), 404
+    # Restrict to files inside the project directory (e.g. pattern_pngs/) — this endpoint
+    # is unauthenticated, so an arbitrary absolute path would otherwise let any client on
+    # the local network read any file the server process can see.
+    abs_path = os.path.abspath(path)
+    if os.path.commonpath([abs_path, _PROJECT_ROOT]) != _PROJECT_ROOT:
+        return jsonify({'error': 'File not found'}), 404
+    if not os.path.isfile(abs_path):
+        return jsonify({'error': 'File not found'}), 404
+    path = abs_path
     import base64
     ext = os.path.splitext(path)[1].lower().lstrip('.')
     mime = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'gif': 'image/gif', 'webp': 'image/webp'}.get(ext, 'image/png')
