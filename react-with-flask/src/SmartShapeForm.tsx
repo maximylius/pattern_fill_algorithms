@@ -1009,7 +1009,11 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                     ) : (
                                         <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }} title={p.name}>{p.name}</span>
                                     )}
-                                    {p.type && <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>{p.type}</Badge>}
+                                    {p.type && (
+                                        <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>
+                                            {p.type === 'list' && p.element_type ? `list[${p.element_type}]` : p.type}
+                                        </Badge>
+                                    )}
                                 </div>
                                 <div className="flex-grow-1" style={invalidParams.has(p.name) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
                                     {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}

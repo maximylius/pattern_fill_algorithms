@@ -107,6 +107,18 @@ def _union_list_element_type(annotation) -> str | None:
     return None
 
 
+def _plain_list_element_type(annotation) -> str | None:
+    """If annotation is list[Y] (or List[Y]) directly (not wrapped in a Union), return the
+    type name of Y, e.g. 'float' for list[float]. Returns None for Literal/nested-container
+    element types, where a single type name wouldn't be meaningful."""
+    if get_origin(annotation) is not list:
+        return None
+    args = get_args(annotation)
+    if not args or get_origin(args[0]) is not None:
+        return None
+    return _type_name(args[0])
+
+
 def _element_options(annotation):
     """If annotation is list[Literal[v1, v2, ...]], return [v1, v2, ...]. Else None."""
     if annotation is inspect.Parameter.empty:
@@ -256,6 +268,10 @@ def get_detailed_params(func):
         }
         if union_elem_type is not None:
             entry["element_type"] = union_elem_type
+        elif effective_type == 'list':
+            plain_elem_type = _plain_list_element_type(inner)
+            if plain_elem_type is not None:
+                entry["element_type"] = plain_elem_type
 
         for meta in metadata:
             if isinstance(meta, str):

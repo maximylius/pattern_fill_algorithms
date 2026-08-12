@@ -646,7 +646,11 @@ export function ParameterRenderer({
         <div className="d-flex align-items-center gap-2 mb-2">
             <label style={{ minWidth: '6rem', fontSize: '0.75rem', fontWeight: 500, opacity: disabled ? 0.5 : 1 }}>
                 {param.name}
-                {param.type && <Badge bg="secondary" style={{ fontSize: '0.55rem', marginLeft: '3px' }}>{param.type}</Badge>}
+                {param.type && (
+                    <Badge bg="secondary" style={{ fontSize: '0.55rem', marginLeft: '3px' }}>
+                        {param.type === 'list' && param.element_type ? `list[${param.element_type}]` : param.type}
+                    </Badge>
+                )}
             </label>
             {showMode && onModeChange && (
                 <ModeSelect mode={mode} onChange={onModeChange} />

@@ -83,9 +83,9 @@ export default function ListItemEditorModal({
     const [tab, setTab] = useState<ListItemTab>(() => initialTab ?? 'seq');
 
     // ── Sequence state ───────────────────────────────────────────────────────
-    const [seqStart, setSeqStart] = useState(0);
-    const [seqStop, setSeqStop] = useState(1);
-    const [seqNum, setSeqNum] = useState(5);
+    const [seqStart, setSeqStart] = useState(0.25);
+    const [seqStop, setSeqStop] = useState(0.75);
+    const [seqNum, setSeqNum] = useState(3);
 
     // ── Randomizer state ─────────────────────────────────────────────────────
     const [randValue, setRandValue] = useState<RandomizerValue | null>(() =>
@@ -123,7 +123,7 @@ export default function ListItemEditorModal({
         } else {
             const defaultTab = initialTab ?? 'seq';
             setTab(defaultTab);
-            setSeqStart(0); setSeqStop(1); setSeqNum(5);
+            setSeqStart(0.25); setSeqStop(0.75); setSeqNum(3);
             if (defaultTab === 'rand' && randTypes.length > 0) {
                 setRandValue(initRandForType(randTypes[0], randomizersData));
             }
