@@ -555,6 +555,13 @@ function P_Shapes() {
         });
     };
 
+    // When a Module (ShapeModule/chain result) is selected, open the Shapes Properties panel.
+    useEffect(() => {
+        if (selectedShapeIds.length !== 1) return;
+        const [id] = selectedShapeIds[0];
+        if (shapes[id]?.shapeClass === 'module-shape') setActiveTab('props');
+    }, [selectedShapeIds, shapes]);
+
     // Prefetch smart shape data on mount so panels open instantly
     useEffect(() => {
         cachedFetch<SmartShapesData>('/api/load-interface/smart-shapes').then(setPreloadedShapesData).catch(console.error);

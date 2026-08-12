@@ -181,7 +181,8 @@ export default function ShapeToolbar({
                         {selectionTool === 'freehand-selection' ? 'Select (Freehand)' : selectionTool === 'click-only-selection' ? 'Select (Click)' : 'Select (Rectangle)'} · {selectionMode}
                     </Tooltip>
                 }>
-                    <Button variant="link" onClick={() => setShapeType(selectionTool)} style={{
+                    <Button variant="link" onClick={() => setShapeType(selectionTool)}
+                        onContextMenu={e => { e.preventDefault(); setSelectionMenuOpen(v => !v); }} style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',
@@ -228,6 +229,7 @@ export default function ShapeToolbar({
                 }>
                     <Button variant="link"
                         onClick={endingClickPoly ? onEndClickPolygon : () => setShapeType(drawingTool)}
+                        onContextMenu={e => { e.preventDefault(); setDrawingMenuOpen(v => !v); }}
                         style={{
                             flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -444,7 +446,9 @@ export default function ShapeToolbar({
             {/* Dumb Shape split button */}
             <div ref={dumbShapeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={<Tooltip>{DUMB_SHAPES.find(s => s.kind === dumbShapeType)?.label ?? 'Shape'}</Tooltip>}>
-                    <Button variant="link" onClick={() => setShapeType(dumbShapeType)} data-testid="tool-dumb-shape" style={{
+                    <Button variant="link" onClick={() => setShapeType(dumbShapeType)}
+                        onContextMenu={e => { e.preventDefault(); setDumbShapeMenuOpen(v => !v); }}
+                        data-testid="tool-dumb-shape" style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',
@@ -499,7 +503,8 @@ export default function ShapeToolbar({
                         Eraser ({eraserMode === 'shapes' ? 'Shapes' : eraserMode === 'vertices' ? 'Vertices' : 'Split by Line'})
                     </Tooltip>
                 }>
-                    <Button variant="link" onClick={() => setShapeType('eraser')} style={{
+                    <Button variant="link" onClick={() => setShapeType('eraser')}
+                        onContextMenu={e => { e.preventDefault(); setEraserMenuOpen(v => !v); }} style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',
@@ -575,7 +580,8 @@ export default function ShapeToolbar({
             {/* Lattice Element split button (moved to bottom) */}
             <div ref={latticeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={<Tooltip>{LATTICE_ELEMENTS.find(e => e.kind === latticeElementType)?.label ?? 'Lattice'}</Tooltip>}>
-                    <Button variant="link" onClick={() => setActiveTab('lattice')} style={{
+                    <Button variant="link" onClick={() => setActiveTab('lattice')}
+                        onContextMenu={e => { e.preventDefault(); setLatticeMenuOpen(v => !v); }} style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',
