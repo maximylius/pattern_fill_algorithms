@@ -45,6 +45,42 @@ app = Flask(__name__)
 CORS(app)
 
 # ============================================================================
+# Rolling error log — last N lines of every 5xx response, regardless of which
+# route produced it. Lets you tail api_errors.log instead of scrolling terminal
+# history to find where a given HTTP 500 actually came from.
+# ============================================================================
+API_ERROR_LOG_PATH = os.path.join(os.path.dirname(__file__), 'api_errors.log')
+API_ERROR_LOG_MAX_LINES = 200
+
+
+def _append_error_log(text: str) -> None:
+    import datetime
+    ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    entry_lines = [f'[{ts}] {line}' for line in text.splitlines()] or [f'[{ts}]']
+    try:
+        existing: list = []
+        if os.path.exists(API_ERROR_LOG_PATH):
+            with open(API_ERROR_LOG_PATH, 'r', encoding='utf-8') as f:
+                existing = f.read().splitlines()
+        lines = (existing + entry_lines)[-API_ERROR_LOG_MAX_LINES:]
+        with open(API_ERROR_LOG_PATH, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+    except Exception:
+        pass  # logging must never break a request
+
+
+@app.after_request
+def _log_5xx_responses(response):
+    if response.status_code >= 500:
+        data = response.get_json(silent=True) or {}
+        _append_error_log(
+            f"{request.method} {request.path} -> {response.status_code}\n"
+            f"{data.get('error', '(no error field in response)')}\n"
+            f"{data.get('traceback', '')}"
+        )
+    return response
+
+# ============================================================================
 # Utility Functions
 # ============================================================================
 

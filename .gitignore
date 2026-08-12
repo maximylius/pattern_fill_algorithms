@@ -11,6 +11,7 @@ __pycache__/
 *.pkl
 api/*map_output.png
 api/api.log
+api/api_errors.log
 output/
 pattern_pngs/
 
