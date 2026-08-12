@@ -2665,6 +2665,47 @@ function P_Shapes() {
         }
     };
 
+    // TEMP DEV CONVENIENCE — remove before shipping. Auto-inserts the Hexagon center
+    // element + background lattice on load so manual testing doesn't need the extra clicks
+    // every time. Mirrors LatticeElementForm's applySelection()+handleUpdate() flow.
+    const devAutoInsertedHexRef = useRef(false);
+    useEffect(() => {
+        if (!svgIsReady || devAutoInsertedHexRef.current) return;
+        devAutoInsertedHexRef.current = true;
+        (async () => {
+            try {
+                const latticesData = await cachedFetch<Record<string, { name: string; default: unknown }[]>>('/api/load-interface/lattice-elements');
+                const hexName = Object.keys(latticesData).find(n => /hexagon/i.test(n));
+                if (!hexName) return;
+                const params = latticesData[hexName] ?? [];
+                const args: Record<string, unknown> = {};
+                params.forEach(p => { args[p.name] = p.default; });
+                const nrows = typeof args['nrows'] === 'number' ? (args['nrows'] as number) : 10;
+                const ncols = typeof args['ncols'] === 'number' ? (args['ncols'] as number) : 10;
+
+                const res = await fetch('/api/load-interface/lattice-elements/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: hexName,
+                        args: prepareArgsForApi(args),
+                        row_index: Math.floor(nrows / 2),
+                        col_index: Math.floor(ncols / 2),
+                        el_index: 0,
+                    }),
+                });
+                const data = await res.json();
+                if (!res.ok || data.error || !data.polygons?.length) return;
+                const centerIdx = data.centered_index ?? 0;
+                handleInsertLatticeAsDumbShapes([data.polygons[centerIdx]], hexName, true);
+                handleInsertLatticeAsDumbShapes(data.polygons, hexName, false);
+            } catch {
+                // dev convenience only — never let this block real app startup
+            }
+        })();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [svgIsReady]);
+
     const polygonsToSvgPaths = (polygons: number[][][][]): string[] => {
         return polygons.map(rings => {
             // rings = [[exterior_coords], [hole_coords], ...]
@@ -3377,7 +3418,10 @@ function P_Shapes() {
 
     /** Scale + translate raw shapely coordinates into SVG space and insert as shapes.
      *  When polygons has more than one part, a <g> with one <path> per part is created. */
-    const insertSmartShape = (polygons: number[][][][], label: string, dumb = false, shapeName?: string, args?: Record<string, unknown>, targetLayerId?: string, transform?: { scale: number; tx: number; ty: number }) => {
+    /** treatLabelAsFinal: when true, `label` is already a complete, possibly user-edited name
+     *  (e.g. SmartShapeForm's instanceName, itself pre-suggested via nextShapeLabel) — use it
+     *  verbatim unless it collides, instead of numbering it again on top of its own number. */
+    const insertSmartShape = (polygons: number[][][][], label: string, dumb = false, shapeName?: string, args?: Record<string, unknown>, targetLayerId?: string, transform?: { scale: number; tx: number; ty: number }, treatLabelAsFinal = false) => {
         if (!drawInstance.current || polygons.length === 0) return;
         const cls = dumb ? 'dumb-shape' : 'smart-shape';
         const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {} } : undefined;
@@ -3395,7 +3439,10 @@ function P_Shapes() {
             ? createSvgShapeGroup(container, rings)
             : createSvgShape(container, rings);
         (inst.node as SVGElement).classList.add(cls);
-        const uniqueLabel = nextShapeLabel(label, Object.values(shapesRef.current).map(s => s.label ?? ''));
+        const existingLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
+        const uniqueLabel = treatLabelAsFinal && !existingLabels.includes(label)
+            ? label
+            : nextShapeLabel(label, existingLabels);
         createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label: uniqueLabel, origin }], 'action', targetLayerId ?? uniActiveIdRef.current);
         setGhostPolygons(null);
     };
@@ -4424,7 +4471,8 @@ function P_Shapes() {
                                 <SmartShapeForm
                                     onClose={() => setActiveTab('props')}
                                     onPreviewUpdate={setGhostPolygons}
-                                    onInsert={insertSmartShape}
+                                    onInsert={(polygons, label, dumb, shapeName, args) =>
+                                        insertSmartShape(polygons, label, dumb, shapeName, args, undefined, undefined, true)}
                                     existingLabels={Object.values(shapes).map(s => s.label ?? '')}
                                     preloadedShapesData={preloadedShapesData}
                                     preloadedRandomizersData={preloadedRandomizersData}
