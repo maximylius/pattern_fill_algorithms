@@ -1254,6 +1254,8 @@ function P_Shapes() {
             const timestamp = { t0: 0 };
             let poly: SvgPolygon | null = null;
             let points: Point[] = [];
+            let anchor: Point | null = null;
+            const isRectSelection = shapeType === 'rectangle-selection';
 
             const handleMouseDown = (e: MouseEvent) => {
                 if (isPanning || draggingBodyRef.current || e.button !== 0) return;
@@ -1263,7 +1265,8 @@ function P_Shapes() {
                 if (e.target instanceof SVGPathElement && selectedShapeIdsRef.current.some(([id]) => (shapesRef.current[id]?.shapeInstance?.node as unknown as Element) === e.target)) return;
                 e.preventDefault();
                 e.stopPropagation();
-                points = [getCoords(e)];
+                anchor = getCoords(e);
+                points = [anchor];
                 poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
                 // Use different class for substract mode
                 const className = substractMode ? 'substract-shape' : toShapeClass(shapeType);
@@ -1273,7 +1276,12 @@ function P_Shapes() {
 
             const handleMouseMove = (e: MouseEvent) => {
                 if (!poly || points.length === 0 || draggingPoints.current) return;
-                points.push(getCoords(e));
+                if (isRectSelection && anchor) {
+                    const [cx, cy] = getCoords(e);
+                    points = [anchor, [cx, anchor[1]], [cx, cy], [anchor[0], cy]];
+                } else {
+                    points.push(getCoords(e));
+                }
                 poly.plot(points);
             };
 
