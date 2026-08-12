@@ -611,7 +611,7 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
 
   const isNonStatic = mode === 'random' || mode === 'reactive' || mode === 'calc';
   const pillColor   = mode === 'reactive' ? '#0f766e' : mode === 'calc' ? '#b45309' : '#7c3aed';
-  const pillLabel   = mode === 'reactive' ? 'Rx' : mode === 'calc' ? 'Calc' : 'Rndm';
+  const pillLabel   = mode === 'reactive' ? 'React' : mode === 'calc' ? 'Calc' : 'Rndm';
   const canUseRandom = mode !== undefined && onModeChange && randomizersData;
 
   return (

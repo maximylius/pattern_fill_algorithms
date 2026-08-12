@@ -395,7 +395,7 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
     // Pill shown when mode is random, reactive, or calc — click to re-open modal, × to revert
     if (mode === 'random' || mode === 'reactive' || mode === 'calc') {
         const pillColor = mode === 'random' ? '#7c3aed' : mode === 'reactive' ? '#0f766e' : '#b45309';
-        const pillLabel = mode === 'random' ? 'Rndm' : mode === 'reactive' ? 'Rx' : 'Calc';
+        const pillLabel = mode === 'random' ? 'Rndm' : mode === 'reactive' ? 'React' : 'Calc';
         const detectCommitMode = (v: unknown): ParamMode =>
             isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive';
         return (
