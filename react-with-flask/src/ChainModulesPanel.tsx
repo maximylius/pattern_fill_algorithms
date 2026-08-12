@@ -95,7 +95,6 @@ const OPERATIONS: OpDef[] = [
     params: [
       { name: 'xfact',  type: 'number', default: 1.0, step: 'any', width: '5rem' },
       { name: 'yfact',  type: 'number', default: 1.0, step: 'any', width: '5rem' },
-      { name: 'zfact',  type: 'number', default: 1.0, step: 'any', width: '5rem' },
       { name: 'origin', type: 'enum',   default: 'center', options: ['center', 'centroid', 'bottom-left', 'bottom-right', 'top-left', 'top-right'] },
     ],
   },
@@ -611,7 +610,7 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
 
   const isNonStatic = mode === 'random' || mode === 'reactive' || mode === 'calc';
   const pillColor   = mode === 'reactive' ? '#0f766e' : mode === 'calc' ? '#b45309' : '#7c3aed';
-  const pillLabel   = mode === 'reactive' ? 'React' : mode === 'calc' ? 'Calc' : 'Rndm';
+  const pillLabel   = mode === 'reactive' ? 'Rx' : mode === 'calc' ? 'Calc' : 'Rndm';
   const canUseRandom = mode !== undefined && onModeChange && randomizersData;
 
   return (
@@ -1224,14 +1223,16 @@ export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData
                 <TbTarget style={{ verticalAlign: 'middle', marginRight: '3px' }} />
                 Bind to Cell
               </span>
-              <ShapeSelector
-                value={bindCellSource}
-                onChange={setBindCellSource}
-                shapeEntries={shapeEntries}
-                selectedShapeIds={selectedShapeIds}
-                onStartPicking={onStartPicking}
-                onHoverShape={onHoverShape}
-              />
+              <Form.Select
+                size="sm"
+                value={bindCellSource[0] ?? ''}
+                onChange={e => setBindCellSource(e.target.value ? [e.target.value] : [])}
+                style={{ fontSize: '0.75rem' }}>
+                <option value="">— none —</option>
+                {shapeEntries.map(e => (
+                  <option key={e.id} value={e.id}>{e.label}</option>
+                ))}
+              </Form.Select>
             </div>
           </div>
 
