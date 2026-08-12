@@ -2592,6 +2592,26 @@ function P_Shapes() {
         return () => document.removeEventListener('mousedown', handler);
     }, [selectionMenuOpen]);
 
+    // Close eraser-mode dropdown on outside click
+    useEffect(() => {
+        if (!eraserMenuOpen) return;
+        const handler = (e: MouseEvent) => {
+            if (!eraserMenuRef.current?.contains(e.target as Node)) setEraserMenuOpen(false);
+        };
+        document.addEventListener('mousedown', handler);
+        return () => document.removeEventListener('mousedown', handler);
+    }, [eraserMenuOpen]);
+
+    // Close lattice-element dropdown on outside click
+    useEffect(() => {
+        if (!latticeMenuOpen) return;
+        const handler = (e: MouseEvent) => {
+            if (!latticeMenuRef.current?.contains(e.target as Node)) setLatticeMenuOpen(false);
+        };
+        document.addEventListener('mousedown', handler);
+        return () => document.removeEventListener('mousedown', handler);
+    }, [latticeMenuOpen]);
+
     const fitToShapes = () => {
         if (Object.keys(shapes).length === 0) return;
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -3981,6 +4001,9 @@ function P_Shapes() {
         } else if (e.key === 'Escape') {
             stopDrawing(currentShape);
             setSelectedShapeIds([]);
+        } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA') {
+            e.preventDefault();
+            setSelectedShapeIds(Object.keys(shapes).map(id => [id, [], []] as SelectedShapeEntry));
         } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
             e.preventDefault();
             undoLast(e);
