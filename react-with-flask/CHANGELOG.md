@@ -44,7 +44,24 @@ always there, just never parsed); backend rolling error log (`api/api_errors.log
 lines); e2e test suite isolated to a dedicated port so it never has to kill a manually-running dev
 server; hexagon dev-auto-insert was originally sized wrong (used raw backend defaults instead of
 restoring your last-used lattice settings from localStorage like the Lattice tab itself does) and
-interfered with e2e tests (now gated off under `navigator.webdriver`, i.e. any automated browser).
+interfered with e2e tests (now gated off under `navigator.webdriver`, i.e. any automated browser);
+background lattice was fully clickable/hoverable directly on the canvas — now `pointer-events: none`
+until selected via the Shapes List; lattice shapes showed up blue (inherited `dumb-shape` styling)
+in the Shapes List instead of a distinct color — now grey; the shared ghost/preview polygon
+(SmartShapeForm, ChainModulesPanel, LatticeElementForm, CreatePatternPanel, TextToolPanel) stayed
+visible on the canvas after switching away from the tab that generated it, since none of those
+panels cleared it on unmount — now cleared centrally on every `activeTab` change; **undo/redo audit**
+found two real bugs, both traced to `SvgShape.plot()` mutating its DOM node in place so a captured
+"old" `shapeInstance` reference was actually the same aliased object as the "new" one: (1) dragging
+a shape's body didn't actually revert its position on undo — fixed with a proper `MOVE_SHAPES`
+action storing independent oldRings/newRings snapshots, same pattern as the existing MOVE_VERTICES,
+and it now skips pushing an action at all when nothing actually moved; (2) `updateShapes()`
+silently dropped `label`/`origin`/`skeleton` on every reconstruction (including undo/redo), which is
+why a shape could lose its name — now merges into the existing record instead of rebuilding from
+scratch. Found but not yet fixed: `deleteVertices()` has the identical aliasing bug, and there are
+two competing bbox-resize-finalize implementations (an older inline one and the newer, correct
+`BoundingBoxOverlay`-based one) racing on the same drag state — the older one should likely be
+removed once confirmed dead.
 
 ## Testing infrastructure
 
