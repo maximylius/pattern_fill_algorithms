@@ -259,37 +259,66 @@ truth for roadmap/cleanup status (no separate analysis file anymore).
 function, no-underscore + starts-at-"1" fixed; the n-gon "n-sided Polygon X" special case is still
 outstanding)
 
-**Roadmap items already fine, no action needed (stale notes):** 1.4 (underlying code has changed
-enough that the "line 514" description no longer matches; no hardcoded-param-defaults fallback
-pattern exists today), 2.19 (already implemented — `createSvgShapeGroup`/`createSvgNestedGroupShape`
-in `svg_shape.ts`), 2.36 (rectangle-selection is present and is in fact the *default* selection tool,
-with `.selection` correctly applied)
+**Roadmap items already fine, no action needed** (stale notes, or already substantially implemented):
+1.4 (underlying code has changed enough that the "line 514" description no longer matches), 2.19
+(already implemented — `createSvgShapeGroup`/`createSvgNestedGroupShape` in `svg_shape.ts`), 2.36
+(rectangle-selection is present and is in fact the *default* selection tool, `.selection` correctly
+applied), 2.39 (`substractMode` already applies to dumb shapes and line drawing, not just freehand —
+check it still covers every simple-shape/line path before closing), 2.41 (a global `shapesInteractable`
+toggle already exists and drives `pointer-events` on the whole canvas — likely just needs a UI control
+exposed, not new logic)
 
 **Roadmap items found, deliberately not applied — needs a decision:** 2.35 ("Rx" → "React" risks
 colliding with the framework name, and the pill UI may be sized for a 2-char label), 2.14 (only
 true today for the `click-only-selection` tool variant; extending to all tools touches drag-select
 interaction code that's easy to get wrong unsupervised)
 
-**Roadmap items — small, good next candidates** (looked contained on inspection): 1.6 (image layer
-rotation slider), 1.9 (fit-to-size viewbox — may partially exist, check `useImageLayers.ts` first),
-1.10 (hide-all/show-all sync between layers panel and shapes list), 2.5 (auto-close empty chain-module
-panel), 2.16 (mirror-polygon function, backend-only first cut), 2.40 (Module selected → auto-open
-Shapes Properties panel), 2.42 (guard: no shape-module preview when input empty), 2.45
-(shape-selector-by-index function — spec is precise enough to implement directly), 2.47 (right-click
-toolbar = same as clicking the arrow)
+**Easy** (small, contained, well-scoped — good next candidates): 1.6 (image rotation slider), 1.7
+(svg-on-top-of-picture default toggle), 1.9 (fit-to-size viewbox — may partially exist, check
+`useImageLayers.ts` first), 1.10 (hide/show-all sync between layers panel and shapes list), 2.2
+(default-load image path — trivial, but don't hardcode a personal absolute path, needs a decision on
+what "default" should mean), 2.5 (auto-close empty chain-module panel), 2.15 (lattice pre-sets
+dropdown), 2.16/0.12 (mirror-polygon function, backend-only first cut), 2.24 (axis ticks already
+exist; only the cursor-coordinate-in-footer part remains), 2.28 (bind-to-cell single-select dropdown),
+2.30 (bind_skeleton added to ShapeModule's existing operation list), 2.40 (Module selected → auto-open
+Shapes Properties panel), 2.42 (guard: no shape-module preview when input empty), 2.43 (modal button
+row reorder, 'New' default), 2.45 (shape-selector-by-index function — spec is precise enough to
+implement directly), 2.47 (right-click toolbar = same as clicking the arrow)
 
-**Roadmap items — large, need a product/design decision before any code** (under-specified or
-architecturally significant, not just "hard to code"): 0.1 (Create Module page), 1.5 (combine-layers
-feature), 1.11 (custom .py script upload UI), 2.9 (convert smart shape to dumb, undo-aware), 2.17
-(polygon cutter tool), 2.18 (unit cell deform tool), 2.20 (Style panel), 2.23 (custom
+**Medium** (real but contained scope; touches existing systems rather than new architecture): 0.2/0.3
+(circle/circle-segment drag-resize — similar to the existing bbox-handle drag system), 0.9 (pattern
+repetition alternate/by-row/by-column), 0.11 (circular-sectors outer-radius bug — needs
+`circle_sectors.py` inspection first), 1.1 (multi-shape-per-input ext_MultiPolygon shorthand), 1.8
+(layer color picker/opacity — may partially exist per the CSS layer-color vars already in
+`index.css`; centroid markers overlay is the more novel part), 2.3 (preview caching — needs
+cache-invalidation logic), 2.6 (invalid-input-until-blur — simple per field, but touches many input
+components), 2.7 (list[T] type display + default Seq range), 2.8 (chain-module live preview — check
+`ChainModulesPanel.tsx`'s existing debounced-preview code first, may be partially there already), 2.10
+(shape smoothing UI — backend `smooth_geom` already exists, this is mostly wiring), 2.21 (extractable
+value-range-per-arg function, touches `func_interface.py`), 2.25 (insert dumb-shape/substract while
+mid-freehand-drawing), 2.27's n-gon special case (needs `ngon.py` param inspection), 2.32 (shapes
+selectable as lattice elements), 2.34 (collapsed nested-ops section — mirrors ShapeModule's existing
+nested-op UI), 2.48 (keep line-draw params live-adjustable after finishing)
+
+**Large** (under-specified or architecturally significant — needs a product/design decision before
+any code, not just implementation time): 0.1 (Create Module page), 0.4 (replace-vertices-with-SmartShape
++ clickable children), 0.5 (conformal-mask coordinate transform — a math/research question), 0.6/0.7
+(shape data-structure rework + module class — architecture), 0.8 (random-seed propagation — "think
+through", not specified), 1.3/2.29 (duplicate asks: auto-pre-select Randomizer type by param type —
+needs a general type-inference system), 1.5 (combine-layers feature), 1.11 (custom .py script upload
+UI), 1.12 (randomness/scaling — open design question), 2.9 (convert smart shape to dumb, undo-aware),
+2.12 (py/svg scaling factor — `SHAPE_SCALE` is currently hardcoded to 1 with a commented-out 1000),
+2.17 (polygon cutter tool), 2.18 (unit cell deform tool), 2.20 (Style panel), 2.23 (custom
 Randomizer/Reactive function editor), 2.26 (data-model rewrite — the German Pydantic/SQLite prompt),
-2.33 (lattice deformation math), 2.37 (left side panel redesign), 2.38 (line dash/dotted styles),
-2.44 (nested Randomizer/ReactiveInput support), section 3 in full (the "add controls" matrix is
-really ~15 sub-features across dumb/smart/module/lattice, not one)
+2.33 (lattice deformation math), 2.37 (left side panel redesign), 2.38 (line dash/dotted styles), 2.44
+(nested Randomizer/ReactiveInput support), 2.46 (nested shape groups + pattern wrapper ids + seed
+reuse — multi-part), section 3 in full (the "add controls" matrix is really ~15 sub-features across
+dumb/smart/module/lattice, not one)
 
-**Unclear / incomplete in the Roadmap source itself:** 2.4 and 2.11 both cut off mid-sentence in the
-original notes — flagging rather than guessing at intent. For 2.11 specifically: most `api.py` routes
-already call `.buffer(0)` on invalid polygons, so it may be substantially handled already.
+**Unclear** (too vague, or literally cut off mid-sentence in the source — flagging rather than
+guessing at intent): 2.4 (performance question, truncated), 2.11 (make_valid handling, truncated —
+most `api.py` routes already call `.buffer(0)` on invalid polygons, so this may be substantially
+handled already), 2.31 ("bounding box" — no further detail given)
 
 **Non-roadmap cleanup done along the way** (bugs/tech-debt found rather than requested features):
 undo not removing freshly-drawn shapes; ~2700 lines of dead code removed from an abandoned P_Shapes
