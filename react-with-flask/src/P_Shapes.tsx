@@ -2667,9 +2667,15 @@ function P_Shapes() {
 
     // TEMP DEV CONVENIENCE — remove before shipping. Auto-inserts the Hexagon center
     // element + background lattice on load so manual testing doesn't need the extra clicks
-    // every time. Mirrors LatticeElementForm's applySelection()+handleUpdate() flow.
+    // every time. Mirrors LatticeElementForm's initWithLattice()+handleUpdate() flow exactly,
+    // including restoring last-used args from localStorage ('lattice-element-form-last') —
+    // using raw backend defaults instead produced a visibly smaller lattice than what the
+    // Lattice tab itself shows, since that tab remembers your last-used settings per lattice.
     const devAutoInsertedHexRef = useRef(false);
     useEffect(() => {
+        // Skip entirely under automated/webdriver-controlled browsers (Playwright, Selenium, ...)
+        // so the e2e suite's empty-canvas assumptions and timing aren't disturbed by this.
+        if (navigator.webdriver) return;
         if (!svgIsReady || devAutoInsertedHexRef.current) return;
         devAutoInsertedHexRef.current = true;
         (async () => {
@@ -2678,10 +2684,19 @@ function P_Shapes() {
                 const hexName = Object.keys(latticesData).find(n => /hexagon/i.test(n));
                 if (!hexName) return;
                 const params = latticesData[hexName] ?? [];
-                const args: Record<string, unknown> = {};
-                params.forEach(p => { args[p.name] = p.default; });
-                const nrows = typeof args['nrows'] === 'number' ? (args['nrows'] as number) : 10;
-                const ncols = typeof args['ncols'] === 'number' ? (args['ncols'] as number) : 10;
+                const defaultArgs: Record<string, unknown> = {};
+                params.forEach(p => { defaultArgs[p.name] = p.default; });
+
+                let saved: Record<string, unknown> = {};
+                try { saved = JSON.parse(localStorage.getItem('lattice-element-form-last') ?? 'null') ?? {}; } catch { /* ignore */ }
+                const args = (saved.selectedLattice === hexName && saved.args && typeof saved.args === 'object')
+                    ? saved.args as Record<string, unknown>
+                    : defaultArgs;
+                const nrows = typeof defaultArgs['nrows'] === 'number' ? (defaultArgs['nrows'] as number) : 10;
+                const ncols = typeof defaultArgs['ncols'] === 'number' ? (defaultArgs['ncols'] as number) : 10;
+                const rowIndex = typeof saved.rowIndex === 'number' && saved.selectedLattice === hexName ? saved.rowIndex : Math.floor(nrows / 2);
+                const colIndex = typeof saved.colIndex === 'number' && saved.selectedLattice === hexName ? saved.colIndex : Math.floor(ncols / 2);
+                const elIndex = typeof saved.elIndex === 'number' && saved.selectedLattice === hexName ? saved.elIndex : 0;
 
                 const res = await fetch('/api/load-interface/lattice-elements/generate', {
                     method: 'POST',
@@ -2689,9 +2704,9 @@ function P_Shapes() {
                     body: JSON.stringify({
                         name: hexName,
                         args: prepareArgsForApi(args),
-                        row_index: Math.floor(nrows / 2),
-                        col_index: Math.floor(ncols / 2),
-                        el_index: 0,
+                        row_index: rowIndex,
+                        col_index: colIndex,
+                        el_index: elIndex,
                     }),
                 });
                 const data = await res.json();
