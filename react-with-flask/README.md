@@ -260,7 +260,9 @@ function, no-underscore + starts-at-"1" fixed; the n-gon "n-sided Polygon X" spe
 outstanding), 2.40 (module selected → Shapes Properties panel auto-opens), 2.47 (right-click a
 toolbar split-button = same as clicking its arrow), 2.45 (backend `ext_select_by_index` added to
 `shape_operations.py` — not yet exposed as a pickable operation in ChainModulesPanel's UI, that's a
-separate follow-up), 0.12/2.16 (backend `ext_mirror` added, same caveat — backend-only so far)
+separate follow-up), 0.12/2.16 (backend `ext_mirror` added, same caveat — backend-only so far), 1.9
+("Fit to Size" button added for image layers), 2.30 (`bind_skeleton` now selectable in
+ChainModulesPanel's operation list, registered in `_COMBINE_OPS`)
 
 **Roadmap items already fine, no action needed** (stale notes, or already substantially implemented):
 1.4 (underlying code has changed enough that the "line 514" description no longer matches), 2.19
@@ -279,21 +281,23 @@ colliding with the framework name, and the pill UI may be sized for a 2-char lab
 true today for the `click-only-selection` tool variant; extending to all tools touches drag-select
 interaction code that's easy to get wrong unsupervised)
 
-**Easy** (small, contained, well-scoped — good next candidates): 1.6 (image rotation slider), 1.7
-(svg-on-top-of-picture default toggle), 1.9 (fit-to-size viewbox — may partially exist, check
-`useImageLayers.ts` first), 1.10 (hide/show-all sync between layers panel and shapes list), 2.2
+**Easy** (small, contained, well-scoped — good next candidates): 1.6 (image rotation slider), 2.2
 (default-load image path — trivial, but don't hardcode a personal absolute path, needs a decision on
 what "default" should mean), 2.15 (lattice pre-sets dropdown), 2.24 (axis ticks already exist; only
-the cursor-coordinate-in-footer part remains), 2.28 (bind-to-cell single-select dropdown), 2.30
-(bind_skeleton added to ShapeModule's existing operation list), 2.43 (modal button row reorder,
-'New' default)
+the cursor-coordinate-in-footer part remains), 2.28 (bind-to-cell single-select dropdown), 2.43
+(modal button row reorder, 'New' default)
 
 **Medium** (real but contained scope; touches existing systems rather than new architecture): 0.2/0.3
 (circle/circle-segment drag-resize — similar to the existing bbox-handle drag system), 0.9 (pattern
 repetition alternate/by-row/by-column), 0.11 (circular-sectors outer-radius bug — needs
-`circle_sectors.py` inspection first), 1.1 (multi-shape-per-input ext_MultiPolygon shorthand), 1.8
+`circle_sectors.py` inspection first), 1.1 (multi-shape-per-input ext_MultiPolygon shorthand), 1.7
+(turned out to be about image-layer z-order/stacking on the Image Processing page, not the existing
+`showImageBackground` toggle which is a different, single-reference-photo feature on the drawing
+canvas — needs the layer-stacking model investigated before implementing), 1.8
 (layer color picker/opacity — may partially exist per the CSS layer-color vars already in
-`index.css`; centroid markers overlay is the more novel part), 2.3 (preview caching — needs
+`index.css`; centroid markers overlay is the more novel part), 1.10 (layers panel and shapes list
+have two genuinely different visibility models — per-layer vs per-shape — true sync means deciding
+how "hide all" in one should affect the other, not just wiring two existing toggles together), 2.3 (preview caching — needs
 cache-invalidation logic), 2.6 (invalid-input-until-blur — simple per field, but touches many input
 components), 2.7 (list[T] type display + default Seq range), 2.8 (chain-module live preview — check
 `ChainModulesPanel.tsx`'s existing debounced-preview code first, may be partially there already), 2.10
