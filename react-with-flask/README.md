@@ -250,11 +250,60 @@ The face element in the center cell shall use the same seeds as the current vers
 
 ---
 
-### Status log (implemented / investigated so far)
+### Status log
 
-Not interesting for planning — kept here purely for reference. Full detail in `../CLEANUP_AND_ROADMAP_ANALYSIS.md`.
+Not interesting for planning — kept at the bottom purely for reference. This is the single source of
+truth for roadmap/cleanup status (no separate analysis file anymore).
 
-- **Done:** 0.10, 1.2, 2.13
-- **Already fine, no action needed (stale notes):** 1.4 (code moved/changed since), 2.19 (already implemented), 2.36 (tool already present and correct)
-- **Found, deliberately not applied — needs a decision:** 2.35 (risk of "React" colliding with the framework name + pill width), 2.14 (partially true only for one selection-tool variant; extending it touches drag-select code)
-- **Infrastructure underway:** 2.22 (Playwright e2e suite added, `react-with-flask/tests/`, not yet comprehensive)
+**Roadmap items done:** 0.10, 1.2, 2.13, 2.27 (partially — naming consolidated into one isolated
+function, no-underscore + starts-at-"1" fixed; the n-gon "n-sided Polygon X" special case is still
+outstanding)
+
+**Roadmap items already fine, no action needed (stale notes):** 1.4 (underlying code has changed
+enough that the "line 514" description no longer matches; no hardcoded-param-defaults fallback
+pattern exists today), 2.19 (already implemented — `createSvgShapeGroup`/`createSvgNestedGroupShape`
+in `svg_shape.ts`), 2.36 (rectangle-selection is present and is in fact the *default* selection tool,
+with `.selection` correctly applied)
+
+**Roadmap items found, deliberately not applied — needs a decision:** 2.35 ("Rx" → "React" risks
+colliding with the framework name, and the pill UI may be sized for a 2-char label), 2.14 (only
+true today for the `click-only-selection` tool variant; extending to all tools touches drag-select
+interaction code that's easy to get wrong unsupervised)
+
+**Roadmap items — small, good next candidates** (looked contained on inspection): 1.6 (image layer
+rotation slider), 1.9 (fit-to-size viewbox — may partially exist, check `useImageLayers.ts` first),
+1.10 (hide-all/show-all sync between layers panel and shapes list), 2.5 (auto-close empty chain-module
+panel), 2.16 (mirror-polygon function, backend-only first cut), 2.40 (Module selected → auto-open
+Shapes Properties panel), 2.42 (guard: no shape-module preview when input empty), 2.45
+(shape-selector-by-index function — spec is precise enough to implement directly), 2.47 (right-click
+toolbar = same as clicking the arrow)
+
+**Roadmap items — large, need a product/design decision before any code** (under-specified or
+architecturally significant, not just "hard to code"): 0.1 (Create Module page), 1.5 (combine-layers
+feature), 1.11 (custom .py script upload UI), 2.9 (convert smart shape to dumb, undo-aware), 2.17
+(polygon cutter tool), 2.18 (unit cell deform tool), 2.20 (Style panel), 2.23 (custom
+Randomizer/Reactive function editor), 2.26 (data-model rewrite — the German Pydantic/SQLite prompt),
+2.33 (lattice deformation math), 2.37 (left side panel redesign), 2.38 (line dash/dotted styles),
+2.44 (nested Randomizer/ReactiveInput support), section 3 in full (the "add controls" matrix is
+really ~15 sub-features across dumb/smart/module/lattice, not one)
+
+**Unclear / incomplete in the Roadmap source itself:** 2.4 and 2.11 both cut off mid-sentence in the
+original notes — flagging rather than guessing at intent. For 2.11 specifically: most `api.py` routes
+already call `.buffer(0)` on invalid polygons, so it may be substantially handled already.
+
+**Non-roadmap cleanup done along the way** (bugs/tech-debt found rather than requested features):
+undo not removing freshly-drawn shapes; ~2700 lines of dead code removed from an abandoned P_Shapes
+refactor split (zero references, superseded by ongoing work on the real file); broken `npm run lint`
+(missing `typescript-eslint` package); pattern shapes rendering uncolored (CSS depth mismatch — patterns
+nest one level deeper than every other shape type); double-numbered smart shape names ("Circle Rays 1
+1"); API errors showing a bare "HTTP 500" instead of the real message (the JSON error was always
+there, just never parsed); backend rolling error log (`api/api_errors.log`, last 200 lines); e2e test
+suite isolated to a dedicated port so it never has to kill a manually-running dev server.
+
+**Testing infrastructure:** 2.22 is underway — `react-with-flask/tests/` (Playwright,
+`npm run test:e2e`) covers canvas load, draw+undo, and multi-shape draw. A foundation, not full
+coverage yet.
+
+**Temporary, marked for removal before shipping:** the app currently auto-inserts a Hexagon center
+element + background lattice on load (`P_Shapes.tsx`, search "TEMP DEV CONVENIENCE") to save clicks
+during manual testing.
