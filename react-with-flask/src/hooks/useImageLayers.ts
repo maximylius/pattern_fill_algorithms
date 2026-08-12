@@ -16,6 +16,7 @@ export interface ImageLayer {
   svgW: number;
   svgH: number;
   opacity: number;
+  rotation: number;  // degrees, -180 to 180, around the image's center
   visible: boolean;
   collapsed: boolean;
 }
@@ -186,7 +187,7 @@ function makeLayer(name: string): ImageLayer {
     id: uid(), name, type: 'rgb',
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
-    opacity: 1, visible: true, collapsed: false,
+    opacity: 1, rotation: 0, visible: true, collapsed: false,
   };
 }
 

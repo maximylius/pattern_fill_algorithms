@@ -239,6 +239,16 @@ export default function UnifiedLayersPanel({
                         </span>
                       </div>
                       <div className="d-flex align-items-center gap-1 mb-1">
+                        <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Rotation</span>
+                        <Form.Range min={-180} max={180} step={1}
+                          value={(layer as ImageLayerEntry).rotation ?? 0}
+                          onChange={e => onUpdateLayerProps(layer.id, { rotation: parseFloat(e.target.value) })}
+                          style={{ flex: 1 }} />
+                        <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
+                          {Math.round((layer as ImageLayerEntry).rotation ?? 0)}°
+                        </span>
+                      </div>
+                      <div className="d-flex align-items-center gap-1 mb-1">
                         <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>SVG W</span>
                         <Form.Control size="sm" type="number"
                           value={Math.round((layer as ImageLayerEntry).svgW)} step={100}

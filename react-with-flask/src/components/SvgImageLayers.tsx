@@ -51,8 +51,11 @@ export default function SvgImageLayers({
       {layers.map(layer => {
         if (!layer.visible || !layer.dataUrl) return null;
         const isSelected = isImageMode && selectedId === layer.id;
+        const cx = layer.svgX + layer.svgW / 2;
+        const cy = layer.svgY + layer.svgH / 2;
+        const rotateTransform = layer.rotation ? `rotate(${layer.rotation} ${cx} ${cy})` : undefined;
         return (
-          <g key={layer.id}>
+          <g key={layer.id} transform={rotateTransform}>
             <image
               href={layer.dataUrl}
               x={layer.svgX}

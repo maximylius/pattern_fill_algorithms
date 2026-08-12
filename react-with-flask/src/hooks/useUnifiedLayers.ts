@@ -38,7 +38,7 @@ function makeImageLayer(name: string): ImageLayerEntry {
     kind: 'image', id: uid(), name, type: 'rgb',
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
-    opacity: 1, visible: true, collapsed: false,
+    opacity: 1, rotation: 0, visible: true, collapsed: false,
   };
 }
 
