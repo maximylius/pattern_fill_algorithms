@@ -3,7 +3,7 @@
 React + TypeScript + Vite, talks to the Flask API in `../../api` (see `api/CLAUDE.md` for endpoint contracts). Routing via react-router; three pages mounted simultaneously in `App.tsx` and shown/hidden by CSS (not unmounted) — `/shapes` (`P_Shapes.tsx`), `/repetition` (`P_Repetition.tsx`), `/stencil` (`P_Stencil.tsx`).
 
 ## Pages — independent, don't assume shared state
-- `P_Shapes.tsx` — the shape editor/canvas. By far the largest and most central page; being incrementally split per `../../REFACTORING_PLAN.md`. Extracted pieces live in `components/P_Shapes/` (canvas, panels, `hooks/`, `handlers/`, `services/`, `utils/`) — check there first before assuming logic is still in the monolith.
+- `P_Shapes.tsx` — the shape editor/canvas. By far the largest and most central page (~4,500 lines), with state (shapes, undo/redo, view/zoom, tool selection) tightly interlinked throughout. An earlier attempt to split it per `../../REFACTORING_PLAN.md` (`components/P_Shapes/{hooks,handlers,services}`) was abandoned and has been removed as dead code — don't assume that plan reflects the current file, and don't resurrect that structure without checking it against current state shape first. `components/P_Shapes/ImageFiltersPanel.tsx` and `utils/line-polygon.ts` are the only pieces of that split still actually used.
 - `P_Repetition.tsx`, `P_Stencil.tsx`, `P_ImageProcessing.tsx` — separate pages/panels, largely self-contained.
 - `ChainModulesPanel.tsx`, `SmartShapeForm.tsx`, `CreatePatternPanel.tsx` — large panels used within P_Shapes; treat as their own units.
 
@@ -16,4 +16,4 @@ React + TypeScript + Vite, talks to the Flask API in `../../api` (see `api/CLAUD
 
 ## Conventions
 - New page-specific logic goes in that page's own file/folder, not shared `components/`/`hooks/`, unless a second page will actually reuse it.
-- When extracting from `P_Shapes.tsx`, follow the existing `components/P_Shapes/` split (hooks for state, handlers for event logic, services for API calls, utils for pure helpers) rather than inventing a new structure.
+- When extracting from `P_Shapes.tsx`, favor small, genuinely isolated pieces (few call sites, no cross-feature state coupling) over broad structural splits — the tightly-coupled state (view/zoom, shapes, undo) makes large extractions high-risk and easy to abandon half-done, as happened before.

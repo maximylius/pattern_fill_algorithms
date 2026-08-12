@@ -1,7 +1,16 @@
 # P_Shapes.tsx Refactoring Plan
 
+> **2026-08-12:** A prior attempt at the split below (`components/P_Shapes/{hooks,handlers,services}`,
+> `P_ShapesCanvas.tsx`, `P_ShapesPanels.tsx`) was written but never wired into `P_Shapes.tsx` and has
+> since been deleted as dead code. `P_Shapes.tsx` kept receiving active feature work in the meantime,
+> so that extraction is likely stale against current state shape. An e2e test suite now exists
+> (`react-with-flask/tests/`, `npm run test:e2e`) to make future extraction attempts safer to verify.
+> Investigation found the state (shapes, undo/redo, view/zoom, tool selection) more tightly
+> interlinked than this plan assumes — future attempts should favor small, genuinely isolated
+> extractions over the broad layered split below.
+
 ## Current Status
-- **File Size:** 3,314 lines (single monolithic component)
+- **File Size:** ~4,500 lines (single monolithic component)
 - **Main Component:** P_Shapes with 80+ state variables and 50+ event handlers
 - **Cognitive Complexity:** Very High - Difficult to understand, test, and maintain
 
