@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useContext } from 'react';
 import { cachedFetch } from './apiCache';
+import { extractApiErrorMessage } from './utils/apiError';
 import { Form, Button } from 'react-bootstrap';
 import { GiRollingDices } from 'react-icons/gi';
 import { TbRotateClockwise2, TbChecks, TbTarget } from 'react-icons/tb';
@@ -1078,9 +1079,7 @@ export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData
         body: JSON.stringify(stripConfigIds({ chain: editChain, shapes: shapesFullData })),
       });
       if (!res.ok) {
-        const text = await res.text();
-        const match = text.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
-        setEditError(match ? match[1].trim() : `HTTP ${res.status}`);
+        setEditError(await extractApiErrorMessage(res));
         return;
       }
       const data = await res.json();
@@ -1125,9 +1124,7 @@ export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData
           body: JSON.stringify(stripConfigIds({ chain: chainToSend, shapes: shapesFullData })),
         });
         if (!res.ok) {
-          const text = await res.text();
-          const match = text.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
-          setError(match ? match[1].trim() : `HTTP ${res.status}`);
+          setError(await extractApiErrorMessage(res));
           return;
         }
         const data = await res.json();

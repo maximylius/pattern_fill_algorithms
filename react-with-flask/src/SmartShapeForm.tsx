@@ -10,6 +10,7 @@ import ParamEditorModal from './ParamEditorModal';
 import { CalcPicker, isCalculationValue, type CalculationValue } from './CalcPicker';
 import { ConfigStoreContext, type ConfigStore, type ConfigValue } from './RandomizerConfigStore';
 import { nextShapeLabel } from './utils/shapeLabels';
+import { extractApiErrorMessage } from './utils/apiError';
 
 export type ShapeParams = ParamInfo[];
 export type SmartShapesData = Record<string, ShapeParams>;
@@ -757,9 +758,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 body: key || JSON.stringify(bodyObj),
             }).then(async resp => {
                 if (!resp.ok) {
-                    const text = await resp.text();
-                    const match = text.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
-                    throw new Error(match ? match[1].trim() : `HTTP ${resp.status}`);
+                    throw new Error(await extractApiErrorMessage(resp));
                 }
                 const data = await resp.json();
                 if (data.error) throw new Error(data.error);
