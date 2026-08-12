@@ -816,7 +816,13 @@ function P_Shapes() {
             });
 
             if (originType === 'action') {
-                pushAction({ type: "CREATE_SHAPES", data: { shapeObjArr } });
+                // Push preparedShapes (real generated ids + finalized instances), not the raw
+                // input shapeObjArr — new shapes are created with id: '' and only get their
+                // real id assigned above, so pushing the input verbatim breaks undo/redo lookup.
+                const finalizedShapeObjArr: ShapeObjItem[] = preparedShapes.map(({ finalInstance, shapeClass, id, label, origin, skeleton }) => ({
+                    shapeInstance: finalInstance, shapeClass, id, label, origin, skeleton,
+                }));
+                pushAction({ type: "CREATE_SHAPES", data: { shapeObjArr: finalizedShapeObjArr } });
             }
             setCurrentShape(null);
         } else {
@@ -4127,7 +4133,7 @@ function P_Shapes() {
                     <small className="text-muted">{get_discrete_zoom_class(zoom)}</small>
                 </div>
                 {/* Canvas */}
-                <div ref={drawingAreaRef} id="drawing-area" className={get_discrete_zoom_class(zoom)} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom } as React.CSSProperties}>
+                <div ref={drawingAreaRef} id="drawing-area" data-testid="shapes-canvas" className={get_discrete_zoom_class(zoom)} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom } as React.CSSProperties}>
                     {svgIsReady && drawInstance.current && (
                         <>
                         <SvgGrid
