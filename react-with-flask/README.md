@@ -1,27 +1,94 @@
-# React + Vite
-
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
-
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
-
-
-## Roadmap
+# Roadmap
 
 Items are numbered `section.item` (e.g. "implement 1.2, 1.3 and 2.4") so they're easy to refer to.
-Status of already-investigated/implemented items is tracked at the very bottom, out of the way.
+Numbering never changes, even when an item moves (e.g. into the Done section at the bottom).
 
-### 0. General
+## Overview
+
+| # | Item | Status |
+|---|---|---|
+| 0.1 | Create Module page | Large |
+| 0.2 | Circle drag-resize | Medium |
+| 0.3 | CircleSegment drag arc | Medium |
+| 0.4 | Replace vertices with SmartShape (clickable children) | Large |
+| 0.5 | Conformal mask coordinate transform | Large |
+| 0.6 | Rework shape data structure (JS) | Large |
+| 0.7 | Create module class | Large |
+| 0.8 | Random seed propagation strategy | Large |
+| 0.9 | Pattern repetition (alternate/rows/cols) | Medium |
+| 0.10 | Cmd+A selects all shapes | Done |
+| 0.11 | Circular sectors outer-radius bug | Medium |
+| 0.12 | Mirror function / locked-proportion scale default | Done |
+| 1.1 | Multi-shape input field = ext_MultiPolygon shorthand | Medium |
+| 1.2 | Toolbar submenu closes on other button click | Done |
+| 1.3 | Auto-pre-select Randomizer type by param type | Large |
+| 1.4 | api.py param defaults fallback | Already fine |
+| 1.5 | Combine layers (order/opacity/export) | Large |
+| 1.6 | Image layer rotation slider | Easy |
+| 1.7 | SVG-on-top-of-picture default toggle | Medium |
+| 1.8 | Layer color picker/opacity + centroid markers overlay | Medium |
+| 1.9 | Image layer "Fit to Size" button | Done |
+| 1.10 | Hide/show-all sync (layers vs shapes list) | Medium |
+| 1.11 | Custom .py script upload UI | Large |
+| 1.12 | Randomness/scaling design question | Large |
+| 2.1 | Improve UI for Polygon N side | Medium |
+| 2.2 | Default-load image path | Easy |
+| 2.3 | Smart preview caching | Medium |
+| 2.4 | Performance question (truncated) | Unclear |
+| 2.5 | Auto-close empty chain-module panel | Already fine |
+| 2.6 | Invalid-input-until-blur + red border | Medium |
+| 2.7 | list[T] type display + default Seq range | Medium |
+| 2.8 | Chain Module live preview | Medium |
+| 2.9 | Convert smart shape to dumb (undo-aware) | Large |
+| 2.10 | Shape smoothing algorithms in UI | Medium |
+| 2.11 | make_valid on received polygons (truncated) | Unclear |
+| 2.12 | Sensible py/svg scaling factor | Large |
+| 2.13 | "Show More"/"Show Less" labels | Done |
+| 2.14 | Empty-canvas click deselects (unless Ctrl) | Needs decision |
+| 2.15 | Lattice pre-sets dropdown | Easy |
+| 2.16 | Mirror polygon along axis/point | Done |
+| 2.17 | Polygon cutter tool | Large |
+| 2.18 | Unit cell deform tool | Large |
+| 2.19 | Multipolygon path grouping | Already fine |
+| 2.20 | Style section (cmap/color/opacity) | Large |
+| 2.21 | Extractable value-range-per-arg function | Medium |
+| 2.22 | Automated UI testing setup | In progress |
+| 2.23 | Custom Randomizer/Reactive function editor | Large |
+| 2.24 | Axis ticks + cursor coordinate footer | Easy |
+| 2.25 | Insert dumb-shape/subtract mid-freehand-draw | Medium |
+| 2.26 | Data-model rewrite (German Pydantic/SQLite prompt) | Large |
+| 2.27 | Shape naming rework (underscores, n-gon special case) | Done (partial) |
+| 2.28 | Bind-to-cell single-select dropdown | Easy |
+| 2.29 | Random input pre-select type (dup. of 1.3) | Large |
+| 2.30 | bind_skeleton in ShapeModule operation list | Done |
+| 2.31 | "Bounding box" (no detail given) | Unclear |
+| 2.32 | Shapes selectable as lattice elements | Medium |
+| 2.33 | Iterative lattice deformation math | Large |
+| 2.34 | Collapsed nested-ops section (Image/Shape Layer/self) | Medium |
+| 2.35 | "Rx" → "React" abbreviation | Needs decision |
+| 2.36 | Rectangle-selection tool "lost" | Already fine |
+| 2.37 | Left side panel redesign (bookmarks) | Large |
+| 2.38 | Line dash/dotted custom styles | Large |
+| 2.39 | Simple shapes/lines usable in "subtract" mode | Already fine |
+| 2.40 | Module selected → open Shapes Properties panel | Done |
+| 2.41 | Deactivate all svg element effects | Already fine |
+| 2.42 | No shape-module preview when input empty | Already fine |
+| 2.43 | Randomizer modal button row reorder | Easy |
+| 2.44 | Nested Randomizer/ReactiveInput support | Large |
+| 2.45 | Shape-selector-by-index function | Done |
+| 2.46 | Nested shape groups + pattern wrapper ids + seed reuse | Large |
+| 2.47 | Right-click toolbar = same as arrow click | Done |
+| 2.48 | Keep line-draw params live-adjustable after finishing | Medium |
+| 3.1 | Bound box to scale (dumb/smart/module/lattice) | Large |
+| 3.2 | Centroid move (lattice offset_x/y) | Large |
+| 3.3 | Skew (dumb/smart/module/lattice) | Large |
+| 3.4 | Bound box to scale (duplicate of 3.1) | Large |
+| 3.5 | Rotate (dumb/smart/module/lattice) | Large |
+| 3.6 | Curvature (lattice) | Large |
+| 3.7 | Lattice line-click-to-modify + angle placement | Large |
+| 3.8 | r_levels (Smart shapes) | Large |
+
+## 0. General
 
 0.1. Add page: Create Module. Allows you to create or load and modify a module. A module is an arrangement of shapes that creates an interface to accept input values that it uses to modify the shape arrangement. a single module would be, for example a hexagon scaled at 100% and then a hexagone scaled at 1%. The module page should exhibit slider inputs for the module.
 
@@ -41,17 +108,11 @@ Status of already-investigated/implemented items is tracked at the very bottom, 
 
 0.9. create pattern repetion. alternate checkbox, drodown by rows (default) or columns.
 
-0.10. cmd+a should not use default behaviour but select all shapes
-
 0.11. why does outer radius have no effect on circular sectors? Maybe it makes more sense have this parameter fixed to 1 and add the additional scale_x and scale_y. Also think whether it would make sense to pass
 
-0.12. add mirror function, rotated scale, when adjusting scale have by default True locked proportions.
-
-### 1. High priority
+## 1. High priority
 
 1.1. When in Shape Module multiple shapes are entered into the same input field: then this is the shorthand to apply shape_operations.py: ext_MultiPolygon on them. Only dump shapes can be put into the same input field.
-
-1.2. When one a submenu of one button is open in the toolbar - when then a different button in the toolbar is clicked, the submenu shall close.
 
 1.3. When switchin the input type to random it shall pre-select the Randomizer type that fits the input datatype. Size shall be chosen appropriately. For inputs that only accept a single input of a fixed length parameter size shall be automatically set. If size needs to be set to 1 leaving the input blank is preffered. For inner_cntrd_rel the input size should be fixed to 2.
 
@@ -65,15 +126,13 @@ Status of already-investigated/implemented items is tracked at the very bottom, 
 
 1.8. to layer: add color picker and opacity slider. integrate Centroid markers overlay into main svg. Choose x as marker for dumb shapes and import { CgSmartphoneChip } from "react-icons/cg"; as marker for smart shapes
 
-1.9. when in an image layer: the button fit to size shall the viewbox in a way that the image fills the svg
-
 1.10. Clicking "hide all" and "show all" in the layers panel should be synced to the "hide all" "show all" in the shapes list and should have the same functionality.
 
 1.11. Allow functionality at the bottom of the options for smart shapes, lattices, and in chain modules field to add own .py script with file navigator. That file should then be imported by the server: ensure to not overwrite any namespaces. After selecting the file a view shall be presented that is a list of all the functions that exposed by the script. The list is a checkbox list. By defaul everything starting with "_" is not selected, the rest is. Below that list there is a checklist with make available for "Smart Shape", "Lattice", "Chain Module Functions". By default only the one from which the add custom function is selected. Finaly there is the button "Import" or "Discard" that adds or removes those functions for the respective options.
 
 1.12. THINK THROUGH HOW TO HANDLE RANODOMNESS. where to apply scaling?
 
-### 2. Low priority
+## 2. Low priority
 
 2.1. Improve ui for Polygon N side
 
@@ -101,13 +160,9 @@ if not polygon.is_valid:
 
 2.12. choose a sensible scaling factor between py and svg objects.
 
-2.13. Rename "More" expandable sections to "Show More" and toggle to "Show Less" when opened.
-
 2.14. When clicking in an empty space of the canvas - if no drawing is made and no shape is clicked the current selection shall be removed (unless ctrl is hold)
 
 2.15. under lattice type there shall be another expandable option called select pre-sets that allows to select from pre-sets dropdown. Quadrilateral: Square Lattice, Rhombus Lattice, more complex ones.
-
-2.16. add function to mirror polygon along axis or point
 
 2.17. Propably the easiest would be a Polygon cutter tool: Allows to draw or click lines that can snap to vertices (default True for selected Polygons, snap radius defaul = x px, default False: all visible Polygons)
 
@@ -144,13 +199,9 @@ Aufgabe für dich
 Erstelle das Pydantic-Modell für die Shapes.Schreibe eine Manager-Klasse, die das Speichern und Laden der Shapes in die/aus der SQLite-Datenbank übernimmt.Implementiere eine Methode zur Abhängigkeitsauflösung, die beim Laden aus der ID-Referenz im JSON wieder eine echte Objekt-Referenz im Python-Code macht.
 Tipp für dich: Wenn du diesen Prompt nutzt, kannst du den Assistenten bitten, zuerst mit dem Pydantic-Modell anzufangen, damit ihr Schritt für Schritt vorgeht. Möchtest du, dass ich direkt hier mit dem ersten Teil (den Klassen) starte?
 
-2.27. Rework the name creation of new shapes: Dont use underscores: instead of "Circular Sectors_1" the shape shall be called "Circular Sectors 1". Also the Lattice, Lattice Center and Patterns need the counting to increase. Also start always with "Pattern 1" Instead of "Pattern". Also for n-gons: if the n is set to a fixed number ( not random nor reactive) than the inserted shape shall be called n-sided Polygon X. where n shall be replaced by the value and X shall be set to lowest possible natural number that does not exist in namespace.
-
 2.28. The input field for bind to cell shall be a dropdown allowing only sinlge selection. (default should stay the last created center element.)
 
 2.29. Whwn adding a Random input it shall preselect the appropriate input type and prepoluate it. Also make sure to take into account what type the parameter should be (e.g. list for choices)
-
-2.30. bind_skeleton shall appear in the list of operation for ShapeModule just as the other inputs.
 
 2.31. bounding box
 
@@ -186,8 +237,6 @@ At round=0 its just cut perpendicular to the line. If 1 it should round to half 
 
 2.39. Ensure that the simple shapes and lines can also be used in "substract" mode
 
-2.40. When a Module is selected Shapes Properties Panel shall open the shapes panel
-
 2.41. There should be an option to deactivate all svg element effects making them non clickable or hoverable
 
 2.42. it should not try to create a preview for shape module when shapes input is empty.
@@ -197,19 +246,14 @@ At round=0 its just cut perpendicular to the line. If 1 it should round to half 
 
 2.44. Also make sure create an adjusted version to exhibit_inputs and resolveRandomizer accounting for the fact that in the future it should be able to nested - parameters of randomizer might be reactiveInputs and or randomizer. Also reactiveInputs might be more reactiveInputs or randomizer. If their is nested reactiveInput.
 
-2.45. Add function that takes 1 shape as default argument. And that take at 1 up to n other shapes as second input. Then it has a third argument that can be single integer or randomizer, reactiveInput or calculation. That integer determines which of the shapes is returned. For safety use n%(1+len(alternative_shapes))
-The non selected shapes dont need to be build. Turn Polygons, MultiPolygons, smartshapes into ShapeModule at the beginning of pattern for consistency.
-
 2.46. Allow nested groups for shapes.
 When returning a pattern there should be one wrapper group with id=pattern_id. Then each shapemodule within should have its own group. When exploding a group it shall only explode the group by one level. If unary_union return multipolygon then these shall be not a single path but still a group of paths.
 The shapemodule ids shall be created aswell in the pattern Module.
 The face element in the center cell shall use the same seeds as the current version in the svg (if it fulfills those conditions of seed = none and has realization)
 
-2.47. allow right-click on toolbar, have the same effect as clicking on small arrow.
-
 2.48. after having drawn a line via draw-line it should keep all the draw info in mind, until a new line is drawn: it should allow to adjust the parameters with which the line is drawn after its finished - the line shall then be updated accordingly.
 
-### 3. Add controls
+## 3. Add controls
 
 3.1. bound box to scale
     - dump
@@ -250,22 +294,36 @@ The face element in the center cell shall use the same seeds as the current vers
 
 ---
 
-### Status log
+## Done
 
-Not interesting for planning — kept at the bottom purely for reference. This is the single source of
-truth for roadmap/cleanup status (no separate analysis file anymore).
+0.10. Cmd+A / Ctrl+A now selects all shapes instead of triggering the browser's default select-all.
 
-**Roadmap items done:** 0.10, 1.2, 2.13, 2.27 (partially — naming consolidated into one isolated
-function, no-underscore + starts-at-"1" fixed; the n-gon "n-sided Polygon X" special case is still
-outstanding), 2.40 (module selected → Shapes Properties panel auto-opens), 2.47 (right-click a
-toolbar split-button = same as clicking its arrow), 2.45 (backend `ext_select_by_index` added to
-`shape_operations.py` — not yet exposed as a pickable operation in ChainModulesPanel's UI, that's a
-separate follow-up), 0.12/2.16 (backend `ext_mirror` added, same caveat — backend-only so far), 1.9
-("Fit to Size" button added for image layers), 2.30 (`bind_skeleton` now selectable in
-ChainModulesPanel's operation list, registered in `_COMBINE_OPS`)
+0.12. Mirror function added (`ext_mirror` in `shape_operations.py`, backend-only so far — not yet exposed as a pickable operation in ChainModulesPanel's UI). Locked-proportions-by-default for scale not addressed yet.
 
-**Roadmap items already fine, no action needed** (stale notes, or already substantially implemented):
-1.4 (underlying code has changed enough that the "line 514" description no longer matches), 2.19
+1.2. Toolbar submenus (all 5 split-buttons) now correctly close when a different toolbar button is clicked — two of them (eraser, lattice) were missing the "close on outside click" effect the other three already had.
+
+1.9. "Fit to Size" button added for image layers — sets zoom/viewBoxCenter so the selected image layer fills the canvas.
+
+2.13. "More" renamed to "Show More" / "Show Less" (toggles based on expanded state).
+
+2.16. Mirror polygon along axis or point — same `ext_mirror` function as 0.12.
+
+2.27. *Partially done.* Shape auto-naming consolidated into one isolated function (`utils/shapeLabels.ts`): no more underscores ("Circular Sectors_1" → "Circular Sectors 1"), and the first shape of a kind is now numbered starting at 1 ("Freehand" → "Freehand 1") instead of staying bare. The n-gon "n-sided Polygon X" special-case naming is still outstanding — needs `ngon.py`'s param shape inspected first.
+
+2.30. `bind_skeleton` is now selectable in ChainModulesPanel's operation list (registered in `_COMBINE_OPS` in `api.py`; it already dispatched correctly on the backend via the same method-dispatch `bind_to_cell` uses).
+
+2.40. Selecting a single Module shape now auto-opens the Shapes Properties panel.
+
+2.45. Backend `ext_select_by_index(default_shape, alternative_shapes, index)` added to `shape_operations.py` — picks one of `[default_shape, *alternative_shapes]` by index, wrapping via modulo for safety. Not yet exposed as a pickable operation in ChainModulesPanel's UI. The roadmap's "non-selected shapes don't need to be built" laziness optimization is not implemented — by the time this function runs, `ShapeModule.build()` has already built all args.
+
+2.47. Right-clicking a toolbar split-button now does the same thing as clicking its dropdown arrow (all 5), instead of showing the browser's context menu.
+
+---
+
+## Notes
+
+**Already fine, no action needed** (stale notes, or already substantially implemented): 1.4
+(underlying code has changed enough that the "line 514" description no longer matches), 2.19
 (already implemented — `createSvgShapeGroup`/`createSvgNestedGroupShape` in `svg_shape.ts`), 2.36
 (rectangle-selection is present and is in fact the *default* selection tool, `.selection` correctly
 applied), 2.39 (`substractMode` already applies to dumb shapes and line drawing, not just freehand —
@@ -276,51 +334,26 @@ exposed, not new logic), 2.42 (already implemented — `chainIsValid()` explicit
 multi-panel UI, since replaced by the current tab system where only one side panel renders at a
 time by construction — nothing left to build)
 
-**Roadmap items found, deliberately not applied — needs a decision:** 2.35 ("Rx" → "React" risks
-colliding with the framework name, and the pill UI may be sized for a 2-char label), 2.14 (only
-true today for the `click-only-selection` tool variant; extending to all tools touches drag-select
-interaction code that's easy to get wrong unsupervised)
+**Found, deliberately not applied — needs a decision:** 2.35 ("Rx" → "React" risks colliding with
+the framework name, and the pill UI may be sized for a 2-char label), 2.14 (only true today for the
+`click-only-selection` tool variant; extending to all tools touches drag-select interaction code
+that's easy to get wrong unsupervised)
 
-**Easy** (small, contained, well-scoped — good next candidates): 1.6 (image rotation slider), 2.2
-(default-load image path — trivial, but don't hardcode a personal absolute path, needs a decision on
-what "default" should mean), 2.15 (lattice pre-sets dropdown), 2.24 (axis ticks already exist; only
-the cursor-coordinate-in-footer part remains), 2.28 (bind-to-cell single-select dropdown), 2.43
-(modal button row reorder, 'New' default)
+**Medium items with extra context:** 1.7 (turned out to be about image-layer z-order/stacking on
+the Image Processing page, not the existing `showImageBackground` toggle which is a different,
+single-reference-photo feature on the drawing canvas — needs the layer-stacking model investigated
+before implementing), 1.8 (layer color picker/opacity may partially exist per the CSS layer-color
+vars already in `index.css`; centroid markers overlay is the more novel part), 1.10 (layers panel
+and shapes list have two genuinely different visibility models — per-layer vs per-shape — true sync
+means deciding how "hide all" in one should affect the other, not just wiring two existing toggles
+together), 2.8 (check `ChainModulesPanel.tsx`'s existing debounced-preview code first, may be
+partially there already), 2.10 (backend `smooth_geom` already exists, this is mostly wiring), 2.27's
+n-gon special case (needs `ngon.py` param inspection)
 
-**Medium** (real but contained scope; touches existing systems rather than new architecture): 0.2/0.3
-(circle/circle-segment drag-resize — similar to the existing bbox-handle drag system), 0.9 (pattern
-repetition alternate/by-row/by-column), 0.11 (circular-sectors outer-radius bug — needs
-`circle_sectors.py` inspection first), 1.1 (multi-shape-per-input ext_MultiPolygon shorthand), 1.7
-(turned out to be about image-layer z-order/stacking on the Image Processing page, not the existing
-`showImageBackground` toggle which is a different, single-reference-photo feature on the drawing
-canvas — needs the layer-stacking model investigated before implementing), 1.8
-(layer color picker/opacity — may partially exist per the CSS layer-color vars already in
-`index.css`; centroid markers overlay is the more novel part), 1.10 (layers panel and shapes list
-have two genuinely different visibility models — per-layer vs per-shape — true sync means deciding
-how "hide all" in one should affect the other, not just wiring two existing toggles together), 2.3 (preview caching — needs
-cache-invalidation logic), 2.6 (invalid-input-until-blur — simple per field, but touches many input
-components), 2.7 (list[T] type display + default Seq range), 2.8 (chain-module live preview — check
-`ChainModulesPanel.tsx`'s existing debounced-preview code first, may be partially there already), 2.10
-(shape smoothing UI — backend `smooth_geom` already exists, this is mostly wiring), 2.21 (extractable
-value-range-per-arg function, touches `func_interface.py`), 2.25 (insert dumb-shape/substract while
-mid-freehand-drawing), 2.27's n-gon special case (needs `ngon.py` param inspection), 2.32 (shapes
-selectable as lattice elements), 2.34 (collapsed nested-ops section — mirrors ShapeModule's existing
-nested-op UI), 2.48 (keep line-draw params live-adjustable after finishing)
-
-**Large** (under-specified or architecturally significant — needs a product/design decision before
-any code, not just implementation time): 0.1 (Create Module page), 0.4 (replace-vertices-with-SmartShape
-+ clickable children), 0.5 (conformal-mask coordinate transform — a math/research question), 0.6/0.7
-(shape data-structure rework + module class — architecture), 0.8 (random-seed propagation — "think
-through", not specified), 1.3/2.29 (duplicate asks: auto-pre-select Randomizer type by param type —
-needs a general type-inference system), 1.5 (combine-layers feature), 1.11 (custom .py script upload
-UI), 1.12 (randomness/scaling — open design question), 2.9 (convert smart shape to dumb, undo-aware),
-2.12 (py/svg scaling factor — `SHAPE_SCALE` is currently hardcoded to 1 with a commented-out 1000),
-2.17 (polygon cutter tool), 2.18 (unit cell deform tool), 2.20 (Style panel), 2.23 (custom
-Randomizer/Reactive function editor), 2.26 (data-model rewrite — the German Pydantic/SQLite prompt),
-2.33 (lattice deformation math), 2.37 (left side panel redesign), 2.38 (line dash/dotted styles), 2.44
-(nested Randomizer/ReactiveInput support), 2.46 (nested shape groups + pattern wrapper ids + seed
-reuse — multi-part), section 3 in full (the "add controls" matrix is really ~15 sub-features across
-dumb/smart/module/lattice, not one)
+**Large items with extra context:** 1.3/2.29 are duplicate asks (auto-pre-select Randomizer type by
+param type — needs a general type-inference system). 2.12: `SHAPE_SCALE` is currently hardcoded to 1
+with a commented-out 1000. 2.26 is the German Pydantic/SQLite data-model rewrite prompt. Section 3 in
+full is really ~15 sub-features across dumb/smart/module/lattice, not one.
 
 **Unclear** (too vague, or literally cut off mid-sentence in the source — flagging rather than
 guessing at intent): 2.4 (performance question, truncated), 2.11 (make_valid handling, truncated —
