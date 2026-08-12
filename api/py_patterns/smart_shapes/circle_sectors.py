@@ -9,7 +9,7 @@ import shapely
 from shapely.geometry import Polygon, MultiPolygon, LineString
 from shapely.ops import unary_union
 from shapely.validation import make_valid
-from typing import Annotated, List, Tuple, Union
+from typing import Annotated, List, Tuple, Union, Literal
 from annotated_types import Gt, Ge, Interval, Len
 
 @apply_on_params(resolveRandomizer)
@@ -26,6 +26,7 @@ def create_circle_sectors(
     regularity: Annotated[List[Annotated[float, Interval(ge=0, le=1)]], "Distribution regularity"] = [1.0],
     c_rel_x: Annotated[float, "Relative center offset x"] = 0.,
     c_rel_y: Annotated[float, "Relative center offset y"] = 0.,
+    center_mode: Annotated[Literal['apex_shift', 'shift', 'distort'], "How c_rel_x/c_rel_y affects the radial rings: 'apex_shift' (default) moves only the sector apex while rings stay on the true outer circle — sectors can undershoot the edge when the center is far off, kept as-is since it's a deliberate look; 'shift' rigidly translates the apex and rings together, always reaching the true edge; 'distort' keeps the outer ring on the true circle but funnels inner rings toward the offset center, same interpolation circle_segments uses"] = 'apex_shift',
     wiggle_args: Annotated[list, "Parameters for organic edge distortion"] = [],
     avoid_touch: Annotated[bool, "Prevents overlapping during wiggle/taming"] = True,
     n_segements: Annotated[int, Ge(3), "Resolution of arcs"] = 360,
@@ -90,21 +91,29 @@ def create_circle_sectors(
     # 4. Final Clipping (The "Ring-Shredder" logic)
     # This replaces the simple sector with the actual radial levels
     total_result = []
-    outer_boundary = Polygon(np.column_stack([r_outer * np.sin(np.linspace(0, 2*pi, n_segements)), 
-                                              r_outer * np.cos(np.linspace(0, 2*pi, n_segements))]))
-    
+    boundary_angles = np.linspace(0, 2 * pi, n_segements)
+    sin_b, cos_b = np.sin(boundary_angles), np.cos(boundary_angles)
+
+    def _ring_poly(s):
+        """Ring boundary at normalized radius s (0=center, 1=outer edge), per center_mode."""
+        if center_mode == 'shift':
+            x, y = cx + s * r_outer * sin_b, cy + s * r_outer * cos_b
+        elif center_mode == 'distort':
+            x, y = s * r_outer * sin_b + (1 - s) * cx, s * r_outer * cos_b + (1 - s) * cy
+        else:  # 'apex_shift' (default) — rings stay on the true, unshifted circle
+            x, y = s * r_outer * sin_b, s * r_outer * cos_b
+        return Polygon(np.column_stack([x, y]))
+
+    outer_boundary = _ring_poly(1.0)
+
     for seg in geoms:
         seg_clipped = shapely.intersection(seg, outer_boundary)
         for i in range(len(pts) - 1):
             if i % 2 == 0: # Solid rings
-                r_hi, r_lo = pts[i] * r_outer, pts[i+1] * r_outer
-                ring = Polygon(np.column_stack([r_hi * np.sin(np.linspace(0, 2*pi, n_segements)), 
-                                                r_hi * np.cos(np.linspace(0, 2*pi, n_segements))]))
-                if r_lo > 0:
-                    hole = Polygon(np.column_stack([r_lo * np.sin(np.linspace(0, 2*pi, n_segements)), 
-                                                    r_lo * np.cos(np.linspace(0, 2*pi, n_segements))]))
-                    ring = ring.difference(hole)
-                
+                ring = _ring_poly(pts[i])
+                if pts[i + 1] > 0:
+                    ring = ring.difference(_ring_poly(pts[i + 1]))
+
                 final_part = shapely.intersection(seg_clipped, ring)
                 if not final_part.is_empty: total_result.append(final_part)
 

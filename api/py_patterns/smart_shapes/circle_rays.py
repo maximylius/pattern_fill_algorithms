@@ -26,6 +26,7 @@ def create_circle_rays(
     regularity: Annotated[List[float], Interval(ge=0, le=1)] = [1.0],
     c_rel_x: float = 0.,
     c_rel_y: float = 0.,
+    center_mode: Annotated[Literal['shift', 'apex_shift', 'distort'], "How c_rel_x/c_rel_y affects the outer boundary and radial levels: 'shift' (default) rigidly translates the ray origin and outer circle together, always reaching the true edge; 'apex_shift' moves only the ray origin while the outer circle/rings stay on the true, unshifted circle — rays can undershoot the edge when the center is far off, same look circle_sectors defaults to; 'distort' keeps the outer ring on the true circle but funnels inner rings toward the offset center, same interpolation circle_segments uses"] = 'shift',
     wiggle_args: list = [],
     avoid_touch: bool = True,
     n_segements: Annotated[int, Ge(3)] = 360,
@@ -47,12 +48,21 @@ def create_circle_rays(
     # 3. Center Logic & Outer Boundary (Now synced to relative center)
     cx, cy = c_rel_x * r_outer, c_rel_y * r_outer
     seg_angles = np.linspace(0, 2 * pi, n_segements, endpoint=False)
-    
-    # Outer circle must be centered at cx, cy to match ray projection
-    crcl_outer = Polygon(np.column_stack([
-        cx + r_outer * np.sin(seg_angles), 
-        cy + r_outer * np.cos(seg_angles)
-    ]))
+    sin_seg, cos_seg = np.sin(seg_angles), np.cos(seg_angles)
+
+    def _ring_poly(s):
+        """Ring boundary at normalized radius s (0=center, 1=outer edge), per center_mode.
+        Rays themselves always originate at (cx, cy) regardless of mode — only the outer
+        boundary / radial levels vary."""
+        if center_mode == 'apex_shift':
+            x, y = s * r_outer * sin_seg, s * r_outer * cos_seg
+        elif center_mode == 'distort':
+            x, y = s * r_outer * sin_seg + (1 - s) * cx, s * r_outer * cos_seg + (1 - s) * cy
+        else:  # 'shift' (default) — outer boundary/rings rigidly follow the ray origin
+            x, y = cx + s * r_outer * sin_seg, cy + s * r_outer * cos_seg
+        return Polygon(np.column_stack([x, y]))
+
+    crcl_outer = _ring_poly(1.0)
 
     # 4. Raw Ray Corners
     ext = 2 * r_outer # Extension beyond outer for clipping
@@ -123,15 +133,13 @@ def create_circle_rays(
     pts = [1.0] + lvls
     if pts[-1] > 0: pts.append(0.0)
 
-    # Pre-calculate rings centered at cx, cy
+    # Pre-calculate rings, positioned per center_mode (see _ring_poly above)
     rings = []
     for i in range(len(pts) - 1):
         if i % 2 == 0: # Alternating solid/gap logic preserved
-            r_hi, r_lo = pts[i] * r_outer, pts[i+1] * r_outer
-            ring = Polygon(np.column_stack([cx + r_hi * np.sin(seg_angles), cy + r_hi * np.cos(seg_angles)]))
-            if r_lo > 0:
-                hole = Polygon(np.column_stack([cx + r_lo * np.sin(seg_angles), cy + r_lo * np.cos(seg_angles)]))
-                ring = ring.difference(hole)
+            ring = _ring_poly(pts[i])
+            if pts[i + 1] > 0:
+                ring = ring.difference(_ring_poly(pts[i + 1]))
             rings.append(ring)
 
     # 7. Final Assembly

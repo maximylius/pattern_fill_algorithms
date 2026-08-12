@@ -31,16 +31,14 @@ def apply_easing(t: float, mode: str) -> float:
 @apply_geom_transforms
 def create_circle_segments(
     r_outer: Annotated[float, Gt(0), "Absolute external radius"] = 650.0,
-    r_levels: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0)"] = 0.3, 
+    n_segments: Annotated[int, Ge(3), "Resolution of arcs/circles"] = 360,
+    r_levels: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0)"] = 0.3,
     cuts: Annotated[Union[float, List[float]], "Linear cut positions (0.0 to 1.0)"] = [],
     cut_angles: Annotated[Union[float, List[float]], "Rotation angle for each linear cut"] = 0.0,
     slice_angle: Annotated[float, "Global rotation around the calculated center"] = 0.0,
     c_rel_x: Annotated[float, "Relative center offset x (factor of r_outer)"] = 0.5,
     c_rel_y: Annotated[float, "Relative center offset y (factor of r_outer)"] = 0.5,
     easing_mode: Annotated[Literal["linear", "cosine", "quad_in", "quad_out", "exp"], "Type of interpolation"] = "linear", # TODO should that not be wrapped around r_levels?
-    keep_first_r: Annotated[bool, "Whether the first radial ring is solid"] = True,
-    keep_first_c: Annotated[bool, "Whether the first linear stripe is solid"] = True,
-    n_segments: Annotated[int, Ge(3), "Resolution of arcs/circles"] = 360,
     meld: Annotated[bool, "Whether to merge overlapping geometries into one"] = True,
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     plot: Annotated[bool, "If True, renders a preview plot immediately"] = False,
@@ -48,6 +46,12 @@ def create_circle_segments(
     """
     Generates distorted circle segments by interpolating between center (cx, cy) and edge (0, 0).
     Supports intersections of radial rings and linear slices with customizable easing.
+
+    The outermost ring/stripe (from the edge inward) is always solid; bands alternate
+    solid/gap from there. There is no keep_first flag — to hide a specific band, insert a
+    duplicate (or very close) boundary value into r_levels/cuts at that point to create a
+    zero-width band there, which shifts which side of it is solid/gap. r_levels/cuts are not
+    deduplicated, so an extra value always has an effect, however small.
     """
     if isinstance(seed, (float,int)):
         np.random.seed(int(seed))
@@ -64,7 +68,7 @@ def create_circle_segments(
     
     ring_geoms = []
     for i in range(len(r_points) - 1):
-        if (keep_first_r if i % 2 == 0 else not keep_first_r):
+        if i % 2 == 0:
             # Apply chosen easing to the steps
             s_hi = apply_easing(r_points[i], easing_mode)
             s_lo = apply_easing(r_points[i+1], easing_mode)
@@ -99,7 +103,7 @@ def create_circle_segments(
         bound_size = r_outer * 5
         
         for i in range(len(c_sorted) - 1):
-            if (keep_first_c if i % 2 == 0 else not keep_first_c):
+            if i % 2 == 0:
                 p1 = (c_sorted[i] * 2 - 1) * r_outer
                 p2 = (c_sorted[i+1] * 2 - 1) * r_outer
                 
