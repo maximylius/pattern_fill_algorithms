@@ -260,7 +260,7 @@ function ShapePropsPanel({
       <div className="border-top mt-1">
         <div className="d-flex align-items-center gap-1 pt-1" style={{ cursor: 'pointer' }}
           onClick={() => setSkelMoreExpanded(x => !x)}>
-          <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>More</span>
+          <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>{skelMoreExpanded ? 'Show Less' : 'Show More'}</span>
           <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{skelMoreExpanded ? '−' : '+'}</span>
         </div>
         {skelMoreExpanded && (
