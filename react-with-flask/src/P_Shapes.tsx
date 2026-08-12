@@ -440,6 +440,15 @@ function P_Shapes() {
     const bboxLastMouseEventRef = useRef<MouseEvent | null>(null);
     const [bboxDragPreview, setBboxDragPreview] = useState<{minX: number, maxX: number, minY: number, maxY: number} | null>(null);
     const [activeTab, setActiveTab] = useState('lattice'); // 'props', 'text', 'smart', 'module', 'lattice', 'pattern'
+    // Clear the shared ghost/preview state whenever the active tab changes — the panels that
+    // populate it (SmartShapeForm, ChainModulesPanel, LatticeElementForm, CreatePatternPanel,
+    // TextToolPanel) don't clear it on unmount themselves, so a preview would otherwise stay
+    // visible on the canvas after switching away from the tab that generated it.
+    useEffect(() => {
+        setGhostPolygons(null);
+        setGhostTextPathD(null);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab]);
     const [showLatticeElement, setShowLatticeElement] = useState<boolean>(true);
     const [latticePanelCollapsed, setLatticePanelCollapsed] = useState<boolean>(false);
     const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Kairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
@@ -452,6 +461,9 @@ function P_Shapes() {
     const draggingPoints = { current: false };
     const draggingBodyRef = useRef(false);
     const lastBodyCoordsRef = useRef<Point | null>(null);
+    /** Pre-body-drag snapshot of shape rings, taken once at drag start — used so undo restores
+     *  the true pre-drag geometry instead of aliasing the same live-mutated shapeInstance. */
+    const bodyDragOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
     const mouseOverDrawingArea = useRef(false);
     const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
     /** Tracks selectVertices without stale closure issues in event handlers */
@@ -1693,6 +1705,11 @@ function P_Shapes() {
                     e.preventDefault();
                     draggingBodyRef.current = true;
                     lastBodyCoordsRef.current = getCoords(e);
+                    bodyDragOriginalRingsRef.current = {};
+                    for (const [shapeId] of selectedShapeIds) {
+                        const shape = shapesRef.current[shapeId];
+                        if (shape) bodyDragOriginalRingsRef.current[shapeId] = cloneRings(shape.shapeInstance.rings);
+                    }
                 }
             }
         };
@@ -2008,21 +2025,38 @@ function P_Shapes() {
             if (draggingBodyRef.current) {
                 draggingBodyRef.current = false;
                 lastBodyCoordsRef.current = null;
-                const oldShapeArr: ShapeRecord[] = [];
-                const shapeUpdateArr: ShapeObjItem[] = [];
-                setShapes(prev => {
-                    const updated = { ...prev };
-                    for (const [shapeId] of selectedShapeIds) {
-                        if (shapeId in prev) {
-                            oldShapeArr.push({ ...prev[shapeId] });
-                            shapeUpdateArr.push({ id: shapeId, shapeInstance: prev[shapeId].shapeInstance, shapeClass: prev[shapeId].shapeClass, label: prev[shapeId].label });
-                            updated[shapeId] = { ...prev[shapeId] };
+                // Snapshot-based (oldRings/newRings), same pattern as MOVE_VERTICES/BBOX_DRAG_SHAPES —
+                // NOT the shapeInstance-swap pattern UPDATE_SHAPES uses, which aliases the same
+                // live-mutated object as both "old" and "new" since .plot() mutates in place, so undo
+                // never actually restored the pre-drag position. Only pushes an action if something
+                // actually moved (a plain click on an already-selected shape shouldn't create a
+                // no-op undo entry).
+                const moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
+                for (const [shapeId] of selectedShapeIds) {
+                    const shape = shapesRef.current[shapeId];
+                    const oldRings = bodyDragOriginalRingsRef.current[shapeId];
+                    if (!shape || !oldRings) continue;
+                    const newRings = cloneRings(shape.shapeInstance.rings);
+                    if (ringsAreEqual(oldRings, newRings)) continue;
+                    moves.push({ shapeId, oldRings, newRings });
+                }
+                bodyDragOriginalRingsRef.current = {};
+                if (moves.length > 0) {
+                    cleanRedoStack();
+                    setShapes(prev => {
+                        const updated = { ...prev };
+                        const toSend: ShapeObjItem[] = [];
+                        for (const { shapeId } of moves) {
+                            if (shapeId in prev) {
+                                updated[shapeId] = { ...prev[shapeId] };
+                                toSend.push({ id: shapeId, shapeInstance: prev[shapeId].shapeInstance, shapeClass: prev[shapeId].shapeClass });
+                            }
                         }
-                    }
-                    sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
-                    return updated;
-                });
-                pushAction({ type: "UPDATE_SHAPES", data: { shapeUpdateArr, oldShapeArr } });
+                        sendSvgToBackend(toSend.map(({ id }) => updated[id]));
+                        return updated;
+                    });
+                    pushAction({ type: 'MOVE_SHAPES', data: { moves } });
+                }
                 return;
             }
             // Finalize vertex drag
@@ -2851,12 +2885,24 @@ function P_Shapes() {
         setShapes(oldShapes => {
             const newShapes = { ...oldShapes };
             shapeUpdateArr.forEach(shapeUpdate => {
-                const { id, shapeInstance, shapeClass } = shapeUpdate;
+                const { id, shapeInstance, shapeClass, label, origin, skeleton } = shapeUpdate;
                 if (newShapes[id]) {
                     if (id in oldShapes) {
                         oldShapeArr.push(oldShapes[id]);
                     }
-                    newShapes[id] = { id, shapeInstance: shapeInstance as SvgShape, shapeClass };
+                    // Preserve every field this update didn't explicitly touch (label, origin,
+                    // layerId, ...) instead of reconstructing from scratch — the old version here
+                    // silently dropped them, which is why a shape could lose its name after an
+                    // update/undo even though only its geometry was meant to change.
+                    newShapes[id] = {
+                        ...newShapes[id],
+                        id,
+                        shapeInstance: shapeInstance as SvgShape,
+                        shapeClass,
+                        ...(label !== undefined ? { label } : {}),
+                        ...(origin !== undefined ? { origin } : {}),
+                        ...(skeleton !== undefined ? { skeleton } : {}),
+                    };
                 }
             });
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => newShapes[id]));
@@ -3256,7 +3302,7 @@ function P_Shapes() {
                 for (const source of sources) next[source.id] = source;
                 return next;
             });
-        } else if (lastAction.type === 'MOVE_VERTICES') {
+        } else if (lastAction.type === 'MOVE_VERTICES' || lastAction.type === 'MOVE_SHAPES') {
             setShapes(prev => {
                 const next = { ...prev };
                 for (const { shapeId, oldRings } of lastAction.data.moves) {
@@ -3348,7 +3394,7 @@ function P_Shapes() {
                 for (const source of sources) delete next[source.id];
                 return next;
             });
-        } else if (nextAction.type === 'MOVE_VERTICES') {
+        } else if (nextAction.type === 'MOVE_VERTICES' || nextAction.type === 'MOVE_SHAPES') {
             setShapes(prev => {
                 const next = { ...prev };
                 for (const { shapeId, newRings } of nextAction.data.moves) {
