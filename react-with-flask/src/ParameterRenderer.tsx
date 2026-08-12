@@ -98,17 +98,16 @@ export function renderSimpleInput(info: ParamInfo, val: unknown, onChange: (v: u
         return <Form.Check type="switch" id={`si-${info.name}-${Math.random()}`} checked={!!val}
             onChange={e => onChange(e.target.checked)} />;
     }
+    const nullable = info.has_default === true && info.default === null;
     if (info.type === 'int') {
-        return <Form.Control size="sm" type="number" step={cp.step ?? 1} min={cp.min} max={cp.max}
-            value={val == null ? '' : val as number}
-            placeholder={String(info.default ?? '')}
-            onChange={e => onChange(e.target.value === '' ? null : parseInt(e.target.value))} />;
+        return <NumericInput value={val} onChange={onChange} isFloat={false}
+            defaultValue={typeof info.default === 'number' ? info.default : null}
+            min={cp.min} max={cp.max} step={cp.step ?? 1} allowNull={nullable} />;
     }
     if (info.type === 'float') {
-        return <Form.Control size="sm" type="number" step={cp.step ?? 'any'} min={cp.min} max={cp.max}
-            value={val == null ? '' : val as number}
-            placeholder={String(info.default ?? '')}
-            onChange={e => onChange(e.target.value === '' ? null : parseFloat(e.target.value))} />;
+        return <NumericInput value={val} onChange={onChange} isFloat={true}
+            defaultValue={typeof info.default === 'number' ? info.default : null}
+            min={cp.min} max={cp.max} step={cp.step ?? 'any'} allowNull={nullable} />;
     }
     return <Form.Control size="sm" type="text" value={val as string ?? ''}
         onChange={e => onChange(e.target.value)} />;
@@ -281,7 +280,7 @@ export function ListEditor({ value, onChange, elementOptions, randomizersData, m
     };
 
     return (
-        <div ref={containerRef}>
+        <div ref={containerRef} style={{ position: 'relative' }}>
             {/* Input area */}
             <div
                 className="d-flex align-items-center flex-wrap gap-1 border rounded px-1 py-1"
@@ -423,21 +422,19 @@ export function TupleEditor({ value, info, onChange }: { value: unknown; info: P
         ? (value as unknown[])
         : def.length > 0 ? [...def] : Array(n).fill(0);
 
-    const update = (i: number, raw: string) => {
+    const update = (i: number, v: number | null) => {
         const next = [...items];
-        const v = parseFloat(raw);
-        next[i] = isNaN(v) ? raw : v;
+        next[i] = v;
         onChange(next);
     };
 
     return (
         <div className="d-flex gap-1">
             {items.map((item, i) => (
-                <Form.Control key={i} size="sm" type="number" step="any"
-                    value={typeof item === 'number' ? item : String(item ?? '')}
-                    onChange={e => update(i, e.target.value)}
-                    style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                />
+                <div key={i} style={{ flex: 1, minWidth: 0 }}>
+                    <NumericInput value={item} onChange={v => update(i, v)} isFloat={true}
+                        defaultValue={typeof def[i] === 'number' ? def[i] : null} step="any" />
+                </div>
             ))}
         </div>
     );
