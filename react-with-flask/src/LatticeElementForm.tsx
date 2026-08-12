@@ -15,6 +15,15 @@ type LatticeElementFormProps = {
     preloadedLatticesData?: LatticesData;
 };
 
+/** Named parameter presets per lattice type, offered as a quick-apply shortcut.
+ *  Extend this map to add presets for other lattice types. */
+const LATTICE_PRESETS: Record<string, { label: string; args: Record<string, unknown> }[]> = {
+    'Quadrilateral Lattice': [
+        { label: 'Square Lattice', args: { widths: [1.0], heights: [1.0], angles: [0.0], shifts: [0.0] } },
+        { label: 'Rhombus Lattice', args: { widths: [1.0], heights: [1.0], angles: [60.0], angle_row: true, shifts: [0.0] } },
+    ],
+};
+
 const LEF_KEY = 'lattice-element-form-last';
 function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
@@ -25,6 +34,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     const [search, setSearch] = useState('');
     const [dropdownOpen, setDropdownOpen] = useState(false);
     const [selectedLattice, setSelectedLattice] = useState('');
+    const [presetsOpen, setPresetsOpen] = useState(false);
     const [args, setArgs] = useState<Record<string, unknown>>({});
     const [rowIndex, setRowIndex] = useState<number | string>(0);
     const [colIndex, setColIndex] = useState<number | string>(0);
@@ -232,6 +242,31 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                     )}
                 </div>
             </Form.Group>
+
+            {/* Select pre-sets — expandable, only shown when the current lattice has any */}
+            {LATTICE_PRESETS[selectedLattice]?.length > 0 && (
+                <Form.Group className="mb-3">
+                    <div
+                        onClick={() => setPresetsOpen(o => !o)}
+                        style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.85rem', userSelect: 'none' }}>
+                        {presetsOpen ? '▾' : '▸'} Select pre-sets
+                    </div>
+                    {presetsOpen && (
+                        <Form.Select size="sm" className="mt-1" defaultValue=""
+                            style={{ fontSize: '0.8rem' }}
+                            onChange={e => {
+                                const preset = LATTICE_PRESETS[selectedLattice]?.find(p => p.label === e.target.value);
+                                if (preset) setArgs(prev => ({ ...prev, ...preset.args }));
+                                e.target.value = '';
+                            }}>
+                            <option value="" disabled>— choose a pre-set —</option>
+                            {LATTICE_PRESETS[selectedLattice].map(p => (
+                                <option key={p.label} value={p.label}>{p.label}</option>
+                            ))}
+                        </Form.Select>
+                    )}
+                </Form.Group>
+            )}
 
             {/* Lattice Parameters */}
             {selectedParams.length > 0 && (
