@@ -98,7 +98,7 @@ function ShapesList({
                                 onClick={(e) => onSelectShape(id, e)}
                                 onMouseEnter={() => setHoveredShapeId(id)}
                                 onMouseLeave={() => setHoveredShapeId(-1)}
-                                className={`px-2 py-1 shape-list-item ${hoveredShapeId === id ? 'hovered' : ''} ${selectedIds.includes(id) ? 'selected' : ''} ${shape.shapeClass}`}>
+                                className={`px-2 py-1 shape-list-item ${hoveredShapeId === id ? 'hovered' : ''} ${selectedIds.includes(id) ? 'selected' : ''} ${shape.shapeInstance.node.classList.contains('lattice-shape') ? 'lattice-shape' : shape.shapeClass}`}>
                                 <div className="d-flex align-items-center gap-1">
                                     {/* Label */}
                                     <div className="flex-grow-1 text-truncate" style={{ minWidth: 0 }}>
