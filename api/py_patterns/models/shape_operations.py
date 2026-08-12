@@ -43,6 +43,26 @@ def ext_skew(geom, xs:float=0.0, ys:float=0.0, origin:Union[str, tuple[float]]='
     return skew(geom, xs=xs, ys=ys, origin=origin, use_radians=use_radians)
 
 @apply_on_params(resolveRandomizer)
+def ext_mirror(geom, mode:Literal['axis','point']='axis', angle:float=90.0, origin:Union[str, tuple[float]]='center', use_radians:bool=False)->Union[Polygon, MultiPolygon]:
+    """Mirror geom either across a line through `origin` (mode='axis', at `angle` degrees from
+    the x-axis — 90 = vertical line/left-right flip, 0 = horizontal line/up-down flip), or
+    through `origin` as a point (mode='point', 180-degree point reflection)."""
+    import math
+    ox, oy = handle_origin(geom, origin)
+    if mode == 'point':
+        return scale(geom, xfact=-1.0, yfact=-1.0, origin=(ox, oy))
+    theta = angle if use_radians else math.radians(angle)
+    a = math.cos(2 * theta)
+    b = math.sin(2 * theta)
+    d = b
+    e = -a
+    # Reflection matrix through the origin, re-centered on (ox, oy):
+    # p' = M @ (p - o) + o
+    xoff = ox - (a * ox + b * oy)
+    yoff = oy - (d * ox + e * oy)
+    return affine_transform(geom, [a, b, d, e, xoff, yoff])
+
+@apply_on_params(resolveRandomizer)
 def ext_translate(geom, xoff:float=0.0, yoff:float=0.0, zoff:float=0.0):
     return translate(geom=geom, xoff=xoff, yoff=yoff, zoff=zoff)
 
@@ -109,6 +129,15 @@ def ext_buffered_envelope_steps(geom, distances:list[float]=[0.0], resolution=16
     buffered = ext_buffer_steps(geom, distances, resolution, cap_style, join_style, mitre_limit)
     return [envelope(b) for b in buffered]
 
+@apply_on_params(resolveRandomizer)
+def ext_select_by_index(default_shape, alternative_shapes: list, index: int = 0) -> Union[Polygon, MultiPolygon]:
+    """Pick one of [default_shape, *alternative_shapes] by index. Wraps via modulo so any
+    integer (including out-of-range or negative) safely selects a valid shape. index may be a
+    plain int, Randomizer, or ReactiveInput — both resolve the same way every other operation's
+    args do (Randomizer via this decorator, ReactiveInput upstream in ShapeModule.build())."""
+    choices = [default_shape, *alternative_shapes]
+    return choices[int(index) % len(choices)]
+
 def ext_MultiPolygon(geoms) -> MultiPolygon:
     """Erstellt ein MultiPolygon aus einer Liste von Geometrien (Liste darf MultiPolygone enthalten)."""
     geom_list = []
@@ -128,6 +157,7 @@ SHAPE_OPERATIONS: dict[str, Callable] = {
     'rotate': ext_rotate,
     'scale': ext_scale,
     'skew': ext_skew,
+    'mirror': ext_mirror,
     'intersection': ext_intersection,
     'union': ext_union,
     'difference': ext_difference,
@@ -136,6 +166,7 @@ SHAPE_OPERATIONS: dict[str, Callable] = {
     'envelope': ext_envelope,
     'unary_union': ext_unary_union,
     'ext_MultiPolygon': ext_MultiPolygon,
+    'select_by_index': ext_select_by_index,
     
     'buffer_steps': ext_buffer_steps,
     'buffered_envelope_steps': ext_buffered_envelope_steps,
