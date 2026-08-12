@@ -30,6 +30,10 @@ or listed as done here.
 
 2.47. Right-clicking a toolbar split-button now does the same thing as clicking its dropdown arrow (all 5), instead of showing the browser's context menu.
 
+2.6. `renderSimpleInput` (randomizer sub-form) and `TupleEditor` now route through the existing `NumericInput` component instead of a native `<Form.Control type="number">`, so every numeric input in the app consistently accepts `.`/`,` as the decimal separator and stays invalid-with-red-border until blur instead of silently reverting mid-typing.
+
+2.39. Subtract mode was only really wired for the freehand and line-drawing tools. The simple-shape tool (rectangle/circle/ellipse/square/triangle) applied the `substract-shape` CSS class and faded the drawn shape out, but never called the backend hole-subtraction; click-poly had no subtract handling at all. Both now mirror freehand's bounding-box-intersect + `performHoleSubtraction` call. Root-caused and fixed a related bug along the way: click-poly could only ever place its first point in a browser session — see "Non-roadmap cleanup" below.
+
 ---
 
 ## Non-roadmap cleanup
@@ -62,6 +66,46 @@ scratch. Found but not yet fixed: `deleteVertices()` has the identical aliasing 
 two competing bbox-resize-finalize implementations (an older inline one and the newer, correct
 `BoundingBoxOverlay`-based one) racing on the same drag state — the older one should likely be
 removed once confirmed dead.
+
+**Pick shape from canvas** (chain module `ShapeSelector`) missed any multi-ring shape
+(circle_segments, circle_sectors, ngon with cuts, ...): those render via `SvgGroupShape`, keyed in
+`elementToShapeIdRef` by their `<g>` wrapper, but a click lands on an inner `<path>` child, so a
+direct `Map.get(click target)` came up empty. Now walks up from the click target to the nearest
+registered ancestor, the same way normal click-to-select already works via event bubbling.
+
+**Click-poly could only ever place one point.** Root cause: the effect that gives the canvas
+`<svg>` its own explicit `pointer-events` override (so it stays clickable when the outer
+`#drawing-area` div is set to `pointer-events:none` during a draw gesture) depended only on
+`[shapesInteractable]`, not `svgIsReady`. Since the SVG is created after mount, the effect's first
+run saw `svgIsReady=false` and skipped, and since `shapesInteractable` never changes during normal
+use, it never ran again — so the SVG silently inherited `pointer-events:none` from its parent for
+the rest of any gesture. Freehand/simple-shapes/lines never hit this because they use `window`-level
+listeners to continue a gesture past the first mousedown; click-poly relies on `#drawing-area`'s own
+click/contextmenu listeners for every point, so it broke after the first. Fixed by adding
+`svgIsReady` to the effect's dependency array.
+
+**Chain-module "Move" (translate) operation was a silent no-op.** `SHAPE_OPERATIONS` (the backend
+dispatch table for chain-module edit ops) had `rotate`/`scale`/`skew`/`mirror` registered but no
+`translate` entry, even though `ext_translate` was defined in the same file. Picking "Move" in a
+module chain just passed the geometry through unchanged.
+
+**Stale-kwarg crash in chain-module operations.** `ShapeModule.build()`'s `SHAPE_OPERATIONS`
+dispatch now filters kwargs against the target function's actual signature (unless it declares
+`**kwargs`) before calling it, instead of crashing with a raw `TypeError` — same defensive pattern
+already used by `_build_randomizer_instance` for Randomizer kwargs. Surfaced when a param was
+removed from an op's frontend definition (e.g. Scale's `zfact`) but an already-built chain still had
+the stale key set.
+
+**Circle-family consistency pass** (circle_sectors, circle_rays, ngon): added a `center_mode`
+param (`'apex_shift' | 'shift' | 'distort'`) to `circle_sectors.py` and `circle_rays.py` so
+off-center behavior is consistent and user-selectable across all three circle-family shapes,
+while preserving each shape's original default look exactly (circle_sectors defaults to the
+"apex_shift" look — kept deliberately, it was well-liked). `circle_segments.py`'s
+`keep_first_r`/`keep_first_c` flags removed in favor of list-content-driven parity — insert a
+duplicate boundary value into `r_levels`/`cuts` to flip which side is solid, documented in the
+function's docstring; `n_segments` moved up in the UI param order. `ngon.py` ported
+circle_segments' wedge-cut capability (independently-angled cut boundaries per stripe) so it's a
+capability superset of circle_segments.
 
 ## Testing infrastructure
 

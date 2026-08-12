@@ -36,7 +36,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 2.3 | Smart preview caching | Medium |
 | 2.4 | Performance question (truncated) | Unclear |
 | 2.5 | Auto-close empty chain-module panel | Already fine |
-| 2.6 | Invalid-input-until-blur + red border | Medium |
+| 2.6 | Invalid-input-until-blur + red border | Done |
 | 2.7 | list[T] type display + default Seq range | Medium |
 | 2.8 | Chain Module live preview | Medium |
 | 2.9 | Convert smart shape to dumb (undo-aware) | Large |
@@ -69,7 +69,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 2.36 | Rectangle-selection tool "lost" | Done |
 | 2.37 | Left side panel redesign (bookmarks) | Large |
 | 2.38 | Line dash/dotted custom styles | Large |
-| 2.39 | Simple shapes/lines usable in "subtract" mode | Already fine |
+| 2.39 | Simple shapes/lines usable in "subtract" mode | Done |
 | 2.40 | Module selected → open Shapes Properties panel | Done |
 | 2.41 | Deactivate all svg element effects | Already fine |
 | 2.42 | No shape-module preview when input empty | Already fine |
@@ -216,12 +216,7 @@ This is easy with static lattice but become complicated with deformed lattice as
 
 2.37. Redesign the left side panel: at the top it should have bookmarks with the open section ShapePropsPanels named "Dumb", "Smart", "Module", "Text" "Lattice", "Pattern". They dont need minmize buttons only x button within the bookmarks. Above the layers there is the shapes section which can be collapsed.
 
-2.38. For lines: allow dashed dotted style.
-Allow custom creation of linestyle options:
-- default: solid = return line as is. if selected show no further options.
-- dashed
-- dashed - dotted
-- custom: allows an input of at leas one element. Each element has these params:
+2.38. For lines: allow dashed dotted style. custom: allows an input of at leas one element. Each element has these params:
     + length:float=100
     + round_start:float[0-1]=0
     + round_end:float[0-1]=0
@@ -230,6 +225,8 @@ Allow custom creation of linestyle options:
 For all non solid options: add number input Total length:float=10 that defines the total length of the dash pattern until it repeats.
 Non solid, non custom options shall have the parameters length, round_start, round_end,space_after
 At round=0 its just cut perpendicular to the line. If 1 it should round to half circle. If the the length is too short for the half circles to fit it shall be ensured that full width is reached in the middle.
+- its better to the y height as % of the width by default than as we have it currently
+- eventually the whole line ui needs an overhaul
 
 2.39. Ensure that the simple shapes and lines can also be used in "substract" mode
 
@@ -299,11 +296,12 @@ pending.
 **Already fine, no action needed** (stale notes, or already substantially implemented): 1.4
 (underlying code has changed enough that the "line 514" description no longer matches), 2.19
 (already implemented — `createSvgShapeGroup`/`createSvgNestedGroupShape` in `svg_shape.ts`),
-2.39 (`substractMode` already applies to dumb shapes and line drawing, not just freehand —
-check it still covers every simple-shape/line path before closing), 2.41 (a global `shapesInteractable`
+2.41 (a global `shapesInteractable`
 toggle already exists and drives `pointer-events` on the whole canvas — likely just needs a UI control
-exposed, not new logic), 2.42 (already implemented — `chainIsValid()` explicitly guards on
-`shapes.length === 0` before fetching a preview), 2.5 (referenced an older always-visible
+exposed, not new logic), 2.42 (verified — `chainIsValid()` explicitly guards on
+`shapes.length === 0`, recursively through combine-op secondary inputs, before fetching a preview;
+the other two `/api/chain/execute` call sites are explicit user-triggered Insert/Update actions, not
+implicit previews, so out of scope), 2.5 (referenced an older always-visible
 multi-panel UI, since replaced by the current tab system where only one side panel renders at a
 time by construction — nothing left to build)
 
@@ -313,6 +311,14 @@ It wasn't — the drag interaction itself fell through to the same generic freeh
 `freehand-selection`, with no code path constraining it to a rectangle, so it visibly drew a
 freeform lasso. Fixed; see `CHANGELOG.md`. Lesson: verify the actual interaction, not just that a
 state value/CSS class exists.
+
+*Correction:* 2.39 was likewise first marked "already fine" on the assumption that `substractMode`
+being referenced in every drawing-tool effect's dependency array meant it was wired everywhere. It
+wasn't — the simple-shape tool (rectangle/circle/ellipse/square/triangle) only applied the
+`substract-shape` CSS class and faded the shape out, without ever calling the actual
+`performHoleSubtraction` backend call, and the click-poly tool had zero subtract handling at all
+(right-click-to-finish always created a normal shape). Fixed; see `CHANGELOG.md`. Same lesson as
+2.36: a referenced state value is not proof of a wired code path.
 
 **Found, deliberately not applied — needs a decision:** 2.14 (only true today for the
 `click-only-selection` tool variant; extending to all tools touches drag-select interaction code
