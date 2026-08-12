@@ -9,6 +9,7 @@ from api.func_interface import get_nth_arg_key
 from .shape_operations import SHAPE_OPERATIONS
 from typing import Any, Union, List, Tuple, Literal
 from py_patterns.param_preparation import apply_on_params
+import inspect
 
 
 
@@ -454,6 +455,12 @@ class ShapeModule:
             elif self.operation in SHAPE_OPERATIONS:
                 op_func = SHAPE_OPERATIONS[self.operation]
                 if op_func:  # guard: some entries are placeholder empty strings
+                    # Drop kwargs the function no longer accepts (e.g. a param removed
+                    # from the frontend op definition after older chains/shapes were
+                    # saved with it still set) instead of crashing on a stale key.
+                    sig_params = inspect.signature(op_func).parameters
+                    if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values()):
+                        kwargs = {k: v for k, v in kwargs.items() if k in sig_params}
                     res = op_func(res, *built_args, **kwargs)
 
         # =====================================================

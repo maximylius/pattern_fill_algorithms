@@ -154,6 +154,7 @@ def ext_MultiPolygon(geoms) -> MultiPolygon:
 SHAPE_OPERATIONS: dict[str, Callable] = {
     'simplify': ext_simplify,
     'buffer': ext_buffer,
+    'translate': ext_translate,
     'rotate': ext_rotate,
     'scale': ext_scale,
     'skew': ext_skew,
