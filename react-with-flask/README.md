@@ -257,7 +257,10 @@ truth for roadmap/cleanup status (no separate analysis file anymore).
 
 **Roadmap items done:** 0.10, 1.2, 2.13, 2.27 (partially — naming consolidated into one isolated
 function, no-underscore + starts-at-"1" fixed; the n-gon "n-sided Polygon X" special case is still
-outstanding)
+outstanding), 2.40 (module selected → Shapes Properties panel auto-opens), 2.47 (right-click a
+toolbar split-button = same as clicking its arrow), 2.45 (backend `ext_select_by_index` added to
+`shape_operations.py` — not yet exposed as a pickable operation in ChainModulesPanel's UI, that's a
+separate follow-up), 0.12/2.16 (backend `ext_mirror` added, same caveat — backend-only so far)
 
 **Roadmap items already fine, no action needed** (stale notes, or already substantially implemented):
 1.4 (underlying code has changed enough that the "line 514" description no longer matches), 2.19
@@ -266,7 +269,10 @@ outstanding)
 applied), 2.39 (`substractMode` already applies to dumb shapes and line drawing, not just freehand —
 check it still covers every simple-shape/line path before closing), 2.41 (a global `shapesInteractable`
 toggle already exists and drives `pointer-events` on the whole canvas — likely just needs a UI control
-exposed, not new logic)
+exposed, not new logic), 2.42 (already implemented — `chainIsValid()` explicitly guards on
+`shapes.length === 0` before fetching a preview), 2.5 (referenced an older always-visible
+multi-panel UI, since replaced by the current tab system where only one side panel renders at a
+time by construction — nothing left to build)
 
 **Roadmap items found, deliberately not applied — needs a decision:** 2.35 ("Rx" → "React" risks
 colliding with the framework name, and the pill UI may be sized for a 2-char label), 2.14 (only
@@ -277,13 +283,10 @@ interaction code that's easy to get wrong unsupervised)
 (svg-on-top-of-picture default toggle), 1.9 (fit-to-size viewbox — may partially exist, check
 `useImageLayers.ts` first), 1.10 (hide/show-all sync between layers panel and shapes list), 2.2
 (default-load image path — trivial, but don't hardcode a personal absolute path, needs a decision on
-what "default" should mean), 2.5 (auto-close empty chain-module panel), 2.15 (lattice pre-sets
-dropdown), 2.16/0.12 (mirror-polygon function, backend-only first cut), 2.24 (axis ticks already
-exist; only the cursor-coordinate-in-footer part remains), 2.28 (bind-to-cell single-select dropdown),
-2.30 (bind_skeleton added to ShapeModule's existing operation list), 2.40 (Module selected → auto-open
-Shapes Properties panel), 2.42 (guard: no shape-module preview when input empty), 2.43 (modal button
-row reorder, 'New' default), 2.45 (shape-selector-by-index function — spec is precise enough to
-implement directly), 2.47 (right-click toolbar = same as clicking the arrow)
+what "default" should mean), 2.15 (lattice pre-sets dropdown), 2.24 (axis ticks already exist; only
+the cursor-coordinate-in-footer part remains), 2.28 (bind-to-cell single-select dropdown), 2.30
+(bind_skeleton added to ShapeModule's existing operation list), 2.43 (modal button row reorder,
+'New' default)
 
 **Medium** (real but contained scope; touches existing systems rather than new architecture): 0.2/0.3
 (circle/circle-segment drag-resize — similar to the existing bbox-handle drag system), 0.9 (pattern
@@ -327,7 +330,10 @@ refactor split (zero references, superseded by ongoing work on the real file); b
 nest one level deeper than every other shape type); double-numbered smart shape names ("Circle Rays 1
 1"); API errors showing a bare "HTTP 500" instead of the real message (the JSON error was always
 there, just never parsed); backend rolling error log (`api/api_errors.log`, last 200 lines); e2e test
-suite isolated to a dedicated port so it never has to kill a manually-running dev server.
+suite isolated to a dedicated port so it never has to kill a manually-running dev server; hexagon
+dev-auto-insert was originally sized wrong (used raw backend defaults instead of restoring your
+last-used lattice settings from localStorage like the Lattice tab itself does) and interfered with
+e2e tests (now gated off under `navigator.webdriver`, i.e. any automated browser).
 
 **Testing infrastructure:** 2.22 is underway — `react-with-flask/tests/` (Playwright,
 `npm run test:e2e`) covers canvas load, draw+undo, and multi-shape draw. A foundation, not full
