@@ -30,6 +30,7 @@ import type { PatternCell } from './svg_shape';
 import type { ShapeRings, SvgShape } from './types';
 import { getPreparedTip, drawStyledLine, computeLinePolygon, splitShapeByLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
+import { nextShapeLabel } from './utils/shapeLabels';
 import type {
     Point,
     ShapeId,
@@ -132,21 +133,6 @@ function skewPointsAroundCentroid(points: Point[], xsDeg: number, ysDeg: number)
         x + tanX * (y - cy),
         y + tanY * (x - cx),
     ]);
-}
-
-
-function lowestUnusedLabel(base: string, existingLabels: string[]): string {
-    if (!existingLabels.includes(base)) return base;
-    const prefix = base + ' ';
-    const used = new Set(
-        existingLabels
-            .filter(l => l.startsWith(prefix))
-            .map(l => parseInt(l.slice(prefix.length)))
-            .filter(n => Number.isInteger(n) && n > 0)
-    );
-    let i = 1;
-    while (used.has(i)) i++;
-    return `${base} ${i}`;
 }
 
 
@@ -788,7 +774,7 @@ function P_Shapes() {
                     finalInstance = shapeInstance as SvgShape;
                 }
                 const currentId = id === '' ? Date.now().toString() : id;
-                const autoLabel = label ?? lowestUnusedLabel(labelBase ?? toDefaultLabel(shapeClass), usedLabels);
+                const autoLabel = label ?? nextShapeLabel(labelBase ?? toDefaultLabel(shapeClass), usedLabels);
                 usedLabels.push(autoLabel);
                 if (originType === 'action') {
                     addHoverListeners(finalInstance, currentId);
@@ -2986,7 +2972,7 @@ function P_Shapes() {
             (resultInstance.node as SVGElement).classList.add(shapeClass);
             const newId = Date.now().toString();
             const existingLabels = Object.values(shapes).filter(s => !allIds.includes(s.id)).map(s => s.label ?? '');
-            const newLabel = lowestUnusedLabel(baseLabel, existingLabels);
+            const newLabel = nextShapeLabel(baseLabel, existingLabels);
             const resultRecord: ShapeRecord = { id: newId, shapeClass, shapeInstance: resultInstance, label: newLabel };
             addHoverListeners(resultInstance, newId);
 
@@ -3389,7 +3375,7 @@ function P_Shapes() {
             ? createSvgShapeGroup(container, rings)
             : createSvgShape(container, rings);
         (inst.node as SVGElement).classList.add(cls);
-        const uniqueLabel = lowestUnusedLabel(label, Object.values(shapesRef.current).map(s => s.label ?? ''));
+        const uniqueLabel = nextShapeLabel(label, Object.values(shapesRef.current).map(s => s.label ?? ''));
         createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label: uniqueLabel, origin }], 'action', targetLayerId ?? uniActiveIdRef.current);
         setGhostPolygons(null);
     };
@@ -3410,7 +3396,7 @@ function P_Shapes() {
 
         const inst = createSvgNestedGroupShape(container, patternId, patternCells);
         (inst.node as SVGElement).classList.add('smart-shape');
-        const uniqueLabel = lowestUnusedLabel('Pattern', Object.values(shapesRef.current).map(s => s.label ?? ''));
+        const uniqueLabel = nextShapeLabel('Pattern', Object.values(shapesRef.current).map(s => s.label ?? ''));
         createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'smart-shape', id: '', label: uniqueLabel }], 'action', targetLayerId ?? uniActiveIdRef.current);
         setGhostPolygons(null);
     };
@@ -3531,7 +3517,7 @@ function P_Shapes() {
         }));
 
         const origin: ShapeOriginData = { type: 'text', textParams };
-        const label = lowestUnusedLabel('Text', Object.values(shapesRef.current).map(s => s.label ?? ''));
+        const label = nextShapeLabel('Text', Object.values(shapesRef.current).map(s => s.label ?? ''));
         const inst = createSvgShape(getActiveContainer(), rings);
         (inst.node as SVGElement).classList.add('text-shape');
 
@@ -3627,7 +3613,7 @@ function P_Shapes() {
             const inst = createSvgShape(getActiveContainer(),movedRings);
             (inst.node as SVGElement).classList.add(c.shapeClass);
             const baseLabel = c.label ?? c.shapeClass;
-            const newLabel = lowestUnusedLabel(baseLabel, existingLabels);
+            const newLabel = nextShapeLabel(baseLabel, existingLabels);
             existingLabels.push(newLabel);
             return { shapeInstance: inst, shapeClass: c.shapeClass, id: (ts + idx).toString(), label: newLabel };
         });
@@ -3712,7 +3698,7 @@ function P_Shapes() {
                 const origShape = shapes[origId];
                 const shapeClass = origShape?.shapeClass === 'dumb-shape' ? 'dumb-shape' : 'smart-shape';
                 const origLabel = origShape?.label ?? origId;
-                const skelLabel = lowestUnusedLabel(`${origLabel} Skel`, allExistingLabels());
+                const skelLabel = nextShapeLabel(`${origLabel} Skel`, allExistingLabels());
                 const rings = backendPolygonsToRings(polygons);
                 const newId = Date.now().toString();
                 const resultInstance = createSvgShape(getActiveContainer(),rings);
@@ -3906,7 +3892,7 @@ function P_Shapes() {
         if (!drawInstance.current || polygons.length === 0) return;
         cleanRedoStack();
         const allExistingLabels = () => Object.values(shapes).map(s => s.label ?? '');
-        const finalLabel = lowestUnusedLabel(label, allExistingLabels());
+        const finalLabel = nextShapeLabel(label, allExistingLabels());
         const cls = dumb ? 'dumb-shape' : 'module-shape';
         const origin: ShapeOriginData | undefined = (!dumb && module && chainNode) ? { type: 'module', module, chainNode } : undefined;
         const rings = backendPolygonsToRings(polygons);

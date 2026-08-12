@@ -9,6 +9,7 @@ import { ReactivePicker, ReactiveLayersContext, type LayerOption } from './React
 import ParamEditorModal from './ParamEditorModal';
 import { CalcPicker, isCalculationValue, type CalculationValue } from './CalcPicker';
 import { ConfigStoreContext, type ConfigStore, type ConfigValue } from './RandomizerConfigStore';
+import { nextShapeLabel } from './utils/shapeLabels';
 
 export type ShapeParams = ParamInfo[];
 export type SmartShapesData = Record<string, ShapeParams>;
@@ -544,18 +545,6 @@ function computeInvalidParams(
     return invalid;
 }
 
-function lowestUnusedLabel(base: string, existingLabels: string[]): string {
-    const prefix = base + '_';
-    const used = new Set(
-        existingLabels
-            .filter(l => l.startsWith(prefix))
-            .map(l => parseInt(l.slice(prefix.length)))
-            .filter(n => Number.isInteger(n) && n > 0)
-    );
-    let i = 1;
-    while (used.has(i)) i++;
-    return `${base}_${i}`;
-}
 
 type SmartShapeFormProps = {
     onClose?: () => void;
@@ -659,7 +648,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
 
     // Auto-update instance name when shape selection changes
     useEffect(() => {
-        if (selectedShape) setInstanceName(lowestUnusedLabel(shapeLabel(selectedShape), existingLabels));
+        if (selectedShape) setInstanceName(nextShapeLabel(shapeLabel(selectedShape), existingLabels));
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedShape]);
 
