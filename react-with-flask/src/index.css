@@ -167,9 +167,15 @@ button:focus-visible {
 
   }
 
-  /* Multipolygon groups (<g class="smart-shape …">) — style child paths using the group's class */
+  /* Multipolygon groups (<g class="smart-shape …">) — style child paths using the group's class.
+     Three branches per rule: group directly under root, group one level under a shapes-layer
+     wrapper, and (3rd branch) either case PLUS one more unclassed wrapping group — needed for
+     patterns, whose DOM is [shapes-layer] > g.smart-shape#patternId > g#cellId > path, i.e. one
+     level deeper than every other shape type because of the extra per-cell group. */
   & > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
-  & > g > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path {
+  & > g > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
+  & > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path,
+  & > g > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path {
     stroke: #000;
     stroke-width: 2px;
     vector-effect: non-scaling-stroke;
@@ -178,35 +184,55 @@ button:focus-visible {
   }
 
   & > g.hovered:not(.shapes-layer) > path,
-  & > g > g.hovered:not(.shapes-layer) > path {
+  & > g > g.hovered:not(.shapes-layer) > path,
+  & > g.hovered:not(.shapes-layer) > g > path,
+  & > g > g.hovered:not(.shapes-layer) > g > path {
     stroke-width: 3px;
     fill-opacity: calc(0.7 * var(--layer-opacity, 1));
     transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
   }
   & > g.selected:not(.shapes-layer) > path,
-  & > g > g.selected:not(.shapes-layer) > path {
+  & > g > g.selected:not(.shapes-layer) > path,
+  & > g.selected:not(.shapes-layer) > g > path,
+  & > g > g.selected:not(.shapes-layer) > g > path {
     stroke-width: 3px;
     fill-opacity: calc(0.8 * var(--layer-opacity, 1));
   }
   & > g.selected.hovered:not(.shapes-layer) > path,
-  & > g > g.selected.hovered:not(.shapes-layer) > path {
+  & > g > g.selected.hovered:not(.shapes-layer) > path,
+  & > g.selected.hovered:not(.shapes-layer) > g > path,
+  & > g > g.selected.hovered:not(.shapes-layer) > g > path {
     fill-opacity: calc(1 * var(--layer-opacity, 1));
   }
   & > g.lattice-shape:not(.shapes-layer) > path,
-  & > g > g.lattice-shape:not(.shapes-layer) > path { fill: none; }
+  & > g > g.lattice-shape:not(.shapes-layer) > path,
+  & > g.lattice-shape:not(.shapes-layer) > g > path,
+  & > g > g.lattice-shape:not(.shapes-layer) > g > path { fill: none; }
 
   & > g.dumb-shape:not(.shapes-layer) > path,
-  & > g > g.dumb-shape:not(.shapes-layer) > path    { fill: rgb(var(--layer-color-dumb,  var(--default-dumb-color))); }
+  & > g > g.dumb-shape:not(.shapes-layer) > path,
+  & > g.dumb-shape:not(.shapes-layer) > g > path,
+  & > g > g.dumb-shape:not(.shapes-layer) > g > path    { fill: rgb(var(--layer-color-dumb,  var(--default-dumb-color))); }
   & > g.simple-shape:not(.shapes-layer) > path,
-  & > g > g.simple-shape:not(.shapes-layer) > path  { fill: rgb(var(--layer-simple-dumb, var(--default-simple-color))); }
+  & > g > g.simple-shape:not(.shapes-layer) > path,
+  & > g.simple-shape:not(.shapes-layer) > g > path,
+  & > g > g.simple-shape:not(.shapes-layer) > g > path  { fill: rgb(var(--layer-simple-dumb, var(--default-simple-color))); }
   & > g.text-shape:not(.shapes-layer) > path,
-  & > g > g.text-shape:not(.shapes-layer) > path    { fill: rgb(var(--layer-text-dumb,   var(--default-text-color))); }
+  & > g > g.text-shape:not(.shapes-layer) > path,
+  & > g.text-shape:not(.shapes-layer) > g > path,
+  & > g > g.text-shape:not(.shapes-layer) > g > path    { fill: rgb(var(--layer-text-dumb,   var(--default-text-color))); }
   & > g.smart-shape:not(.shapes-layer) > path,
-  & > g > g.smart-shape:not(.shapes-layer) > path   { fill: rgb(var(--layer-color-smart, var(--default-smart-color))); }
+  & > g > g.smart-shape:not(.shapes-layer) > path,
+  & > g.smart-shape:not(.shapes-layer) > g > path,
+  & > g > g.smart-shape:not(.shapes-layer) > g > path   { fill: rgb(var(--layer-color-smart, var(--default-smart-color))); }
   & > g.chain-shape:not(.shapes-layer) > path,
   & > g > g.chain-shape:not(.shapes-layer) > path,
+  & > g.chain-shape:not(.shapes-layer) > g > path,
+  & > g > g.chain-shape:not(.shapes-layer) > g > path,
   & > g.module-shape:not(.shapes-layer) > path,
-  & > g > g.module-shape:not(.shapes-layer) > path  { fill: rgb(var(--layer-color-chain, var(--default-chain-color))); }
+  & > g > g.module-shape:not(.shapes-layer) > path,
+  & > g.module-shape:not(.shapes-layer) > g > path,
+  & > g > g.module-shape:not(.shapes-layer) > g > path  { fill: rgb(var(--layer-color-chain, var(--default-chain-color))); }
 
   /* --- 3. VERTICES --- */
   & > g > g > circle {
