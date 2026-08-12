@@ -4619,6 +4619,13 @@ function P_Shapes() {
                             onDuplicateLayer={uniDuplicateLayer}
                             onToggleAllVisibility={uniToggleAllVisibility}
                             onUpdateLayerProps={uniUpdateLayerProps}
+                            onFitToLayer={id => {
+                                const layer = uniLayers.find(l => l.id === id);
+                                if (!layer || layer.kind !== 'image') return;
+                                const maxDim = Math.max(layer.svgW, layer.svgH, 1);
+                                setZoom(Math.min(9000 / maxDim, 10));
+                                setViewBoxCenter({ x: layer.svgX + layer.svgW / 2, y: layer.svgY + layer.svgH / 2 });
+                            }}
                             onExportLayer={uniExportLayer}
                             onMoveLayer={(id, dir) => {
                                 setUniLayers(ls => {

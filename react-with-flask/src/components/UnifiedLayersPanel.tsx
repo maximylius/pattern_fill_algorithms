@@ -29,13 +29,15 @@ interface Props {
   onUpdateLayerProps: (id: string, props: Partial<UnifiedLayer>) => void;
   onExportLayer: (layer: UnifiedLayer, format: 'png' | 'jpg') => void;
   onMoveLayer: (id: string, dir: 'up' | 'down') => void;
+  /** Sets the viewbox so this image layer fills the canvas. */
+  onFitToLayer?: (id: string) => void;
 }
 
 export default function UnifiedLayersPanel({
   layers, activeId, allHidden,
   onSetActive, onAddShapesLayer, onAddImageLayer,
   onRemoveLayer, onDuplicateLayer, onToggleAllVisibility,
-  onUpdateLayerProps, onExportLayer, onMoveLayer,
+  onUpdateLayerProps, onExportLayer, onMoveLayer, onFitToLayer,
 }: Props) {
   const [editingId, setEditingId]     = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
@@ -247,6 +249,10 @@ export default function UnifiedLayersPanel({
                           }}
                           style={{ fontSize: '0.68rem' }} />
                       </div>
+                      {onFitToLayer && (
+                        <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%' }}
+                          onClick={() => onFitToLayer(layer.id)}>Fit to Size</Button>
+                      )}
                       {(layer as ImageLayerEntry).pixels && (
                         <div className="d-flex gap-1 mt-1">
                           <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flex: 1 }}
