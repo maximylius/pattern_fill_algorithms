@@ -32,6 +32,18 @@ or listed as done here.
 
 2.6. `renderSimpleInput` (randomizer sub-form) and `TupleEditor` now route through the existing `NumericInput` component instead of a native `<Form.Control type="number">`, so every numeric input in the app consistently accepts `.`/`,` as the decimal separator and stays invalid-with-red-border until blur instead of silently reverting mid-typing.
 
+1.6. Image layers can now be rotated (-180 to 180) via a slider in the layers panel, applied as an SVG `rotate()` transform around the layer's own center.
+
+2.2. Startup auto-load of a default image into the first image layer (found already in-progress, uncommitted, before this pass) — finished off: hardened the backing `/api/image/local-file` endpoint to only serve files inside the project directory (it was an unauthenticated arbitrary-file-read otherwise), and gated the frontend auto-load behind `navigator.webdriver` so e2e runs aren't affected, matching the existing hexagon-auto-insert convention.
+
+2.15. Added a collapsed-by-default "Select pre-sets" dropdown under Lattice Type — Square Lattice and Rhombus Lattice presets for Quadrilateral Lattice, applied by merging preset args into the current form state. The preset registry is keyed by lattice name so more can be added for other lattice types later.
+
+2.24. Axis ticks and the cursor-coordinate footer were already fully implemented and committed (`svg_grid.tsx`'s zoom-aware tick marks, `P_Shapes.tsx`'s ref-based cursor position readout) — verified both work correctly, no code changes needed.
+
+2.28. Bind-to-cell input changed from the generic multi-select `ShapeSelector` to a plain single-select dropdown, so only one cell shape can be bound at a time as asked. Default-to-last-created-center-element behavior was already correct.
+
+2.43. `ListItemEditorModal` and `ParamEditorModal` (the "add randomizer/sequence/reactive" modals) now show an explicit "New" button alongside Link/Copy, selected by default, positioned in the row below the type tabs — previously "New" was only an implicit state with no visible button, and the two modals placed the row inconsistently relative to each other.
+
 2.39. Subtract mode was only really wired for the freehand and line-drawing tools. The simple-shape tool (rectangle/circle/ellipse/square/triangle) applied the `substract-shape` CSS class and faded the drawn shape out, but never called the backend hole-subtraction; click-poly had no subtract handling at all. Both now mirror freehand's bounding-box-intersect + `performHoleSubtraction` call. Root-caused and fixed a related bug along the way: click-poly could only ever place its first point in a browser session — see "Non-roadmap cleanup" below.
 
 ---

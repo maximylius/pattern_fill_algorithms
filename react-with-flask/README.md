@@ -24,7 +24,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 1.3 | Auto-pre-select Randomizer type by param type | Large |
 | 1.4 | api.py param defaults fallback | Already fine |
 | 1.5 | Combine layers (order/opacity/export) | Large |
-| 1.6 | Image layer rotation slider | Easy |
+| 1.6 | Image layer rotation slider | Done |
 | 1.7 | SVG-on-top-of-picture default toggle | Medium |
 | 1.8 | Layer color picker/opacity + centroid markers overlay | Medium |
 | 1.9 | Image layer "Fit to Size" button | Done |
@@ -32,7 +32,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 1.11 | Custom .py script upload UI | Large |
 | 1.12 | Randomness/scaling design question | Large |
 | 2.1 | Improve UI for Polygon N side | Medium |
-| 2.2 | Default-load image path | Easy |
+| 2.2 | Default-load image path | Done |
 | 2.3 | Smart preview caching | Medium |
 | 2.4 | Performance question (truncated) | Unclear |
 | 2.5 | Auto-close empty chain-module panel | Already fine |
@@ -45,7 +45,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 2.12 | Sensible py/svg scaling factor | Large |
 | 2.13 | "Show More"/"Show Less" labels | Done |
 | 2.14 | Empty-canvas click deselects (unless Ctrl) | Needs decision |
-| 2.15 | Lattice pre-sets dropdown | Easy |
+| 2.15 | Lattice pre-sets dropdown | Done |
 | 2.16 | Mirror polygon along axis/point | Done |
 | 2.17 | Polygon cutter tool | Large |
 | 2.18 | Unit cell deform tool | Large |
@@ -54,11 +54,11 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 2.21 | Extractable value-range-per-arg function | Medium |
 | 2.22 | Automated UI testing setup | In progress |
 | 2.23 | Custom Randomizer/Reactive function editor | Large |
-| 2.24 | Axis ticks + cursor coordinate footer | Easy |
+| 2.24 | Axis ticks + cursor coordinate footer | Done |
 | 2.25 | Insert dumb-shape/subtract mid-freehand-draw | Medium |
 | 2.26 | Data-model rewrite (German Pydantic/SQLite prompt) | Large |
 | 2.27 | Shape naming rework (underscores, n-gon special case) | Done (partial) |
-| 2.28 | Bind-to-cell single-select dropdown | Easy |
+| 2.28 | Bind-to-cell single-select dropdown | Done |
 | 2.29 | Random input pre-select type (dup. of 1.3) | Large |
 | 2.30 | bind_skeleton in ShapeModule operation list | Done |
 | 2.31 | "Bounding box" (no detail given) | Unclear |
@@ -73,7 +73,7 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 | 2.40 | Module selected → open Shapes Properties panel | Done |
 | 2.41 | Deactivate all svg element effects | Already fine |
 | 2.42 | No shape-module preview when input empty | Already fine |
-| 2.43 | Randomizer modal button row reorder | Easy |
+| 2.43 | Randomizer modal button row reorder | Done |
 | 2.44 | Nested Randomizer/ReactiveInput support | Large |
 | 2.45 | Shape-selector-by-index function | Done |
 | 2.46 | Nested shape groups + pattern wrapper ids + seed reuse | Large |
@@ -120,8 +120,6 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 
 1.5. add function to combine layers - allows to order them which overlaps which and set individual opacity. When this layer is then exported or used within pixel_to_np_array: the following should happen: first an envelope around the combined layer shall be drawn. and they shall be combined into one .png or .jpg - with empty space whereever no layer covers the space.
 
-1.6. Also the image layer should expose the function to rotate picture with a slider from -180 to 180.
-
 1.7. When in the image processing page at the bottom of the layer list, there shall be an option = default = True whether to display the svg on top of picture or not.
 
 1.8. to layer: add color picker and opacity slider. integrate Centroid markers overlay into main svg. Choose x as marker for dumb shapes and import { CgSmartphoneChip } from "react-icons/cg"; as marker for smart shapes
@@ -135,8 +133,6 @@ Numbering never changes, even when an item is finished and moves to `CHANGELOG.m
 ## 2. Low priority
 
 2.1. Improve ui for Polygon N side
-
-2.2. by default load "C:\Users\econometrics\Documents\Privat\pattern_fill_algorithms\pattern_pngs\Abstraction Moderne 2d" into image layer
 
 2.3. be clever with the preview: if the preview has been generated and no parameters has been changed and re-roll random hasnt been clicked, then just use the result from the preview instead of tasking a new calculation.
 
@@ -162,8 +158,6 @@ if not polygon.is_valid:
 
 2.14. When clicking in an empty space of the canvas - if no drawing is made and no shape is clicked the current selection shall be removed (unless ctrl is hold)
 
-2.15. under lattice type there shall be another expandable option called select pre-sets that allows to select from pre-sets dropdown. Quadrilateral: Square Lattice, Rhombus Lattice, more complex ones.
-
 2.17. Propably the easiest would be a Polygon cutter tool: Allows to draw or click lines that can snap to vertices (default True for selected Polygons, snap radius defaul = x px, default False: all visible Polygons)
 
 2.18. Also there should be a tool to deform the unit cell
@@ -179,8 +173,6 @@ if not polygon.is_valid:
 2.23. Allow user to create new functions for inputs: Randomizer, Reactive via add new. Prepopulate code with helpers. For starters import
 np.random: random, integers, standard_normal, choice, shuffle, permutation, normal, uniform, binomial, poisson
 math: ceil, floor, sqrt, pow, fabs, exp, log, log10, sin, cos, tan, degrees, radians, factorial, gcd
-
-2.24. Add axis ticks. Add the coordinate of the current cursor position in svg in the footer.
 
 2.25. While drawing a new shape via freehand or click poly, insert dumb shapes or "Substract Polygon"
 
@@ -198,8 +190,6 @@ Klassenmodell: Nutze Pydantic (V2) für die Datenklassen. Implementiere eine Bas
 Aufgabe für dich
 Erstelle das Pydantic-Modell für die Shapes.Schreibe eine Manager-Klasse, die das Speichern und Laden der Shapes in die/aus der SQLite-Datenbank übernimmt.Implementiere eine Methode zur Abhängigkeitsauflösung, die beim Laden aus der ID-Referenz im JSON wieder eine echte Objekt-Referenz im Python-Code macht.
 Tipp für dich: Wenn du diesen Prompt nutzt, kannst du den Assistenten bitten, zuerst mit dem Pydantic-Modell anzufangen, damit ihr Schritt für Schritt vorgeht. Möchtest du, dass ich direkt hier mit dem ersten Teil (den Klassen) starte?
-
-2.28. The input field for bind to cell shall be a dropdown allowing only sinlge selection. (default should stay the last created center element.)
 
 2.29. Whwn adding a Random input it shall preselect the appropriate input type and prepoluate it. Also make sure to take into account what type the parameter should be (e.g. list for choices)
 
@@ -233,9 +223,6 @@ At round=0 its just cut perpendicular to the line. If 1 it should round to half 
 2.41. There should be an option to deactivate all svg element effects making them non clickable or hoverable
 
 2.42. it should not try to create a preview for shape module when shapes input is empty.
-
-2.43. the modal to add randomizer, sequence, reactive should have the buttons
-'New', 'Link', 'Copy' not in the top line but in the second row. 'New' shall be selected by default.
 
 2.44. Also make sure create an adjusted version to exhibit_inputs and resolveRandomizer accounting for the fact that in the future it should be able to nested - parameters of randomizer might be reactiveInputs and or randomizer. Also reactiveInputs might be more reactiveInputs or randomizer. If their is nested reactiveInput.
 
