@@ -702,11 +702,16 @@ function P_Shapes() {
         const handler = (e: MouseEvent) => {
             e.stopPropagation();
             e.preventDefault();
-            const target = e.target as Element;
             let pickedId: string | null = null;
-            if (target instanceof SVGPathElement) {
-                const shapeId = elementToShapeIdRef.current.get(target);
-                if (shapeId) pickedId = shapeId;
+            // Walk up from the click target to the nearest registered shape node — a click
+            // on a multi-ring shape (SvgGroupShape, e.g. circle_segments/circle_sectors/ngon
+            // with cuts) lands on an inner <path> child, not the <g> that's actually keyed
+            // in elementToShapeIdRef, so a direct Map.get(target) would miss it.
+            let el: Element | null = e.target as Element;
+            while (el && el !== drawingArea) {
+                const shapeId = elementToShapeIdRef.current.get(el);
+                if (shapeId) { pickedId = shapeId; break; }
+                el = el.parentElement;
             }
             chainPickCallbackRef.current?.(pickedId);
             chainPickCallbackRef.current = null;
@@ -1175,7 +1180,7 @@ function P_Shapes() {
             // )
             drawInstance.current.node.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
         }
-    }, [shapesInteractable]);
+    }, [shapesInteractable, svgIsReady]);
 
     // Setup listeners to draw polygon by outline
     useEffect(() => {
@@ -1222,7 +1227,7 @@ function P_Shapes() {
                 points.push(getCoords(e));
                 if (!poly) {
                     poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
-                    poly.node.classList.add(toShapeClass(shapeType));
+                    poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
                     console.log("new poly:", poly);
                 }
                 poly.plot(points);
@@ -1237,12 +1242,29 @@ function P_Shapes() {
                 if (points.length > 0) {
                     e.preventDefault();
                     if (points.length >= 3) {
-                        if (!shapeType.includes('selection')) {
-                            cleanRedoStack();
+                        if (substractMode) {
+                            poly!.node.classList.add('fade-out');
+                            const pathBounds = getPathBoundingBox(points);
+                            const affectedShapeIds: ShapeId[] = [];
+                            for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                                const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
+                                if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
+                                    affectedShapeIds.push(shapeId as ShapeId);
+                                }
+                            }
+                            if (affectedShapeIds.length > 0) {
+                                performHoleSubtraction(affectedShapeIds, points);
+                            }
+                            const polyElement = poly!.node as unknown as Element;
+                            setTimeout(() => polyElement.remove(), 1000);
+                        } else {
+                            if (!shapeType.includes('selection')) {
+                                cleanRedoStack();
+                            }
+                            createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }]);
                         }
-                        createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }]);
                     }
-                    stopDrawing(poly);
+                    if (!substractMode || points.length < 3) stopDrawing(poly);
                     poly = null;
                     points = [];
                 } else {
@@ -1464,12 +1486,25 @@ function P_Shapes() {
                 poly.plot(finalPoints as any);
 
                 if (substractMode) {
+                    // Perform subtraction (mirrors freehand/line-tool subtract-mode logic)
+                    const pathBounds = getPathBoundingBox(finalPoints as Point[]);
+                    const affectedShapeIds: ShapeId[] = [];
+                    for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                        const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
+                        if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
+                            affectedShapeIds.push(shapeId as ShapeId);
+                        }
+                    }
+                    if (affectedShapeIds.length > 0) {
+                        performHoleSubtraction(affectedShapeIds, finalPoints as Point[]);
+                    }
+
                     poly.node.classList.add('fade-out');
                     const node = poly.node as unknown as Element;
                     setTimeout(() => node.remove(), 1000);
                 } else {
                     console.log("Punkte nach Workaround (Anzahl):", finalPoints.length);
-                    
+
                     // 4. Übergabe an createShapes
                     createShapes(e, [{ 
                         shapeInstance: poly, 

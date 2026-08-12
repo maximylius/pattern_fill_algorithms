@@ -230,6 +230,7 @@ export default function ShapeToolbar({
                     <Button variant="link"
                         onClick={endingClickPoly ? onEndClickPolygon : () => setShapeType(drawingTool)}
                         onContextMenu={e => { e.preventDefault(); setDrawingMenuOpen(v => !v); }}
+                        data-testid="tool-drawing"
                         style={{
                             flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -249,6 +250,7 @@ export default function ShapeToolbar({
                                 return (
                                     <button key={kind}
                                         onClick={() => { setDrawingTool(kind); setShapeType(kind); if (!isLineTool) setDrawingMenuOpen(false); }}
+                                        data-testid={`drawing-tool-${kind}`}
                                         style={menuItemStyle(drawingTool === kind)}>
                                         <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
                                         {label}
@@ -484,7 +486,7 @@ export default function ShapeToolbar({
                     {substractMode ? 'Mode: Substract' : 'Mode: Add'}
                 </Tooltip>
             }>
-                <Button variant="link" onClick={() => setSubstractMode(!substractMode)} style={{
+                <Button variant="link" onClick={() => setSubstractMode(!substractMode)} data-testid="tool-substract-toggle" style={{
                     width: '2.25rem', height: '2.25rem',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     fontSize: '1.15rem', padding: 0, textDecoration: 'none',
