@@ -999,6 +999,7 @@ def _pts_to_geom(polys_list):
 _COMBINE_OPS = frozenset({
     'intersection', 'difference_left', 'difference_right',
     'symmetric_difference', 'union', 'group', 'skeleton_of', 'bind_to_cell',
+    'bind_skeleton',
 })
 
 

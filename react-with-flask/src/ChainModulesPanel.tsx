@@ -63,6 +63,7 @@ const OPERATIONS: OpDef[] = [
   { value: 'skeleton_of',          label: 'Skeleton of',          group: 'combine' },
   { value: 'union',                label: 'Union',                group: 'combine' },
   { value: 'group',                label: 'Group',                group: 'combine' },
+  { value: 'bind_skeleton',        label: 'Bind Skeleton',        group: 'combine' },
   {
     value: 'buffer', label: 'Buffer', group: 'edit',
     params: [
