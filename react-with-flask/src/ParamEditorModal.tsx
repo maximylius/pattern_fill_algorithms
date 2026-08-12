@@ -220,55 +220,7 @@ export default function ParamEditorModal({
             </Modal.Header>
 
             <Modal.Body style={{ padding: '12px 14px' }}>
-                {/* ── Link / Copy section (shown when saved configs exist) ── */}
-                {hasExistingConfigs && (
-                    <div className="mb-3">
-                        <div className="d-flex align-items-center gap-1 flex-wrap">
-                            {(['link', 'copy'] as const).map(mode => {
-                                const active = linkCopyMode === mode;
-                                return (
-                                    <button
-                                        key={mode}
-                                        onClick={() => {
-                                            const next = active ? 'none' : mode;
-                                            setLinkCopyMode(next);
-                                            if (next === 'none') setSelectedConfigId('');
-                                        }}
-                                        style={{
-                                            fontSize: '0.72rem', padding: '2px 10px',
-                                            border: '1px solid',
-                                            borderRadius: '4px',
-                                            cursor: 'pointer',
-                                            background: active ? '#1e3a5f' : '#f8f9fa',
-                                            borderColor: active ? '#1e3a5f' : '#adb5bd',
-                                            color: active ? '#fff' : '#495057',
-                                            fontWeight: active ? 600 : 400,
-                                        }}>
-                                        {mode === 'link' ? 'Link' : 'Copy'}
-                                    </button>
-                                );
-                            })}
-
-                            {linkCopyMode !== 'none' && (
-                                <Form.Select
-                                    size="sm"
-                                    value={selectedConfigId}
-                                    onChange={e => {
-                                        setSelectedConfigId(e.target.value);
-                                        if (e.target.value) loadConfig(e.target.value);
-                                    }}
-                                    style={{ fontSize: '0.72rem', flex: 1, minWidth: '8rem' }}>
-                                    <option value="">— select config —</option>
-                                    {configStore.configs.filter(c => !isSeqItem(c.value)).map(c => (
-                                        <option key={c.id} value={c.id}>{c.label}</option>
-                                    ))}
-                                </Form.Select>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                {/* Tab switcher */}
+                {/* Tab switcher (row 1) */}
                 <div className="d-flex gap-1 mb-3">
                     {tabDefs.map(t => {
                         const active = tab === t.key;
@@ -292,6 +244,53 @@ export default function ParamEditorModal({
                             </button>
                         );
                     })}
+                </div>
+
+                {/* New / Link / Copy mode row (row 2) — "New" selected by default */}
+                <div className="mb-3">
+                    <div className="d-flex align-items-center gap-1 flex-wrap">
+                        {(['none', 'link', 'copy'] as const).map(mode => {
+                            const active = linkCopyMode === mode;
+                            const disabled = mode !== 'none' && !hasExistingConfigs;
+                            return (
+                                <button
+                                    key={mode}
+                                    disabled={disabled}
+                                    onClick={() => {
+                                        setLinkCopyMode(mode);
+                                        if (mode === 'none') setSelectedConfigId('');
+                                    }}
+                                    style={{
+                                        fontSize: '0.72rem', padding: '2px 10px',
+                                        border: '1px solid',
+                                        borderRadius: '4px',
+                                        cursor: disabled ? 'not-allowed' : 'pointer',
+                                        background: active ? '#1e3a5f' : '#f8f9fa',
+                                        borderColor: active ? '#1e3a5f' : '#adb5bd',
+                                        color: active ? '#fff' : (disabled ? '#ccc' : '#495057'),
+                                        fontWeight: active ? 600 : 400,
+                                    }}>
+                                    {mode === 'none' ? 'New' : mode === 'link' ? 'Link' : 'Copy'}
+                                </button>
+                            );
+                        })}
+
+                        {linkCopyMode !== 'none' && (
+                            <Form.Select
+                                size="sm"
+                                value={selectedConfigId}
+                                onChange={e => {
+                                    setSelectedConfigId(e.target.value);
+                                    if (e.target.value) loadConfig(e.target.value);
+                                }}
+                                style={{ fontSize: '0.72rem', flex: 1, minWidth: '8rem' }}>
+                                <option value="">— select config —</option>
+                                {configStore.configs.filter(c => !isSeqItem(c.value)).map(c => (
+                                    <option key={c.id} value={c.id}>{c.label}</option>
+                                ))}
+                            </Form.Select>
+                        )}
+                    </div>
                 </div>
 
                 {/* ── Randomizer form ───────────────────────────────────────── */}
