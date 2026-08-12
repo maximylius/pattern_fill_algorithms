@@ -6,8 +6,32 @@ import os
 import locale
 import inspect
 import traceback
-from shapely.affinity import translate, scale
 from shapely.geometry import Polygon, MultiPolygon, LinearRing
+from api.py_patterns.models.shape_operations import (
+    ext_buffer, 
+    ext_simplify, 
+    ext_rotate, 
+    ext_scale, 
+    ext_skew, 
+    ext_translate, 
+    ext_affine_transform,
+    ext_unary_union, 
+    ext_intersection, 
+    ext_union, 
+    ext_difference, 
+    ext_symmetric_difference,
+    ext_convex_hull, 
+    ext_envelope, 
+    ext_buffer_steps, 
+    ext_buffered_envelope_steps, 
+    ext_MultiPolygon
+)
+from api.py_patterns.models.context import Context
+from api.py_patterns.models.smart_shape import SmartShape
+from api.py_patterns.models.shape_module import ShapeModule
+from api.py_patterns.models.pattern_module import PatternModule
+
+
 
 # Ensure "." is used as decimal separator everywhere
 try:
@@ -24,20 +48,30 @@ CORS(app)
 # Utility Functions
 # ============================================================================
 
-def geometry_to_coords(geom):
-    """Convert Shapely geometry to [[exterior, hole1, ...], ...] format."""
+# Fixed scale applied when converting Python/Shapely coordinates to SVG units.
+# 1 Python unit → SHAPE_SCALE SVG units.  Must match the frontend constant.
+SHAPE_SCALE = 1#000
+
+def geom_to_coords(geom):
+    """Return [[exterior, hole1, ...], ...] — one sub-list per polygon part."""
     if geom is None or geom.is_empty:
         return []
-    if hasattr(geom, 'geoms'):
+    if isinstance(geom, MultiPolygon):
         return [
             [list(map(list, p.exterior.coords))] + [list(map(list, h.coords)) for h in p.interiors]
             for p in geom.geoms if not p.is_empty
         ]
-    if hasattr(geom, 'exterior'):
+    if isinstance(geom, Polygon):
         return [
             [list(map(list, geom.exterior.coords))] + [list(map(list, h.coords)) for h in geom.interiors]
         ]
     return []
+
+def scale_coords(coords):
+    """Apply SHAPE_SCALE to every coordinate in a geom_to_coords result."""
+    return [[[[x * SHAPE_SCALE, y * SHAPE_SCALE] for x, y in ring]
+              for ring in part]
+             for part in coords]
 
 
 def rings_to_polygon(rings):
@@ -76,75 +110,137 @@ def rings_to_polygon(rings):
         print(f"[DEBUG] Error in rings_to_polygon (list format): {e}, rings[0] type: {type(rings[0])}", file=sys.stderr)
         return None
 
+def rings_list_to_geom(rings_list):
+    polys = [p for p in (rings_to_polygon(r) for r in rings_list) if p is not None and not p.is_empty]
+    if not polys:
+        return None
+    return polys[0] if len(polys) == 1 else ext_MultiPolygon(polys)
+
+
+def _sample_reactive_dict(d):
+    """Wrap a ``__reactive__`` dict as a ReactiveInput instance."""
+    import inspect
+    from api.py_patterns.models.inputs import ReactiveInput
+    sig = inspect.signature(ReactiveInput.__init__)
+    valid_params = {k for k in sig.parameters if k != 'self'}
+    kwargs = {k: d[k] for k in valid_params if k in d and d[k] is not None}
+    return ReactiveInput(**kwargs)
+
+def apply_classes(param):
+    if isinstance(param, dict):
+        if param.get('__reactive__'):
+            from api.py_patterns.models.inputs import ReactiveInput
+            import inspect
+            sig = inspect.signature(ReactiveInput.__init__)
+            valid_params = {k for k in sig.parameters if k != 'self'}
+            kwargs = {k: apply_classes(v) for k, v in param.items()
+                      if not k.startswith('_') and k in valid_params and v is not None}
+            param = ReactiveInput(**kwargs)
+        # Instantiate Randomizer from {"__type__": "RandomizerUniform", ...} dicts
+        elif '__type__' in param:
+            import api.py_patterns.models.randomizer as randomizer
+            cls = getattr(randomizer, param['__type__'], None)
+            if cls is not None:
+                # 'realization' is a frontend-only field — never a valid Randomizer kwarg
+                kwargs = {k: apply_classes(v) for k, v in param.items() if not k.startswith('_') and k != 'realization' and v is not None and v != ''}
+                param = cls(**kwargs)
+        elif hasattr(param, 'shapeClass'): # only placeholder code. TODO finish.
+            if param['shapeClass'] == 'module-shape':
+                from api.py_patterns.models.shape_module import ShapeModule
+                param['id']
+                param['label']
+                param['origin']
+                pass
+            elif param['shapeClass'] == 'smart-shape':
+                from api.py_patterns.models.smart_shape import SmartShape
+                param['id']
+                param['label']
+                param['origin']
+                pass
+            elif param['shapeClass'] == 'dump-shape':
+                param = param['geom']
+            else:
+                pass
+        else:
+            param = {k: apply_classes(v) for k, v in param.items()}
+    elif isinstance(param,list):
+        param = [apply_classes(el) for el in param]
+    return param
 
 def clean_function_args(func, args, set_plot_false=True):
-    """Clean and validate function arguments, handling randomizers and skipping invalid types."""
+    """Clean and validate function arguments, handling randomizers, reactive inputs, and skipping invalid types."""
     sig = inspect.signature(func)
-    clean_args = {}
-    for k, v in args.items():
-        if k not in sig.parameters:
-            continue
-        # Skip repr()-style strings (e.g. "<function linear_transformer …>")
-        if isinstance(v, str) and v.startswith('<'):
-            continue
-        # Instantiate Randomizer from {"__type__": "RandomizerUniform", ...} dicts
-        if isinstance(v, dict) and '__type__' in v:
-            import py_patterns.randomizer as _rnd
-            cls = getattr(_rnd, v['__type__'], None)
-            if cls is not None:
-                kwargs = {ck: cv for ck, cv in v.items() if ck != '__type__' and cv is not None and cv != ''}
-                v = cls(**kwargs)
-        clean_args[k] = v
-    if set_plot_false:
+    clean_args = {k: apply_classes(v) for k, v in args.items() if k in sig.parameters}
+    if set_plot_false and 'plot' in sig.parameters and not 'plot' in clean_args:
         clean_args['plot'] = False
     return clean_args
 
-
-def get_smart_shapes_function_map():
-    """Get function map for smart shapes (circles, hexagon, ngon, lattices)."""
-    from py_patterns.smart_shapes.circle_rays import create_circle_rays
-    from py_patterns.smart_shapes.circle_sectors import create_circle_sectors
-    from py_patterns.smart_shapes.module_hex import create_smart_hex
-    from py_patterns.smart_shapes.ngon import create_ngon
-    from py_patterns.smart_shapes.std_lattice import create_lattice
-    from py_patterns.smart_shapes.hex_lattice import create_hex_lattice
-    from py_patterns.smart_shapes.kairo_lattice import create_kairo_lattice
-    from py_patterns.smart_shapes.octa_sq_lattice import create_octa_sq_lattice
-
-    func_map = {
-        'create_circle_rays': create_circle_rays,
-        'create_circle_sectors': create_circle_sectors,
-        'create_smart_hex': create_smart_hex,
-        'create_ngon': create_ngon,
-        'Quadrilateral Lattice': create_lattice,
-        'Hexagon Lattice': create_hex_lattice,
-        'Kairo-Pentagon Lattice': create_kairo_lattice,
-        'Octagon Square Lattice': create_octa_sq_lattice,
-    }
-    return func_map
+def _flatten_lattice_result(result):
+    """Flatten list[list[Polygon|list[Polygon]]] lattice result to a flat list of Polygons."""
+    flat = []
+    for row in result:
+        for cell in row:
+            if isinstance(cell, list):
+                flat.extend(p for p in cell if p is not None and not p.is_empty)
+            elif cell is not None and not cell.is_empty:
+                flat.append(cell)
+    return flat
 
 
-def get_lattice_function_map():
-    """Get function map for lattice elements."""
-    from py_patterns.smart_shapes.std_lattice import create_lattice
-    from py_patterns.smart_shapes.hex_lattice import create_hex_lattice
-    from py_patterns.smart_shapes.kairo_lattice import create_kairo_lattice
-    from py_patterns.smart_shapes.octa_sq_lattice import create_octa_sq_lattice
-    from py_patterns.smart_shapes.trgl_lattice import create_trgl_lattice
 
-    func_map = {
-        'create_lattice': create_lattice,
-        'create_hex_lattice': create_hex_lattice,
-        'create_kairo_lattice': create_kairo_lattice,
-        'create_octa_sq_lattice': create_octa_sq_lattice,
-        'create_trgl_lattice': create_trgl_lattice,
-        'Quadrilateral Lattice': create_lattice,
-        'Hexagon Lattice': create_hex_lattice,
-        'Kairo-Pentagon Lattice': create_kairo_lattice,
-        'Octagon Square Lattice': create_octa_sq_lattice,
-        'Triangle Lattice': create_trgl_lattice,
-    }
-    return func_map
+@app.route('/api/image/local-file', methods=['GET'])
+def serve_local_image():
+    path = request.args.get('path', '')
+    if not path or not os.path.isfile(path):
+        return jsonify({'error': 'File not found'}), 404
+    import base64
+    ext = os.path.splitext(path)[1].lower().lstrip('.')
+    mime = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'gif': 'image/gif', 'webp': 'image/webp'}.get(ext, 'image/png')
+    with open(path, 'rb') as f:
+        b64 = base64.b64encode(f.read()).decode()
+    return jsonify({'image': f'data:{mime};base64,{b64}'})
+
+
+@app.route('/api/image/pixel-color-score', methods=['POST'])
+def pixel_color_score():
+    import base64 as _b64
+    import io as _io
+    try:
+        from PIL import Image as _Image
+        import numpy as _np
+        import matplotlib.cm as _cm
+        data = request.get_json()
+        image_b64 = data.get('image', '')
+        colors = data.get('colors', [])       # list of hex strings e.g. ['#ff0000', ...]
+        weights = data.get('weights', [])     # list of floats
+        sigma = float(data.get('sigma', 15.0))
+        cmap = data.get('cmap', 'binary')
+
+        if not image_b64 or not colors or not weights:
+            return jsonify({'error': 'Missing image, colors or weights'}), 400
+
+        # Decode base64 image
+        raw = _b64.b64decode(image_b64.split(',')[-1])
+        img_np = _np.array(_Image.open(_io.BytesIO(raw)).convert('RGB')) / 255.0
+
+        from py_patterns.pixel_transformer import get_pixel_color_score
+        score_map = get_pixel_color_score(img_np, colors, weights, default_sigma=sigma)
+        # t
+        # TODO move this functionality to pixel_transformer
+        # Convert score map to image via colormap (same logic as save_score_as_image)
+        mapper = _cm.get_cmap(cmap)
+        rgba = mapper(score_map)
+        rgb = (_np.clip(rgba[..., :3], 0, 1) * 255).astype(_np.uint8)
+        result_img = _Image.fromarray(rgb)
+
+        buf = _io.BytesIO()
+        result_img.save(buf, format='PNG')
+        b64_out = _b64.b64encode(buf.getvalue()).decode()
+        return jsonify({'image': f'data:image/png;base64,{b64_out}'})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
 
 @app.route('/api/process-shapes', methods=['POST'])
 def process_shapes():
@@ -175,7 +271,7 @@ def delete_shapes():
 
 @app.route('/api/load-interface/progress-easing/defaults', methods=['GET'])
 def get_progress_easing_defaults():
-    from py_patterns.func_interface import get_default_params_for_funcs_from_progress_easing
+    from api.func_interface import get_default_params_for_funcs_from_progress_easing
     return jsonify(get_default_params_for_funcs_from_progress_easing())
 
 
@@ -185,39 +281,77 @@ def get_progress_easing_values():
     func_name = data.get('func_name')
     kwargs = {k: v for k, v in data.get('kwargs', {}).items()}
     import py_patterns.progress_easing as progress_easing
-    from py_patterns.func_interface import get_vals_non_default_params
+    from api.func_interface import get_vals_non_default_params
     result = get_vals_non_default_params(func_name, progress_easing, kwargs=kwargs)
     return jsonify({'values': result['values']})
 
 
+def _resolve_randomizer_to_native(rand):
+    """Run a single Randomizer instance and return a JSON-serialisable Python value."""
+    import numpy as _np
+    result = rand.run()
+    if isinstance(result, _np.ndarray):
+        return result.item() if result.size == 1 else result.tolist()
+    return result.item() if hasattr(result, 'item') else result
+
+
 @app.route('/api/load-interface/smart-shapes/generate', methods=['POST'])
 def generate_smart_shape():
-    from shapely.affinity import scale
+    from api.py_patterns.models.smart_shape import SmartShape
+    from api.func_interface import get_smart_shapes_function_map
+    from api.py_patterns.models.randomizer import Randomizer
+
     try:
         data = request.get_json()
         shape_name = data.get('shape_name')
         args = data.get('args', {})
-        scale_xy = data.get('scale', [1, 1])  # Default scale values
+        scale_xy = data.get('scale', [1, 1])
 
         func_map = get_smart_shapes_function_map()
         func = func_map.get(shape_name)
         if func is None:
             return jsonify({'error': f'Unknown shape: {shape_name}', 'available_shapes': list(func_map.keys())}), 400
 
+        # Resolve raw arg dicts (Randomizer/ReactiveInput) into Python objects
         clean_args = clean_function_args(func, args)
-        result = func(**clean_args)
 
-        # Apply scale if specified
-        try:
-            scale_x = scale_xy[0] if isinstance(scale_xy, (list, tuple)) and len(scale_xy) > 0 else 1
-            scale_y = scale_xy[1] if isinstance(scale_xy, (list, tuple)) and len(scale_xy) > 1 else 1
-            if scale_x != 1 or scale_y != 1:
-                result = scale(result, scale_x, scale_y)
-        except:
-            pass
+        # Eagerly run any Randomizer instances so we can:
+        #   (a) build with concrete values, and
+        #   (b) return the realized values to the frontend for storage.
+        realizations: dict = {}
+        resolved_args: dict = {}
+        for k, v in clean_args.items():
+            if isinstance(v, Randomizer):
+                realized = _resolve_randomizer_to_native(v)
+                realizations[k] = realized
+                resolved_args[k] = realized
+            elif isinstance(v, list):
+                realized_list = []
+                realized_vals = []
+                has_rand = False
+                for item in v:
+                    if isinstance(item, Randomizer):
+                        r = _resolve_randomizer_to_native(item)
+                        realized_list.append(r)
+                        realized_vals.append(r)
+                        has_rand = True
+                    else:
+                        realized_list.append(item)
+                        realized_vals.append(None)  # sentinel: not a randomizer
+                resolved_args[k] = realized_list
+                if has_rand:
+                    realizations[k] = realized_vals
+            else:
+                resolved_args[k] = v
 
-        coords = geometry_to_coords(result)
-        return jsonify({'polygons': coords})
+        sm = SmartShape(shape_name, resolved_args, scale_xy)
+        result = sm.build()
+
+        if result is None or result.is_empty:
+            return jsonify({'polygons': [], 'realizations': realizations})
+        print("result.area", result.area, flush=True)
+        coords = scale_coords(geom_to_coords(result))
+        return jsonify({'polygons': coords, 'realizations': realizations})
     except Exception as e:
         import sys
         print(f"Error in generate_smart_shape for {data.get('shape_name')}: {str(e)}", file=sys.stderr)
@@ -225,15 +359,88 @@ def generate_smart_shape():
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
 
+@app.route('/api/reroll', methods=['POST'])
+def batch_reroll():
+    """
+    Batch re-roll randomizers for one or more smart shapes in a single request.
+    Useful for keeping linked randomizers (same __config_id__) in sync and for
+    re-rolling all input shapes of a shape module together.
+
+    Body: { shapes: [{id, shape_name, args, scale?}, ...] }
+    Returns: { results: [{id, polygons, realizations}, ...] }
+    """
+    from api.func_interface import get_smart_shapes_function_map
+    from api.py_patterns.models.smart_shape import SmartShape
+    from api.py_patterns.models.randomizer import Randomizer
+
+    try:
+        data = request.get_json()
+        shapes_to_reroll = data.get('shapes', [])
+        results = []
+        for item in shapes_to_reroll:
+            sid        = item.get('id', '')
+            shape_name = item.get('shape_name', '')
+            args       = item.get('args', {})
+            scale_xy   = item.get('scale', [1, 1])
+
+            func_map = get_smart_shapes_function_map()
+            func     = func_map.get(shape_name)
+            if func is None:
+                results.append({'id': sid, 'error': f'Unknown shape: {shape_name}', 'polygons': [], 'realizations': {}})
+                continue
+
+            clean_args    = clean_function_args(func, args)
+            realizations  = {}
+            resolved_args = {}
+            for k, v in clean_args.items():
+                if isinstance(v, Randomizer):
+                    realized = _resolve_randomizer_to_native(v)
+                    realizations[k] = realized
+                    resolved_args[k] = realized
+                elif isinstance(v, list):
+                    realized_list = []
+                    realized_vals = []
+                    has_rand = False
+                    for element in v:
+                        if isinstance(element, Randomizer):
+                            r = _resolve_randomizer_to_native(element)
+                            realized_list.append(r)
+                            realized_vals.append(r)
+                            has_rand = True
+                        else:
+                            realized_list.append(element)
+                            realized_vals.append(None)
+                    resolved_args[k] = realized_list
+                    if has_rand:
+                        realizations[k] = realized_vals
+                else:
+                    resolved_args[k] = v
+
+            try:
+                sm     = SmartShape(shape_name, resolved_args, scale_xy)
+                result = sm.build()
+                if result is None or result.is_empty:
+                    results.append({'id': sid, 'polygons': [], 'realizations': realizations})
+                else:
+                    coords = scale_coords(geom_to_coords(result))
+                    results.append({'id': sid, 'polygons': coords, 'realizations': realizations})
+            except Exception as inner_e:
+                results.append({'id': sid, 'error': str(inner_e), 'polygons': [], 'realizations': {}})
+
+        return jsonify({'results': results})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
+
 @app.route('/api/load-interface/wiggle-params', methods=['GET'])
 def get_wiggle_params():
-    from py_patterns.func_interface import get_make_wiggly_interface
+    from api.func_interface import get_make_wiggly_interface
     return jsonify([{'name': k, **v} for k, v in get_make_wiggly_interface().items() if k != 'coords'])
 
 
 @app.route('/api/load-interface/randomizers', methods=['GET'])
 def get_randomizers():
-    from py_patterns.func_interface import get_randomizers as _get_randomizers
+    from api.func_interface import get_randomizers as _get_randomizers
     return jsonify(_get_randomizers())
 
 
@@ -241,7 +448,7 @@ def get_randomizers():
 def get_smart_shapes():
     import traceback
     try:
-        from py_patterns.func_interface import get_smart_shapes as _get_smart_shapes
+        from api.func_interface import get_smart_shapes as _get_smart_shapes
         return jsonify(_get_smart_shapes())
     except Exception as e:
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
@@ -251,86 +458,109 @@ def get_smart_shapes():
 def get_lattice_elements():
     import traceback
     try:
-        from py_patterns.func_interface import get_lattice_interface
+        from api.func_interface import get_lattice_interface
         return jsonify(get_lattice_interface())
     except Exception as e:
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
 
+
 @app.route('/api/load-interface/lattice-elements/generate', methods=['POST'])
 def generate_lattice_element():
     try:
-        data = request.get_json()
+        from flask import request, jsonify
+        import traceback
+        from api.func_interface import get_lattice_function_map
+        data = request.get_json() or {}
+        
+        # --- 1. Extraction & Defaults ---
         lattice_name = data.get('name')
         args = data.get('args', {})
-        row_index = data.get('row_index')
-        col_index = data.get('col_index')
-        center_on = data.get('center_on')  # 'square' or 'octagon' for octa-sq lattice
-        scale_xy = data.get('scale', [1000, 1000])  # Default scale values
+        scale_xy = data.get('scale', [SHAPE_SCALE, SHAPE_SCALE])
+        
+        # Ensure scale is a pair
+        sx = scale_xy[0] if len(scale_xy) > 0 else SHAPE_SCALE
+        sy = scale_xy[1] if len(scale_xy) > 1 else SHAPE_SCALE
 
+        # --- 2. Function Mapping ---
         func_map = get_lattice_function_map()
         func = func_map.get(lattice_name)
-        if func is None:
+        if not func:
             return jsonify({'error': f'Unknown lattice: {lattice_name}'}), 400
 
         clean_args = clean_function_args(func, args)
-
-        # Handle center_on parameter for octa-sq lattice
-        if lattice_name in ['create_octa_sq_lattice', 'Octagon Square Lattice'] and center_on:
-            clean_args['center_on'] = center_on
-
-        # Get nrows and ncols from args to compute defaults
         nrows = clean_args.get('nrows', 10)
         ncols = clean_args.get('ncols', 10)
 
-        # Default row_index and col_index to center
-        if row_index is None:
-            row_index = nrows // 2
-        if col_index is None:
-            col_index = ncols // 2
-        # Generate the full lattice
-        try:
-            scale_x = scale_xy[0] if isinstance(scale_xy, (list, tuple)) and len(scale_xy) > 0 else 1000
-            scale_y = scale_xy[1] if isinstance(scale_xy, (list, tuple)) and len(scale_xy) > 1 else 1000
-            result = scale(func(**clean_args), scale_x, scale_y)
-        except:
-            print("Failed to scale ************")
-            result = func(**clean_args)
+        # --- 3. Index Handling ---
+        # Default to center if indices are missing; clamp to valid bounds
+        row_idx = max(0, min(data.get('row_index', nrows // 2), nrows - 1))
+        col_idx = max(0, min(data.get('col_index', ncols // 2), ncols - 1))
+        el_idx = data.get('el_index', 0)
 
-        # Extract bounds of the centered cell
-        if not hasattr(result, 'geoms'):
-            return jsonify({'error': 'Invalid lattice result: expected MultiPolygon'}), 400
+        # --- 4. Lattice Generation ---
+        result_raw = func(**{**clean_args, 'return_type':list})
 
-        cell_index = row_index * ncols + col_index
-        
-        if lattice_name == 'create_octa_sq_lattice':
-            cell_index = cell_index + cell_index%2 - int(center_on=='octagon')
-        # Clamp cell_index to valid range
-        if cell_index < 0:
-            cell_index = 0
-        elif cell_index >= len(result.geoms):
-            cell_index = len(result.geoms) - 1
-        poly = result.geoms[cell_index]
-        bounds = poly.bounds  # (minx, miny, maxx, maxy)
-        centroid = ((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2)
+        # --- 5. Normalise result to flat list of polygons + locate target ---
+        # All current lattice functions return MultiPolygon (flat); legacy list-of-lists also supported.
+        if hasattr(result_raw, 'geoms'):
+            # MultiPolygon — polys are in row-major order (r * ncols + c) * n_subs + el
+            all_polys = [p for p in result_raw.geoms if p and not p.is_empty]
+            n_subs = max(1, len(all_polys) // max(1, nrows * ncols))
+            el_idx = el_idx % n_subs
+            target_flat = (row_idx * ncols + col_idx) * n_subs + el_idx
+            target_flat = min(target_flat, len(all_polys) - 1)
+            center_cell_raw = all_polys[target_flat]
+        elif isinstance(result_raw, list):
+            num_elements = len(result_raw[0][0])
+            el_idx = el_idx % num_elements
+            flat_list = []
+            target_flat = None
+            for r_idx, row in enumerate(result_raw):
+                for c_idx, cell in enumerate(row):
+                    for e_idx, poly in enumerate(cell):
+                        if poly and not poly.is_empty:
+                            if r_idx == row_idx and c_idx == col_idx and e_idx == el_idx:
+                                target_flat = len(flat_list)
+                            flat_list.append(poly)
+            all_polys = flat_list
+            if target_flat is None:
+                return jsonify({'error': 'Target cell is empty'}), 400
+            center_cell_raw = all_polys[target_flat]
+        else:
+            return jsonify({'error': 'Invalid lattice result format'}), 400
 
-        # Offset all geometries so the centered cell is at origin
-        offset_x, offset_y = centroid
-        offset_geom = translate(result, xoff=-offset_x, yoff=-offset_y)
+        if not center_cell_raw or center_cell_raw.is_empty:
+            return jsonify({'error': 'Target cell is empty'}), 400
+
+        # --- 6. Scale + translate so target cell sits at (0,0) ---
+        origin = center_cell_raw.centroid
+        processed_polygons = []
+        target_centroid = None
+        for i, poly in enumerate(all_polys):
+            new_poly = ext_scale(poly, sx, sy, origin=origin) if (sx != 1 or sy != 1) else poly
+            processed_polygons.append(new_poly)
+            if i == target_flat:
+                target_centroid = new_poly.centroid
+
+        if target_centroid is None:
+            return jsonify({'error': 'Target cell is empty after scaling'}), 400
+
+        all_geom = ext_MultiPolygon(processed_polygons)
+        offset_geom = ext_translate(all_geom, xoff=-target_centroid.x, yoff=-target_centroid.y)
 
         return jsonify({
-            'polygons': geometry_to_coords(offset_geom),
-            'centered_index': cell_index
+            'polygons': geom_to_coords(offset_geom),
+            'centered_index': target_flat
         })
 
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+        return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/shapes/transform', methods=['POST'])
 def transform_shape_geometry():
-    from shapely.geometry import Polygon, MultiPolygon
     from py_patterns.interpolate_poly import remove_collinear_points, densify_polygon, densify_smart
     data = request.get_json()
     operation = data.get('operation')
@@ -342,13 +572,12 @@ def transform_shape_geometry():
         sid = shape_data['id']
         raw_rings = shape_data.get('rings')
         if raw_rings:
-            from shapely.ops import unary_union as _uu
             polys = [rings_to_polygon(r) for r in raw_rings]
             polys = [p for p in polys if p is not None and not p.is_empty]
             if not polys:
                 results.append({'id': sid, 'polygons': raw_rings})
                 continue
-            poly = _uu(polys) if len(polys) > 1 else polys[0]
+            poly = ext_unary_union(polys) if len(polys) > 1 else polys[0]
         else:
             pts = shape_data.get('points', [])
             if len(pts) < 3:
@@ -364,9 +593,11 @@ def transform_shape_geometry():
                 continue
         try:
             if operation == 'buffer':
-                result = poly.buffer(float(kwargs.get('distance', 0)))
+                from api.py_patterns.models.shape_operations import ext_buffer
+                result = ext_buffer(poly, float(kwargs.get('distance', 0)))
             elif operation == 'simplify':
-                result = poly.simplify(float(kwargs.get('tolerance', 0)), preserve_topology=bool(kwargs.get('preserve_topology', True)))
+                from api.py_patterns.models.shape_operations import ext_simplify
+                result = ext_simplify(poly, float(kwargs.get('tolerance', 0)), preserve_topology=bool(kwargs.get('preserve_topology', True)))
             elif operation == 'remove_collinear_points':
                 result = remove_collinear_points(poly, tolerance=float(kwargs.get('tolerance', 1e-9)))
             elif operation == 'densify_polygon':
@@ -377,21 +608,80 @@ def transform_shape_geometry():
                     curvature_influence=float(kwargs.get('curvature_influence', 0.5)),
                     sharp_corner_threshold=float(kwargs.get('sharp_corner_threshold', 45.0)))
             else:
-                results.append({'id': sid, 'polygons': geometry_to_coords(poly)})
+                results.append({'id': sid, 'polygons': geom_to_coords(poly)})
                 continue
-            coords = geometry_to_coords(result) if not result.is_empty else geometry_to_coords(poly)
+            coords = geom_to_coords(result) if not result.is_empty else geom_to_coords(poly)
             results.append({'id': sid, 'polygons': coords})
         except Exception as e:
             print(f"Error transforming shape {sid}: {e}")
-            results.append({'id': sid, 'polygons': geometry_to_coords(poly)})
+            results.append({'id': sid, 'polygons': geom_to_coords(poly)})
 
     return jsonify({'shapes': results})
 
 
+@app.route('/api/line/post-process', methods=['POST'])
+def line_post_process():
+    """
+    Clean up a freshly drawn line polygon:
+      1. buffer(0) to fix self-intersections
+      2. unary_union to merge any overlapping parts
+      3. optionally smooth_geom (simplify + morphological closing)
+    Body: { rings: list[list[ring]], smooth: bool, simplify_tolerance: float, buffer_distance: float }
+    Returns: { polygons: list[polygon_rings] }
+    """
+    import traceback as _tb
+    try:
+        from py_patterns.geom_helpers.smooth import smooth_geom # TODO maybe replae with shape_operations import
+        data = request.get_json()
+        raw_rings        = data.get('rings', [])
+        do_smooth        = data.get('smooth', True)
+        simplify_tol     = float(data.get('simplify_tolerance', 0.5))
+        buffer_dist      = float(data.get('buffer_distance', 1.0))
+        pen_scale_y      = float(data.get('pen_scale_y', 1.0))
+        tip_rotation     = float(data.get('tip_rotation', 0.0))   # degrees
+
+        polys = [rings_to_polygon(r) for r in raw_rings]
+        polys = [p for p in polys if p is not None and not p.is_empty]
+        if not polys:
+            return jsonify({'polygons': []})
+
+        # 1. Fix each part
+        polys = [p.buffer(0) if not p.is_valid else p for p in polys]
+        # 2. Merge overlapping parts
+        geom = ext_unary_union(polys) if len(polys) > 1 else polys[0]
+        geom = geom.buffer(0) if not geom.is_valid else geom
+        # 3. Optional smooth: scale by y-scale×rotation, buffer, unscale
+        if do_smooth:
+            import math as _math
+            theta   = _math.radians(tip_rotation)
+            sy      = pen_scale_y
+            cos_t   = _math.cos(theta)
+            sin_t   = _math.sin(theta)
+            needs_scale = abs(sy - 1.0) > 1e-6
+            if needs_scale:
+                # Forward: scale Y by sy in the tip's rotated frame
+                # Matrix = R(θ) · diag(1,sy) · R(-θ)
+                a = cos_t**2 + sy * sin_t**2
+                b = (1 - sy) * sin_t * cos_t
+                e = sin_t**2 + sy * cos_t**2
+                geom = ext_affine_transform(geom, [a, b, b, e, 0, 0])
+            geom = smooth_geom(geom, simplify_tolerance=simplify_tol, buffer_distance=buffer_dist)
+            if needs_scale:
+                # Inverse: scale Y by 1/sy in the tip's rotated frame
+                inv_sy  = 1.0 / sy
+                a_inv   = cos_t**2 + inv_sy * sin_t**2
+                b_inv   = (1 - inv_sy) * sin_t * cos_t
+                e_inv   = sin_t**2 + inv_sy * cos_t**2
+                geom = ext_affine_transform(geom, [a_inv, b_inv, b_inv, e_inv, 0, 0])
+
+        return jsonify({'polygons': geom_to_coords(geom)})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
 @app.route('/api/shapes/skeleton', methods=['POST'])
 def skeleton_shape():
-    from shapely.geometry import Polygon
-    from py_patterns.interpolate_poly import generate_skeleton_guess
+    from api.py_patterns.models.shape_operations import generate_skeleton_guess
     data = request.get_json()
     shapes_data = data.get('shapes', [])
     kwargs = data.get('kwargs', {})
@@ -406,8 +696,7 @@ def skeleton_shape():
             if not polys:
                 results.append({'id': sid, 'polygons': []})
                 continue
-            from shapely.ops import unary_union
-            poly = unary_union(polys) if len(polys) > 1 else polys[0]
+            poly = ext_unary_union(polys) if len(polys) > 1 else polys[0]
         else:
             pts = shape_data.get('points', [])
             if len(pts) < 3:
@@ -419,14 +708,14 @@ def skeleton_shape():
         try:
             if not poly.is_valid:
                 poly = poly.buffer(0)
-            result = generate_skeleton_guess(
+            result = skeleton_guess(
                 poly,
                 progress=float(kwargs.get('progress', 0.01)),
                 hole_bias=float(kwargs.get('hole_bias', 1.0)),
                 join_style=int(kwargs.get('join_style', 2)),
                 mitre_limit=float(kwargs.get('mitre_limit', 5.0)),
             )
-            results.append({'id': sid, 'polygons': geometry_to_coords(result)})
+            results.append({'id': sid, 'polygons': geom_to_coords(result)})
         except Exception as e:
             print(f"Error generating skeleton for {sid}: {e}")
             results.append({'id': sid, 'polygons': []})
@@ -436,25 +725,10 @@ def skeleton_shape():
 
 @app.route('/api/shapes/union', methods=['POST'])
 def union_shapes():
-    from shapely.geometry import Polygon, MultiPolygon
-    from shapely.ops import unary_union
     data = request.get_json()
     shapes_data = data.get('shapes', [])
 
-    def to_coords(geom):
-        """Return [[exterior, hole1, ...], ...] — one sub-list per polygon part."""
-        if geom is None or geom.is_empty:
-            return []
-        if isinstance(geom, MultiPolygon):
-            return [
-                [list(map(list, p.exterior.coords))] + [list(map(list, h.coords)) for h in p.interiors]
-                for p in geom.geoms if not p.is_empty
-            ]
-        if isinstance(geom, Polygon):
-            return [
-                [list(map(list, geom.exterior.coords))] + [list(map(list, h.coords)) for h in geom.interiors]
-            ]
-        return []
+    
 
     polygons = []
     for shape in shapes_data:
@@ -480,10 +754,10 @@ def union_shapes():
         return jsonify({'polygons': []})
 
     try:
-        result = unary_union(polygons)
+        result = ext_unary_union(polygons)
         if result.is_empty:
             return jsonify({'polygons': []})
-        return jsonify({'polygons': to_coords(result)})
+        return jsonify({'polygons': geom_to_coords(result)})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -503,22 +777,6 @@ def subtract_hole():
         print(f"[DEBUG] First shape: {shapes_data[0] if shapes_data else 'none'}", file=sys.stderr)
         print(f"[DEBUG] hole_path sample: {hole_path[:3] if len(hole_path) > 3 else hole_path}", file=sys.stderr)
 
-        def to_coords(geom):
-            """Return [[exterior, hole1, ...], ...] — one sub-list per polygon part."""
-            if geom is None or geom.is_empty:
-                return None
-            if isinstance(geom, MultiPolygon):
-                return [
-                    [list(map(list, p.exterior.coords))] + [list(map(list, h.coords)) for h in p.interiors]
-                    for p in geom.geoms if not p.is_empty
-                ]
-            if isinstance(geom, Polygon):
-                if geom.is_empty:
-                    return None
-                return [
-                    [list(map(list, geom.exterior.coords))] + [list(map(list, h.coords)) for h in geom.interiors]
-                ]
-            return None
 
         if not hole_path or len(hole_path) < 3:
             return jsonify({'error': 'Hole path must have at least 3 points'}), 400
@@ -559,7 +817,7 @@ def subtract_hole():
                         continue
 
                     deleted = False
-                    result_coords = to_coords(result)
+                    result_coords = geom_to_coords(result)
                     if result_coords:
                         new_rings.extend(result_coords)
                 except Exception as e:
@@ -581,166 +839,492 @@ def subtract_hole():
         return jsonify({'error': str(e), 'type': type(e).__name__}), 500
 
 
+# ---------------------------------------------------------------------------
+# Module-level chain execution helpers (reused by execute_chain + create_pattern)
+# ---------------------------------------------------------------------------
+
+
+def svg_path_to_shapely(path_string, resample_distance=1.0):
+    from svgpathtools import parse_path
+    """
+    Konvertiert einen SVG-Pfad-String in ein Shapely Polygon oder MultiPolygon.
+    
+    :param path_string: Der Inhalt des 'd'-Attributs des SVG-Pfads.
+    :param resample_distance: Abstand zwischen Punkten beim Linearisieren von Kurven.
+    """
+    # 1. SVG-Pfad parsen
+    path = parse_path(path_string)
+    
+    # 2. In geschlossene Sub-Pfade unterteilen (für komplexe Pfade mit Löchern)
+    subpaths = path.continuous_subpaths()
+    polygons = []
+
+    for sub in subpaths:
+        if len(sub) == 0:
+            continue
+            
+        # Kurven in Punkte umwandeln (Linearisierung)
+        points = []
+        for segment in sub:
+            # Anzahl der Segmente basierend auf der Länge berechnen
+            num_steps = max(int(segment.length() / resample_distance), 2)
+            for i in range(num_steps):
+                p = segment.point(i / num_steps)
+                points.append((p.real, p.imag))
+        
+        # Den letzten Punkt hinzufügen, um den Pfad zu schließen
+        last_p = sub[-1].point(1)
+        points.append((last_p.real, last_p.imag))
+        
+        if len(points) >= 3:
+            polygons.append(Polygon(points))
+
+    if not polygons:
+        return None
+
+    # 3. Logik für Löcher: Wir nutzen 'unary_union' oder 'contains'
+    # Ein einfacher Weg: Das größte Polygon ist die Hülle, kleinere darin sind Löcher.
+    # 'unary_union' mit dem Symmetric Difference Trick funktioniert oft am besten:
+    
+    combined = polygons[0]
+    for poly in polygons[1:]:
+        # XOR Operation (Symmetrische Differenz) bildet Löcher korrekt ab
+        combined = combined.symmetric_difference(poly)
+
+    return combined
+
+
+# Beispiel Anwendung:
+# d_string = "M 10,10 L 50,10 L 50,50 L 10,50 Z M 20,20 L 40,20 L 40,40 L 20,40 Z"
+# shape = svg_path_to_shapely(d_string)
+
+
+def shapely_to_svg_path(geometry, precision=2):
+    """
+    Konvertiert ein Shapely Polygon oder MultiPolygon in einen SVG-Pfad-String.
+    
+    :param geometry: Shapely Polygon oder MultiPolygon Objekt.
+    :param precision: Anzahl der Nachkommastellen für die Koordinaten.
+    :return: Ein String für das 'd'-Attribut eines SVG <path>.
+    """
+    if geometry.is_empty:
+        return ""
+
+    def format_coords(coords):
+        # Erstellt den SVG-Pfad-Teil: M (Move to) gefolgt von L (Line to)
+        parts = []
+        for i, (x, y) in enumerate(coords):
+            cmd = "M" if i == 0 else "L"
+            parts.append(f"{cmd}{round(x, precision)},{round(y, precision)}")
+        return " ".join(parts) + " Z"
+
+    if isinstance(geometry, Polygon):
+        # 1. Außenhülle (Exterior)
+        path_str = format_coords(geometry.exterior.coords)
+        
+        # 2. Löcher (Interiors)
+        for interior in geometry.interiors:
+            path_str += " " + format_coords(interior.coords)
+        return path_str
+
+    elif isinstance(geometry, MultiPolygon):
+        # Rekursiv für jedes Polygon im MultiPolygon aufrufen
+        return " ".join([shapely_to_svg_path(poly, precision) for poly in geometry.geoms])
+
+    return ""
+
+# Beispiel:
+# poly = Polygon([(0, 0), (100, 0), (100, 100), (0, 100)], 
+#                holes=[[(20, 20), (20, 40), (40, 40), (40, 20)]])
+# svg_d = shapely_to_svg_path(poly)
+# print(svg_d) 
+# Output: "M0.0,0.0 L100.0,0.0 ... Z M20.0,20.0 L20.0,40.0 ... Z"
+
+
+def _pts_to_geom(polys_list):
+    """[[exterior, hole1, ...], ...] → Polygon | MultiPolygon | None."""
+    result = []
+    for rings in polys_list:
+        if not rings or len(rings[0]) < 3:
+            continue
+        try:
+            p = Polygon(rings[0], rings[1:])
+            if not p.is_valid:
+                p = p.buffer(0)
+            if not p.is_empty:
+                result.append(p)
+        except Exception:
+            pass
+    if not result:
+        return None
+    return result[0] if len(result) == 1 else ext_MultiPolygon(result)
+
+
+_COMBINE_OPS = frozenset({
+    'intersection', 'difference_left', 'difference_right',
+    'symmetric_difference', 'union', 'group', 'skeleton_of', 'bind_to_cell',
+})
+
+
+def _chain_node_to_module_data(node):
+    """
+    Python port of the TypeScript chainNodeToShapeModule().
+    Converts a ChainNodeData dict into a ShapeModuleData dict (mirrors Python ShapeModule).
+    """
+    print("chain node 0", flush=True)
+    shapes = node.get('shapes', [])
+    ops    = node.get('ops', [])
+    print("chain node 1", flush=True)
+
+    # Primary shape — single label or a chain of union ops
+    if not shapes:
+        current = {'shape': '', 'operation': 'passthrough', 'args': [], 'kwargs': {}, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+    elif len(shapes) == 1:
+        current = shapes[0]           # bare string label
+    else:
+        # Multiple inputs in the same field → fold into binary unions
+        # union(s1, s2, s3) = union(union(s1, s2), s3)
+        current = shapes[0]
+        for label in shapes[1:]:
+            current = {'shape': current, 'operation': 'union', 'args': [label], 'kwargs': {}, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+
+    for op in ops:
+        operation = op.get('operation')
+        if not operation:
+            continue
+        params    = op.get('params', {})
+        secondary = _chain_node_to_module_data(op.get('secondaryInput', {'shapes': [], 'ops': []}))
+        if operation in _COMBINE_OPS:
+            current = {'shape': current, 'operation': operation, 'args': [secondary], 'kwargs': params, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+        else:
+            current = {'shape': current, 'operation': operation, 'args': [], 'kwargs': params, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+
+    if isinstance(current, str):
+        return {'shape': current, 'operation': None, 'args': [], 'kwargs': {}, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+    return current
+
+
+def _build_randomizer_instance(d):
+    """Instantiate a Randomizer from a {__type__, ...} dict (keeps it lazy — runs at build time)."""
+    import api.py_patterns.models.randomizer as randomizer
+    cls    = getattr(randomizer, d['__type__'], None)
+    if cls is None:
+        return d
+    sig = inspect.signature(cls.__init__)
+    valid_params = {k for k in sig.parameters if k != 'self'}
+    kwargs = {k: v for k, v in d.items() if k in valid_params and v is not None and v != ''}
+    return cls(**kwargs)
+
+
+def _shape_module_data_to_py(module_data, shapes_data, origin_shapes=None):
+    """
+    Recursively convert a ShapeModuleData dict into a Python ShapeModule tree.
+
+    shapes_data   — {id: rings_list} for simple (geometry-bearing) shapes
+    origin_shapes — {id: entry_dict} for shapes that have an origin (smart/module);
+                    when a leaf ID is not found in shapes_data, it is looked up here
+                    and resolved to a SmartShape if the origin type is 'smart'.
+
+    Leaf nodes (operation=None or bare string id) are resolved to shapely
+    geometries or SmartShape objects.  Non-leaf nodes become ShapeModule instances.
+    RandomizerValue dicts ({__type__}) become Randomizer instances.
+    ReactiveValue dicts ({__reactive__}) become ReactiveInput instances.
+    """
+    from api.py_patterns.models.smart_shape import SmartShape
+    from api.py_patterns.models.shape_module import ShapeModule
+
+    def _resolve_leaf(id_str):
+        """Return geometry, SmartShape, or None for a leaf id."""
+        raw = shapes_data.get(id_str)
+        if raw:
+            return _pts_to_geom(raw)
+        # Check if this id is a SmartShape in origin_shapes
+        if origin_shapes:
+            entry = origin_shapes.get(id_str, {})
+            orig = entry.get('origin') if isinstance(entry, dict) else None
+            if orig and orig.get('type') == 'smart':
+                from api.func_interface import get_smart_shapes_function_map
+                shape_name = orig.get('shapeName', '')
+                raw_args   = orig.get('args', {})
+                func_map   = get_smart_shapes_function_map()
+                func       = func_map.get(shape_name)
+                if func is not None:
+                    clean_args = clean_function_args(func, raw_args)
+                    return SmartShape(shape_name, clean_args)
+        return None
+
+    # ── Bare string id (leaf reference) ──────────────────────────────────────
+    if isinstance(module_data, str):
+        return _resolve_leaf(module_data)
+
+    operation   = module_data.get('operation')
+    shape_field = module_data.get('shape')
+
+    # ── Leaf: no operation — just resolve the shape ───────────────────────────
+    if not operation:
+        return _shape_module_data_to_py(shape_field, shapes_data, origin_shapes)
+
+    # ── Resolve primary input ─────────────────────────────────────────────────
+    primary = _shape_module_data_to_py(shape_field, shapes_data, origin_shapes)
+    if primary is None:
+        return None
+
+    # ── Resolve kwargs ────────────────────────────────────────────────────────
+    resolved_kwargs  = {}
+    reactive_inputs  = []
+    for k, v in module_data.get('kwargs', {}).items():
+        if isinstance(v, dict) and v.get('__reactive__'):
+            ri = _sample_reactive_dict(v)
+            resolved_kwargs[k] = ri
+            reactive_inputs.append(ri)
+        elif isinstance(v, dict) and '__type__' in v:
+            resolved_kwargs[k] = _build_randomizer_instance(v)
+        else:
+            resolved_kwargs[k] = v
+
+    # ── Resolve args (may contain nested ShapeModuleData or bare ids) ─────────
+    resolved_args = []
+    for a in module_data.get('args', []):
+        if isinstance(a, dict) and 'operation' in a and 'shape' in a:
+            resolved_args.append(_shape_module_data_to_py(a, shapes_data, origin_shapes))
+        elif isinstance(a, dict) and a.get('__reactive__'):
+            ri = _sample_reactive_dict(a)
+            resolved_args.append(ri)
+            reactive_inputs.append(ri)
+        elif isinstance(a, dict) and '__type__' in a:
+            resolved_args.append(_build_randomizer_instance(a))
+        elif isinstance(a, str):
+            resolved_args.append(_resolve_leaf(a))
+        else:
+            resolved_args.append(a)
+
+    # Normalise parameter names for operations whose frontend names differ from
+    # the underlying ext_* function signatures.
+    if operation == 'buffer' and 'quad_segs' in resolved_kwargs:
+        resolved_kwargs['resolution'] = resolved_kwargs.pop('quad_segs')
+
+    return ShapeModule(
+        shape=primary,
+        operation=operation,
+        args=resolved_args,
+        kwargs=resolved_kwargs,
+    )
+
+
+def _eval_chain_node(node, shapes_data, origin_shapes=None):
+    """
+    Evaluate a ChainNodeData dict against shapes_data ({id: rings_list}).
+    origin_shapes — optional {id: entry_dict} so SmartShape inputs can be resolved.
+    Converts the chain to a ShapeModule tree and calls .build().
+    """
+    print("eval chain0", flush=True)
+    module_data = _chain_node_to_module_data(node)
+    print("eval chain1", flush=True)
+    module      = _shape_module_data_to_py(module_data, shapes_data, origin_shapes)
+    print("eval chain2", flush=True)
+    if module is None:
+        return None
+    print("eval chain3",type(module), flush=True)
+
+    context = Context()
+    if isinstance(module, ShapeModule):
+        result = module.build(context=context)
+    elif isinstance(module, SmartShape):
+        # No operations wrapping the SmartShape — build it directly to get geometry
+        result = module.build(context=context)
+    else:
+        result = module  # already a shapely geometry
+    print("eval chain4", flush=True)
+
+    if result is not None and hasattr(result, 'is_empty') and not result.is_empty and not result.is_valid:
+        result = result.buffer(0)
+    print("eval chain5", type(result), flush=True)
+    return result
+
+
 @app.route('/api/chain/execute', methods=['POST'])
 def execute_chain():
     import traceback as _tb
-    from shapely.geometry import Polygon, MultiPolygon
+    print("exec chain0", flush=True)
+    data         = request.get_json()
+    chain        = data.get('chain', {})
+    shapes_full  = data.get('shapes', {})
+    # Split into geometry data ({id: rings}) and origin data ({id: entry_with_origin})
+    shapes_data   = {k: v['geom']   for k, v in shapes_full.items() if 'geom'   in v}
+    origin_shapes = {k: v           for k, v in shapes_full.items() if 'origin' in v}
+    print("exec chain1", flush=True)
 
-    data = request.get_json()
-    chain = data.get('chain', {})
-    shapes_data = data.get('shapes', {})  # { label: [[[x,y],...], ...] }
 
-    def resolve_randomizer(val):
-        if isinstance(val, dict) and '__type__' in val:
-            import py_patterns.randomizer as _rnd
-            cls = getattr(_rnd, val['__type__'], None)
-            if cls is not None:
-                kwargs = {k: v for k, v in val.items() if k != '__type__' and v is not None and v != ''}
-                return cls(**kwargs).sample()
-        return val
-
-    def pts_to_geom(polys_list):
-        """[[exterior, hole1, ...], ...] → Polygon or MultiPolygon.
-        Each item is a polygon part: first element is exterior, rest are holes."""
-        result = []
-        for rings in polys_list:
-            if not rings or len(rings[0]) < 3:
-                continue
-            try:
-                p = Polygon(rings[0], rings[1:])
-                if not p.is_valid:
-                    p = p.buffer(0)
-                if not p.is_empty:
-                    result.append(p)
-            except Exception:
-                pass
-        if not result:
-            return None
-        if len(result) == 1:
-            return result[0]
-        return MultiPolygon(result)
-
-    def eval_node(node):
-        labels = node.get('shapes', [])
-        all_polys = []
-        for label in labels:
-            shape_pts = shapes_data.get(label, [])  # [[[x,y],...], ...]
-            all_polys.extend(shape_pts)
-        current = pts_to_geom(all_polys) if all_polys else None
-
-        for op in node.get('ops', []):
-            if current is None or (hasattr(current, 'is_empty') and current.is_empty):
-                break
-            operation = op.get('operation')
-            raw_params = op.get('params', {})
-            params = {k: resolve_randomizer(v) for k, v in raw_params.items()}
-            sec_node = op.get('secondaryInput', {})
-
-            try:
-                if operation == 'buffer':
-                    cap_map = {'round': 1, 'flat': 2, 'square': 3}
-                    join_map = {'round': 1, 'mitre': 2, 'bevel': 3}
-                    current = current.buffer(
-                        float(params.get('distance', 0)),
-                        quad_segs=int(params.get('quad_segs', 16)),
-                        cap_style=cap_map.get(str(params.get('cap_style', 'round')), 1),
-                        join_style=join_map.get(str(params.get('join_style', 'round')), 1),
-                        mitre_limit=float(params.get('mitre_limit', 5.0)),
-                        single_sided=bool(params.get('single_sided', False)),
-                    )
-                elif operation == 'translate':
-                    from shapely.affinity import translate
-                    current = translate(current,
-                        xoff=float(params.get('xoff', 0)),
-                        yoff=float(params.get('yoff', 0)),
-                    )
-                elif operation == 'rotate':
-                    from shapely.affinity import rotate
-                    current = rotate(current,
-                        angle=float(params.get('angle', 0)),
-                        origin=str(params.get('origin', 'center')),
-                        use_radians=bool(params.get('use_radians', False)),
-                    )
-                elif operation == 'scale':
-                    from shapely.affinity import scale
-                    current = scale(current,
-                        xfact=float(params.get('xfact', 1)),
-                        yfact=float(params.get('yfact', 1)),
-                        zfact=float(params.get('zfact', 1)),
-                        origin=str(params.get('origin', 'center')),
-                    )
-                elif operation == 'simplify':
-                    current = current.simplify(
-                        float(params.get('tolerance', 0.1)),
-                        preserve_topology=bool(params.get('preserve_topology', True)),
-                    )
-                elif operation == 'skew':
-                    from shapely.affinity import skew
-                    current = skew(current,
-                        xs=float(params.get('xs', 0)),
-                        ys=float(params.get('ys', 0)),
-                        origin=str(params.get('origin', 'center')),
-                        use_radians=bool(params.get('use_radians', False)),
-                    )
-                elif operation == 'generate_skeleton':
-                    from py_patterns.interpolate_poly import generate_skeleton_guess
-                    join_map = {'round': 1, 'mitre': 2, 'bevel': 3}
-                    current = generate_skeleton_guess(
-                        current,
-                        progress=float(params.get('progress', 0.01)),
-                        join_style=join_map.get(str(params.get('join_style', 'mitre')), 2),
-                        mitre_limit=float(params.get('mitre_limit', 5.0)),
-                        simplify_tolerance=float(params.get('simplify_tolerance', 0.001)),
-                    )
-                elif operation in ('intersection', 'difference_left', 'difference_right',
-                                   'symmetric_difference', 'skeleton_of', 'union', 'group'):
-                    secondary = eval_node(sec_node)
-                    if secondary is not None and not secondary.is_empty:
-                        if operation == 'intersection':
-                            current = current.intersection(secondary)
-                        elif operation == 'difference_left':
-                            current = current.difference(secondary)
-                        elif operation == 'difference_right':
-                            current = secondary.difference(current)
-                        elif operation == 'symmetric_difference':
-                            current = current.symmetric_difference(secondary)
-                        elif operation == 'skeleton_of':
-                            from py_patterns.interpolate_poly import generate_skeleton_guess
-                            current = generate_skeleton_guess(secondary)
-                        elif operation == 'union':
-                            current = current.union(secondary)
-                        elif operation == 'group':
-                            def _collect(g):
-                                return list(g.geoms) if isinstance(g, MultiPolygon) else [g]
-                            parts = _collect(current) + _collect(secondary)
-                            current = MultiPolygon(parts) if len(parts) > 1 else parts[0]
-                if current is not None and not current.is_empty and not current.is_valid:
-                    current = current.buffer(0)
-            except Exception as e:
-                print(f"Chain op '{operation}' error: {e}")
-                _tb.print_exc()
-
-        return current
-
-    def to_coords(geom):
-        """Return [[exterior, hole1, ...], ...] — one sub-list per polygon part."""
-        if geom is None or geom.is_empty:
-            return []
-        if isinstance(geom, MultiPolygon):
-            return [
-                [list(map(list, p.exterior.coords))] + [list(map(list, h.coords)) for h in p.interiors]
-                for p in geom.geoms if not p.is_empty
-            ]
-        if isinstance(geom, Polygon):
-            return [
-                [list(map(list, geom.exterior.coords))] + [list(map(list, h.coords)) for h in geom.interiors]
-            ]
-        return []
 
     try:
-        result = eval_node(chain)
-        return jsonify({'polygons': to_coords(result)})
+        result = _eval_chain_node(chain, shapes_data, origin_shapes)
+        print("result.area",result.area,flush=True)
+        return jsonify({'polygons': scale_coords(geom_to_coords(result))})
     except Exception as e:
+        print("e",_tb.print_exc(),flush=True)
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/create-pattern', methods=['POST'])
+def create_pattern():
+    """
+    Project face elements into lattice cells using transform_geom_cell_to_cell.
+    Body:
+        lattice: shape ID used as the lattice (MultiPolygon — one part per cell)
+        face_element_repetition: ordered list of shape IDs (with repetitions)
+        proj_meth:Literal['auto', 'homography', 'radial', 'mvc', 'prefer_radial']
+        shapes: dict[id, {id, label, shapeClass, geom?:rings, origin?:ShapeOriginData}]
+    Returns:
+        polygons: list of polygon ring lists
+    """
+    import traceback as _tb
+    try:
+        data = request.get_json()
+        lattice_key = data.get('lattice', 'Background Lattice')
+        repetition_ids = data.get('face_element_repetition', [])
+        proj_meth = data.get('proj_meth', 'auto')
+        seed = data.get('seed', None)
+        if seed is not None:
+            try: seed = int(seed)
+            except (TypeError, ValueError): seed = None
+        print("proj_meth",proj_meth,flush=True)
+        shapes_dict: dict = data.get('shapes', {})
+        if lattice_key == 'Background Lattice':
+            return jsonify({'error': 'Background Lattice is not yet supported. Please select a shape as the lattice.'}), 400
+
+        if not repetition_ids:
+            return jsonify({'error': 'No face elements specified.'}), 400
+
+        from api.py_patterns.models.inputs import InputLayer
+        from api.py_patterns.models.smart_shape import SmartShape
+        from api.py_patterns.models.shape_module import ShapeModule
+        from api.py_patterns.models.pattern_module import PatternModule
+
+        EMPTY_ID = '__empty__'
+
+        
+        # Build geometry for simple (geom-bearing) shapes — needed for lattice + fallback
+        geom_dict: dict = {}
+        for sid, entry in shapes_dict.items():
+            if 'geom' in entry:
+                g = rings_list_to_geom(entry['geom'])
+                if g is not None:
+                    geom_dict[sid] = g
+
+        # Get lattice cells
+        lattice_geom = geom_dict.get(lattice_key)
+        if lattice_geom is None:
+            return jsonify({'error': f'Lattice shape not found or has no geometry.'}), 400
+
+        cells = list(lattice_geom.geoms) if isinstance(lattice_geom, MultiPolygon) else [lattice_geom]
+
+        # Validate face element IDs
+        valid_ids = [sid for sid in repetition_ids
+                     if sid == EMPTY_ID or sid in geom_dict or sid in shapes_dict]
+        if not valid_ids:
+            return jsonify({'error': 'No valid face element shapes found.'}), 400
+
+        # Build face_elements dict: live SmartShape/ShapeModule for origin shapes, geom for simple
+        face_elements: dict = {}
+        for sid in set(valid_ids):
+            if sid == EMPTY_ID:
+                face_elements[sid] = Polygon()
+                continue
+            entry = shapes_dict.get(sid, {})
+            origin = entry.get('origin')
+            if origin:
+                origin_type = origin.get('type')
+                if origin_type == 'module':
+                    chain_node = origin.get('chainNode', {})
+                    module_data = _chain_node_to_module_data(chain_node)
+                    simple_geoms_by_id = {
+                        k: v['geom'] for k, v in shapes_dict.items() if 'geom' in v
+                    }
+                    # Pass full shapes_dict as origin_shapes so SmartShape inputs resolve
+                    sm = _shape_module_data_to_py(module_data, simple_geoms_by_id, shapes_dict)
+                    if sm is not None and isinstance(sm, (ShapeModule, SmartShape)):
+                        face_elements[sid] = sm
+                    else:
+                        face_elements[sid] = geom_dict.get(sid, Polygon())
+                elif origin_type == 'smart':
+                    from api.func_interface import get_smart_shapes_function_map
+                    shape_name = origin.get('shapeName', '')
+                    raw_args   = origin.get('args', {})
+                    func_map   = get_smart_shapes_function_map()
+                    func       = func_map.get(shape_name)
+                    if func is not None:
+                        clean_args = clean_function_args(func, raw_args)
+                        face_elements[sid] = SmartShape(shape_name, clean_args)
+                    else:
+                        face_elements[sid] = geom_dict.get(sid, Polygon())
+                else:
+                    face_elements[sid] = geom_dict.get(sid, Polygon())
+            else:
+                face_elements[sid] = geom_dict.get(sid, Polygon())
+
+        output_layer_assignment = data.get('output_layer_assignment', {})
+
+        # Build input_layers from image_transform (anchor + resolution + optional pixel data)
+        input_layers_py = {}
+        image_transform = data.get('image_transform')
+        if image_transform:
+            import base64 as _b64
+            import io as _io
+            from PIL import Image as _PILImage
+            import numpy as _np
+            anchor = tuple(image_transform.get('anchor', [0.0, 0.0]))
+            resolution = tuple(image_transform.get('resolution', [1.0, 1.0]))
+            pixels = None
+            data_url = image_transform.get('dataUrl')
+            if data_url and ',' in data_url:
+                try:
+                    _, b64 = data_url.split(',', 1)
+                    img_pil = _PILImage.open(_io.BytesIO(_b64.b64decode(b64))).convert('RGB')
+                    pixels = _np.array(img_pil, dtype=_np.float32) / 255.0
+                except Exception as _e:
+                    print(f"[create-pattern] image_transform decode error: {_e}", flush=True)
+            input_layers_py['main_image'] = InputLayer(
+                id='main_image', name='main_image',
+                anchor=anchor, resolution=resolution, pixels=pixels,
+            )
+
+        # lattice is a list[list[list[Polygon]]]: one row, one col-group, flat cells
+        lattice = [[cells]]
+
+        pm = PatternModule(
+            lattice=lattice,
+            face_elements=face_elements,
+            face_element_repetition=valid_ids,
+            proj_meth=proj_meth,
+            output_layer_assignment=output_layer_assignment,
+            input_layers=input_layers_py,
+            seed=seed,
+        )
+        geoms_by_layer = pm.build(format='flat', by_layer=True)
+
+        # Serialize: {layer_id: {pattern_id, cells: [{cell_id, polygons}]}}
+        by_layer_grouped = {}
+        for layer_id, layer_data in geoms_by_layer.items():
+            serialized_cells = []
+            for cell in layer_data.get('cells', []):
+                cell_polys = [
+                    part
+                    for geom in cell['geoms']
+                    for part in geom_to_coords(geom)
+                ]
+                if cell_polys:
+                    serialized_cells.append({'cell_id': cell['cell_id'], 'polygons': cell_polys})
+            by_layer_grouped[layer_id] = {
+                'pattern_id': layer_data.get('pattern_id', ''),
+                'cells': serialized_cells,
+            }
+
+        return jsonify({
+            'geoms_by_layer': by_layer_grouped,
+        })
+
+    except Exception as e:
+        print("e",e,flush=True)
         return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
 
 

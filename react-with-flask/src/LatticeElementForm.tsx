@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Form, Button, Badge, Spinner } from 'react-bootstrap';
-import { ParameterRenderer, type ParamInfo } from './ParameterRenderer';
+import { ParameterRenderer, prepareArgsForApi, type ParamInfo } from './ParameterRenderer';
+import { cachedFetch } from './apiCache';
 
 export type LatticeParams = ParamInfo[];
 export type LatticesData = Record<string, LatticeParams>;
@@ -14,15 +15,20 @@ type LatticeElementFormProps = {
     preloadedLatticesData?: LatticesData;
 };
 
+const LEF_KEY = 'lattice-element-form-last';
+function lsGetLEF(): Record<string, unknown> {
+    try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
+}
+
 export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData }: LatticeElementFormProps) {
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
     const [dropdownOpen, setDropdownOpen] = useState(false);
     const [selectedLattice, setSelectedLattice] = useState('');
     const [args, setArgs] = useState<Record<string, unknown>>({});
-    const [scale, setScale] = useState<[number, number]>([1000, 1000]);
-    const [rowIndex, setRowIndex] = useState<number | string>('');
-    const [colIndex, setColIndex] = useState<number | string>('');
+    const [rowIndex, setRowIndex] = useState<number | string>(0);
+    const [colIndex, setColIndex] = useState<number | string>(0);
+    const [elIndex, setElIndex] = useState<number>(0);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [isUpdating, setIsUpdating] = useState(false);
@@ -30,6 +36,9 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     const [centeredIndex, setCenteredIndex] = useState<number | null>(null);
 
     const containerRef = useRef<HTMLDivElement>(null);
+    const abortRef = useRef<AbortController | null>(null);
+    // Set to true during initialization to suppress the first auto-update trigger
+    const skipNextAutoUpdate = useRef(false);
 
     // Close dropdown on outside click
     useEffect(() => {
@@ -43,47 +52,67 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
 
     // Load lattices data
     useEffect(() => {
+        const saved = lsGetLEF();
+
+        const initWithLattice = (data: LatticesData, name: string) => {
+            skipNextAutoUpdate.current = true;
+            setSelectedLattice(name);
+            const params = data[name];
+            const defaultArgs: Record<string, unknown> = {};
+            params.forEach(p => { defaultArgs[p.name] = p.default; });
+            // Restore saved args if they're for the same lattice, otherwise use defaults
+            const restoredArgs = (saved.selectedLattice === name && saved.args && typeof saved.args === 'object')
+                ? saved.args as Record<string, unknown>
+                : defaultArgs;
+            setArgs(restoredArgs);
+            const nrows = typeof defaultArgs['nrows'] === 'number' ? (defaultArgs['nrows'] as number) : 10;
+            const ncols = typeof defaultArgs['ncols'] === 'number' ? (defaultArgs['ncols'] as number) : 10;
+            setRowIndex(typeof saved.rowIndex === 'number' && saved.selectedLattice === name ? saved.rowIndex : Math.floor(nrows / 2));
+            setColIndex(typeof saved.colIndex === 'number' && saved.selectedLattice === name ? saved.colIndex : Math.floor(ncols / 2));
+            if (typeof saved.elIndex === 'number' && saved.selectedLattice === name) setElIndex(saved.elIndex);
+        };
+
+        const pickLattice = (data: LatticesData) => {
+            if (typeof saved.selectedLattice === 'string' && saved.selectedLattice in data) return saved.selectedLattice;
+            return 'Quadrilateral Lattice' in data ? 'Quadrilateral Lattice' : Object.keys(data)[0];
+        };
+
         if (preloadedLatticesData) {
             setLatticesData(preloadedLatticesData);
-            const first = Object.keys(preloadedLatticesData)[0];
-            if (first) {
-                setSelectedLattice(first);
-                const params = preloadedLatticesData[first];
-                const initialArgs: Record<string, unknown> = {};
-                params.forEach(p => { initialArgs[p.name] = p.default; });
-                setArgs(initialArgs);
-            }
+            const name = pickLattice(preloadedLatticesData);
+            if (name) initWithLattice(preloadedLatticesData, name);
         } else {
             setIsLoading(true);
             setError(null);
-            fetch('/api/load-interface/lattice-elements')
-                .then(r => r.json())
-                .then((data: LatticesData & { error?: string; traceback?: string }) => {
+            cachedFetch<LatticesData & { error?: string; traceback?: string }>('/api/load-interface/lattice-elements')
+                .then((data) => {
                     if (data.error) { setError(`Failed to load lattices: ${data.error}\n${data.traceback ?? ''}`); return; }
                     setLatticesData(data);
-                    const first = Object.keys(data)[0];
-                    if (first) {
-                        setSelectedLattice(first);
-                        const params = data[first];
-                        const initialArgs: Record<string, unknown> = {};
-                        params.forEach(p => { initialArgs[p.name] = p.default; });
-                        setArgs(initialArgs);
-                    }
+                    const name = pickLattice(data);
+                    if (name) initWithLattice(data, name);
                 })
                 .catch(e => setError(String(e)))
                 .finally(() => setIsLoading(false));
         }
     }, [preloadedLatticesData]);
 
-    // Auto-update lattice when parameters change
+    // Persist form state
     useEffect(() => {
+        if (!selectedLattice) return;
+        localStorage.setItem(LEF_KEY, JSON.stringify({ selectedLattice, args, rowIndex, colIndex, elIndex }));
+    }, [selectedLattice, args, rowIndex, colIndex, elIndex]);
+
+    // Auto-update lattice when parameters change (debounced, skipped on initialization)
+    useEffect(() => {
+        if (skipNextAutoUpdate.current) {
+            skipNextAutoUpdate.current = false;
+            return;
+        }
         const timeoutId = setTimeout(() => {
-            if (selectedLattice) {
-                handleUpdate();
-            }
-        }, 300); // Debounce for 300ms
+            if (selectedLattice) handleUpdate();
+        }, 300);
         return () => clearTimeout(timeoutId);
-    }, [args, scale, selectedLattice, rowIndex, colIndex]);
+    }, [args, selectedLattice, rowIndex, colIndex, elIndex]);
 
     const applySelection = (name: string) => {
         setSelectedLattice(name);
@@ -91,38 +120,46 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
         const newArgs: Record<string, unknown> = {};
         params.forEach(p => { newArgs[p.name] = p.default; });
         setArgs(newArgs);
+        const nrows = typeof newArgs['nrows'] === 'number' ? (newArgs['nrows'] as number) : 10;
+        const ncols = typeof newArgs['ncols'] === 'number' ? (newArgs['ncols'] as number) : 10;
+        setRowIndex(Math.floor(nrows / 2));
+        setColIndex(Math.floor(ncols / 2));
+        setElIndex(0);
         setSearch('');
         setDropdownOpen(false);
     };
 
     const handleUpdate = () => {
         if (!selectedLattice) return;
+        abortRef.current?.abort();
+        abortRef.current = new AbortController();
+        const { signal } = abortRef.current;
         setIsUpdating(true);
         setError(null);
 
-        const row = rowIndex === '' ? undefined : parseInt(String(rowIndex));
-        const col = colIndex === '' ? undefined : parseInt(String(colIndex));
+        const row = rowIndex === '' ? null : parseInt(String(rowIndex));
+        const col = colIndex === '' ? null : parseInt(String(colIndex));
 
         fetch('/api/load-interface/lattice-elements/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 name: selectedLattice,
-                args,
+                args: prepareArgsForApi(args),
                 row_index: row,
                 col_index: col,
-                scale: scale,
+                el_index: elIndex,
             }),
+            signal,
         })
             .then(r => r.json())
             .then((data: any) => {
                 if (data.error) { setError(`Failed to generate lattice: ${data.error}`); return; }
-                console.log("latticedata", data)
                 setLastPolygons(data.polygons);
                 setCenteredIndex(data.centered_index);
-                onUpdate({ name: selectedLattice, args, row_index: row ?? 0, col_index: col ?? 0, polygons: data.polygons, centered_index: data.centered_index });
+                onUpdate({ name: selectedLattice, args, row_index: row ?? data.row_index ?? 0, col_index: col ?? data.col_index ?? 0, polygons: data.polygons, centered_index: data.centered_index });
             })
-            .catch(e => setError(String(e)))
+            .catch(e => { if ((e as any)?.name !== 'AbortError') setError(String(e)); })
             .finally(() => setIsUpdating(false));
     };
 
@@ -139,6 +176,9 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     }
 
     const selectedParams = latticesData[selectedLattice] ?? [];
+    const elIndexMax = selectedLattice === 'Kairo-Pentagon Lattice' ? 3
+        : selectedLattice === 'Octagon Square Lattice' ? 1
+        : null;
 
     return (
         <div ref={containerRef} style={{ padding: '1rem', fontSize: '0.85rem' }}>
@@ -229,32 +269,6 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 </Form.Group>
             )}
 
-            {/* Scale Parameter */}
-            <Form.Group className="mb-3">
-                <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Scale</Form.Label>
-                <div className="d-flex align-items-center gap-2">
-                    <label style={{ minWidth: '6rem', fontSize: '0.75rem', fontWeight: 500 }}>
-                        scale
-                        <Badge bg="secondary" style={{ fontSize: '0.55rem', marginLeft: '3px' }}>tuple</Badge>
-                    </label>
-                    <div style={{ flex: 1 }}>
-                        <div className="d-flex gap-1">
-                            <Form.Control size="sm" type="number" step="any"
-                                value={scale[0]}
-                                onChange={e => setScale([parseFloat(e.target.value) || 1000, scale[1]])}
-                                style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                                placeholder="Scale X"
-                            />
-                            <Form.Control size="sm" type="number" step="any"
-                                value={scale[1]}
-                                onChange={e => setScale([scale[0], parseFloat(e.target.value) || 1000])}
-                                style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                                placeholder="Scale Y"
-                            />
-                        </div>
-                    </div>
-                </div>
-            </Form.Group>
 
             {/* Row/Col Selection */}
             <Form.Group className="mb-3">
@@ -275,6 +289,17 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                         style={{ fontSize: '0.8rem', flex: 1 }}
                     />
                 </div>
+                {elIndexMax !== null && (
+                    <div className="d-flex gap-2 align-items-center mt-2">
+                        <label style={{ fontSize: '0.75rem', fontWeight: 500, minWidth: '2rem' }}>El</label>
+                        <Form.Control size="sm" type="number" step={1} min={0} max={elIndexMax}
+                            value={elIndex}
+                            onChange={e => setElIndex(Math.max(0, Math.min(elIndexMax, parseInt(e.target.value) || 0)))}
+                            style={{ fontSize: '0.8rem', flex: 1 }}
+                        />
+                        <span style={{ fontSize: '0.7rem', color: '#888' }}>0–{elIndexMax}</span>
+                    </div>
+                )}
             </Form.Group>
 
             {/* Close Button */}

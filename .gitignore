@@ -7,6 +7,12 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .ipynb_checkpoints/
+*.ipynb
+*.pkl
+api/*map_output.png
+api/api.log
+output/
+pattern_pngs/
 
 # Node / React
 node_modules/

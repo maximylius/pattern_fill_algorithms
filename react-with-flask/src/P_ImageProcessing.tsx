@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Col, Button, Form, InputGroup } from 'react-bootstrap';
-import { FaUndo, FaRedo, FaEye, FaEyeSlash, FaTrash } from 'react-icons/fa';
+import { Col, Button, Form, InputGroup, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { FaUndo, FaRedo, FaEye, FaEyeSlash, FaTrash, FaCopy, FaExpand } from 'react-icons/fa';
+import { TbVectorTriangle } from 'react-icons/tb';
 import 'bootstrap/dist/css/bootstrap.min.css';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -30,6 +31,21 @@ interface Category {
   id: string;
   name: string;
   color: [number, number, number];
+}
+
+interface ColorWeight {
+  id: string;
+  color: string;   // hex e.g. '#ff0000'
+  weight: number;
+}
+
+const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'magma', 'gray', 'hot', 'cool', 'RdYlGn'];
+
+function imageDataToBase64(imageData: ImageData): string {
+  const c = document.createElement('canvas');
+  c.width = imageData.width; c.height = imageData.height;
+  c.getContext('2d')!.putImageData(imageData, 0, 0);
+  return c.toDataURL('image/png');
 }
 
 // ─── Filter / utility functions (pure, outside component) ────────────────────
@@ -199,6 +215,19 @@ function P_ImageProcessing() {
     { id: uid(), name: 'Light', color: [255, 255, 255] },
   ]);
 
+  // Shapes overlay from Shapes page
+  const [showShapesOverlay, setShowShapesOverlay] = useState(false);
+  const [shapesOverlayData, setShapesOverlayData] = useState<{ src: string; width: number; height: number } | null>(null);
+
+  // Color score state
+  const [colorWeights, setColorWeights] = useState<ColorWeight[]>([
+    { id: uid(), color: '#ff0000', weight: 1.0 },
+    { id: uid(), color: '#0000ff', weight: 0.5 },
+  ]);
+  const [scoreSigma, setScoreSigma]     = useState(15.0);
+  const [scoreCmap,  setScoreCmap]      = useState('binary');
+  const [scoreLoading, setScoreLoading] = useState(false);
+
   const urlInputRef = useRef<HTMLInputElement>(null);
 
   // ── Canvas rendering ───────────────────────────────────────────────────────
@@ -251,6 +280,30 @@ function P_ImageProcessing() {
     obs.observe(container);
     return () => obs.disconnect();
   }, [renderCanvas]);
+
+  // Load startup image into Layer 1 on mount
+  useEffect(() => {
+    const startupPath = 'C:/Users/econometrics/Documents/Privat/pattern_fill_algorithms/pattern_pngs/Abstraction Moderne 2d.jpg';
+    fetch(`/api/image/local-file?path=${encodeURIComponent(startupPath)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.image) {
+          const img = new Image();
+          img.onload = () => loadImgEl(img);
+          img.src = data.image;
+        }
+      })
+      .catch(() => {/* silently ignore if file not found */});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Read shapes background from localStorage when overlay is toggled on
+  useEffect(() => {
+    if (!showShapesOverlay) { setShapesOverlayData(null); return; }
+    const raw = localStorage.getItem('shapesBackground');
+    if (!raw) return;
+    try { setShapesOverlayData(JSON.parse(raw)); } catch { /* ignore */ }
+  }, [showShapesOverlay]);
 
   // Keyboard shortcuts for undo/redo — registered once, delegate via ref to avoid stale closures
   useEffect(() => {
@@ -314,6 +367,11 @@ function P_ImageProcessing() {
 
   // ── Layer operations ───────────────────────────────────────────────────────
 
+  const selectLayer = (id: string) => {
+    setSelectedLayerId(id);
+    setLayers(ls => ls.map(l => l.id === id ? { ...l, visible: true } : l));
+  };
+
   const selectedLayer = layers.find(l => l.id === selectedLayerId) ?? null;
 
   const addLayer = () => {
@@ -321,6 +379,20 @@ function P_ImageProcessing() {
     setLayers(ls => [...ls, layer]);
     setSelectedLayerId(layer.id);
     pushAction({ type: 'ADD_LAYER', layer });
+  };
+
+  const duplicateLayer = (id: string) => {
+    const src = layers.find(l => l.id === id);
+    if (!src) return;
+    const copy: Layer = {
+      ...src,
+      id: uid(),
+      name: `${src.name} copy`,
+      pixels: src.pixels ? cloneImageData(src.pixels) : null,
+    };
+    setLayers(ls => [...ls, copy]);
+    setSelectedLayerId(copy.id);
+    pushAction({ type: 'ADD_LAYER', layer: copy });
   };
 
   const removeLayer = (id: string) => {
@@ -360,7 +432,16 @@ function P_ImageProcessing() {
     ctx.drawImage(imgEl, 0, 0);
     const next = ctx.getImageData(0, 0, tmp.width, tmp.height);
     const prev = layersRef.current.find(l => l.id === selectedLayerId)?.pixels ?? null;
-    setLayers(ls => ls.map(l => l.id === selectedLayerId ? { ...l, pixels: next } : l));
+    // Compute zoom to fill the canvas container (use container clientWidth/Height which are set by layout)
+    const container = containerRef.current;
+    const cw = container?.clientWidth  || canvasRef.current?.width  || 800;
+    const ch = container?.clientHeight || canvasRef.current?.height || 600;
+    const fitZoom = Math.min(cw / imgEl.naturalWidth, ch / imgEl.naturalHeight);
+    const anchor = {
+      x: (cw - imgEl.naturalWidth  * fitZoom) / 2,
+      y: (ch - imgEl.naturalHeight * fitZoom) / 2,
+    };
+    setLayers(ls => ls.map(l => l.id === selectedLayerId ? { ...l, pixels: next, zoom: fitZoom, anchor, visible: true } : l));
     pushAction({ type: 'APPLY_FILTER', layerId: selectedLayerId, prev, next });
   }, [selectedLayerId, pushAction]);
 
@@ -399,6 +480,90 @@ function P_ImageProcessing() {
   const removeCategory = (id: string) => setCategories(cs => cs.filter(c => c.id !== id));
   const updateCategory = (id: string, patch: Partial<Category>) =>
     setCategories(cs => cs.map(c => c.id === id ? { ...c, ...patch } : c));
+
+  // ── Color score ────────────────────────────────────────────────────────────
+
+  const addColorWeight    = () => setColorWeights(cw => [...cw, { id: uid(), color: '#00ff00', weight: 1.0 }]);
+  const removeColorWeight = (id: string) => setColorWeights(cw => cw.filter(c => c.id !== id));
+  const updateColorWeight = (id: string, patch: Partial<ColorWeight>) =>
+    setColorWeights(cw => cw.map(c => c.id === id ? { ...c, ...patch } : c));
+
+  const applyColorScore = async () => {
+    if (!selectedLayer?.pixels) return;
+    setScoreLoading(true);
+    try {
+      const imageB64 = imageDataToBase64(selectedLayer.pixels);
+      const resp = await fetch('/api/image/pixel-color-score', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: imageB64,
+          colors: colorWeights.map(cw => cw.color),
+          weights: colorWeights.map(cw => cw.weight),
+          sigma: scoreSigma,
+          cmap: scoreCmap,
+        }),
+      });
+      const data = await resp.json();
+      if (data.error) { alert(`Color score error: ${data.error}`); return; }
+      const img = new Image();
+      img.onload = () => {
+        const tmp = document.createElement('canvas');
+        tmp.width = img.naturalWidth; tmp.height = img.naturalHeight;
+        tmp.getContext('2d')!.drawImage(img, 0, 0);
+        const pixels = tmp.getContext('2d')!.getImageData(0, 0, tmp.width, tmp.height);
+        const newLayer: Layer = {
+          id: uid(), name: 'Color Score', type: '1d',
+          pixels, anchor: { x: 0, y: 0 }, zoom: 1, opacity: 0.8, visible: true, collapsed: false,
+        };
+        setLayers(ls => [...ls, newLayer]);
+        setSelectedLayerId(newLayer.id);
+        pushAction({ type: 'ADD_LAYER', layer: newLayer });
+      };
+      img.src = data.image;
+    } finally {
+      setScoreLoading(false);
+    }
+  };
+
+  const hideAllLayers = () => setLayers(ls => ls.map(l => ({ ...l, visible: false })));
+
+  const exportLayer = (layer: Layer, format: 'png' | 'jpg') => {
+    if (!layer.pixels) return;
+    const c = document.createElement('canvas');
+    c.width = layer.pixels.width; c.height = layer.pixels.height;
+    c.getContext('2d')!.putImageData(layer.pixels, 0, 0);
+    const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
+    const a = document.createElement('a');
+    a.href = c.toDataURL(mime, 0.95);
+    a.download = `${layer.name.replace(/\s+/g, '_')}.${format}`;
+    a.click();
+  };
+
+  // Persist composite canvas to localStorage for background use in Shapes page
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+    try {
+      const b64 = canvas.toDataURL('image/png');
+      localStorage.setItem('imageProcessingBackground', JSON.stringify({
+        src: b64, width: canvas.width, height: canvas.height,
+      }));
+    } catch { /* quota exceeded or unavailable */ }
+  }, [layers]);
+
+  const fitSelectedLayer = useCallback(() => {
+    if (!selectedLayer?.pixels) return;
+    const container = containerRef.current;
+    const cw = container?.clientWidth  || canvasRef.current?.width  || 800;
+    const ch = container?.clientHeight || canvasRef.current?.height || 600;
+    const fitZoom = Math.min(cw / selectedLayer.pixels.width, ch / selectedLayer.pixels.height);
+    const anchor = {
+      x: (cw - selectedLayer.pixels.width  * fitZoom) / 2,
+      y: (ch - selectedLayer.pixels.height * fitZoom) / 2,
+    };
+    updateLayerProps(selectedLayer.id, { zoom: fitZoom, anchor });
+  }, [selectedLayer, updateLayerProps]);
 
   const hexToRgb = (hex: string): [number, number, number] => [
     parseInt(hex.slice(1, 3), 16),
@@ -492,7 +657,7 @@ function P_ImageProcessing() {
         <div className="d-flex align-items-center gap-1 mb-1">
           <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0 }}>Blur r</span>
           <Form.Control size="sm" type="number" value={blurRadius} min={1} max={30}
-            onChange={e => setBlurRadius(Number(e.target.value) || 2)}
+            onChange={e => setBlurRadius(Number(e.target.value) || 1)}
             style={{ fontSize: '0.72rem', width: '4rem' }} />
         </div>
         {applyBtn('Apply Blur', () => applyFilter(px => applyBlur(px, blurRadius)), !hasPixels)}
@@ -526,6 +691,47 @@ function P_ImageProcessing() {
             Apply
           </Button>
         </div>
+
+        {sec('Pixel Color Score')}
+        {colorWeights.map(cw => (
+          <div key={cw.id} className="d-flex align-items-center gap-1 mb-1">
+            <input type="color" value={cw.color}
+              onChange={e => updateColorWeight(cw.id, { color: e.target.value })}
+              style={{ width: '1.5rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px', flexShrink: 0 }} />
+            <Form.Control size="sm" type="number" value={cw.weight} step={0.1} min={-10} max={10}
+              onChange={e => updateColorWeight(cw.id, { weight: parseFloat(e.target.value) || 0 })}
+              style={{ fontSize: '0.72rem', width: '4.5rem' }} />
+            <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
+              onClick={() => removeColorWeight(cw.id)}>
+              <FaTrash size={10} />
+            </Button>
+          </div>
+        ))}
+        <div className="d-flex align-items-center gap-1 mb-1">
+          <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0, width: '3rem' }}>σ</span>
+          <Form.Control size="sm" type="number" value={scoreSigma} min={0.1} step={1}
+            onChange={e => setScoreSigma(parseFloat(e.target.value) || 15)}
+            style={{ fontSize: '0.72rem' }} />
+        </div>
+        <div className="d-flex align-items-center gap-1 mb-1">
+          <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0, width: '3rem' }}>cmap</span>
+          <Form.Select size="sm" value={scoreCmap} onChange={e => setScoreCmap(e.target.value)}
+            style={{ fontSize: '0.72rem' }}>
+            {CMAPS.map(c => <option key={c} value={c}>{c}</option>)}
+          </Form.Select>
+        </div>
+        <div className="d-flex gap-1">
+          <Button size="sm" variant="outline-secondary" className="flex-grow-1"
+            style={{ fontSize: '0.72rem' }} onClick={addColorWeight}>
+            + Color
+          </Button>
+          <Button size="sm" variant="outline-primary" className="flex-grow-1"
+            style={{ fontSize: '0.72rem' }}
+            disabled={!hasPixels || colorWeights.length === 0 || scoreLoading}
+            onClick={applyColorScore}>
+            {scoreLoading ? '…' : 'Apply'}
+          </Button>
+        </div>
       </Col>
 
       {/* ── CANVAS ── */}
@@ -542,6 +748,69 @@ function P_ImageProcessing() {
         </div>
         <div ref={containerRef} style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}>
           <canvas ref={canvasRef} style={{ display: 'block' }} />
+          {/* Shapes overlay from Shapes page */}
+          {showShapesOverlay && shapesOverlayData && (
+            <img
+              src={shapesOverlayData.src}
+              alt=""
+              style={{
+                position: 'absolute', inset: 0, width: '100%', height: '100%',
+                opacity: 0.5, pointerEvents: 'none', objectFit: 'fill',
+              }}
+            />
+          )}
+        </div>
+
+        {/* Image Processing footer */}
+        <div className="d-flex align-items-center justify-content-center gap-2 px-2 border-top bg-light"
+          style={{ flexShrink: 0, height: '2.5rem' }}>
+
+          <OverlayTrigger placement="top" overlay={<Tooltip>Undo</Tooltip>}>
+            <Button variant="outline-secondary" size="sm" onClick={undo} disabled={undoStack.length === 0}><FaUndo /></Button>
+          </OverlayTrigger>
+          <OverlayTrigger placement="top" overlay={<Tooltip>Redo</Tooltip>}>
+            <Button variant="outline-secondary" size="sm" onClick={redo} disabled={redoStack.length === 0}><FaRedo /></Button>
+          </OverlayTrigger>
+
+          <div className="vr" />
+
+          <OverlayTrigger placement="top" overlay={<Tooltip>Show shapes {showShapesOverlay ? 'on' : 'off'}</Tooltip>}>
+            <Button variant={showShapesOverlay ? 'secondary' : 'outline-secondary'} size="sm"
+              onClick={() => setShowShapesOverlay(v => !v)}>
+              <TbVectorTriangle />
+            </Button>
+          </OverlayTrigger>
+
+          <div className="vr" />
+
+          <OverlayTrigger placement="top" overlay={<Tooltip>Zoom out</Tooltip>}>
+            <Button variant="outline-secondary" size="sm" onClick={() => {
+              if (selectedLayer) updateLayerProps(selectedLayer.id, { zoom: Math.max(0.05, selectedLayer.zoom * 0.9) });
+            }}>−</Button>
+          </OverlayTrigger>
+          <input type="range" min="0.05" max="4" step="0.05"
+            value={selectedLayer?.zoom ?? 1}
+            onChange={e => {
+              const z = parseFloat(e.target.value);
+              if (selectedLayer) setLayers(ls => ls.map(l => l.id === selectedLayer.id ? { ...l, zoom: z } : l));
+            }}
+            onPointerUp={e => {
+              const z = parseFloat((e.target as HTMLInputElement).value);
+              if (selectedLayer) updateLayerProps(selectedLayer.id, { zoom: z });
+            }}
+            style={{ width: '120px' }}
+          />
+          <OverlayTrigger placement="top" overlay={<Tooltip>Zoom in</Tooltip>}>
+            <Button variant="outline-secondary" size="sm" onClick={() => {
+              if (selectedLayer) updateLayerProps(selectedLayer.id, { zoom: Math.min(20, selectedLayer.zoom * 1.1) });
+            }}>+</Button>
+          </OverlayTrigger>
+          <span style={{ fontSize: '0.75rem', width: '3.5rem', textAlign: 'center', color: '#555' }}>
+            {selectedLayer ? `${(selectedLayer.zoom * 100).toFixed(0)}%` : '–'}
+          </span>
+          <OverlayTrigger placement="top" overlay={<Tooltip>Fit to window</Tooltip>}>
+            <Button variant="outline-secondary" size="sm" onClick={fitSelectedLayer}><FaExpand /></Button>
+          </OverlayTrigger>
         </div>
       </Col>
 
@@ -565,6 +834,11 @@ function P_ImageProcessing() {
                 onClick={addLayer} title="Add layer">
                 + Add
               </Button>
+              <Button size="sm" variant="outline-secondary"
+                style={{ padding: '1px 6px', lineHeight: 1, fontSize: '0.72rem' }}
+                onClick={e => { e.stopPropagation(); hideAllLayers(); }} title="Hide all layers">
+                <FaEyeSlash size={10} />
+              </Button>
               <span style={{ fontSize: '0.82rem', color: '#666', cursor: 'pointer' }}
                 onClick={() => setLayersPanelCollapsed(c => !c)}>
                 {layersPanelCollapsed ? '+' : '−'}
@@ -581,7 +855,7 @@ function P_ImageProcessing() {
                   <div key={layer.id}
                     className={`border-bottom ${isSelected ? 'bg-primary bg-opacity-10' : 'bg-white'}`}
                     style={{ cursor: 'pointer' }}
-                    onClick={() => setSelectedLayerId(layer.id)}>
+                    onClick={() => selectLayer(layer.id)}>
 
                     {/* Layer header row */}
                     <div className="d-flex align-items-center gap-1 px-2 py-1">
@@ -615,6 +889,11 @@ function P_ImageProcessing() {
                       <Button size="sm" variant="link" style={{ padding: 0, color: '#888', lineHeight: 1 }}
                         onClick={e => { e.stopPropagation(); setLayers(ls => ls.map(l => l.id === layer.id ? { ...l, collapsed: !l.collapsed } : l)); }}>
                         {layer.collapsed ? '▸' : '▾'}
+                      </Button>
+                      <Button size="sm" variant="link" style={{ padding: 0, color: '#555', lineHeight: 1 }}
+                        title="Duplicate layer"
+                        onClick={e => { e.stopPropagation(); duplicateLayer(layer.id); }}>
+                        <FaCopy size={10} />
                       </Button>
                       <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', lineHeight: 1 }}
                         onClick={e => { e.stopPropagation(); removeLayer(layer.id); }}>
@@ -691,11 +970,25 @@ function P_ImageProcessing() {
                           </span>
                         </div>
 
-                        {/* Image info */}
+                        {/* Image info + export */}
                         {layer.pixels ? (
-                          <div style={{ fontSize: '0.65rem', color: '#aaa' }}>
-                            {layer.pixels.width} × {layer.pixels.height} px
-                          </div>
+                          <>
+                            <div style={{ fontSize: '0.65rem', color: '#aaa', marginBottom: '4px' }}>
+                              {layer.pixels.width} × {layer.pixels.height} px
+                            </div>
+                            <div className="d-flex gap-1">
+                              <Button size="sm" variant="outline-secondary" className="flex-grow-1"
+                                style={{ fontSize: '0.68rem', padding: '1px 0' }}
+                                onClick={() => exportLayer(layer, 'png')}>
+                                Export PNG
+                              </Button>
+                              <Button size="sm" variant="outline-secondary" className="flex-grow-1"
+                                style={{ fontSize: '0.68rem', padding: '1px 0' }}
+                                onClick={() => exportLayer(layer, 'jpg')}>
+                                Export JPG
+                              </Button>
+                            </div>
+                          </>
                         ) : (
                           <div style={{ fontSize: '0.65rem', color: '#bbb', fontStyle: 'italic' }}>
                             Empty — load an image via the left panel.

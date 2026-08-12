@@ -1,14 +1,18 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { cachedFetch } from './apiCache';
 import { SVG } from '@svgdotjs/svg.js';
 import type { Svg } from '@svgdotjs/svg.js';
 import '@svgdotjs/svg.draw.js';
 import { Col } from 'react-bootstrap';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams } from './SmartShapeForm';
+import { prepareArgsForApi } from './ParameterRenderer';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
-import ChainModulesPanel from './ChainModulesPanel';
+import ShapeModulePanel from './ChainModulesPanel';
 import ShapePropsPanel from './ShapePropsPanel';
 import LatticeElementPanel from './LatticeElementPanel';
+import CreatePatternPanel, { type CreatePatternParams, type ShapeLayerOption, type ImageLayerOption } from './CreatePatternPanel';
 import ShapeToolbar from './ShapeToolbar';
+import TextToolPanel, { svgPathDToRings } from './TextToolPanel';
 import ShapeFooter from './ShapeFooter';
 import ShapesList from './ShapesList';
 import 'bootstrap/dist/css/bootstrap.min.css';
@@ -16,8 +20,16 @@ import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 import SvgGrid from './svg_grid';
 import SvgPoints from './svg_points';
 import BoundingBoxOverlay from './BoundingBoxOverlay';
-import { createSvgShape, ringsFromExterior, backendPolygonsToRings, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
+import SvgImageLayers from './components/SvgImageLayers';
+import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
+import UnifiedLayersPanel from './components/UnifiedLayersPanel';
+import { useUnifiedLayers, type ImageLayerEntry } from './hooks/useUnifiedLayers';
+import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
+import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
+import type { PatternCell } from './svg_shape';
 import type { ShapeRings, SvgShape } from './types';
+import { getPreparedTip, drawStyledLine, computeLinePolygon, splitShapeByLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
+import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import type {
     Point,
     ShapeId,
@@ -31,12 +43,19 @@ import type {
     DumbShapeKind,
     SelectionMode,
     ShapeOriginData,
-    ChainNodeData,
+    ChainNodeData, ShapeModuleData,
+    TextShapeParams,
 } from './types';
+
+/** Get current zoom level from DOM CSS variable */
+function getZoomFromDOM(): number {
+    const zoomStr = getComputedStyle(document.documentElement).getPropertyValue('--zoom').trim();
+    return parseFloat(zoomStr) || 1;
+}
 
 /** Map toolbar lattice types to API lattice names */
 const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
-    'Square': 'Lattice',
+    'Square': 'Quadrilateral Lattice',
     'Hexagon': 'Hexagon Lattice',
     'Triangle': 'Triangle Lattice',
     'Kairo Pentagon': 'Kairo-Pentagon Lattice',
@@ -44,23 +63,22 @@ const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
     'Octa-Square: Square': 'Octagon Square Lattice',
 };
 
-/** Shared bbox + scale/translate computation for ghost overlay and insert. */
-function computeShapeTransform(polygons: number[][][][], zoom: number, viewBoxCenter: { x: number; y: number }) {
+/** Compute the translation needed to center pre-scaled polygon coords at viewBoxCenter.
+ *  Polygons arriving from the API are already scaled by SHAPE_SCALE — no further
+ *  scaling is applied here; only a centering translation. */
+const SHAPE_SCALE = 1//000; // must match SHAPE_SCALE in api.py
+
+function computeShapeTransform(polygons: number[][][][], _zoom: number, viewBoxCenter: { x: number; y: number }) {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     polygons.forEach(part => part[0].forEach(([x, y]) => {
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
         minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }));
-    const vbSize = 10000 / zoom;
-    const scale = (vbSize * 0.4) / Math.max(maxX - minX, maxY - minY, 1);
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
     return {
-        scale,
-        tx: viewBoxCenter.x - cx * scale,
-        ty: viewBoxCenter.y - cy * scale,
-        vbSize,
-        vbX: viewBoxCenter.x - vbSize / 2,
-        vbY: viewBoxCenter.y - vbSize / 2,
+        scale: 1,
+        tx: viewBoxCenter.x - cx,
+        ty: viewBoxCenter.y - cy,
     };
 }
 
@@ -79,6 +97,22 @@ function rotatePointsAroundCentroid(points: Point[], angleDeg: number): Point[] 
     const cx = points.reduce((s, [x]) => s + x, 0) / points.length;
     const cy = points.reduce((s, [, y]) => s + y, 0) / points.length;
     return rotatePointsAround(points, angleDeg, cx, cy);
+}
+
+function getOriginForPoints(points: Point[], origin: string): [number, number] {
+    if (points.length === 0) return [0, 0];
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    switch (origin) {
+        case 'centroid': return [xs.reduce((a, b) => a + b, 0) / xs.length, ys.reduce((a, b) => a + b, 0) / ys.length];
+        case 'bottom-left':  return [minX, minY];
+        case 'bottom-right': return [maxX, minY];
+        case 'top-left':     return [minX, maxY];
+        case 'top-right':    return [maxX, maxY];
+        default:             return [(minX + maxX) / 2, (minY + maxY) / 2]; // 'center'
+    }
 }
 
 function scalePointsAroundCentroid(points: Point[], xfact: number, yfact: number): Point[] {
@@ -117,7 +151,7 @@ function lowestUnusedLabel(base: string, existingLabels: string[]): string {
 
 
 /** Generate polygon points for a dumb shape from anchor to current cursor. */
-function dumbShapePoints(kind: DumbShapeKind, ax: number, ay: number, cx: number, cy: number): Point[] {
+function dumbShapePoints(kind: DumbShapeKind, ax: number, ay: number, cx: number, cy: number, nSegements:number=64): Point[] {
     if (kind === 'square') {
         const size = Math.min(Math.abs(cx - ax), Math.abs(cy - ay));
         const ex = ax + Math.sign(cx - ax) * size;
@@ -129,8 +163,8 @@ function dumbShapePoints(kind: DumbShapeKind, ax: number, ay: number, cx: number
         const r = size / 2;
         const mx = ax + Math.sign(cx - ax) * r;
         const my = ay + Math.sign(cy - ay) * r;
-        return Array.from({ length: 64 }, (_, i) => {
-            const a = (i / 64) * Math.PI * 2;
+        return Array.from({ length: nSegements }, (_, i) => {
+            const a = (i / nSegements) * Math.PI * 2;
             return [mx + Math.cos(a) * r, my + Math.sin(a) * r] as Point;
         });
     }
@@ -139,10 +173,31 @@ function dumbShapePoints(kind: DumbShapeKind, ax: number, ay: number, cx: number
         const ry = Math.abs(cy - ay) / 2;
         const mx = (ax + cx) / 2;
         const my = (ay + cy) / 2;
-        return Array.from({ length: 64 }, (_, i) => {
-            const a = (i / 64) * Math.PI * 2;
+        return Array.from({ length: nSegements }, (_, i) => {
+            const a = (i / nSegements) * Math.PI * 2;
             return [mx + Math.cos(a) * rx, my + Math.sin(a) * ry] as Point;
         });
+    }
+    if (kind === 'triangle-eq') {
+        // Equilateral triangle inscribed in the bounding box.
+        // Base spans the full width at the bottom; apex at horizontal centre, top.
+        const bx = (ax + cx) / 2;  // apex x (mid of bounding box)
+        const h = Math.abs(cy - ay);
+        // Equilateral height = side * √3/2  →  side = h * 2/√3  →  half-base = h/√3
+        const halfBase = h / Math.sqrt(3);
+        const signX = Math.sign(cx - ax) || 1;
+        const baseY = cy;                          // bottom edge follows cursor
+        const apexY = ay;
+        return [
+            [bx - signX * halfBase, baseY],
+            [bx + signX * halfBase, baseY],
+            [bx, apexY],
+            [bx - signX * halfBase, baseY],
+        ];
+    }
+    if (kind === 'triangle-right') {
+        // Right-angle triangle: right angle at anchor (top-left), hypotenuse diagonal.
+        return [[ax, ay], [cx, ay], [ax, cy], [ax, ay]];
     }
     // rectangle
     return [[ax, ay], [cx, ay], [cx, cy], [ax, cy], [ax, ay]];
@@ -254,6 +309,8 @@ function toDefaultLabel(toolType: string): string {
     switch (toolType) {
         case 'freehand':            return 'Freehand';
         case 'click-poly':          return 'Click';
+        case 'draw-line':           return 'Line';
+        case 'click-line':          return 'Line';
         case 'rectangle':           return 'Rectangle';
         case 'square':              return 'Square';
         case 'circle':              return 'Circle';
@@ -261,7 +318,10 @@ function toDefaultLabel(toolType: string): string {
         case 'freehand-selection':
         case 'rectangle-selection':
         case 'click-only-selection': return 'Selection';
-        default:                    return toolType;
+        case 'dumb-shape':          return 'Shape';
+        case 'smart-shape':         return 'Shape';
+        case 'module-shape':        return 'Module';
+        default:                    return toolType.replace(/-/g, ' ');
     }
 }
 
@@ -274,7 +334,9 @@ const get_discrete_zoom_class = (zoom:number)=>{
     if (zoom > 0.5) return 'zoom-050';
     return 'zoom-025';
 };
-    
+
+
+
 //  TODO: make functions accept the creation and deletion of multiple shapes at once for better undo/redo performance
 function P_Shapes() {
     const selectedVerticesRef = useRef<SVGGElement | null>(null);
@@ -282,15 +344,20 @@ function P_Shapes() {
     const [hoveredShapeId, setHoveredShapeId] = useState<ShapeId | number>(-1)
     const drawingAreaRef = useRef<HTMLDivElement | null>(null);
     const drawInstance = useRef<Svg | null>(null);
+    const cursorPosRef = useRef<HTMLSpanElement | null>(null);
+    const ghostGroupRef = useRef<SVGGElement | null>(null);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const shapeLayerGroupsRef = useRef<Map<string, any>>(new Map());
     const [currentShape, setCurrentShape] = useState<SvgPolygon | null>(null);
-    const [shapes, setShapes] = useState<ShapesDict>({});
+    const [shapesPerLayer, setShapesPerLayer] = useState<Record<string, ShapesDict>>({});
     const [undoStack, setUndoStack] = useState<UndoRedoAction[]>([]);
     const [redoStack, setRedoStack] = useState<UndoRedoAction[]>([]);
     const [shapeType, setShapeType] = useState<string>("freehand");
-    const [drawingTool, setDrawingTool] = useState<'freehand' | 'click-poly'>('freehand');
+    const [drawingTool, setDrawingTool] = useState<'freehand' | 'click-poly' | 'draw-line' | 'click-line'>('freehand');
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
     const drawingMenuRef = useRef<HTMLDivElement>(null);
     const [dumbShapeType, setDumbShapeType] = useState<DumbShapeKind>('circle');
+    const [nSegmentsDump, setnSegmentsDump] = useState<number>(64);
     const [dumbShapeMenuOpen, setDumbShapeMenuOpen] = useState(false);
     const dumbShapeMenuRef = useRef<HTMLDivElement>(null);
     const [selectionTool, setSelectionTool] = useState<'freehand-selection' | 'rectangle-selection' | 'click-only-selection'>('rectangle-selection');
@@ -298,38 +365,95 @@ function P_Shapes() {
     const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
     const selectionMenuRef = useRef<HTMLDivElement>(null);
     const selectionModeRef = useRef<SelectionMode>('touched');
-    const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices'>('shapes');
+    const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices' | 'line-split'>('shapes');
+    const [linePenOptions, setLinePenOptions] = useState<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
+    const linePenOptionsRef = useRef<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
     const [eraserMenuOpen, setEraserMenuOpen] = useState(false);
     const eraserMenuRef = useRef<HTMLDivElement>(null);
     const eraserActionsRef = useRef<Array<{ type: string; data: any }>>([]);
     const isErasingRef = useRef(false);
+    // ── Unified layers ────────────────────────────────────────────────────────
+    const {
+        layers: uniLayers, setLayers: setUniLayers,
+        activeId: uniActiveId, activeLayer: uniActiveLayer,
+        activeImageLayer,
+        isImageMode,
+        allHidden: uniAllHidden,
+        undoStack: imgUndoStack, redoStack: imgRedoStack,
+        setActive: uniSetActive,
+        addShapesLayer: uniAddShapesLayer, addImageLayer: uniAddImageLayer,
+        removeLayer: uniRemoveLayer, duplicateLayer: uniDuplicateLayer,
+        updateLayerProps: uniUpdateLayerProps,
+        toggleAllVisibility: uniToggleAllVisibility,
+        loadFromImageEl: uniLoadFromImageEl,
+        applyFilter: uniApplyFilter,
+        exportLayer: uniExportLayer,
+        undo: imgUndo, redo: imgRedo, pushAction: imgPushAction,
+    } = useUnifiedLayers();
+
+    // Mirror uniActiveId into a ref so getActiveContainer() always reads the latest value
+    // without relying on useEffect timing
+    const uniActiveIdRef = useRef(uniActiveId);
+    uniActiveIdRef.current = uniActiveId;
+
+    // Per-layer shapes view — only the active layer's shapes are exposed as `shapes`
+    const shapes: ShapesDict = shapesPerLayer[uniActiveId] ?? {};
+    const setShapes = useCallback(
+        (fn: ShapesDict | ((prev: ShapesDict) => ShapesDict)) => {
+            const id = uniActiveIdRef.current;
+            setShapesPerLayer(prev => ({
+                ...prev,
+                [id]: typeof fn === 'function' ? fn(prev[id] ?? {}) : fn,
+            }));
+        },
+        []
+    );
+
+    /** Returns the svg.js G for the active shapes layer, or the root Svg as fallback. */
+    const getActiveContainer = () =>
+        shapeLayerGroupsRef.current.get(uniActiveIdRef.current) ?? drawInstance.current!;
+
     const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
     const [substractMode, setSubstractMode] = useState(false);
     const [latticeMenuOpen, setLatticeMenuOpen] = useState(false);
     const latticeMenuRef = useRef<HTMLDivElement>(null);
     const [selectVertices, setSelectVertices] = useState<boolean>(true);
+    const [shapesInteractable, setShapesInteractable] = useState<boolean>(true);
     const [showGrid, setShowGrid] = useState<boolean>(true);
-    const [zoom, setZoom] = useState<number>(1);
-    const [zoomStr, setZoomStr] = useState('1');
+    const [showImageBackground, setShowImageBackground] = useState<boolean>(true);
+    const [zoom, setZoom] = useState<number>(4);
+    const [zoomStr, setZoomStr] = useState('4');
     const zoomInputActiveRef = useRef(false);
     const [viewBoxCenter, setViewBoxCenter] = useState<{x: number, y: number}>({x: 0, y: 0});
     const [isPanning, setIsPanning] = useState<boolean>(false);
     const panStartRef = useRef<{ x: number; y: number } | null>(null);
     const [svgIsReady, setSvgIsReady] = useState<boolean>(false);
     const [showSmartShapeForm, setShowSmartShapeForm] = useState<boolean>(false);
-    const [showChainModules, setShowChainModules] = useState<boolean>(false);
+    const [showShapeModule, setShowShapeModule] = useState<boolean>(false);
+    const [showTextTool, setShowTextTool] = useState<boolean>(false);
+    const [editTextShapeId, setEditTextShapeId] = useState<string | null>(null);
+    const [showCreatePattern, setShowCreatePattern] = useState<boolean>(false);
+    const [createPatternRunning, setCreatePatternRunning] = useState<boolean>(false);
+    const [createPatternError, setCreatePatternError] = useState<string | null>(null);
+    const [lastLatticeId, setLastLatticeId] = useState<string | null>(null);
+    const [lastLatticeCenterId, setLastLatticeCenterId] = useState<string | null>(null);
+    const [lastModuleId, setLastModuleId] = useState<string | null>(null);
     const [preloadedShapesData, setPreloadedShapesData] = useState<SmartShapesData | undefined>();
     const [preloadedRandomizersData, setPreloadedRandomizersData] = useState<RandomizersData | undefined>();
     const [preloadedWiggleDefaults, setPreloadedWiggleDefaults] = useState<ShapeParams | undefined>();
     const [preloadedLatticesData, setPreloadedLatticesData] = useState<Record<string, any> | undefined>();
     const [ghostPolygons, setGhostPolygons] = useState<number[][][][] | null>(null);
+    const [ghostTextPathD, setGhostTextPathD] = useState<string | null>(null);
     const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
     const [editingLabelVal, setEditingLabelVal] = useState('');
     const [shapesListCollapsed, setShapesListCollapsed] = useState(false);
     const [hiddenShapeIds, setHiddenShapeIds] = useState<Set<ShapeId>>(new Set());
     const bboxDragRef = useRef<{ corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: {minX: number, maxX: number, minY: number, maxY: number} } | null>(null);
     const bboxOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
+    const bboxRafIdRef = useRef<number | null>(null);
+    const bboxLastMouseEventRef = useRef<MouseEvent | null>(null);
     const [bboxDragPreview, setBboxDragPreview] = useState<{minX: number, maxX: number, minY: number, maxY: number} | null>(null);
+    const [activeTab, setActiveTab] = useState('lattice'); // 'props', 'text', 'smart', 'module', 'lattice', 'pattern'
     const [showLatticeElement, setShowLatticeElement] = useState<boolean>(true);
     const [latticePanelCollapsed, setLatticePanelCollapsed] = useState<boolean>(false);
     const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Kairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
@@ -356,13 +480,18 @@ function P_Shapes() {
     type ClipboardShape = { rings: ShapeRings; shapeClass: string; label?: string };
     const [clipboard, setClipboard] = useState<ClipboardShape[] | null>(null);
 
-    type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom';
+    type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
     const [rotCenterMode, setRotCenterMode] = useState<RotCenterMode>('shape');
     const [customRotCenter, setCustomRotCenter] = useState<[number, number]>([0, 0]);
     const [pickingRotCenter, setPickingRotCenter] = useState(false);
+    const [pickingAnchor, setPickingAnchor] = useState(false);
+    const anchorPickCallbackRef = useRef<((x: number, y: number) => void) | null>(null);
     const [pickingForChain, setPickingForChain] = useState(false);
-    const chainPickCallbackRef = useRef<((label: string | null) => void) | null>(null);
-
+    const chainPickCallbackRef = useRef<((id: string | null) => void) | null>(null);
+    const tipCacheRef = useRef({
+        lastOpts: "",
+        prepared: { tipPoints: [] as Point[], lut: [] as any[] }
+    });
     const sendSvgToBackend = async (shapeObjArr: ShapeObjItem[]) => {
         const shapesToSend = shapeObjArr.map(({ shapeInstance, shapeClass, id }) => ({
             type: shapeClass,
@@ -371,7 +500,6 @@ function P_Shapes() {
                 ? (shapeInstance as SvgShape).rings.map(({ exterior, holes }) => [exterior, ...holes])
                 : [],
         }));
-        console.log("Sending shapes to backend:", shapesToSend);
         try {
             await fetch('/api/process-shapes', {
                 method: 'POST',
@@ -443,10 +571,11 @@ function P_Shapes() {
 
     // Prefetch smart shape data on mount so panels open instantly
     useEffect(() => {
-        fetch('/api/load-interface/smart-shapes').then(r => r.json()).then(setPreloadedShapesData).catch(console.error);
-        fetch('/api/load-interface/randomizers').then(r => r.json()).then(setPreloadedRandomizersData).catch(console.error);
-        fetch('/api/load-interface/wiggle-params').then(r => r.json()).then(setPreloadedWiggleDefaults).catch(console.error);
-        fetch('/api/load-interface/lattice-elements').then(r => r.json()).then(setPreloadedLatticesData).catch(console.error);
+        cachedFetch<SmartShapesData>('/api/load-interface/smart-shapes').then(setPreloadedShapesData).catch(console.error);
+        cachedFetch<RandomizersData>('/api/load-interface/randomizers').then(setPreloadedRandomizersData).catch(console.error);
+        cachedFetch<ShapeParams>('/api/load-interface/wiggle-params').then(setPreloadedWiggleDefaults).catch(console.error);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        cachedFetch<Record<string, any>>('/api/load-interface/lattice-elements').then(setPreloadedLatticesData).catch(console.error);
 
         // Fetch lattice geometries for all types with default configurations
         const latticeTypes = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Triangle Lattice', 'Kairo-Pentagon Lattice', 'Octagon Square Lattice'];
@@ -474,6 +603,7 @@ function P_Shapes() {
     }, []);
 
     // Keep refs in sync so drawing-handler closures can read current values without re-registering
+    useEffect(() => { linePenOptionsRef.current = linePenOptions; }, [linePenOptions]);
     useEffect(() => { shapesRef.current = shapes; }, [shapes]);
     useEffect(() => { selectedShapeIdsRef.current = selectedShapeIds; }, [selectedShapeIds]);
     useEffect(() => { unlockedGroupIdsRef.current = unlockedGroupIds; }, [unlockedGroupIds]);
@@ -502,6 +632,11 @@ function P_Shapes() {
         setRotCenterMode(selectedShapeIds.length > 1 ? 'group' : 'shape');
     }, [selectedShapeIds.length]);
 
+    // Clear selection when switching to a different layer
+    useEffect(() => {
+        setSelectedShapeIds([]);
+    }, [uniActiveId]);
+
     // SVG click handler for picking a custom rotation center
     useEffect(() => {
         if (!pickingRotCenter || !drawInstance.current || !drawingAreaRef.current) return;
@@ -521,6 +656,40 @@ function P_Shapes() {
         drawingArea.addEventListener('click', handler, { capture: true, once: true });
         return () => drawingArea.removeEventListener('click', handler, { capture: true });
     }, [pickingRotCenter]);
+    // SVG click handler for picking an anchor point for SmartShapeForm
+    useEffect(() => {
+        if (!pickingAnchor || !drawInstance.current || !drawingAreaRef.current) return;
+        const svgEl = drawInstance.current.node as SVGSVGElement;
+        const drawingArea = drawingAreaRef.current;
+        drawingArea.style.cursor = 'crosshair';
+        const handler = (e: MouseEvent) => {
+            e.stopPropagation();
+            e.preventDefault();
+            drawingArea.style.cursor = '';
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX;
+            pt.y = e.clientY;
+            const svgPt = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
+            const vc = viewBoxCenterRef.current;
+            anchorPickCallbackRef.current?.(
+                Math.round(svgPt.x - vc.x),
+                Math.round(svgPt.y - vc.y),
+            );
+            anchorPickCallbackRef.current = null;
+            setPickingAnchor(false);
+        };
+        drawingArea.addEventListener('click', handler, { capture: true, once: true });
+        return () => {
+            drawingArea.removeEventListener('click', handler, { capture: true });
+            drawingArea.style.cursor = '';
+        };
+    }, [pickingAnchor]);
+
+    const onStartAnchorPick = (callback: (x: number, y: number) => void) => {
+        anchorPickCallbackRef.current = callback;
+        setPickingAnchor(true);
+    };
+
     // Click-to-pick a shape label for ChainModulesPanel ShapeSelector
     useEffect(() => {
         if (!pickingForChain || !drawingAreaRef.current) return;
@@ -529,15 +698,12 @@ function P_Shapes() {
             e.stopPropagation();
             e.preventDefault();
             const target = e.target as Element;
-            let label: string | null = null;
+            let pickedId: string | null = null;
             if (target instanceof SVGPathElement) {
                 const shapeId = elementToShapeIdRef.current.get(target);
-                if (shapeId) {
-                    const shape = shapesRef.current[shapeId];
-                    label = shape?.label ?? shapeId;
-                }
+                if (shapeId) pickedId = shapeId;
             }
-            chainPickCallbackRef.current?.(label);
+            chainPickCallbackRef.current?.(pickedId);
             chainPickCallbackRef.current = null;
             setPickingForChain(false);
         };
@@ -545,15 +711,13 @@ function P_Shapes() {
         return () => drawingArea.removeEventListener('click', handler, { capture: true });
     }, [pickingForChain]);
 
-    const onStartChainPicking = (onPicked: (label: string | null) => void) => {
+    const onStartChainPicking = (onPicked: (id: string | null) => void) => {
         chainPickCallbackRef.current = onPicked;
         setPickingForChain(true);
     };
 
-    const onChainHoverShape = (label: string | null) => {
-        if (label === null) { setHoveredShapeId(-1); return; }
-        const entry = Object.values(shapesRef.current).find(s => (s.label ?? s.id) === label);
-        if (entry) setHoveredShapeId(entry.id);
+    const onChainHoverShape = (id: string | null) => {
+        setHoveredShapeId(id ?? -1);
     };
 
     useEffect(() => { selectionModeRef.current = selectionMode; }, [selectionMode]);
@@ -594,7 +758,7 @@ function P_Shapes() {
         });
     };
 
-    const createShapes = (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType: OriginType = 'action') => {
+    const createShapes = (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType: OriginType = 'action', layerId?: string) => {
         if (shapeObjArr.length === 0) return;
         if (shapeObjArr.length > 1 || !shapeObjArr[0].shapeClass.includes('selection')) {
             if (originType === 'action') {
@@ -603,10 +767,10 @@ function P_Shapes() {
             // Phase 1: All DOM mutations and side effects BEFORE setShapes.
             // React StrictMode double-invokes state setter callbacks in development,
             // so createSvgShape/addHoverListeners must NOT run inside setShapes.
-            type PreparedShape = { finalInstance: SvgShape; shapeClass: string; id: ShapeId; label: string; origin?: ShapeOriginData };
+            type PreparedShape = { finalInstance: SvgShape; shapeClass: string; id: ShapeId; label: string; origin?: ShapeOriginData; skeleton?: { path: Point[]; timestamps: number[] } };
             const preparedShapes: PreparedShape[] = [];
             const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-            for (const { shapeInstance, shapeClass, id, label, labelBase, origin } of shapeObjArr) {
+            for (const { shapeInstance, shapeClass, id, label, labelBase, origin, skeleton } of shapeObjArr) {
                 if (!shapeInstance) continue;
                 let finalInstance: SvgShape;
                 if (typeof (shapeInstance as SvgPolygon).draw === 'function') {
@@ -618,32 +782,34 @@ function P_Shapes() {
                     // Use native DOM removal — svg.js remove() may silently fail after draw('stop')
                     // detaches the element from svg.js's internal parent tracking.
                     (drawPoly.node as unknown as Element).remove();
-                    finalInstance = createSvgShape(drawInstance.current!, ringsFromExterior(pts));
+                    finalInstance = createSvgShape(getActiveContainer(),ringsFromExterior(pts));
                     cssClasses.forEach(cls => (finalInstance.node as SVGElement).classList.add(cls));
                 } else {
                     finalInstance = shapeInstance as SvgShape;
                 }
                 const currentId = id === '' ? Date.now().toString() : id;
-                const autoLabel = label ?? lowestUnusedLabel(labelBase ?? shapeClass, usedLabels);
+                const autoLabel = label ?? lowestUnusedLabel(labelBase ?? toDefaultLabel(shapeClass), usedLabels);
                 usedLabels.push(autoLabel);
                 if (originType === 'action') {
                     addHoverListeners(finalInstance, currentId);
                 } else {
                     finalInstance.show();
                 }
-                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin });
+                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton });
             }
             sendSvgToBackend(preparedShapes.map(({ finalInstance, shapeClass, id, label }) => ({ shapeInstance: finalInstance, shapeClass, id, label })));
             // Phase 2: Pure state update — no DOM mutations or side effects.
             setShapes(prev => {
                 const updatedShapes = { ...prev };
-                for (const { finalInstance, shapeClass, id, label, origin } of preparedShapes) {
+                for (const { finalInstance, shapeClass, id, label, origin, skeleton } of preparedShapes) {
                     updatedShapes[id] = {
                         id,
                         shapeClass,
                         shapeInstance: finalInstance,
                         label,
+                        layerId: layerId ?? uniActiveIdRef.current,
                         ...(origin ? { origin } : {}),
+                        ...(skeleton ? { skeleton } : {}),
                     };
                 }
                 return updatedShapes;
@@ -695,6 +861,91 @@ function P_Shapes() {
         }
     }, []);
 
+    // Track cursor position in SVG coordinates — updates the display span directly (no state, no re-render)
+    useEffect(() => {
+        const drawingArea = drawingAreaRef.current;
+        if (!drawingArea) return;
+        const handler = (e: MouseEvent) => {
+            const svgEl = drawInstance.current?.node as SVGSVGElement | undefined;
+            if (!svgEl || !cursorPosRef.current) return;
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX;
+            pt.y = e.clientY;
+            const svgPt = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
+            cursorPosRef.current.textContent = `${Math.round(svgPt.x)}, ${Math.round(svgPt.y)}`;
+        };
+        const clearHandler = () => { if (cursorPosRef.current) cursorPosRef.current.textContent = ''; };
+        drawingArea.addEventListener('mousemove', handler);
+        drawingArea.addEventListener('mouseleave', clearHandler);
+        return () => {
+            drawingArea.removeEventListener('mousemove', handler);
+            drawingArea.removeEventListener('mouseleave', clearHandler);
+        };
+    }, []);
+
+    // Create/remove per-shapes-layer SVG groups as layers are added or deleted
+    useEffect(() => {
+        if (!drawInstance.current || !svgIsReady) return;
+        const groups = shapeLayerGroupsRef.current;
+        // Create groups for shapes layers that don't have one yet
+        for (const layer of uniLayers) {
+            if (layer.kind === 'shapes' && !groups.has(layer.id)) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const g = (drawInstance.current as any).group();
+                g.attr('id', `shapes-layer-${layer.id}`);
+                g.node.classList.add('shapes-layer');
+                g.node.style.setProperty('--layer-opacity', '1');
+                groups.set(layer.id, g);
+            }
+        }
+        // Remove groups for deleted layers
+        const toDelete = [...groups.keys()].filter(id => !uniLayers.some(l => l.id === id));
+        for (const id of toDelete) {
+            groups.get(id).remove();
+            groups.delete(id);
+        }
+    }, [uniLayers, svgIsReady]);
+
+    // Sync layer color CSS variables to each shapes-layer SVG group
+    useEffect(() => {
+        const groups = shapeLayerGroupsRef.current;
+        for (const layer of uniLayers) {
+            if (layer.kind !== 'shapes') continue;
+            const g = groups.get(layer.id);
+            if (!g) continue;
+            if (layer.color) {
+                g.node.style.setProperty('--layer-color-dumb', layer.color);
+                g.node.style.setProperty('--layer-color-smart', layer.color);
+                g.node.style.setProperty('--layer-color-chain', layer.color);
+            } else {
+                g.node.style.removeProperty('--layer-color-dumb');
+                g.node.style.removeProperty('--layer-color-smart');
+                g.node.style.removeProperty('--layer-color-chain');
+            }
+        }
+    }, [uniLayers]);
+
+    // Sync visibility: add/remove 'hidden' class on shapes-layer SVG groups
+    useEffect(() => {
+        const groups = shapeLayerGroupsRef.current;
+        for (const layer of uniLayers) {
+            if (layer.kind !== 'shapes') continue;
+            const g = groups.get(layer.id);
+            if (!g) continue;
+            if (layer.visible) g.removeClass('hidden'); else g.addClass('hidden');
+        }
+    }, [uniLayers]);
+
+    // Mark the active shapes-layer group; block pointer events on inactive groups
+    useEffect(() => {
+        const groups = shapeLayerGroupsRef.current;
+        groups.forEach((g, id) => {
+            const isActive = id === uniActiveId;
+            if (isActive) g.addClass('active-layer'); else g.removeClass('active-layer');
+            g.node.style.pointerEvents = isActive ? '' : 'none';
+        });
+    }, [uniActiveId, svgIsReady]);
+
     // Register keydown listener ONCE — delegates to ref so handler is never stale
     useEffect(() => {
         const handler = (e: KeyboardEvent) => keyHandlerRef.current(e);
@@ -736,6 +987,101 @@ function P_Shapes() {
             );
         }
     }, [zoom, viewBoxCenter]);
+
+    // Export shapes SVG screenshot to localStorage so the Image Processing page can overlay it
+    useEffect(() => {
+        if (!drawInstance.current || !svgIsReady) return;
+        const svgEl = drawInstance.current.node as SVGSVGElement;
+        const rect = svgEl.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+
+        const clone = svgEl.cloneNode(true) as SVGSVGElement;
+        clone.setAttribute('width', String(rect.width));
+        clone.setAttribute('height', String(rect.height));
+        // Inline the essential shape CSS so the serialized SVG renders correctly
+        const styleEl = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+        styleEl.textContent = `
+            .shape { stroke: #000; stroke-width: 2; fill-opacity: 0.5; vector-effect: non-scaling-stroke; }
+            .shape.dumb-shape  { fill: rgba(106,146,255,0.4); }
+            .shape.smart-shape { fill: rgba(100,200,130,0.4); }
+            .shape.chain-shape, .shape.module-shape { fill: rgba(255,150,40,0.4); }
+        `;
+        clone.insertBefore(styleEl, clone.firstChild);
+
+        const svgData = new XMLSerializer().serializeToString(clone);
+        const blob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = rect.width; c.height = rect.height;
+            const ctx = c.getContext('2d');
+            if (!ctx) { URL.revokeObjectURL(url); return; }
+            ctx.drawImage(img, 0, 0, rect.width, rect.height);
+            try {
+                localStorage.setItem('shapesBackground', JSON.stringify({
+                    src: c.toDataURL('image/png'), width: rect.width, height: rect.height,
+                }));
+            } catch { /* quota exceeded */ }
+            URL.revokeObjectURL(url);
+        };
+        img.onerror = () => URL.revokeObjectURL(url);
+        img.src = url;
+    }, [shapes, svgIsReady]);
+
+    // Startup: load default image into the first image layer once SVG is ready
+    useEffect(() => {
+        if (!svgIsReady) return;
+        const startupPath = 'C:/Users/econometrics/Documents/Privat/pattern_fill_algorithms/pattern_pngs/Abstraction Moderne 2d.jpg';
+        fetch(`/api/image/local-file?path=${encodeURIComponent(startupPath)}`)
+            .then(r => r.json())
+            .then(data => {
+                if (data.image) {
+                    const img = new Image();
+                    img.onload = () => uniLoadFromImageEl(img, viewBoxCenter.x, viewBoxCenter.y, zoom);
+                    img.src = data.image;
+                }
+            })
+            .catch(() => {/* silently ignore */});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [svgIsReady]);
+    // Track mouse-over the drawing area (enables arrow-key movement)
+    
+
+    // Add color score result as a new image layer
+    const addColorScoreLayer = useCallback((b64Image: string) => {
+        // Capture source layer layout synchronously (before async image load)
+        const srcLayout = (activeImageLayer && activeImageLayer.svgW)
+            ? { svgX: activeImageLayer.svgX, svgY: activeImageLayer.svgY, svgW: activeImageLayer.svgW, svgH: activeImageLayer.svgH }
+            : null;
+        const img = new Image();
+        img.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth; c.height = img.naturalHeight;
+            c.getContext('2d')!.drawImage(img, 0, 0);
+            const pixels = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+            const layout = srcLayout
+                ?? computeImageSvgLayout(img.naturalWidth, img.naturalHeight, viewBoxCenter.x, viewBoxCenter.y, zoom);
+            const newLayer: ImageLayerEntry = {
+                kind: 'image', id: imgUid(), name: 'Color Score', type: '1d',
+                pixels, dataUrl: b64Image, ...layout,
+                opacity: 0.8, visible: true, collapsed: false,
+            };
+            setUniLayers(ls => [...ls, newLayer]);
+            uniSetActive(newLayer.id);
+            imgPushAction({ type: 'ADD', layer: newLayer });
+        };
+        img.src = b64Image;
+    }, [activeImageLayer, viewBoxCenter, zoom, setUniLayers, uniSetActive, imgPushAction]);
+
+    // Load image from URL into active image layer
+    const imgLoadFromUrl = useCallback((url: string) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => uniLoadFromImageEl(img, viewBoxCenter.x, viewBoxCenter.y, zoom);
+        img.onerror = () => alert('Could not load image — check the URL and CORS headers.');
+        img.src = url.trim();
+    }, [uniLoadFromImageEl, viewBoxCenter, zoom]);
 
     // Hover highlighting
     useEffect(() => {
@@ -810,15 +1156,26 @@ function P_Shapes() {
         });
     }, [selectedShapeIds, shapes]);
 
-    // Setup drawing listeners
+    // Turn off pointer-events when selected or when busy 
+    useEffect(() => {
+        if (svgIsReady && drawInstance.current) {
+            // const interactable = (
+            //     shapesInteractable && !(['freehand','click-poly','draw-line', 'click-line'].includes(shapeType))
+            // )
+            drawInstance.current.node.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
+        }
+    }, [shapesInteractable]);
+
+    // Setup listeners to draw polygon by outline
     useEffect(() => {
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
-        if (shapeType === 'pan') return;
-        // Skip drawing listeners if eraser tool is active (handles its own drawing)
-        if (shapeType === 'eraser') return;
+        if (['pan', 
+            'eraser', 
+            'rectangle', 'circle', 'ellipse', 'square', 'triangle-eq', 'triangle-right',
+            'draw-line', 'click-line'].includes(shapeType)) return;
 
-        const getCoords = (e: MouseEvent): Point => {
+            const getCoords = (e: MouseEvent): Point => {
             const svgEl = drawInstance.current!.node as SVGSVGElement;
             const pt = svgEl.createSVGPoint();
             pt.x = e.clientX;
@@ -826,7 +1183,7 @@ function P_Shapes() {
             const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
             return [svgP.x, svgP.y];
         };
-
+        
         if (shapeType === 'click-only-selection') {
             const handleClick = (e: MouseEvent) => {
                 if (draggingBodyRef.current || bboxDragRef.current) return;
@@ -837,12 +1194,19 @@ function P_Shapes() {
             };
             drawingArea.addEventListener('click', handleClick);
             return () => drawingArea.removeEventListener('click', handleClick);
-        } else if (shapeType === 'click-poly') {
+        } 
+        
+        if (shapeType === 'click-poly') {
             let poly: SvgPolygon | null = null;
             let points: Point[] = [];
 
             const handleClick = (e: MouseEvent) => {
                 if (isPanning || draggingBodyRef.current || e.button !== 0) return;
+                if (points.length === 0){
+                    console.log("drawingArea", drawingArea)
+                    drawingArea.style.setProperty('pointer-events', 'none');
+                }
+                    
                 console.log("Click for click-poly");
                 points.push(getCoords(e));
                 if (!poly) {
@@ -875,6 +1239,7 @@ function P_Shapes() {
                     poly = null;
                     points = [];
                 }
+                drawingArea.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
             };
 
             drawingArea.addEventListener('click', handleClick);
@@ -885,76 +1250,6 @@ function P_Shapes() {
                 drawingArea.removeEventListener('click', handleClick);
                 drawingArea.removeEventListener('contextmenu', handleRightClick);
                 drawingArea.removeEventListener('mousemove', handleMouseMove);
-            };
-        } else if (shapeType.includes('rectangle') || shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'square') {
-            const isDumb = (shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'square');
-            let poly: SvgPolygon | null = null;
-            let points: Point[] = [];
-            let anchor_x: number | null = null;
-            let anchor_y: number | null = null;
-            const timestamp = { t0: 0 };
-
-            const handleMouseDown = (e: MouseEvent) => {
-                if (isPanning || draggingBodyRef.current || e.button !== 0) return;
-                if (e.target instanceof Element && e.target.tagName === 'circle' && e.target.parentElement?.classList.contains('shape-points')) return;
-                if (e.target instanceof Element && e.target.classList.contains('bbox-handle')) return; // Skip if clicking bbox handle
-                if (e.target instanceof SVGPathElement && selectedShapeIdsRef.current.some(([id]) => (shapesRef.current[id]?.shapeInstance?.node as unknown as Element) === e.target)) return;
-                const current_coords = getCoords(e);
-                anchor_x = current_coords[0];
-                anchor_y = current_coords[1];
-                poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
-                poly.node.classList.add(toShapeClass(shapeType));
-                timestamp.t0 = Date.now();
-            };
-
-            const handleMouseMove = (e: MouseEvent) => {
-                if (!poly || anchor_x === null || anchor_y === null || draggingPoints.current) return;
-                const [current_x, current_y] = getCoords(e);
-                if (isDumb) {
-                    poly.plot(dumbShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, current_x, current_y));
-                } else {
-                    poly.plot([
-                        [anchor_x, anchor_y],
-                        [current_x, anchor_y],
-                        [current_x, current_y],
-                        [anchor_x, current_y],
-                    ]);
-                }
-            };
-
-            const handleMouseUp = (e: MouseEvent) => {
-                if (!poly || draggingPoints.current) return;
-                if (Date.now() - timestamp.t0 < 350 - 250 * (shapeType.includes('selection') ? 1 : 0)) {
-                    poly.draw('done');
-                    poly.draw('stop');
-                    (poly.node as unknown as Element).remove();
-                } else {
-                    const [current_x, current_y] = getCoords(e);
-                    if (isDumb) {
-                        poly.plot(dumbShapePoints(shapeType as DumbShapeKind, anchor_x!, anchor_y!, current_x, current_y));
-                    } else {
-                        poly.plot([
-                            [anchor_x!, anchor_y!],
-                            [current_x, anchor_y!],
-                            [current_x, current_y],
-                            [anchor_x!, current_y],
-                            [anchor_x!, anchor_y!],
-                        ]);
-                    }
-                    createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }]);
-                }
-                poly = null;
-                points = [];
-            };
-
-            drawingArea.addEventListener('mousedown', handleMouseDown);
-            drawingArea.addEventListener('mousemove', handleMouseMove);
-            drawingArea.addEventListener('mouseup', handleMouseUp);
-
-            return () => {
-                drawingArea.removeEventListener('mousedown', handleMouseDown);
-                drawingArea.removeEventListener('mousemove', handleMouseMove);
-                drawingArea.removeEventListener('mouseup', handleMouseUp);
             };
         } else {
             const timestamp = { t0: 0 };
@@ -1001,7 +1296,6 @@ function P_Shapes() {
                         const pathBounds = getPathBoundingBox(points);
 
                         for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                            if (shapeRecord.shapeClass !== 'dumb-shape') continue;
                             const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
                             if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
                                 affectedShapeIds.push(shapeId as ShapeId);
@@ -1037,10 +1331,322 @@ function P_Shapes() {
                 drawingArea.removeEventListener('mouseup', handleMouseUp);
             };
         }
-    }, [shapeType, drawInstance, substractMode]);
+    }, [shapeType, drawInstance, substractMode, shapesInteractable]);
 
+    // Setup listeners to draw simple shapes
+    useEffect(() => {
+        const drawingArea = drawingAreaRef.current;
+        if (!drawingArea || !drawInstance.current) return;
+        if (shapeType !== 'rectangle' && shapeType !== 'circle' && shapeType !== 'ellipse' && shapeType !== 'square' && shapeType !== 'triangle-eq' && shapeType !== 'triangle-right') return;
+
+        const getCoords = (e: MouseEvent): Point => {
+            const svgEl = drawInstance.current!.node as SVGSVGElement;
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX;
+            pt.y = e.clientY;
+            const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
+            return [svgP.x, svgP.y];
+        };
+        const isDumb = (shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'square' || shapeType === 'triangle-eq' || shapeType === 'triangle-right');
+        let poly: SvgPolygon | null = null;
+        let anchorVisual: any = null; 
+        let anchorLine: any = null; // Hilfslinie
+        let anchor_x: number | null = null;
+        let anchor_y: number | null = null;
+        const timestamp = { t0: 0 };
+
+        const getBoundaryShapePoints = (kind: DumbShapeKind, x1: number, y1: number, x2: number, y2: number, nSegments:number=64): Point[] => {
+            if (kind === 'circle' || kind === 'ellipse') {
+                const centerX = (x1 + x2) / 2;
+                const centerY = (y1 + y2) / 2;
+                let rx = Math.abs(x2 - x1) / 2;
+                let ry = Math.abs(y2 - y1) / 2;
+                if (kind === 'circle') {
+                    const radius = Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2)) / 2;
+                    rx = radius; ry = radius;
+                }
+                return dumbShapePoints(kind, centerX - rx, centerY - ry, centerX + rx, centerY + ry, nSegmentsDump);
+            }
+            return dumbShapePoints(kind, x1, y1, x2, y2, nSegmentsDump);
+        };
+
+        const handleMouseDown = (e: MouseEvent) => {
+            if (isPanning || draggingBodyRef.current || e.button !== 0) return;
+            drawingArea.style.setProperty('pointer-events', 'none');
+
+            // ... deine Guards ...
+            
+            const [x, y] = getCoords(e);
+            anchor_x = x;
+            anchor_y = y;
+            timestamp.t0 = Date.now();
+
+            if (shapeType === 'circle' || shapeType === 'ellipse') {
+                // Hilfslinie erstellen
+                anchorLine = drawInstance.current!.line(x, y, x, y)
+                    .addClass('circle-anchor');
+                
+                // Ankerpunkt erstellen
+                anchorVisual = drawInstance.current!.circle(64)
+                    .center(x, y)
+                    .addClass('circle-anchor');
+
+                // Sicherstellen, dass sie ganz oben liegen
+                anchorLine.front();
+                anchorVisual.front();
+            }
+
+            poly = drawInstance.current!.polygon([]) as unknown as SvgPolygon;
+            poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
+        };
+
+        const handleMouseMove = (e: MouseEvent) => {
+            if (!poly || anchor_x === null || anchor_y === null || draggingPoints.current) return;
+            const [cx, cy] = getCoords(e);
+            
+            if (shapeType === 'circle' || shapeType === 'ellipse') {
+                poly.plot(getBoundaryShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy));
+                
+                // Linie und Punkt aktualisieren
+                if (anchorLine) anchorLine.plot(anchor_x, anchor_y, cx, cy);
+                if (anchorVisual) anchorVisual.front(); // Immer im Vordergrund halten
+            } else if (isDumb) {
+                poly.plot(dumbShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy));
+            } else {
+                poly.plot([[anchor_x, anchor_y], [cx, anchor_y], [cx, cy], [anchor_x, cy]]);
+            }
+        };
+
+        const handleMouseUp = (e: MouseEvent) => {
+            drawingArea.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
+            if (!poly || anchor_x === null || anchor_y === null) return;
+            
+            if (anchorVisual) { anchorVisual.remove(); anchorVisual = null; }
+            if (anchorLine) { anchorLine.remove(); anchorLine = null; }
+
+            const [cx, cy] = getCoords(e);
+            if (Date.now() - timestamp.t0 < 250) {
+                poly.remove();
+            } else {
+                // 1. Punkte wie gewohnt generieren
+                let finalPoints = (shapeType === 'circle' || shapeType === 'ellipse' || shapeType == 'rectangle')
+                    ? getBoundaryShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy)
+                    : (isDumb ? dumbShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy) 
+                            : [[anchor_x, anchor_y], [cx, anchor_y], [cx, cy], [anchor_x, cy]]);
+                
+                // 2. WORKAROUND: Den letzten Punkt kopieren und ganz vorne einfügen
+                // Dadurch hat ein Dreieck nun 4 Punkte [P3, P1, P2, P3]
+                if (finalPoints.length > 2 && (shapeType === 'circle' || shapeType === 'ellipse')) {
+                    const lastPoint = finalPoints[finalPoints.length - 1];
+                    finalPoints = [[lastPoint[0], lastPoint[1]], ...finalPoints];
+                }
+
+                // 3. Das Polygon mit der neuen Punktliste aktualisieren
+                poly.plot(finalPoints as any);
+
+                if (substractMode) {
+                    poly.node.classList.add('fade-out');
+                    const node = poly.node as unknown as Element;
+                    setTimeout(() => node.remove(), 1000);
+                } else {
+                    console.log("Punkte nach Workaround (Anzahl):", finalPoints.length);
+                    
+                    // 4. Übergabe an createShapes
+                    createShapes(e, [{ 
+                        shapeInstance: poly, 
+                        shapeClass: toShapeClass(shapeType), 
+                        id: '', 
+                        labelBase: toDefaultLabel(shapeType) 
+                    }]);
+                }
+            }
+            poly = null; anchor_x = null; anchor_y = null;
+        };
+
+
+
+        drawingArea.addEventListener('mousedown', handleMouseDown);
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', handleMouseUp);
+
+        return () => {
+            drawingArea.removeEventListener('mousedown', handleMouseDown);
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+            if (anchorVisual) anchorVisual.remove();
+            if (anchorLine) anchorLine.remove();
+        };
+    }, [shapeType, drawInstance, substractMode, nSegmentsDump]);
+
+    // Setup listeners to draw lines
+    useEffect(() => {
+        if (shapeType !== 'draw-line' && shapeType !== 'click-line') return;
+        const drawingArea = drawingAreaRef.current;
+        if (!drawingArea || !drawInstance.current) return;
+
+        // --- States für diesen Effekt ---
+        let previewPath: any = null;
+        let tipPreviewCursor: any = null;
+        let points: Point[] = [];
+        let timestamps: number[] = [];
+        let t0 = 0;
+
+        // --- Hilfsfunktionen ---
+        const getCoords = (e: MouseEvent): Point => {
+            const svgEl = drawInstance.current!.node as SVGSVGElement;
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX; pt.y = e.clientY;
+            const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
+            return [svgP.x, svgP.y];
+        };
+
+        // --- Cursor & Preview Update ---
+        const handleMouseMove = (e: MouseEvent) => {
+            const pt = getCoords(e);
+            const opts = linePenOptionsRef.current;
+            const { tipPoints } = getPreparedTip(opts, tipCacheRef);
+
+            // Gelber Cursor
+            if (!tipPreviewCursor) {
+                // TODO move the styling in index.css
+                tipPreviewCursor = drawInstance.current!.polygon(tipPoints).fill('rgba(255, 255, 0, 0.5)').stroke({ color: '#ffd700', width: 1 }).attr('style', 'pointer-events: none');
+            }
+            tipPreviewCursor.plot(tipPoints.map(([tx, ty]) => [pt[0] + tx, pt[1] + ty])).front();
+
+            // Zeichnungs-Vorschau
+            if (previewPath && points.length > 0) {
+                const currentPts = (shapeType === 'click-line') ? [...points, pt] : points;
+                const poly = drawStyledLine(currentPts, timestamps, opts, tipCacheRef);
+                const validPolys = poly.filter(p => p.length >= 3);
+                if (validPolys.length > 0) {
+                    const d = validPolys.map(p => `M ${p.map(([x, y]) => `${x},${y}`).join(' L ')} Z`).join(' ');
+                    previewPath.attr('d', d);
+                }
+            }
+            
+            if (shapeType === 'draw-line' && previewPath) {
+                const last = points[points.length - 1];
+                if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) > 3) {
+                    points.push(pt);
+                    timestamps.push(Date.now() - t0);
+                }
+            }
+        };
+
+        const handleMouseDown = (e: MouseEvent) => {
+            if (shapeType !== 'draw-line' || e.button !== 0 || isPanning) return;
+            console.log("Start drawing line.");
+            drawingArea.style.setProperty('pointer-events', 'none');
+
+            t0 = Date.now();
+            points = [getCoords(e)];
+            timestamps = [0];
+            previewPath = drawInstance.current!.path("").addClass(substractMode ? 'substract-shape line-preview' : 'line-preview').opacity(0.6).attr('style', 'pointer-events: none');
+        };
+
+        const handleClick = (e: MouseEvent) => {
+            if (shapeType !== 'click-line' || e.button !== 0 || isPanning) return;
+            if (points.length === 0) {
+                drawingArea.style.setProperty('pointer-events', 'none');
+                t0 = Date.now();
+                previewPath = drawInstance.current!.path("").addClass(substractMode ? 'substract-shape  line-preview' : 'line-preview').opacity(0.6).attr('style', 'pointer-events: none');
+            }
+            points.push(getCoords(e));
+            timestamps.push(Date.now() - t0);
+        };
+        
+        const finishDrawing = async (e: MouseEvent, pts: Point[], ts: number[], startT: number, preview: any) => {
+            console.log("finish-drawing.")
+            drawingArea.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
+            const polyPts = drawStyledLine(pts, ts, linePenOptionsRef.current, tipCacheRef);
+            console.log("polyPts",polyPts)
+
+            // what does this next line try to prevent?
+            if (!polyPts.some(p => p.length >= 3)) { 
+                console.log("Not enough points to create a valid line.");
+                preview?.remove(); return; 
+            }
+            const opts = linePenOptionsRef.current;
+            console.log("linePenOptionsRef.current",linePenOptionsRef.current)
+            let rings: ShapeRings = polyPts.map(pts => ({ exterior: pts, holes: [] as Point[][] }));
+            console.log("rings", rings)
+            if (opts.smoothOnCreate) {
+                try {
+                    const width = opts.penScaleX * 2;
+                    const res = await fetch('/api/line/post-process', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            rings: rings.map(r => [r.exterior, ...r.holes]),
+                            smooth: linePenOptions.smoothOnCreate,
+                            simplify_tolerance: (opts.smoothSimplifyTolerance / 100) * width,
+                            buffer_distance: (opts.smoothBufferDistance / 100) * width,
+                            pen_scale_y: opts.penScaleY, tip_rotation: opts.tipRotation,
+                        }),
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        console.log("line-data",data)
+                        if (data.polygons?.length > 0) {
+                            rings = backendPolygonsToRings(data.polygons);
+                            console.log("line-rings",rings)
+                        }
+                    }
+                } catch {}
+            }
+
+            preview?.remove();
+            
+            // SUBTRACT MODE LOGIC
+            if (substractMode) {
+                const pathBounds = getPathBoundingBox(polyPts.flat());
+                const affectedIds = Object.entries(shapesRef.current)
+                    .filter(([, rec]) => boundingBoxesIntersect(getShapeBoundingBox(rec.shapeInstance), pathBounds))
+                    .map(([id]) => id as ShapeId);
+                if (affectedIds.length > 0) performHoleSubtraction(affectedIds, polyPts.flat());
+            } else {
+                const svgShape = createSvgShape(getActiveContainer(), rings);
+                const node = svgShape.node as SVGElement;
+                node.setAttribute('fill', (opts as any).color || '#555');
+                node.setAttribute('fill-rule', 'nonzero');
+                node.classList.add('dumb-shape');
+                createShapes(e, [{ shapeInstance: svgShape, shapeClass: 'dumb-shape', id: '', labelBase: 'Line', skeleton: { path: pts, timestamps: ts } }]);
+            }
+        };
+
+        const handleFinish = (e: MouseEvent) => {
+            console.log('handle-finish.')
+            if (!previewPath) return;
+            const p = [...points], t = [...timestamps], start = t0, prev = previewPath;
+            previewPath = null; points = []; timestamps = [];
+            console.log("preview existed")
+            finishDrawing(e, p, t, start, prev);
+        };
+
+        // --- Event Listeners ---
+        drawingArea.addEventListener('mousedown', handleMouseDown);
+        drawingArea.addEventListener('click', handleClick);
+        window.addEventListener('mousemove', handleMouseMove);
+        const handleMouseUp = (e: MouseEvent) => { if (shapeType === 'draw-line') handleFinish(e); };
+        const handleContextMenu = (e: MouseEvent) => { e.preventDefault(); if (shapeType === 'click-line') handleFinish(e); };
+        window.addEventListener('mouseup', handleMouseUp);
+        drawingArea.addEventListener('contextmenu', handleContextMenu);
+
+        return () => {
+            drawingArea.removeEventListener('mousedown', handleMouseDown);
+            drawingArea.removeEventListener('click', handleClick);
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+            drawingArea.removeEventListener('contextmenu', handleContextMenu);
+            if (tipPreviewCursor) tipPreviewCursor.remove();
+            if (previewPath) previewPath.remove();
+        };
+    }, [shapeType, isPanning, substractMode, linePenOptions, shapesInteractable]);
+
+    // handle drag
     useEffect(() => {
         if (selectedShapeIds.length === 0) return;
+        if (!shapesInteractable) return;
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea) return;
 
@@ -1084,18 +1690,18 @@ function P_Shapes() {
             }
         };
 
-        const handleMouseMove = (e: MouseEvent) => {
-            // Handle bounding box corner/edge dragging for scaling/flipping
-            if (bboxDragRef.current) {
-                const { startBbox, corner } = bboxDragRef.current;
-                const svgEl = drawInstance.current?.node as SVGSVGElement;
-                if (!svgEl) return;
-                const pt = svgEl.createSVGPoint();
-                pt.x = e.clientX;
-                pt.y = e.clientY;
-                const screenCoords = pt.matrixTransform(svgEl.getScreenCTM()?.inverse());
-                const newX = screenCoords.x;
-                const newY = screenCoords.y;
+        const processBboxDrag = (e: MouseEvent) => {
+            bboxRafIdRef.current = null;
+            if (!bboxDragRef.current) return;
+            const { startBbox, corner } = bboxDragRef.current;
+            const svgEl = drawInstance.current?.node as SVGSVGElement;
+            if (!svgEl) return;
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX;
+            pt.y = e.clientY;
+            const screenCoords = pt.matrixTransform(svgEl.getScreenCTM()?.inverse());
+            const newX = screenCoords.x;
+            const newY = screenCoords.y;
 
                 let newMinX = startBbox.minX;
                 let newMaxX = startBbox.maxX;
@@ -1228,6 +1834,19 @@ function P_Shapes() {
                     }));
 
                     shape.shapeInstance.plot(newRings);
+                }
+                return;
+        };
+
+        const handleMouseMove = (e: MouseEvent) => {
+            // Handle bounding box corner/edge dragging for scaling/flipping
+            if (bboxDragRef.current) {
+                bboxLastMouseEventRef.current = e;
+                if (bboxRafIdRef.current === null) {
+                    bboxRafIdRef.current = requestAnimationFrame(() => {
+                        const savedE = bboxLastMouseEventRef.current;
+                        if (savedE) processBboxDrag(savedE);
+                    });
                 }
                 return;
             }
@@ -1461,8 +2080,12 @@ function P_Shapes() {
             drawingArea.removeEventListener('mouseup', handleMouseUp);
             window.removeEventListener('mousemove', globalMouseMove);
             window.removeEventListener('mouseup', globalMouseUp);
+            if (bboxRafIdRef.current !== null) {
+                cancelAnimationFrame(bboxRafIdRef.current);
+                bboxRafIdRef.current = null;
+            }
         };
-    }, [selectedShapeIds, drawInstance]);
+    }, [selectedShapeIds, drawInstance, shapesInteractable]);
 
     // Pan and zoom
     useEffect(() => {
@@ -1498,23 +2121,23 @@ function P_Shapes() {
         };
 
         const handleWheel = (e: WheelEvent) => {
+            if (!e.ctrlKey && !e.metaKey) return;
             e.preventDefault();
-            const factor = e.deltaY > 0 ? 0.9 : 1.1;
+            const factor = Math.pow(1.1, -e.deltaY / 100);
+            const currentZoom = getZoomFromDOM();
+            const newZoom = Math.max(0.1, Math.min(20, currentZoom * factor));
+            const newVbSize = 10000 / newZoom;
             const rect = drawingArea.getBoundingClientRect();
             const vb = drawInstance.current!.viewbox();
             const mouseX = e.clientX - rect.left;
             const mouseY = e.clientY - rect.top;
             const svgMouseX = vb.x + (mouseX / rect.width) * vb.width;
             const svgMouseY = vb.y + (mouseY / rect.height) * vb.height;
-            setZoom(prev => {
-                const newZoom = Math.max(0.1, Math.min(10, prev * factor));
-                const newVbSize = 10000 / newZoom;
-                setViewBoxCenter({
-                    x: svgMouseX + newVbSize * (0.5 - mouseX / rect.width),
-                    y: svgMouseY + newVbSize * (0.5 - mouseY / rect.height),
-                });
-                return newZoom;
+            setViewBoxCenter({
+                x: svgMouseX + newVbSize * (0.5 - mouseX / rect.width),
+                y: svgMouseY + newVbSize * (0.5 - mouseY / rect.height),
             });
+            document.documentElement.style.setProperty('--zoom', String(newZoom));
         };
 
         drawingArea.addEventListener('mousedown', handleMouseDown);
@@ -1656,7 +2279,7 @@ function P_Shapes() {
                 if (shapeRecord.shapeClass !== 'dumb-shape') continue;
 
                 // Skip background lattice elements
-                if (shapeRecord.shapeClass === 'lattice-element' || shapeRecord.label?.includes('Lattice')) continue;
+                if (shapeRecord.label?.includes('Lattice')) continue;
 
                 if (isPointInShape(lastPoint, shapeRecord.shapeInstance.rings)) {
                     affectedShapeIds.add(shapeId as ShapeId);
@@ -1726,6 +2349,52 @@ function P_Shapes() {
                         deletedRecords: deletedShapeIds.map(id => shapesRef.current[id]).filter(Boolean)
                     }
                 });
+            } else if (eraserMode === 'line-split' && eraserPath.length >= 2) {
+                const lineStart = eraserPath[0];
+                const lineEnd = eraserPath[eraserPath.length - 1];
+                const splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> = [];
+
+                for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                    if (shapeRecord.shapeClass !== 'dumb-shape') continue;
+                    const result = splitShapeByLine(shapeRecord.shapeInstance.rings, lineStart, lineEnd);
+                    if (!result) continue;
+
+                    const [rings1, rings2] = result;
+                    const id1 = `${Date.now()}_split1_${shapeId}`;
+                    const id2 = `${Date.now()}_split2_${shapeId}`;
+
+                    const inst1 = createSvgShape(getActiveContainer(),rings1);
+                    const inst2 = createSvgShape(getActiveContainer(),rings2);
+                    (inst1.node as SVGElement).classList.add('dumb-shape');
+                    (inst2.node as SVGElement).classList.add('dumb-shape');
+                    addHoverListeners(inst1, id1);
+                    addHoverListeners(inst2, id2);
+
+                    const rec1: ShapeRecord = { id: id1, shapeClass: 'dumb-shape', shapeInstance: inst1, label: `${shapeRecord.label ?? 'Shape'} A` };
+                    const rec2: ShapeRecord = { id: id2, shapeClass: 'dumb-shape', shapeInstance: inst2, label: `${shapeRecord.label ?? 'Shape'} B` };
+
+                    shapeRecord.shapeInstance.remove();
+                    delete shapesRef.current[shapeId as ShapeId];
+
+                    splitResults.push({ original: shapeRecord, created: [rec1, rec2] });
+                }
+
+                if (splitResults.length > 0) {
+                    setShapes(prev => {
+                        const next = { ...prev };
+                        for (const { original, created: [rec1, rec2] } of splitResults) {
+                            delete next[original.id];
+                            next[rec1.id] = rec1;
+                            next[rec2.id] = rec2;
+                        }
+                        return next;
+                    });
+
+                    pushUndoAction({
+                        type: 'SPLIT_SHAPES',
+                        data: { splitResults }
+                    });
+                }
             }
 
             eraserPath = [];
@@ -1782,10 +2451,10 @@ function P_Shapes() {
 
     // Auto-collapse lattice panel when other panels open
     useEffect(() => {
-        if (showSmartShapeForm || showChainModules || selectedShapeIds.length >= 2) {
+        if (showSmartShapeForm || showShapeModule || selectedShapeIds.length >= 2) {
             setLatticePanelCollapsed(true);
         }
-    }, [showSmartShapeForm, showChainModules, selectedShapeIds.length]);
+    }, [showSmartShapeForm, showShapeModule, selectedShapeIds.length]);
 
     // Helper function to get bounding box of a shape
     const getShapeBoundingBox = (shape: SvgShape): { minX: number; maxX: number; minY: number; maxY: number } => {
@@ -1954,7 +2623,9 @@ function P_Shapes() {
     const handleInsertLatticeAsDumbShapes = (polygons: number[][][][], latticeName: string, centerOnly?: boolean) => {
         if (!drawInstance.current) return;
 
-        const baseLabel = latticeName.replace(/\s+/g, '_');
+        const baseLabel = centerOnly
+            ? latticeName.replace(/\s*Lattice\s*/i, '').trim() + ' Center'
+            : latticeName;
         const toInsert = centerOnly ? polygons.slice(0, 1) : polygons;
 
         // Group all lattice elements into a single shape with multiple polygon parts
@@ -1964,7 +2635,8 @@ function P_Shapes() {
         }));
 
         const id = `shape_${Date.now()}`;
-        const shapeInstance = createSvgShape(drawInstance.current!, combinedShapeRings);
+        const shapeInstance = createSvgShape(getActiveContainer(),combinedShapeRings);
+        (shapeInstance.node as SVGElement).classList.add('lattice-shape');
 
         const shapeObjArr: ShapeObjItem[] = [{
             shapeInstance,
@@ -1974,9 +2646,10 @@ function P_Shapes() {
         }];
 
         if (shapeObjArr.length > 0) {
-            // Use a synthetic event since we're not coming from a real user interaction
             const syntheticEvent = new MouseEvent('click');
             createShapes(syntheticEvent, shapeObjArr, 'action');
+            if (centerOnly) setLastLatticeCenterId(id);
+            else setLastLatticeId(id);
         }
     };
 
@@ -2181,7 +2854,7 @@ function P_Shapes() {
         const combinedRings: ShapeRings = records.flatMap(r => r.shapeInstance.rings);
         const primary = records[0];
 
-        const mergedInstance = createSvgShape(drawInstance.current!, combinedRings);
+        const mergedInstance = createSvgShape(getActiveContainer(),combinedRings);
         (mergedInstance.node as SVGElement).classList.add(primary.shapeClass);
         addHoverListeners(mergedInstance, primary.id);
 
@@ -2205,15 +2878,51 @@ function P_Shapes() {
 
     const ungroupShape = (id: ShapeId) => {
         const record = shapes[id];
-        if (!record || record.shapeInstance.rings.length < 2) return;
-        if (record.shapeClass === 'smart-shape') return;
+        if (!record) return;
         if (!drawInstance.current) return;
         cleanRedoStack();
+
+        // Nested group (pattern): ungroup one level → one shape per cell
+        if (record.shapeInstance instanceof SvgNestedGroupShape) {
+            const cells = record.shapeInstance.cells.filter(c => c.rings.length > 0);
+            if (cells.length === 0) return;
+            const container = getActiveContainer();
+            const newRecords: ShapeRecord[] = cells.map((cell, i) => {
+                const newId = `${Date.now()}_${i}`;
+                const inst = cell.rings.length > 1
+                    ? createSvgShapeGroup(container, cell.rings)
+                    : createSvgShape(container, cell.rings);
+                (inst.node as SVGElement).id = cell.id;
+                (inst.node as SVGElement).classList.add(record.shapeClass);
+                addHoverListeners(inst, newId);
+                return {
+                    id: newId,
+                    shapeClass: record.shapeClass,
+                    shapeInstance: inst,
+                    label: record.label ? `${record.label}_${i + 1}` : undefined,
+                    layerId: record.layerId,
+                };
+            });
+            record.shapeInstance.remove();
+            pushAction({ type: 'UNGROUP_SHAPE', data: { source: record, created: newRecords, originalRings: record.shapeInstance.rings } });
+            setShapes(prev => {
+                const next = { ...prev };
+                delete next[id];
+                for (const rec of newRecords) next[rec.id] = rec;
+                return next;
+            });
+            setSelectedShapeIds(newRecords.map(r => [r.id, [], []] as SelectedShapeEntry));
+            return;
+        }
+
+        // Flat group: ungroup into individual ring shapes (existing behaviour)
+        if (record.shapeInstance.rings.length < 2) return;
+        if (record.shapeClass === 'smart-shape') return;
 
         const rings = record.shapeInstance.rings;
         const newRecords: ShapeRecord[] = rings.slice(1).map((ring, i) => {
             const newId = `${Date.now()}_${i + 1}`;
-            const inst = createSvgShape(drawInstance.current!, [ring]);
+            const inst = createSvgShape(getActiveContainer(),[ring]);
             (inst.node as SVGElement).classList.add(record.shapeClass);
             addHoverListeners(inst, newId);
             return {
@@ -2267,7 +2976,7 @@ function P_Shapes() {
             const shapeClass = allIds.every(id => shapes[id].shapeClass === 'dumb-shape') ? 'dumb-shape' : 'smart-shape';
 
             const rings = backendPolygonsToRings(data.polygons);
-            const resultInstance = createSvgShape(drawInstance.current!, rings);
+            const resultInstance = createSvgShape(getActiveContainer(),rings);
             (resultInstance.node as SVGElement).classList.add(shapeClass);
             const newId = Date.now().toString();
             const existingLabels = Object.values(shapes).filter(s => !allIds.includes(s.id)).map(s => s.label ?? '');
@@ -2302,9 +3011,11 @@ function P_Shapes() {
     const toggleSelectVertices = () => {
         setSelectVertices(prev => !prev);
     };
+    const toggleShapesInteractable = () => {
+        setShapesInteractable(prev => !prev);
+    };
 
     const filteredShapes = useMemo(() => {
-        console.log("shapes", shapes);
         return Object.fromEntries(
             selectedShapeIds
                 .filter(([id]) => id in shapes)
@@ -2312,12 +3023,97 @@ function P_Shapes() {
         );
     }, [selectedShapeIds, shapes]);
 
+    /** {id, label} pairs for CreatePatternPanel dropdowns */
+    const shapeEntries = useMemo(
+        () => Object.values(shapes).map(s => ({ id: s.id, label: s.label ?? s.id })),
+        [shapes]
+    );
+
+    /** Shapes layers for CreatePatternPanel output_layers dropdown */
+    const shapesLayerOptions = useMemo<ShapeLayerOption[]>(
+        () => uniLayers
+            .filter(l => l.kind === 'shapes')
+            .map(l => ({ id: l.id, name: l.name, color: (l as import('./hooks/useUnifiedLayers').ShapesLayerMeta).color })),
+        [uniLayers]
+    );
+
+    /** Image layers (with pixel data) for CreatePatternPanel fit_colors selector */
+    const imageLayerOptions = useMemo<ImageLayerOption[]>(
+        () => uniLayers
+            .filter((l): l is ImageLayerEntry => l.kind === 'image' && l.pixels != null)
+            .map(l => ({
+                id: l.id,
+                name: l.name,
+                svgX: l.svgX,
+                svgY: l.svgY,
+                svgW: l.svgW,
+                svgH: l.svgH,
+                imgW: l.pixels!.width,
+                imgH: l.pixels!.height,
+                dataUrl: l.dataUrl,
+            })),
+        [uniLayers]
+    );
+
+    /** Reduced shape data keyed by ID: origin params for smart/module, geom rings for simple */
+    const shapesDataForPattern = useMemo(
+        () => Object.values(shapes).reduce((acc, s) => {
+            if (s.origin?.type === 'smart' || s.origin?.type === 'module') {
+                acc[s.id] = { id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass, origin: s.origin };
+            } else {
+                const geom = s.shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) as unknown as number[][][];
+                acc[s.id] = { id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass, geom };
+            }
+            return acc;
+        }, {} as Record<string, import('./CreatePatternPanel').PatternShapeEntry>),
+        [shapes]
+    );
+
+    const loadedShapeEntries = useMemo(
+        () => Object.values(shapes).map(s => ({ id: s.id, label: s.label ?? s.id })),
+        [shapes]
+    );
+
+    // shapes is already scoped to the active layer — no filter needed
+    const activeLayerShapes = shapes;
+
+    const handleZoomChange = useCallback((zoom: number) => {
+        if (drawInstance.current) {
+            const vbSize = 10000 / zoom;
+            drawInstance.current.viewbox(
+                viewBoxCenter.x - vbSize / 2,
+                viewBoxCenter.y - vbSize / 2,
+                vbSize,
+                vbSize
+            );
+        }
+    }, [viewBoxCenter]);
+
+    const handleCombinationHoverShape = useCallback((id: ShapeId | null) => {
+        Object.values(shapesRef.current).forEach(shape => {
+            const hovered = shape.id === id;
+            shape.shapeInstance.node.classList.toggle('hovered', hovered);
+        });
+        setHoveredShapeId(id ?? -1);
+    }, []);
+
+    const handleLatticeUpdate = useCallback((latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number }) => {
+        setLatticeElementParams(prev => ({ ...prev, ...latticeData }));
+    }, []);
+
+    const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string) => {
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string) => {
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     function undoLast(_e: KeyboardEvent | React.MouseEvent) {
-        console.log("Undo stack before undo:", undoStack);
         if (undoStack.length === 0) return;
         const lastAction = undoStack[undoStack.length - 1];
-        console.log("undoing action:", lastAction);
         if (lastAction.type === "CREATE_SHAPES") {
             deleteShapes(lastAction.data.shapeObjArr.map(s => s.id), 'undo');
         } else if (lastAction.type === "UPDATE_SHAPES") {
@@ -2399,13 +3195,29 @@ function P_Shapes() {
                 }
                 return next;
             });
+        } else if (lastAction.type === 'SPLIT_SHAPES') {
+            const { splitResults } = lastAction.data;
+            for (const { original, created: [rec1, rec2] } of splitResults) {
+                rec1.shapeInstance.hide();
+                rec2.shapeInstance.hide();
+                elementToShapeIdRef.current.set(original.shapeInstance.node, original.id);
+                original.shapeInstance.show();
+            }
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { original, created: [rec1, rec2] } of splitResults) {
+                    delete next[rec1.id];
+                    delete next[rec2.id];
+                    next[original.id] = original;
+                }
+                return next;
+            });
         }
         setUndoStack(prev => prev.slice(0, -1));
         setRedoStack(prev => [lastAction, ...prev]);
     }
 
     const redoLast = (e: KeyboardEvent | React.MouseEvent) => {
-        console.log("Redo stack before redo:", redoStack);
         if (redoStack.length === 0) return;
         const nextAction = redoStack[0];
         const nativeE = 'nativeEvent' in e ? e.nativeEvent as MouseEvent : e as KeyboardEvent;
@@ -2475,39 +3287,256 @@ function P_Shapes() {
                 }
                 return next;
             });
+        } else if (nextAction.type === 'SPLIT_SHAPES') {
+            const { splitResults } = nextAction.data;
+            for (const { original, created: [rec1, rec2] } of splitResults) {
+                original.shapeInstance.hide();
+                elementToShapeIdRef.current.set(rec1.shapeInstance.node, rec1.id);
+                elementToShapeIdRef.current.set(rec2.shapeInstance.node, rec2.id);
+                rec1.shapeInstance.show();
+                rec2.shapeInstance.show();
+            }
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { original, created: [rec1, rec2] } of splitResults) {
+                    delete next[original.id];
+                    next[rec1.id] = rec1;
+                    next[rec2.id] = rec2;
+                }
+                return next;
+            });
         }
         setRedoStack(prev => prev.slice(1));
         setUndoStack(prev => [...prev, nextAction]);
     };
 
-    const ghostTransform = useMemo(
-        () => ghostPolygons?.length ? computeShapeTransform(ghostPolygons, zoom, viewBoxCenter) : null,
-        [ghostPolygons, zoom, viewBoxCenter],
-    );
+    // Render ghost polygons/path imperatively inside the main SVG (always on top by DOM order)
+    useEffect(() => {
+        if (ghostGroupRef.current) {
+            ghostGroupRef.current.remove();
+            ghostGroupRef.current = null;
+        }
+        if (!drawInstance.current) return;
+
+        const hasPolygons = ghostPolygons?.length;
+        const hasTextPath = !!ghostTextPathD;
+        if (!hasPolygons && !hasTextPath) return;
+
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.classList.add('ghost-overlay');
+
+        if (hasPolygons && ghostPolygons) {
+            for (const poly of ghostPolygons) {
+                const svgPoly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+                svgPoly.setAttribute('points',
+                    poly[0].map(([x, y]) => `${x},${y}`).join(' ')
+                );
+                g.appendChild(svgPoly);
+            }
+        }
+
+        if (hasTextPath && ghostTextPathD) {
+            // Compute bounding box from the path rings and scale to view
+            const rings = svgPathDToRings(ghostTextPathD);
+            if (rings.length > 0) {
+                const allPts = rings.flatMap(r => r.exterior);
+                const xs = allPts.map(p => p[0]), ys = allPts.map(p => p[1]);
+                const minX = Math.min(...xs), maxX = Math.max(...xs);
+                const minY = Math.min(...ys), maxY = Math.max(...ys);
+                const pw = maxX - minX || 1, ph = maxY - minY || 1;
+                const targetSize = Math.min(zoom * 300, Math.min(window.innerWidth, window.innerHeight) * 0.3);
+                const scale = targetSize / Math.max(pw, ph);
+                const tx = viewBoxCenter.x - (minX + pw / 2) * scale;
+                const ty = viewBoxCenter.y - (minY + ph / 2) * scale;
+                const svgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                svgPath.setAttribute('d', ghostTextPathD);
+                svgPath.setAttribute('transform', `translate(${tx},${ty}) scale(${scale})`);
+                g.appendChild(svgPath);
+            }
+        }
+
+        drawInstance.current.node.appendChild(g);
+        ghostGroupRef.current = g;
+    }, [ghostPolygons, ghostTextPathD, viewBoxCenter]);
 
     const renameShape = (id: string, newLabel: string) => {
         setShapes(prev => ({ ...prev, [id]: { ...prev[id], label: newLabel } }));
     };
 
-    /** Scale + translate raw shapely coordinates into SVG space and insert as shapes. */
-    const insertSmartShape = (polygons: number[][][][], label: string, dumb = false, shapeName?: string, args?: Record<string, unknown>) => {
+    /** Scale + translate raw shapely coordinates into SVG space and insert as shapes.
+     *  When polygons has more than one part, a <g> with one <path> per part is created. */
+    const insertSmartShape = (polygons: number[][][][], label: string, dumb = false, shapeName?: string, args?: Record<string, unknown>, targetLayerId?: string, transform?: { scale: number; tx: number; ty: number }) => {
         if (!drawInstance.current || polygons.length === 0) return;
         const cls = dumb ? 'dumb-shape' : 'smart-shape';
         const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {} } : undefined;
 
-        // Compute bounding box from exteriors for placement
-        const { scale, tx, ty } = computeShapeTransform(polygons, zoom, viewBoxCenter);
-
-        // Convert and scale all rings
         const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-            exterior: exterior.map(([x, y]) => [x * scale + tx, y * scale + ty] as Point),
-            holes: holes.map(hole => hole.map(([x, y]) => [x * scale + tx, y * scale + ty] as Point)),
+            exterior: exterior.map(([x, y]) => [x, y] as Point),
+            holes: holes.map(hole => hole.map(([x, y]) => [x, y] as Point)),
         }));
 
-        const inst = createSvgShape(drawInstance.current!, rings);
+        const container = targetLayerId
+            ? (shapeLayerGroupsRef.current.get(targetLayerId) ?? drawInstance.current!)
+            : getActiveContainer();
+
+        const inst = rings.length > 1
+            ? createSvgShapeGroup(container, rings)
+            : createSvgShape(container, rings);
         (inst.node as SVGElement).classList.add(cls);
-        createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label, origin }]);
+        const uniqueLabel = lowestUnusedLabel(label, Object.values(shapesRef.current).map(s => s.label ?? ''));
+        createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label: uniqueLabel, origin }], 'action', targetLayerId ?? uniActiveIdRef.current);
         setGhostPolygons(null);
+    };
+
+    /** Insert a pattern as a two-level nested SVG group: one outer <g id="patternId"> containing
+     *  one <g id="cellId"> per cell. Ungrouping the outer group yields per-cell shapes. */
+    const insertPatternGrouped = (patternId: string, cells: { cell_id: string; polygons: number[][][][] }[], targetLayerId?: string) => {
+        if (!drawInstance.current || cells.length === 0) return;
+        const container = targetLayerId
+            ? (shapeLayerGroupsRef.current.get(targetLayerId) ?? drawInstance.current!)
+            : getActiveContainer();
+
+        const patternCells: PatternCell[] = cells
+            .map(c => ({ id: c.cell_id, rings: backendPolygonsToRings(c.polygons) }))
+            .filter(c => c.rings.length > 0);
+
+        if (patternCells.length === 0) return;
+
+        const inst = createSvgNestedGroupShape(container, patternId, patternCells);
+        (inst.node as SVGElement).classList.add('smart-shape');
+        const uniqueLabel = lowestUnusedLabel('Pattern', Object.values(shapesRef.current).map(s => s.label ?? ''));
+        createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'smart-shape', id: '', label: uniqueLabel }], 'action', targetLayerId ?? uniActiveIdRef.current);
+        setGhostPolygons(null);
+    };
+
+    /** Call the backend to create a pattern and insert the result as shapes.
+     *  If cachedPolygons is provided (preview was current), skips the API call entirely. */
+    const handleCreatePattern = async (params: CreatePatternParams, cachedPolygons?: number[][][][]) => {
+        setCreatePatternRunning(true);
+        setCreatePatternError(null);
+        try {
+            let polygons: number[][][][] | null = null;
+            let insertedByLayer = false;
+            if (cachedPolygons && cachedPolygons.length > 0) {
+                // Preview result is up-to-date — no need to re-fetch
+                polygons = cachedPolygons;
+            } else {
+                // Build image transform: prefer fit_colors image layer, fall back to activeImageLayer
+                const fitImgLayer = params.output_layer_assignment.fit_colors?.imageLayerId
+                    ? imageLayerOptions.find(l => l.id === params.output_layer_assignment.fit_colors!.imageLayerId) ?? null
+                    : null;
+                const imgLayerForTransform = fitImgLayer ?? (activeImageLayer && activeImageLayer.pixels ? {
+                    svgX: activeImageLayer.svgX, svgY: activeImageLayer.svgY,
+                    svgW: activeImageLayer.svgW, svgH: activeImageLayer.svgH,
+                    imgW: activeImageLayer.pixels.width, imgH: activeImageLayer.pixels.height,
+                    dataUrl: activeImageLayer.dataUrl,
+                } : null);
+                const imageTransform = imgLayerForTransform ? {
+                    anchor: [imgLayerForTransform.svgX, imgLayerForTransform.svgY] as [number, number],
+                    resolution: [
+                        imgLayerForTransform.svgW / imgLayerForTransform.imgW,
+                        imgLayerForTransform.svgH / imgLayerForTransform.imgH,
+                    ] as [number, number],
+                    dataUrl: imgLayerForTransform.dataUrl ?? null,
+                } : null;
+
+                const res = await fetch('/api/create-pattern', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        lattice: params.lattice,
+                        face_element_repetition: params.face_element_repetition,
+                        proj_meth: params.proj_meth,
+                        seed: params.seed ?? null,
+                        shapes: shapesDataForPattern,
+                        image_transform: imageTransform,
+                        output_layer_assignment: {
+                            layers: params.output_layer_assignment.layers,
+                            split_multipolygons: params.output_layer_assignment.split_multipolygons,
+                            rule: params.output_layer_assignment.rule,
+                            ...(params.output_layer_assignment.fit_colors ? {
+                                fit_colors: {
+                                    background_color: params.output_layer_assignment.fit_colors.backgroundColorRgb,
+                                    tile_size: params.output_layer_assignment.fit_colors.tileSize,
+                                    aggregation: params.output_layer_assignment.fit_colors.aggregation,
+                                    penalty_exponent: params.output_layer_assignment.fit_colors.penaltyExponent,
+                                }
+                            } : {}),
+                        },
+                    }),
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error ?? 'Unknown error');
+                console.log("data create-pattern 0",data)
+                if (data.geoms_by_layer) {
+                    type FlatLayer = number[][][][];
+                    type GroupedLayer = { pattern_id: string; cells: { cell_id: string; polygons: number[][][][] }[] };
+                    const byLayer = data.geoms_by_layer as Record<string, FlatLayer | GroupedLayer>;
+                    const sharedTransform = { scale: 1, tx: 0, ty: 0 };
+                    for (const [layerId, layerData] of Object.entries(byLayer)) {
+                        if (Array.isArray(layerData)) {
+                            // Legacy flat format
+                            if ((layerData as FlatLayer).length > 0) {
+                                insertSmartShape(layerData as FlatLayer, 'Pattern', false, undefined, undefined, layerId, sharedTransform);
+                            }
+                        } else {
+                            // Grouped format: {pattern_id, cells: [{cell_id, polygons}]}
+                            const grouped = layerData as GroupedLayer;
+                            insertPatternGrouped(grouped.pattern_id, grouped.cells, layerId);
+                        }
+                    }
+                    insertedByLayer = true;
+                } else {
+                    polygons = Array.isArray(data.polygons) && data.polygons.length ? data.polygons as number[][][][] : null;
+                }
+            }
+            if (!insertedByLayer && polygons) insertSmartShape(polygons, 'Pattern', false);
+            // Persist output layer colors to layer metadata
+            for (const entry of params.output_layer_assignment.layers) {
+                if (entry.layerId && entry.color !== null) {
+                    uniUpdateLayerProps(entry.layerId, { color: entry.color });
+                }
+            }
+        } catch (e: unknown) {
+            setCreatePatternError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setCreatePatternRunning(false);
+        }
+    };
+
+    /** Insert a text shape converted from opentype.js path data. */
+    const insertTextShape = (textParams: TextShapeParams, pathD: string, existingId?: string) => {
+        if (!drawInstance.current || !pathD) return;
+        const rawRings = svgPathDToRings(pathD);
+        if (rawRings.length === 0) return;
+
+        // Path is already at fontSize scale (SVG units) — just centre in the viewport
+        const allPts = rawRings.flatMap(r => [...r.exterior, ...r.holes.flat()]);
+        const xs = allPts.map(p => p[0]), ys = allPts.map(p => p[1]);
+        const minX = Math.min(...xs), maxX = Math.max(...xs);
+        const minY = Math.min(...ys), maxY = Math.max(...ys);
+        const pw = maxX - minX || 1, ph = maxY - minY || 1;
+        const tx = viewBoxCenter.x - (minX + pw / 2);
+        const ty = viewBoxCenter.y - (minY + ph / 2);
+
+        const rings: ShapeRings = rawRings.map(({ exterior, holes }) => ({
+            exterior: exterior.map(([x, y]) => [x + tx, y + ty] as Point),
+            holes: holes.map(hole => hole.map(([x, y]) => [x + tx, y + ty] as Point)),
+        }));
+
+        const origin: ShapeOriginData = { type: 'text', textParams };
+        const label = lowestUnusedLabel('Text', Object.values(shapesRef.current).map(s => s.label ?? ''));
+        const inst = createSvgShape(getActiveContainer(), rings);
+        (inst.node as SVGElement).classList.add('text-shape');
+
+        if (existingId && existingId in shapes) {
+            // Update existing text shape
+            shapes[existingId].shapeInstance.plot(rings);
+            setShapes(prev => ({ ...prev, [existingId]: { ...prev[existingId], origin } }));
+        } else {
+            createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'smart-shape', id: '', label, origin }]);
+        }
+        setGhostTextPathD(null);
     };
 
     /** Apply a point transform to all currently selected shapes (undo-aware, label-preserving). */
@@ -2589,7 +3618,7 @@ function P_Shapes() {
                 exterior: exterior.map(([x, y]) => [x + dx, y + dy] as Point),
                 holes: holes.map(hole => hole.map(([x, y]) => [x + dx, y + dy] as Point)),
             }));
-            const inst = createSvgShape(drawInstance.current!, movedRings);
+            const inst = createSvgShape(getActiveContainer(),movedRings);
             (inst.node as SVGElement).classList.add(c.shapeClass);
             const baseLabel = c.label ?? c.shapeClass;
             const newLabel = lowestUnusedLabel(baseLabel, existingLabels);
@@ -2610,17 +3639,19 @@ function P_Shapes() {
             applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, 0, 0));
         } else if (rotCenterMode === 'custom') {
             applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, customRotCenter[0], customRotCenter[1]));
+        } else if (['bottom-left', 'bottom-right', 'top-left', 'top-right'].includes(rotCenterMode)) {
+            applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, rotCenterMode); return rotatePointsAround(pts, angleDeg, cx, cy); });
         } else {
             applyTransformToSelected(pts => rotatePointsAroundCentroid(pts, angleDeg));
         }
     }, [applyTransformToSelected, rotCenterMode, customRotCenter, selectedShapeIds, shapes]);
 
-    const handleScaleSelected = useCallback((xfact: number, yfact: number) => {
-        applyTransformToSelected(pts => scalePointsAroundCentroid(pts, xfact, yfact));
+    const handleScaleSelected = useCallback((xfact: number, yfact: number, origin: string = 'center') => {
+        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); return pts.map(([x, y]) => [cx + (x - cx) * xfact, cy + (y - cy) * yfact]); });
     }, [applyTransformToSelected]);
 
-    const handleSkewSelected = useCallback((xs: number, ys: number) => {
-        applyTransformToSelected(pts => skewPointsAroundCentroid(pts, xs, ys));
+    const handleSkewSelected = useCallback((xs: number, ys: number, origin: string = 'center') => {
+        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); const tanX = Math.tan((xs * Math.PI) / 180), tanY = Math.tan((ys * Math.PI) / 180); return pts.map(([x, y]) => [x + tanX * (y - cy), y + tanY * (x - cx)]); });
     }, [applyTransformToSelected]);
 
     const handleBufferSelected = useCallback(async (distance: number) => {
@@ -2678,7 +3709,7 @@ function P_Shapes() {
                 const skelLabel = lowestUnusedLabel(`${origLabel} Skel`, allExistingLabels());
                 const rings = backendPolygonsToRings(polygons);
                 const newId = Date.now().toString();
-                const resultInstance = createSvgShape(drawInstance.current!, rings);
+                const resultInstance = createSvgShape(getActiveContainer(),rings);
                 (resultInstance.node as SVGElement).classList.add(shapeClass);
                 addHoverListeners(resultInstance, newId);
                 const resultRecord: ShapeRecord = { id: newId, shapeClass, shapeInstance: resultInstance, label: skelLabel };
@@ -2701,21 +3732,20 @@ function P_Shapes() {
             const res = await fetch('/api/load-interface/smart-shapes/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ shape_name: shapeName, args }),
+                body: JSON.stringify({ shape_name: shapeName, args: prepareArgsForApi(args as Record<string, unknown>) }),
             });
             if (!res.ok) return;
             const data = await res.json();
             if (data.error || !data.polygons?.length) return;
             const polygons: number[][][][] = data.polygons;
-            const { scale, tx, ty } = computeShapeTransform(polygons, zoom, viewBoxCenter);
             const cls = shape.shapeClass;
             const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-                exterior: exterior.map(([x, y]: [number, number]) => [x * scale + tx, y * scale + ty] as Point),
-                holes: holes.map(hole => hole.map(([x, y]: [number, number]) => [x * scale + tx, y * scale + ty] as Point)),
+                exterior: exterior.map(([x, y]: [number, number]) => [x, y] as Point),
+                holes: holes.map(hole => hole.map(([x, y]: [number, number]) => [x, y] as Point)),
             }));
             getAllInstances(shape).forEach(inst => inst.hide());
             const newId = Date.now().toString();
-            const newInst = createSvgShape(drawInstance.current!, rings);
+            const newInst = createSvgShape(getActiveContainer(),rings);
             (newInst.node as SVGElement).classList.add(cls);
             addHoverListeners(newInst, newId);
             const newRecord: ShapeRecord = {
@@ -2732,6 +3762,84 @@ function P_Shapes() {
         }
     };
 
+    /**
+     * Batch re-roll smart-shape inputs for a shape module.
+     * Unlike rerollSmartShape (which creates a new ID), this updates shapes in-place
+     * so the module chain's shape references remain valid and the preview auto-regenerates
+     * when shapesFullData changes.
+     */
+    const handleModuleReroll = async (
+        toReroll: { id: string; shapeName: string; args: Record<string, unknown>; scale?: [number, number] }[]
+    ) => {
+        if (!drawInstance.current || toReroll.length === 0) return;
+        try {
+            const res = await fetch('/api/reroll', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    shapes: toReroll.map(s => ({
+                        id: s.id,
+                        shape_name: s.shapeName,
+                        args: prepareArgsForApi(s.args),
+                        scale: s.scale ?? [1, 1],
+                    })),
+                }),
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            const results: { id: string; polygons?: number[][][][]; realizations?: Record<string, unknown>; error?: string }[] = data.results ?? [];
+
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const result of results) {
+                    const { id, polygons, realizations } = result;
+                    if (!polygons?.length) continue;
+                    const shape = next[id];
+                    if (!shape || shape.origin?.type !== 'smart') continue;
+
+                    const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
+                        exterior: exterior.map(([x, y]: [number, number]) => [x, y] as Point),
+                        holes: holes.map(hole => hole.map(([x, y]: [number, number]) => [x, y] as Point)),
+                    }));
+
+                    // Build updated args: merge realizations so the module re-executes
+                    // with the same concrete values (no double-randomize on next chain run)
+                    const prevOrigin = shape.origin as { type: 'smart'; shapeName: string; args: Record<string, unknown> };
+                    let updatedArgs = { ...prevOrigin.args } as Record<string, unknown>;
+                    if (realizations) {
+                        for (const [k, realized] of Object.entries(realizations)) {
+                            const existing = updatedArgs[k];
+                            if (existing && typeof existing === 'object' && '__type__' in (existing as object)) {
+                                updatedArgs[k] = { ...(existing as Record<string, unknown>), realization: realized };
+                            } else if (Array.isArray(existing) && Array.isArray(realized)) {
+                                updatedArgs[k] = (existing as unknown[]).map((item, i) =>
+                                    item && typeof item === 'object' && '__type__' in (item as object)
+                                        ? { ...(item as Record<string, unknown>), realization: (realized as unknown[])[i] }
+                                        : item
+                                );
+                            }
+                        }
+                    }
+
+                    // Rebuild the SVG instance with new rings (in-place, same ID)
+                    getAllInstances(shape).forEach(inst => inst.hide());
+                    const newInst = createSvgShape(getActiveContainer(), rings);
+                    (newInst.node as SVGElement).classList.add(shape.shapeClass);
+                    addHoverListeners(newInst, id);
+
+                    next[id] = {
+                        ...shape,
+                        shapeInstance: newInst,
+                        origin: { ...prevOrigin, args: updatedArgs },
+                    };
+                }
+                return next;
+            });
+        } catch (e) {
+            console.error('Module re-roll failed:', e);
+        }
+    };
+
     /** Replace the currently selected smart shape with newly generated polygons (from the Edit shape form). */
     const updateSmartShape = (polygons: number[][][][], dumb = false, shapeName?: string, args?: Record<string, unknown>) => {
         if (selectedShapeIds.length !== 1 || !drawInstance.current || polygons.length === 0) return;
@@ -2739,16 +3847,15 @@ function P_Shapes() {
         const shape = shapes[id];
         if (!shape) return;
         cleanRedoStack();
-        const { scale, tx, ty } = computeShapeTransform(polygons, zoom, viewBoxCenter);
         const cls = dumb ? 'dumb-shape' : 'smart-shape';
         const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {} } : undefined;
         const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-            exterior: exterior.map(([x, y]) => [x * scale + tx, y * scale + ty] as Point),
-            holes: holes.map(hole => hole.map(([x, y]) => [x * scale + tx, y * scale + ty] as Point)),
+            exterior: exterior.map(([x, y]) => [x, y] as Point),
+            holes: holes.map(hole => hole.map(([x, y]) => [x, y] as Point)),
         }));
         getAllInstances(shape).forEach(inst => inst.hide());
         const newId = Date.now().toString();
-        const newInst = createSvgShape(drawInstance.current!, rings);
+        const newInst = createSvgShape(getActiveContainer(),rings);
         (newInst.node as SVGElement).classList.add(cls);
         addHoverListeners(newInst, newId);
         const newRecord: ShapeRecord = {
@@ -2763,19 +3870,19 @@ function P_Shapes() {
         setGhostPolygons(null);
     };
 
-    /** Replace the currently selected chain shape with newly computed polygons (from the Edit shape form). */
-    const updateChainShape = (polygons: number[][][][], _label: string, dumb = false, chain?: unknown) => {
+    /** Replace the currently selected shape module with newly computed polygons. */
+    const updateModuleShape = (polygons: number[][][][], _label: string, dumb = false, module?: ShapeModuleData, chainNode?: ChainNodeData) => {
         if (selectedShapeIds.length !== 1 || !drawInstance.current || polygons.length === 0) return;
         const id = selectedShapeIds[0][0];
         const shape = shapes[id];
         if (!shape) return;
         cleanRedoStack();
-        const cls = dumb ? 'dumb-shape' : 'chain-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && chain) ? { type: 'chain', chain: chain as ChainNodeData } : undefined;
+        const cls = dumb ? 'dumb-shape' : 'module-shape';
+        const origin: ShapeOriginData | undefined = (!dumb && module && chainNode) ? { type: 'module', module, chainNode } : undefined;
         const rings = backendPolygonsToRings(polygons);
         getAllInstances(shape).forEach(inst => inst.hide());
         const newId = Date.now().toString();
-        const newInst = createSvgShape(drawInstance.current!, rings);
+        const newInst = createSvgShape(getActiveContainer(),rings);
         (newInst.node as SVGElement).classList.add(cls);
         addHoverListeners(newInst, newId);
         const newRecord: ShapeRecord = {
@@ -2789,16 +3896,16 @@ function P_Shapes() {
         setSelectedShapeIds([[newId, [], []]]);
     };
 
-    const insertChainResult = (polygons: number[][][][], label: string, dumb = false, chain?: unknown) => {
+    const insertModuleResult = (polygons: number[][][][], label: string, dumb = false, module?: ShapeModuleData, chainNode?: ChainNodeData) => {
         if (!drawInstance.current || polygons.length === 0) return;
         cleanRedoStack();
         const allExistingLabels = () => Object.values(shapes).map(s => s.label ?? '');
         const finalLabel = lowestUnusedLabel(label, allExistingLabels());
-        const cls = dumb ? 'dumb-shape' : 'chain-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && chain) ? { type: 'chain', chain: chain as ChainNodeData } : undefined;
+        const cls = dumb ? 'dumb-shape' : 'module-shape';
+        const origin: ShapeOriginData | undefined = (!dumb && module && chainNode) ? { type: 'module', module, chainNode } : undefined;
         const rings = backendPolygonsToRings(polygons);
         const newId = Date.now().toString();
-        const resultInstance = createSvgShape(drawInstance.current!, rings);
+        const resultInstance = createSvgShape(getActiveContainer(),rings);
         (resultInstance.node as SVGElement).classList.add(cls);
         addHoverListeners(resultInstance, newId);
         const resultRecord: ShapeRecord = {
@@ -2809,6 +3916,7 @@ function P_Shapes() {
         };
         pushAction({ type: 'UNION_SHAPES', data: { result: resultRecord, sources: [] } });
         setShapes(prev => ({ ...prev, [newId]: resultRecord }));
+        if (!dumb) setLastModuleId(newId);
     };
 
     const handleRemoveCollinear = useCallback(async (kwargs: { tolerance: number }) => {
@@ -2918,9 +4026,9 @@ function P_Shapes() {
                     exterior: exterior.map(([x, y]) => [x + dx, y + dy] as Point),
                     holes: holes.map(hole => hole.map(([x, y]) => [x + dx, y + dy] as Point)),
                 }));
-                const inst = createSvgShape(drawInstance.current!, movedRings);
+                const inst = createSvgShape(getActiveContainer(),movedRings);
                 (inst.node as SVGElement).classList.add(c.shapeClass);
-                return { shapeInstance: inst, shapeClass: c.shapeClass, id: '', labelBase: (c.label ?? c.shapeClass).replace(/ \d+$/, '') };
+                return { shapeInstance: inst, shapeClass: c.shapeClass, id: '', labelBase: (c.label ?? toDefaultLabel(c.shapeClass)).replace(/ \d+$/, '') };
             });
             createShapes(new MouseEvent('click'), shapeObjArr);
         } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -2941,7 +4049,45 @@ function P_Shapes() {
 
     return (
         <>
-            {/* LEFT PANEL — narrow icon toolbar */}
+            {/* LEFT PANEL — image filters (image mode) or narrow icon toolbar (shapes mode) */}
+            {isImageMode ? (
+                <Col md={2} lg={2} className="bg-light border-end p-0 shadow-sm" style={{ overflowY: 'auto', minWidth: '190px', fontSize: '0.8rem' }}>
+                    <div className="d-flex align-items-center justify-content-between px-2 py-1 border-bottom bg-white">
+                        <span className="fw-semibold" style={{ fontSize: '0.85rem' }}>Image Filters</span>
+                        <div className="d-flex gap-1">
+                            <button className="btn btn-sm btn-outline-secondary" onClick={imgUndo} disabled={imgUndoStack.length === 0} title="Undo (Ctrl+Z)">↩</button>
+                            <button className="btn btn-sm btn-outline-secondary" onClick={imgRedo} disabled={imgRedoStack.length === 0} title="Redo (Ctrl+Y)">↪</button>
+                        </div>
+                    </div>
+                    <ImageFiltersPanel
+                        selectedLayer={activeImageLayer}
+                        selectedId={isImageMode ? uniActiveId : null}
+                        onApplyFilter={uniApplyFilter}
+                        onLoadFromImageEl={(img, fileName) => {
+                            // Cover the current shapes (lattice) bounding box if shapes exist
+                            let layoutOverride: { svgX: number; svgY: number; svgW: number; svgH: number } | undefined;
+                            const allShapes = Object.values(shapesPerLayer).flatMap(d => Object.values(d));
+                            if (allShapes.length > 0) {
+                                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                                allShapes.forEach(s => allExteriorPoints(s.shapeInstance.rings).forEach(([x, y]) => {
+                                    if (x < minX) minX = x; if (x > maxX) maxX = x;
+                                    if (y < minY) minY = y; if (y > maxY) maxY = y;
+                                }));
+                                if (minX !== Infinity) {
+                                    const bW = maxX - minX, bH = maxY - minY;
+                                    const scale = Math.max(bW / img.naturalWidth, bH / img.naturalHeight);
+                                    const svgW = img.naturalWidth * scale, svgH = img.naturalHeight * scale;
+                                    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+                                    layoutOverride = { svgX: cx - svgW / 2, svgY: cy - svgH / 2, svgW, svgH };
+                                }
+                            }
+                            uniLoadFromImageEl(img, viewBoxCenter.x, viewBoxCenter.y, zoom, fileName, layoutOverride);
+                        }}
+                        onLoadFromUrl={imgLoadFromUrl}
+                        onAddColorScoreLayer={addColorScoreLayer}
+                    />
+                </Col>
+            ) : (
             <ShapeToolbar
                 shapeType={shapeType} setShapeType={setShapeType}
                 currentShape={currentShape}
@@ -2949,15 +4095,15 @@ function P_Shapes() {
                 drawingMenuOpen={drawingMenuOpen} setDrawingMenuOpen={setDrawingMenuOpen}
                 drawingMenuRef={drawingMenuRef}
                 dumbShapeType={dumbShapeType} setDumbShapeType={setDumbShapeType}
+                nSegmentsDump={nSegmentsDump} setnSegmentsDump={setnSegmentsDump}
                 dumbShapeMenuOpen={dumbShapeMenuOpen} setDumbShapeMenuOpen={setDumbShapeMenuOpen}
                 dumbShapeMenuRef={dumbShapeMenuRef}
                 selectionTool={selectionTool} setSelectionTool={setSelectionTool}
                 selectionMode={selectionMode} setSelectionMode={setSelectionMode}
                 selectionMenuOpen={selectionMenuOpen} setSelectionMenuOpen={setSelectionMenuOpen}
                 selectionMenuRef={selectionMenuRef}
-                showSmartShapeForm={showSmartShapeForm} setShowSmartShapeForm={setShowSmartShapeForm}
-                showChainModules={showChainModules} setShowChainModules={setShowChainModules}
-                showLatticeElement={showLatticeElement} setShowLatticeElement={setShowLatticeElement}
+                activeTab={activeTab} setActiveTab={setActiveTab}
+                onOpenTextTool={() => { setEditTextShapeId(null); setShowTextTool(true); }}
                 latticeElementType={latticeElementType} setLatticeElementType={setLatticeElementType}
                 latticeMenuOpen={latticeMenuOpen} setLatticeMenuOpen={setLatticeMenuOpen}
                 latticeMenuRef={latticeMenuRef}
@@ -2968,48 +4114,52 @@ function P_Shapes() {
                 eraserMenuRef={eraserMenuRef}
                 vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
                 substractMode={substractMode} setSubstractMode={setSubstractMode}
+                linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
+                shapes={shapes}
             />
+            )}
 
             {/* CANVAS */}
             <Col className="bg-white d-flex flex-column" style={{ height: '100%', minHeight: 0 }}>
                 {/* Header */}
                 <div className="d-flex align-items-center justify-content-between px-2 border-bottom bg-light" style={{ flexShrink: 0, height: '2rem' }}>
-                    <small className="text-muted fw-semibold">Drawing Area</small>
+                    <small className="text-muted fw-semibold">{isImageMode ? 'Image Processing' : 'Drawing Area'}</small>
                     <small className="text-muted">{get_discrete_zoom_class(zoom)}</small>
                 </div>
                 {/* Canvas */}
                 <div ref={drawingAreaRef} id="drawing-area" className={get_discrete_zoom_class(zoom)} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom } as React.CSSProperties}>
                     {svgIsReady && drawInstance.current && (
                         <>
-                        <SvgGrid svgRef={drawInstance.current.node as SVGSVGElement} showGrid={showGrid} size={200} />
+                        <SvgGrid
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            showGrid={showGrid}
+                            size={200}
+                            showLatticeElement={activeTab==='lattice'}
+                            latticeElementType={latticeElementType}
+                            latticeElementParams={latticeElementParams}
+                            polygonsToSvgPaths={polygonsToSvgPaths}
+                            generateLatticeElementPath={generateLatticeElementPath}
+                            showImageBackground={false}
+                        />
+                        <SvgImageLayers
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            layers={uniLayers.filter(l => l.kind === 'image') as ImageLayerEntry[]}
+                            selectedId={isImageMode ? uniActiveId : null}
+                            isImageMode={isImageMode}
+                            onSelectLayer={uniSetActive}
+                            onMoveLayer={(id, x, y) => uniUpdateLayerProps(id, { svgX: x, svgY: y })}
+                        />
                         {selectVertices && (
                             <SvgPoints
                                 svgRef={drawInstance.current.node as SVGSVGElement}
                                 selectedShapeIds={selectedShapeIds}
                                 filteredShapes={filteredShapes}
                                 selectedVerticesRef={selectedVerticesRef}
-                                zoom={zoom}
                             />
                         )}
                         </>
                     )}
-                    {/* Ghost preview overlay — matches the main SVG viewBox exactly */}
-                    {ghostTransform && ghostPolygons && (
-                        <svg
-                            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 10 }}
-                            viewBox={`${ghostTransform.vbX} ${ghostTransform.vbY} ${ghostTransform.vbSize} ${ghostTransform.vbSize}`}
-                        >
-                            {ghostPolygons.map((poly, i) => (
-                                <polygon key={i}
-                                    points={poly[0].map(([x, y]) => `${x * ghostTransform.scale + ghostTransform.tx},${y * ghostTransform.scale + ghostTransform.ty}`).join(' ')}
-                                    fill="rgba(13, 110, 253, 0.15)"
-                                    stroke="rgba(13, 110, 253, 0.7)"
-                                    strokeWidth={ghostTransform.vbSize * 0.0008}
-                                    strokeDasharray={`${ghostTransform.vbSize * 0.003} ${ghostTransform.vbSize * 0.002}`}
-                                />
-                            ))}
-                        </svg>
-                    )}
+                    {/* Ghost overlay is rendered imperatively inside the main SVG via ghostGroupRef */}
                     {/* Centroid markers overlay */}
                     {svgIsReady && selectedShapeIds.length > 0 && (() => {
                         const vbSize = 10000 / zoom;
@@ -3058,12 +4208,11 @@ function P_Shapes() {
                         );
                     })()}
                     {/* Bounding box overlay for multiple selected shapes */}
-                    {svgIsReady && selectedShapeIds.length >= 2 && (
+                    {svgIsReady && drawInstance.current && selectedShapeIds.length >= 2 && (
                         <BoundingBoxOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
                             selectedShapeIds={selectedShapeIds}
                             shapes={shapes}
-                            zoom={zoom}
-                            viewBoxCenter={viewBoxCenter}
                             onDragStart={(dragState) => {
                                 bboxDragRef.current = dragState;
                                 // Store original rings for all selected shapes
@@ -3118,194 +4267,288 @@ function P_Shapes() {
                             dragPreview={bboxDragPreview}
                         />
                     )}
-                    {/* Lattice Element Overlay */}
-                    {showLatticeElement && svgIsReady && (() => {
-                        const vbSize = 10000 / zoom;
-                        const vbX = viewBoxCenter.x - vbSize / 2;
-                        const vbY = viewBoxCenter.y - vbSize / 2;
-                        const bounds = { minX: vbX, maxX: vbX + vbSize, minY: vbY, maxY: vbY + vbSize };
-
-                        // If we have fetched polygons, render them individually so we can mark the centered one
-                        if (latticeElementParams.polygons && Array.isArray(latticeElementParams.polygons)) {
-                            const paths = polygonsToSvgPaths(latticeElementParams.polygons);
-                            const centeredIndex = latticeElementParams.centered_index ?? 0;
-
-                            return (
-                                <svg
-                                    className='lattice-element-overlay'
-                                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 5 }}
-                                    viewBox={`${vbX} ${vbY} ${vbSize} ${vbSize}`}
-                                >
-                                    {paths.map((pathData, idx) => (
-                                        <path
-                                            key={idx}
-                                            className={`lattice-element ${idx === centeredIndex ? 'center-element' : ''}`}
-                                            d={pathData}
-                                        />
-                                    ))}
-                                </svg>
-                            );
-                        }
-
-                        // Fallback: render single path (legacy)
-                        const pathData = generateLatticeElementPath(latticeElementType, bounds, latticeElementParams);
-                        return (
-                            <svg
-                                className='lattice-element-overlay'
-                                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 5 }}
-                                viewBox={`${vbX} ${vbY} ${vbSize} ${vbSize}`}
-                            >
-                                <path className="lattice-element" d={pathData} />
-                            </svg>
-                        );
-                    })()}
                 </div>
                 {/* Footer */}
                 <ShapeFooter
-                    zoom={zoom} setZoom={setZoom}
-                    zoomStr={zoomStr} setZoomStr={setZoomStr}
-                    zoomInputActiveRef={zoomInputActiveRef}
                     showGrid={showGrid} setShowGrid={setShowGrid}
-                    selectVertices={selectVertices} onToggleSelectVertices={toggleSelectVertices}
-                    canUndo={undoStack.length > 0} canRedo={redoStack.length > 0}
-                    onUndo={undoLast} onRedo={redoLast}
+                    selectVertices={selectVertices} toggleSelectVertices={toggleSelectVertices}
+                    shapesInteractable={shapesInteractable} toggleShapesInteractable={toggleShapesInteractable}
+                    canUndo={isImageMode ? imgUndoStack.length > 0 : undoStack.length > 0}
+                    canRedo={isImageMode ? imgRedoStack.length > 0 : redoStack.length > 0}
+                    onUndo={isImageMode ? () => imgUndo() : undoLast}
+                    onRedo={isImageMode ? () => imgRedo() : redoLast}
                     onFitToShapes={fitToShapes}
+                    showImageBackground={isImageMode ? undefined : showImageBackground}
+                    setShowImageBackground={isImageMode ? undefined : setShowImageBackground}
+                    onZoomChange={handleZoomChange}
+                    cursorPosRef={cursorPosRef}
                 />
             </Col>
 
-            {/* RIGHT PANEL */}
-            <Col md={4} lg={3} className="position-relative bg-light border-end p-3 shadow-sm" style={{ overflowY: 'auto', minWidth: '370px' }}>
-
-                {selectedShapeIds.length > 0 && (
-                    <ShapePropsPanel
-                        selectedCount={selectedShapeIds.length}
-                        onCopy={handleCopySelected}
-                        onCut={handleCutSelected}
-                        onRotate={handleRotateSelected}
-                        onScale={handleScaleSelected}
-                        onSkew={handleSkewSelected}
-                        onBuffer={handleBufferSelected}
-                        onSimplify={handleSimplifySelected}
-                        onSkeleton={handleAddSkeletonToSelected}
-                        rotCenterMode={rotCenterMode}
-                        setRotCenterMode={setRotCenterMode}
-                        customRotCenter={customRotCenter}
-                        setCustomRotCenter={setCustomRotCenter}
-                        pickingRotCenter={pickingRotCenter}
-                        onStartPickCenter={() => setPickingRotCenter(true)}
-                        onDeselect={() => setSelectedShapeIds([])}
-                        onRemoveCollinear={handleRemoveCollinear}
-                        onDensifyPolygon={handleDensifyPolygon}
-                        onDensifySmart={handleDensifySmart}
-                        selectedSmartOrigin={(() => {
-                            if (selectedShapeIds.length !== 1) return undefined;
-                            const o = shapes[selectedShapeIds[0][0]]?.origin;
-                            return o?.type === 'smart' ? o : undefined;
-                        })()}
-                        onReroll={rerollSmartShape}
-                        onUpdateSmartShape={updateSmartShape}
-                        onPreviewSmartUpdate={setGhostPolygons}
-                        preloadedShapesData={preloadedShapesData}
-                        preloadedRandomizersData={preloadedRandomizersData}
-                        preloadedWiggleDefaults={preloadedWiggleDefaults}
-                    />
+       {/* RIGHT PANEL */}
+            <Col md={4} lg={3} className="position-relative bg-light border-start shadow-sm d-flex flex-column p-0" style={{ minWidth: '280px', height: '100vh' }}>
+            
+                {/* TAB NAVIGATION */}
+                {!isImageMode && (
+                    <div className="bg-white border-bottom">
+                        <ul className="nav nav-tabs nav-fill border-0" style={{ fontSize: '0.65rem', fontWeight: '700' }}>
+                            {[
+                                { id: 'props', label: 'PROPS', icon: 'bi-sliders' },
+                                { id: 'text', label: 'TEXT', icon: 'bi-type' },
+                                { id: 'smart', label: 'SMART', icon: 'bi-magic' },
+                                { id: 'module', label: 'MODULE', icon: 'bi-box-seam' },
+                                { id: 'lattice', label: 'LATTICE', icon: 'bi-box-seam' },
+                                { id: 'pattern', label: 'PATTERN', icon: 'bi-grid-3x3' }
+                            ].map((tab) => (
+                                <li className="nav-item" key={tab.id}>
+                                    <button 
+                                        className={`nav-link py-2 rounded-0 border-0 d-flex flex-column align-items-center ${activeTab === tab.id ? 'active border-bottom border-primary border-3' : 'text-muted opacity-75'}`}
+                                        onClick={() => setActiveTab(tab.id)}
+                                    >
+                                        <i className={`bi ${tab.icon} mb-1`} style={{ fontSize: '1rem' }}></i>
+                                        <span>{tab.label}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                        
+                        {/* HIERARCHIE-VERANSCHAULICHUNG (Breadcrumb-Style Info) */}
+                        <div className="px-2 py-1 bg-light border-bottom d-flex align-items-center justify-content-center text-muted" style={{ fontSize: '0.55rem', letterSpacing: '0.5px' }}>
+                            {activeTab === 'props' && <span>BASIS: dump shapes</span>}
+                            {activeTab === 'text' && <span>BASIS: text shapes</span>}
+                            {activeTab === 'smart' && <span>BASIS: smart shapes</span>}
+                            {activeTab === 'module' && <span><i className="bi bi-arrow-right"></i>Module combining shapes</span>}
+                            {activeTab === 'lattice' && <span><i className="bi bi-arrow-right"></i> Lattice to repeat pattern along</span>}
+                            {activeTab === 'pattern' && <span><i className="bi bi-arrow-right"></i> Final: Module + Gitter (Lattice)</span>}
+                        </div>
+                    </div>
                 )}
 
-                {showChainModules && (
-                    <ChainModulesPanel
-                        onClose={() => setShowChainModules(false)}
-                        loadedShapeLabels={Object.values(shapes).map(s => s.label ?? s.id)}
-                        loadedShapesData={Object.values(shapes).reduce((acc, s) => {
-                            const label = s.label ?? s.id;
-                            acc[label] = s.shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) as unknown as number[][][];
-                            return acc;
-                        }, {} as Record<string, number[][][]>)}
-                        onInsert={insertChainResult}
-                        selectedShapeLabels={selectedShapeIds.map(([id]) => shapesRef.current[id]?.label ?? id)}
-                        onStartPicking={onStartChainPicking}
-                        onHoverShape={onChainHoverShape}
-                        selectedChainOrigin={(() => {
-                            if (selectedShapeIds.length !== 1) return undefined;
-                            const o = shapes[selectedShapeIds[0][0]]?.origin;
-                            return o?.type === 'chain' ? o.chain : undefined;
-                        })()}
-                        onUpdateChain={updateChainShape}
-                    />
-                )}
+                {/* TOP SECTION — Scrollable Content Area */}
+                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px' }}>
+                    
+                    {!isImageMode && (
+                        <div className="tab-content">
+                            {/* 1. PROPS TAB (Inkl. CombinationPanel) */}
+                            {activeTab === 'props' && (
+                                <div className="animate-fade-in">
+                                    {selectedShapeIds.length > 0 ? (
+                                        <>
+                                            <ShapePropsPanel
+                                                selectedCount={selectedShapeIds.length}
+                                                onCopy={handleCopySelected}
+                                                onCut={handleCutSelected}
+                                                onRotate={handleRotateSelected}
+                                                onScale={handleScaleSelected}
+                                                onSkew={handleSkewSelected}
+                                                onBuffer={handleBufferSelected}
+                                                onSimplify={handleSimplifySelected}
+                                                onSkeleton={handleAddSkeletonToSelected}
+                                                rotCenterMode={rotCenterMode}
+                                                setRotCenterMode={setRotCenterMode}
+                                                customRotCenter={customRotCenter}
+                                                setCustomRotCenter={setCustomRotCenter}
+                                                pickingRotCenter={pickingRotCenter}
+                                                onStartPickCenter={() => setPickingRotCenter(true)}
+                                                onDeselect={() => setSelectedShapeIds([])}
+                                                onRemoveCollinear={handleRemoveCollinear}
+                                                onDensifyPolygon={handleDensifyPolygon}
+                                                onDensifySmart={handleDensifySmart}
+                                                selectedSmartOrigin={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin : undefined}
+                                                onReroll={rerollSmartShape}
+                                                onUpdateSmartShape={updateSmartShape}
+                                                onPreviewSmartUpdate={setGhostPolygons}
+                                                preloadedShapesData={preloadedShapesData}
+                                                preloadedRandomizersData={preloadedRandomizersData}
+                                                preloadedWiggleDefaults={preloadedWiggleDefaults}
+                                                isTextShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'text'}
+                                                onEditText={() => {
+                                                    if (selectedShapeIds.length !== 1) return;
+                                                    setEditTextShapeId(selectedShapeIds[0][0]);
+                                                    setActiveTab('text');
+                                                }}
+                                            />
+                                            
+                                            {selectedShapeIds.length >= 2 && (
+                                                <div className="mt-4 border-top pt-3">
+                                                    <div className="d-flex align-items-center mb-2 text-primary">
+                                                        <i className="bi bi-intersect me-2"></i>
+                                                        <span className="fw-bold small">Combination Tools</span>
+                                                    </div>
+                                                    <CombinationPanel
+                                                        selectedShapeIds={selectedShapeIds}
+                                                        shapes={shapes}
+                                                        onApply={handleCombination}
+                                                        onHoverShape={handleCombinationHoverShape}
+                                                        onClearSelection={() => setSelectedShapeIds([])}
+                                                    />
+                                                </div>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <div className="text-center py-5 text-muted shadow-sm rounded bg-white">
+                                            <i className="bi bi-cursor d-block mb-2" style={{ fontSize: '1.5rem opacity 0.3' }}></i>
+                                            <p className="small mb-0">Select dump shapes,<br/>to inspect & modify</p>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
-                {showSmartShapeForm && (
-                    <SmartShapeForm
-                        onClose={() => { setShowSmartShapeForm(false); setGhostPolygons(null); }}
-                        onPreviewUpdate={setGhostPolygons}
-                        onInsert={insertSmartShape}
-                        existingLabels={Object.values(shapes).map(s => s.label ?? '')}
-                        preloadedShapesData={preloadedShapesData}
-                        preloadedRandomizersData={preloadedRandomizersData}
-                        preloadedWiggleDefaults={preloadedWiggleDefaults}
-                    />
-                )}
+                            {/* 2. TEXT TOOL TAB */}
+                            {activeTab === 'text' && (
+                                <TextToolPanel
+                                    onClose={() => setActiveTab('props')}
+                                    onPreviewUpdate={d => setGhostTextPathD(d)}
+                                    onInsert={(params, pathD) => insertTextShape(params, pathD, editTextShapeId ?? undefined)}
+                                    initialParams={editTextShapeId ? shapes[editTextShapeId]?.origin?.textParams : undefined}
+                                />
+                            )}
 
-                {selectedShapeIds.length >= 2 && (
-                    <CombinationPanel
-                        selectedShapeIds={selectedShapeIds}
-                        shapes={shapes}
-                        onApply={handleCombination}
-                        onHoverShape={id => {
-                            Object.values(shapesRef.current).forEach(shape => {
-                                const hovered = shape.id === id;
-                                shape.shapeInstance.node.classList.toggle('hovered', hovered);
-                            });
-                            setHoveredShapeId(id ?? -1);
-                        }}
-                        onClearSelection={() => setSelectedShapeIds([])}
-                    />
-                )}
+                            {/* 3. SMART SHAPE TAB */}
+                            {activeTab === 'smart' && (
+                                <SmartShapeForm
+                                    onClose={() => setActiveTab('props')}
+                                    onPreviewUpdate={setGhostPolygons}
+                                    onInsert={insertSmartShape}
+                                    existingLabels={Object.values(shapes).map(s => s.label ?? '')}
+                                    preloadedShapesData={preloadedShapesData}
+                                    preloadedRandomizersData={preloadedRandomizersData}
+                                    preloadedWiggleDefaults={preloadedWiggleDefaults}
+                                    onStartAnchorPick={onStartAnchorPick}
+                                    imageLayers={imageLayerOptions}
+                                    shapeLayers={shapesLayerOptions}
+                                />
+                            )}
 
-                <ShapesList
-                    shapes={shapes}
-                    selectedShapeIds={selectedShapeIds}
-                    hoveredShapeId={hoveredShapeId}
-                    setHoveredShapeId={setHoveredShapeId}
-                    editingLabelId={editingLabelId}
-                    setEditingLabelId={setEditingLabelId}
-                    editingLabelVal={editingLabelVal}
-                    setEditingLabelVal={setEditingLabelVal}
-                    collapsed={shapesListCollapsed}
-                    setCollapsed={setShapesListCollapsed}
-                    onSelectShape={(id, e) => selectShapes(e.nativeEvent, [[id, [], []]])}
-                    onDelete={(id) => deleteShapes([id])}
-                    onRename={renameShape}
-                    onUngroup={ungroupShape}
-                    hiddenShapeIds={hiddenShapeIds}
-                    onToggleVisibility={toggleShapeVisibility}
-                    onToggleAllVisibility={toggleAllVisibility}
-                    unlockedGroupIds={unlockedGroupIds}
-                    onToggleGroupUnlock={toggleGroupUnlock}
-                    onToggleAllGroupLock={toggleAllGroupLock}
-                    onClearAll={() => clearAll('action')}
-                />
+                            {/* 4. MODULE TAB */}
+                            {activeTab === 'module' && (
+                                <ShapeModulePanel
+                                    onClose={() => setActiveTab('props')}
+                                    shapeEntries={loadedShapeEntries}
+                                    shapesFullData={shapesDataForPattern}
+                                    onInsert={insertModuleResult}
+                                    selectedShapeIds={selectedShapeIds.map(([id]) => id)}
+                                    defaultBindCellId={lastLatticeCenterId}
+                                    onStartPicking={onStartChainPicking}
+                                    onHoverShape={onChainHoverShape}
+                                    selectedModuleOrigin={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin?.chainNode : undefined}
+                                    onUpdateModule={updateModuleShape}
+                                    onPreviewUpdate={setGhostPolygons}
+                                    onRerollShapes={handleModuleReroll}
+                                    imageLayers={imageLayerOptions}
+                                    shapeLayers={shapesLayerOptions}
+                                />
+                            )}
 
-                {showLatticeElement && (
-                    <LatticeElementPanel
-                        show={showLatticeElement}
-                        onClose={() => setShowLatticeElement(false)}
-                        collapsed={latticePanelCollapsed}
-                        setCollapsed={setLatticePanelCollapsed}
-                        preloadedLatticesData={preloadedLatticesData}
-                        onUpdate={(latticeData) => {
-                            setLatticeElementParams(prev => ({
-                                ...prev,
-                                ...latticeData,
-                            }));
-                        }}
-                        onInsertCenterElement={(polygons, latticeName) => {
-                            handleInsertLatticeAsDumbShapes(polygons, latticeName, true);
-                        }}
-                        onInsertLattice={(polygons, latticeName) => {
-                            handleInsertLatticeAsDumbShapes(polygons, latticeName, false);
-                        }}
-                    />
-                )}
+                            {/* 5. LATTICE TAB */}
+                            {activeTab === 'lattice' &&  (
+                                <LatticeElementPanel
+                                        onClose={() => setActiveTab('props')}
+                                        collapsed={latticePanelCollapsed}
+                                        setCollapsed={setLatticePanelCollapsed}
+                                        preloadedLatticesData={preloadedLatticesData}
+                                        onUpdate={handleLatticeUpdate}
+                                        onInsertCenterElement={handleInsertCenterElementCb}
+                                        onInsertLattice={handleInsertLatticeCb}
+                                    />
+                            )}
+
+                            {/* 6. PATTERN TAB */}
+                            {activeTab === 'pattern' && (
+                                <CreatePatternPanel
+                                    shapeEntries={shapeEntries}
+                                    shapesData={shapesDataForPattern}
+                                    defaultLattice={lastLatticeId}
+                                    defaultModuleLabel={lastModuleId}
+                                    shapeLayers={shapesLayerOptions}
+                                    activeLayerId={uniActiveId}
+                                    imageLayers={imageLayerOptions}
+                                    onAddShapesLayer={uniAddShapesLayer}
+                                    onClose={() => setActiveTab('props')}
+                                    onRun={handleCreatePattern}
+                                    onPreviewUpdate={setGhostPolygons}
+                                />
+                            )}
+
+                            
+                        </div>
+                    )}
+
+                </div>
+                        
+                {/* LOWER AREA — ShapesList + UnifiedLayersPanel share a fixed max-height */}
+                <div style={{ flexShrink: 0, maxHeight: '50%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
+                    {/* ShapesList — scrollable, takes available space */}
+                    <div className="bg-white" style={{ 
+                        flex: 1, 
+                        minHeight: '100px', // Verhindert, dass es komplett verschwindet
+                        overflowY: 'auto' 
+                    }}>
+                        {!isImageMode && (
+                            <ShapesList
+                                shapes={activeLayerShapes}
+                                selectedShapeIds={selectedShapeIds}
+                                hoveredShapeId={hoveredShapeId}
+                                setHoveredShapeId={setHoveredShapeId}
+                                editingLabelId={editingLabelId}
+                                setEditingLabelId={setEditingLabelId}
+                                editingLabelVal={editingLabelVal}
+                                setEditingLabelVal={setEditingLabelVal}
+                                collapsed={shapesListCollapsed}
+                                setCollapsed={setShapesListCollapsed}
+                                onSelectShape={(id, e) => selectShapes(e.nativeEvent, [[id, [], []]])}
+                                onDelete={(id) => deleteShapes([id])}
+                                onRename={renameShape}
+                                onUngroup={ungroupShape}
+                                hiddenShapeIds={hiddenShapeIds}
+                                onToggleVisibility={toggleShapeVisibility}
+                                onToggleAllVisibility={toggleAllVisibility}
+                                unlockedGroupIds={unlockedGroupIds}
+                                onToggleGroupUnlock={toggleGroupUnlock}
+                                onToggleAllGroupLock={toggleAllGroupLock}
+                                onClearAll={() => clearAll('action')}
+                            />
+                        )}
+                    </div>
+
+                    {/* UnifiedLayersPanel — capped at 30vh so ShapesList always has room */}
+                    <div style={{
+                        flex: 1, 
+                        minHeight: '200px', 
+                        maxHeight: '10000px', // Optionaler Cap, damit Layers nicht alles dominiert
+                        overflowY: 'auto',
+                        background: '#f8f9fa',
+                        borderTop: '1px solid #dee2e6'
+                    }}>
+                        <UnifiedLayersPanel
+                            layers={uniLayers}
+                            activeId={uniActiveId}
+                            allHidden={uniAllHidden}
+                            onSetActive={uniSetActive}
+                            onAddShapesLayer={uniAddShapesLayer}
+                            onAddImageLayer={uniAddImageLayer}
+                            onRemoveLayer={id => {
+                                uniRemoveLayer(id);
+                                setShapesPerLayer(prev => { const next = { ...prev }; delete next[id]; return next; });
+                            }}
+                            onDuplicateLayer={uniDuplicateLayer}
+                            onToggleAllVisibility={uniToggleAllVisibility}
+                            onUpdateLayerProps={uniUpdateLayerProps}
+                            onExportLayer={uniExportLayer}
+                            onMoveLayer={(id, dir) => {
+                                setUniLayers(ls => {
+                                    const idx = ls.findIndex(l => l.id === id);
+                                    if (idx < 0) return ls;
+                                    const newIdx = dir === 'up' ? idx + 1 : idx - 1;
+                                    if (newIdx < 0 || newIdx >= ls.length) return ls;
+                                    const next = [...ls];
+                                    [next[idx], next[newIdx]] = [next[newIdx], next[idx]];
+                                    return next;
+                                });
+                            }}
+                        />
+                    </div>
+                </div>
             </Col>
         </>
     );

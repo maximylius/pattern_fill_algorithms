@@ -1,0 +1,285 @@
+import { useState, useRef } from 'react';
+import { Button, Form } from 'react-bootstrap';
+import { FaEye, FaEyeSlash, FaTrash, FaCopy, FaArrowUp, FaArrowDown } from 'react-icons/fa';
+import { TbPhoto, TbVectorTriangle } from 'react-icons/tb';
+import type { UnifiedLayer, ImageLayerEntry, ShapesLayerMeta } from '../hooks/useUnifiedLayers';
+
+function hexToRgbString(hex: string): string {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `${r} ${g} ${b}`;
+}
+
+function rgbStringToHex(rgb: string): string {
+  const [r, g, b] = rgb.split(' ').map(Number);
+  return `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`;
+}
+
+interface Props {
+  layers: UnifiedLayer[];
+  activeId: string;
+  allHidden: boolean;
+  onSetActive: (id: string) => void;
+  onAddShapesLayer: () => void;
+  onAddImageLayer: () => void;
+  onRemoveLayer: (id: string) => void;
+  onDuplicateLayer: (id: string) => void;
+  onToggleAllVisibility: () => void;
+  onUpdateLayerProps: (id: string, props: Partial<UnifiedLayer>) => void;
+  onExportLayer: (layer: UnifiedLayer, format: 'png' | 'jpg') => void;
+  onMoveLayer: (id: string, dir: 'up' | 'down') => void;
+}
+
+export default function UnifiedLayersPanel({
+  layers, activeId, allHidden,
+  onSetActive, onAddShapesLayer, onAddImageLayer,
+  onRemoveLayer, onDuplicateLayer, onToggleAllVisibility,
+  onUpdateLayerProps, onExportLayer, onMoveLayer,
+}: Props) {
+  const [editingId, setEditingId]     = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addBtnRef = useRef<HTMLDivElement>(null);
+  // Remembers the last non-null color per layer so the swatch toggle can restore it
+  const lastColorRef = useRef<Record<string, string>>({});
+
+  // Displayed order: reversed (top layer = foreground = last in array)
+  const displayed = [...layers].reverse();
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+
+      {/* ── Header ── */}
+      <div className="d-flex justify-content-between align-items-center px-2 py-1 border-bottom bg-white"
+        style={{ flexShrink: 0 }}>
+        <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+          Layers{' '}
+          <span className="badge bg-secondary" style={{ fontSize: '0.6rem' }}>{layers.length}</span>
+        </span>
+        <div className="d-flex align-items-center gap-1">
+          {/* Add layer dropdown */}
+          <div ref={addBtnRef} style={{ position: 'relative' }}>
+            <Button size="sm" variant="outline-secondary"
+              style={{ padding: '1px 6px', lineHeight: 1, fontSize: '0.72rem' }}
+              onClick={() => setAddMenuOpen(v => !v)}>
+              + Add ▾
+            </Button>
+            {addMenuOpen && (
+              <div style={{
+                position: 'absolute', right: 0, top: '100%', zIndex: 1050,
+                background: 'white', border: '1px solid #ccc', borderRadius: '4px',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.15)', minWidth: '150px', padding: '4px 0',
+              }}>
+                <button
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '5px 12px', border: 'none', background: 'none', cursor: 'pointer', fontSize: '0.8rem' }}
+                  onClick={() => { onAddShapesLayer(); setAddMenuOpen(false); }}>
+                  <TbVectorTriangle /> Shapes Layer
+                </button>
+                <button
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '5px 12px', border: 'none', background: 'none', cursor: 'pointer', fontSize: '0.8rem' }}
+                  onClick={() => { onAddImageLayer(); setAddMenuOpen(false); }}>
+                  <TbPhoto /> Image Layer
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Hide/Show all toggle */}
+          <Button size="sm" variant="outline-secondary"
+            style={{ padding: '1px 6px', lineHeight: 1, fontSize: '0.72rem' }}
+            onClick={onToggleAllVisibility}
+            title={allHidden ? 'Show all layers' : 'Hide all layers'}>
+            {allHidden
+              ? <><FaEye size={10} /><span style={{ fontSize: '0.65rem', marginLeft: 2 }}>All</span></>
+              : <><FaEyeSlash size={10} /><span style={{ fontSize: '0.65rem', marginLeft: 2 }}>All</span></>
+            }
+          </Button>
+        </div>
+      </div>
+
+      {/* ── Layer list ── */}
+      <div style={{ overflowY: 'auto', flex: 1 }}>
+        {displayed.map((layer, displayIdx) => {
+          const isActive = activeId === layer.id;
+          const isImg = layer.kind === 'image';
+          // Index in the original (non-reversed) array
+          const origIdx = layers.length - 1 - displayIdx;
+          const canMoveUp   = origIdx < layers.length - 1;  // up in z-order = higher index = up in display
+          const canMoveDown = origIdx > 0;
+
+          return (
+            <div key={layer.id}
+              className={isActive ? 'bg-primary bg-opacity-10' : 'bg-white'}
+              style={{ borderBottom: '1px solid #e9ecef', cursor: 'pointer' }}
+              onClick={() => onSetActive(layer.id)}>
+
+              {/* ── Row ── */}
+              <div className="d-flex align-items-center gap-1 px-1 py-1" style={{ minWidth: 0 }}>
+
+                {/* Kind icon */}
+                <span style={{ fontSize: '0.85rem', color: isImg ? '#0d6efd' : '#198754', flexShrink: 0 }}>
+                  {isImg ? <TbPhoto /> : <TbVectorTriangle />}
+                </span>
+
+                {/* Visibility */}
+                <Button size="sm" variant="link" style={{ padding: 0, color: '#777', lineHeight: 1, flexShrink: 0 }}
+                  onClick={e => { e.stopPropagation(); onUpdateLayerProps(layer.id, { visible: !layer.visible }); }}>
+                  {layer.visible ? <FaEye size={11} /> : <FaEyeSlash size={11} />}
+                </Button>
+
+                {/* Name */}
+                {editingId === layer.id ? (
+                  <Form.Control size="sm" autoFocus
+                    value={editingName}
+                    onChange={e => setEditingName(e.target.value)}
+                    onBlur={() => {
+                      const name = editingName.trim() || layer.name;
+                      if (name !== layer.name) onUpdateLayerProps(layer.id, { name });
+                      setEditingId(null);
+                    }}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur(); }}
+                    onClick={e => e.stopPropagation()}
+                    style={{ fontSize: '0.75rem', padding: '0 4px', height: '1.4rem', flex: 1, minWidth: 0 }} />
+                ) : (
+                  <span
+                    style={{ flex: 1, fontSize: '0.78rem', fontWeight: isActive ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}
+                    title="Double-click to rename"
+                    onDoubleClick={e => { e.stopPropagation(); setEditingId(layer.id); setEditingName(layer.name); }}>
+                    {layer.name}
+                  </span>
+                )}
+
+                {/* Image pixel size */}
+                {isImg && (layer as ImageLayerEntry).pixels && (
+                  <span style={{ fontSize: '0.58rem', color: '#bbb', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    {(layer as ImageLayerEntry).pixels!.width}×{(layer as ImageLayerEntry).pixels!.height}
+                  </span>
+                )}
+
+                {/* Shapes layer color swatch — click to toggle color on/off */}
+                {!isImg && (() => {
+                  const layerColor = (layer as ShapesLayerMeta).color;
+                  const lastColor = lastColorRef.current[layer.id];
+                  const displayColor = layerColor ?? lastColor ?? '136 136 136';
+                  const isOn = !!layerColor;
+                  return (
+                    <span
+                      title={isOn ? `Click to disable color (${layerColor})` : 'Click to enable color'}
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (isOn) {
+                          lastColorRef.current[layer.id] = layerColor!;
+                          onUpdateLayerProps(layer.id, { color: null });
+                        } else {
+                          onUpdateLayerProps(layer.id, { color: lastColor ?? '136 136 136' });
+                        }
+                      }}
+                      style={{
+                        width: 12, height: 12, borderRadius: '50%', flexShrink: 0,
+                        background: isOn ? `rgb(${displayColor.replace(/ /g, ',')})` : 'transparent',
+                        border: `1.5px solid rgb(${displayColor.replace(/ /g, ',')})`,
+                        display: 'inline-block',
+                        cursor: 'pointer',
+                      }}
+                    />
+                  );
+                })()}
+
+                {/* Move up/down */}
+                <Button size="sm" variant="link"
+                  style={{ padding: 0, color: canMoveUp ? '#555' : '#ccc', lineHeight: 1, flexShrink: 0 }}
+                  title="Move up (towards foreground)"
+                  disabled={!canMoveUp}
+                  onClick={e => { e.stopPropagation(); onMoveLayer(layer.id, 'up'); }}>
+                  <FaArrowUp size={9} />
+                </Button>
+                <Button size="sm" variant="link"
+                  style={{ padding: 0, color: canMoveDown ? '#555' : '#ccc', lineHeight: 1, flexShrink: 0 }}
+                  title="Move down (towards background)"
+                  disabled={!canMoveDown}
+                  onClick={e => { e.stopPropagation(); onMoveLayer(layer.id, 'down'); }}>
+                  <FaArrowDown size={9} />
+                </Button>
+
+                {/* Duplicate */}
+                <Button size="sm" variant="link" style={{ padding: 0, color: '#888', lineHeight: 1, flexShrink: 0 }}
+                  title="Duplicate" onClick={e => { e.stopPropagation(); onDuplicateLayer(layer.id); }}>
+                  <FaCopy size={10} />
+                </Button>
+
+                {/* Remove */}
+                <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', lineHeight: 1, flexShrink: 0 }}
+                  title="Remove" onClick={e => { e.stopPropagation(); onRemoveLayer(layer.id); }}>
+                  <FaTrash size={10} />
+                </Button>
+
+                {/* Collapse toggle */}
+                <Button size="sm" variant="link" style={{ padding: 0, color: '#555', lineHeight: 1, flexShrink: 0 }}
+                  onClick={e => { e.stopPropagation(); onUpdateLayerProps(layer.id, { collapsed: !layer.collapsed }); }}>
+                  {layer.collapsed ? '▸' : '▾'}
+                </Button>
+              </div>
+
+              {/* ── Expanded controls ── */}
+              {isActive && !layer.collapsed && (
+                <div className="px-2 pb-2" onClick={e => e.stopPropagation()}>
+                  {isImg && (
+                    <>
+                      <div className="d-flex align-items-center gap-1 mb-1">
+                        <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Opacity</span>
+                        <Form.Range min={0} max={1} step={0.01}
+                          value={(layer as ImageLayerEntry).opacity}
+                          onChange={e => onUpdateLayerProps(layer.id, { opacity: parseFloat(e.target.value) })}
+                          style={{ flex: 1 }} />
+                        <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
+                          {Math.round((layer as ImageLayerEntry).opacity * 100)}%
+                        </span>
+                      </div>
+                      <div className="d-flex align-items-center gap-1 mb-1">
+                        <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>SVG W</span>
+                        <Form.Control size="sm" type="number"
+                          value={Math.round((layer as ImageLayerEntry).svgW)} step={100}
+                          onChange={e => {
+                            const w = Number(e.target.value) || (layer as ImageLayerEntry).svgW;
+                            const ratio = (layer as ImageLayerEntry).svgH / (layer as ImageLayerEntry).svgW;
+                            onUpdateLayerProps(layer.id, { svgW: w, svgH: w * ratio });
+                          }}
+                          style={{ fontSize: '0.68rem' }} />
+                      </div>
+                      {(layer as ImageLayerEntry).pixels && (
+                        <div className="d-flex gap-1 mt-1">
+                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flex: 1 }}
+                            onClick={() => onExportLayer(layer, 'png')}>PNG</Button>
+                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flex: 1 }}
+                            onClick={() => onExportLayer(layer, 'jpg')}>JPG</Button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {!isImg && (
+                    <div className="d-flex align-items-center gap-1 mt-1">
+                      <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Color</span>
+                      <input
+                        type="color"
+                        value={(layer as ShapesLayerMeta).color
+                          ? rgbStringToHex((layer as ShapesLayerMeta).color!)
+                          : rgbStringToHex(lastColorRef.current[layer.id] ?? '136 136 136')}
+                        onChange={e => {
+                          const c = hexToRgbString(e.target.value);
+                          lastColorRef.current[layer.id] = c;
+                          onUpdateLayerProps(layer.id, { color: c });
+                        }}
+                        style={{ width: 28, height: 22, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer', background: 'none' }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

@@ -16,6 +16,7 @@
     "@svgdotjs/svg.draw.js": "^3.0.2",
     "@svgdotjs/svg.js": "^3.2.5",
     "bootstrap": "^5.3.8",
+    "opentype.js": "^1.3.4",
     "react": "^19.2.0",
     "react-bootstrap": "^2.10.10",
     "react-circular-slider": "^1.0.12",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@types/opentype.js": "^1.3.9",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
     "@typescript-eslint/eslint-plugin": "^8.57.0",

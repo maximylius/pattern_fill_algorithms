@@ -1,0 +1,251 @@
+
+from typing import Union, List, Any, Callable, Literal
+import random
+import copy
+import math
+from ...func_interface import apply_param_type
+import json
+import numpy as np
+from ..progress_easing import PROGRESS_EASING_FUNCTIONS
+
+class InputLayer:
+    def __init__(
+        self,
+        id: int,
+        name: str,
+        geometry: list[tuple[float, float]] = None,
+        layer_type: str = 'pixel',
+        func=lambda x: x,
+        anchor: tuple[float, float] = (0.0, 0.0),
+        resolution: tuple[float, float] = (1.0, 1.0),
+        pixels=None,  # numpy array (H, W, 3) normalised 0-1
+    ):
+        self.id = id
+        self.name = name
+        self.geometry = geometry if geometry is not None else []
+        self.layer_type = layer_type
+        self.anchor = anchor
+        self.resolution = resolution
+        self.func = func
+        self.pixels = pixels
+
+
+
+# ============================
+# ADD THIS NEAR ReactiveInput
+# ============================
+
+
+REACTIVE_INPUT_GEO_REF = ['cell','self']
+REACTIVE_INPUT_REL = ['pixel','index','coords', 'shape','self']
+REACTIVE_INPUT_SUBTYPES = [
+                'unit','rgb',
+                'row_col_index', 'row_index', 'col_index', 'cell_index',
+                'xy', 'x', 'y',
+                'intersection', 'difference']
+
+class ReactiveInput:
+    def __init__(
+            self,
+            rel:str=REACTIVE_INPUT_REL[0],
+            subtype:str=REACTIVE_INPUT_SUBTYPES[0],
+            geo_ref:str=REACTIVE_INPUT_GEO_REF[0],
+            layer_id:Union[str,int]=None,
+            color:list=None,
+            progress:int=1.0,
+            geo_mod:list=[],
+            anchor:tuple[Union[float,int]]=(0,0),
+            default:float=0.5,
+            res_order:float=1.0,
+            kwargs:dict={},
+            start_val:float=0,
+            factor:float=1.0,
+            easing_fun:str='linear',
+            easing_kwargs:dict={'lowerbound':0.0, 'upperbound':1.0}
+            ):
+        self.geo_ref = geo_ref
+        self.rel = rel
+        self.subtype = subtype
+        self.layer_id = layer_id
+        self.color = color
+        self.progress = progress
+        self.geo_mod = geo_mod
+        self.anchor = anchor
+        self.default = default
+        self.res_order = res_order
+        self.kwargs = kwargs or {}
+        self.easing_fun:str = easing_fun
+        self.easing_kwargs = easing_kwargs
+        self.start_val = start_val
+        self.factor = factor
+
+    def _get_identity_tuple(self):
+        """Erzeugt eine serialisierbare Repräsentation des Zustands."""
+        # Wir konvertieren alles in einen JSON-String, um 
+        # Listen/Dicts vergleichbar zu machen (inkl. Sortierung der Keys).
+        state = { 
+            "geo_ref": self.geo_ref,
+            "rel": self.rel,
+            "subtype": self.subtype,
+            "layer_id": self.layer_id,
+            "progress": self.progress,
+            "geo_mod": self.geo_mod,
+            # "default": self.default,
+            "res_order": self.res_order,
+            "progress": self.progress,
+            "kwargs": self.kwargs,
+            # "easing_fun": self.easing_fun,
+            # "easing_kwargs": self.easing_kwargs,
+        }
+        return json.dumps(state, sort_keys=True, default=str)
+
+    def __hash__(self):
+        """Ermöglicht die Verwendung als Key in Dicts/Sets."""
+        return hash(self._get_identity_tuple())
+
+    def __eq__(self, other):
+        """Prüft auf inhaltliche Gleichheit zweier Instanzen."""
+        if not isinstance(other, ReactiveInput):
+            return False
+        return self._get_identity_tuple() == other._get_identity_tuple()
+
+    def __repr__(self):
+        """Lesbare Darstellung für Debugging."""
+        return f"ReactiveInput(op='{self.geo_ref}',)"
+    
+    def realize(self, input_path:tuple[list,int], context:dict, func:callable, kwarg:str) -> any:
+        zonal_stat = context.input_lookup.get(input_path, self.default)
+        easing_fun = PROGRESS_EASING_FUNCTIONS[self.easing_fun]
+        return apply_param_type(self.start_val + self.factor * easing_fun(zonal_stat, **self.easing_kwargs), func, kwarg)
+    
+    @staticmethod
+    def realize_stat(self, input_path:tuple[list,int], context:dict, func:callable, kwarg:str) -> any:
+        if not isinstance(self, ReactiveInput): 
+            print('real_not reactive',self,flush=True)
+            return self
+        res = self.realize(input_path=input_path, context=context, func=func, kwarg=kwarg)
+        print('realize_stat',res,flush=True)
+        return res
+    
+    @staticmethod
+    def use(realized_inputs:list[any]) -> any:
+        return realized_inputs.pop(0)
+        
+    
+
+class OptimizingInput(ReactiveInput):
+    def __init__(self, *args, optimization=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.optimization = optimization or {}
+
+    def optimize(self, full_key, pattern, context):
+        """
+        full_key = (cell_index, fe_id, path, input_index)
+        """
+        n, fe_id, path, input_index = full_key
+        cell = pattern._cells_flat[n]
+
+        opt = self.optimization
+        max_iter = opt.get("max_iter", 10)
+        bounds = opt.get("param_bounds", (0.0, 1.0))
+
+        face_element = pattern.face_elements[fe_id]
+
+        best_val = random.uniform(*bounds)
+        best_score = float("inf")
+
+        for _ in range(max_iter):
+            candidate = random.uniform(*bounds)
+
+            # --- IMPORTANT: local context copy ---
+            local_context = copy.copy(context)
+            local_context['input_lookup'] = context.input_lookup.copy()
+
+            local_context['input_lookup'][(path, input_index)] = candidate
+
+            geom = face_element.build(local_context)
+
+            if geom is None or geom.is_empty:
+                continue
+
+            score = pattern._evaluate_color_score(cell, geom, self)
+
+            if score < best_score:
+                best_score = score
+                best_val = candidate
+
+        return best_val
+
+
+SAFE_FUNCTIONS = {
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "log": math.log,
+    "exp": math.exp,
+    "round": round
+}
+
+
+class Calculation:
+    def __init__(self, tokens):
+        self.tokens = tokens
+        self.randomizers = []
+        self.reactiveInputs = []
+        self.sequences = []
+        self.calculations = []
+
+        self.fct = lambda ctx={}: self.evaluate(ctx)
+
+    # ---------------------
+    # MAIN EVALUATION
+    # ---------------------
+    def evaluate(self, context):
+        expr = self.build_expr(context)
+        return eval(expr, {"__builtins__": None}, SAFE_FUNCTIONS)
+
+    # ---------------------
+    # TOKEN RESOLUTION
+    # ---------------------
+    def resolve_token(self, token, context):
+        mode = token.get("mode", "static")
+        value = token["value"]
+
+        if mode == "static":
+            return value
+
+        if mode == "random":
+            return self.resolve_randomizer(value)
+
+        if mode == "reactive":
+            return self.resolve_reactive(value, context)
+
+        return value
+
+    def build_expr(self, context):
+        expr = ""
+        for t in self.tokens:
+            val = self.resolve_token(t, context)
+
+            if t["type"] == "operator":
+                if val == "^": val = "**"
+
+            expr += str(val)
+
+        return expr
+
+    # ---------------------
+    # RESOLVERS (PLACEHOLDER BUT CORRECT SHAPE)
+    # ---------------------
+    def resolve_randomizer(self, rv):
+        # rv is RandomizerValue
+        return 1  # TODO integrate your backend
+
+    def resolve_reactive(self, rv, context):
+        return context.get(str(rv), 0)
+
+    def resolve_sequence(self, seq):
+        return np.array(seq)
+
+    def resolve_nested(self, context):
+        return context

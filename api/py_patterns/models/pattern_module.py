@@ -1,0 +1,552 @@
+from shapely.geometry import Polygon, MultiPolygon
+from py_patterns.param_preparation import cycle_list, apply_on_params
+import numpy as np
+from typing import Union, List, Any, Callable, Literal 
+from .context import Context
+from .inputs import InputLayer, ReactiveInput, OptimizingInput
+from .smart_shape import SmartShape, SelectShape
+from .shape_module import ShapeModule
+from ..pixel_transformer import zonal_stats, get_pixel_color_score, save_score_as_image, rgb_to_lab, rgb_to_luminance, fit_colors_to_layers
+from typing import Union, List, Any, Callable, Literal
+from py_patterns.lattices.lattice_projections import geom_to_uv, uv_to_geom
+import numpy as np
+import json
+import traceback as _tb
+
+class PatternModule:
+    """
+    Builds a tiled pattern by projecting face-element shapes into lattice cells.
+
+    face_elements : dict[str, ShapeModule | SmartShape | Polygon | MultiPolygon]
+        Named face-element shapes.
+    face_element_repetition : list[str]
+        Ordered list of face-element keys; cycled to cover all lattice cells.
+    lattice : list[list[list[Polygon]]]
+        3-level nested list of cell polygons (row → col-group → cell).
+    proj_meth : 'auto' | 'homography' | 'radial' | 'mvc'
+        UV-projection mode used to fit each face element into its cell.
+    seed : int | None
+        Global RNG seed.  Face elements whose own seed was not explicitly set
+        receive a fresh per-cell seed on every build() call (different
+        realizations per cell).  Face elements with an explicit seed reproduce
+        the same realization in every cell.
+    """
+
+    def __init__(
+            self,
+            lattice: list[list[list[Polygon]]],
+            face_elements: dict[str, Union['ShapeModule', Polygon, MultiPolygon]] = {},
+            face_element_repetition: list = [],
+            output_layer_assignment: dict = {},
+            input_layers: dict[str, InputLayer] = {},
+            proj_meth: Literal['auto', 'homography', 'radial', 'mvc', 'bounds'] = 'auto',
+            args: List[Any] = None,
+            kwargs: dict[str, Any] = None,
+            id=None,
+            label: str = '_Pattern_',
+            seed: Union[int, None] = None,
+            ):
+        import uuid
+
+        self.id = id or str(uuid.uuid4())
+        self.label = label or "_Pattern_"
+        self.seed = seed
+        layers_raw = output_layer_assignment.get('layers', [])
+        self.output_layers = []
+        for _entry in layers_raw:
+            _lid = _entry.get('layerId')
+            if _lid is None:
+                continue
+            _color_str = _entry.get('color')
+            if _color_str:
+                try:
+                    _r, _g, _b = [int(x) for x in _color_str.split()]
+                    _rgb = np.array([[[_r, _g, _b]]], dtype=np.float32) / 255.0
+                    _lab = rgb_to_lab(_rgb)[0][0].tolist()
+                except Exception:
+                    _lab = None
+            else:
+                _lab = None
+            self.output_layers.append((_lid, _lab))
+        if not self.output_layers:
+            self.output_layers = [(None, rgb_to_lab(np.array([[[200, 160, 150]]], dtype=np.float32) / 255.0)[0][0].tolist())]
+        self.assigning_rule = output_layer_assignment.get('rule', 'none')
+        self.split_multipolygons = output_layer_assignment.get('split_multipolygons', True)
+        self.fit_colors_config = output_layer_assignment.get('fit_colors') or {}
+        if isinstance(seed, (int,float)):
+            from numpy.random import seed as _np_seed
+            _np_seed(int(seed))
+
+        self.lattice = lattice
+        print("type(lattice)", type(lattice), flush=True)
+        print(
+            "lattice bounds",
+            min([min([min([el.bounds[0] for el in cg]) for cg in row]) for row in lattice]),
+            min([min([min([el.bounds[1] for el in cg]) for cg in row]) for row in lattice]),
+            max([max([max([el.bounds[2] for el in cg]) for cg in row]) for row in lattice]),
+            max([max([max([el.bounds[3] for el in cg]) for cg in row]) for row in lattice]),
+        )
+        print("face_elements", face_elements, flush=True)
+
+        # Flat cell list + (row, col-group, within-group) positions
+        self._cells_flat = []
+        self._cell_positions = []
+        for i, row in enumerate(lattice):
+            for j, cg in enumerate(row):
+                for k, cell in enumerate(cg):
+                    self._cells_flat.append(cell)
+                    self._cell_positions.append((i, j, k))
+        self.size = len(self._cells_flat)
+
+        # Cycle the repetition list to cover every cell
+        self.face_element_repetition = cycle_list(face_element_repetition, self.size)
+        self.proj_meth = proj_meth
+        self.uv_to_geom = uv_to_geom
+        self.geom_to_uv  = geom_to_uv
+
+        self.face_elements = face_elements
+        self.input_layers  = input_layers
+        self.args   = args
+        self.kwargs = kwargs
+
+        # Build-time context (Context class — supports both dict-like access and
+        # the randomizer_id_to_seed lookup introduced for per-cell seeding).
+        self.context = Context()
+
+        # Static-element UV cache: fe_id → UV geometry (None for random/reactive)
+        self._prebuild_uv: dict = {}
+        self._ref_cells:   dict = {}
+
+        print(
+            "faceelement types init",
+            [((type(f), f.is_random) if isinstance(f, ShapeModule) else type(f))
+             for f in face_elements.values()],
+            flush=True,
+        )
+
+        # Process each unique face element in repetition order
+        seen_fe_ids: set = set()
+        for fe_id in face_element_repetition:
+            if fe_id in seen_fe_ids:
+                continue
+            seen_fe_ids.add(fe_id)
+
+            geom = face_elements.get(fe_id)
+            if geom is None:
+                continue
+
+            if isinstance(geom, (ShapeModule, SmartShape, SelectShape)):
+                # Pre-build the static parts; defer random/reactive parts to build()
+                built = geom.build_static(self.context)
+                self.context.prebuild[fe_id] = built
+                still_lazy = isinstance(built, (ShapeModule, SmartShape, SelectShape)) and (
+                    built.is_dependent or built.is_random
+                )
+                
+                if isinstance(geom, ShapeModule):
+                    geom.resolve_cell(self.context)
+                if not still_lazy:
+                    _empty_ctx = Context()
+                    geom_resolved = (
+                        built.build(_empty_ctx)
+                        if isinstance(built, (ShapeModule, SmartShape, SelectShape))
+                        else built
+                    )
+                    # Resolve any bind_to_cell chain ops before falling back to
+                    # the auto-detected reference cell.
+                    if geom.cell is None:
+                        ref_cell = self._find_ref_cell(geom_resolved)
+                        geom.bind_to_cell(ref_cell)
+                    print("1type(geom.cell)",type(geom.cell),flush=True)
+                    self._ref_cells[fe_id]    = geom.cell
+                    self._prebuild_uv[fe_id]  = geom_to_uv(geom_resolved, geom.cell, proj_meth=self.proj_meth)
+                else:
+                    if geom.cell is None:
+                        ref_cell = self._find_ref_cell(geom)
+                        geom.bind_to_cell(ref_cell)
+                    print("2type(geom.cell)",type(geom.cell),flush=True)
+            else:
+                print("geom type", type(geom),flush=True)
+                # Plain Shapely geometry — cache UV immediately
+                self.context.prebuild[fe_id] = geom
+                ref_cell = self._find_ref_cell(geom)
+                self._ref_cells[fe_id]   = ref_cell
+                self._prebuild_uv[fe_id] = geom_to_uv(geom, ref_cell, proj_meth=self.proj_meth)
+            
+            _fe = face_elements.get(fe_id)
+            if isinstance(_fe, (ShapeModule, SmartShape)):
+                print("face_elements.get(fe_id).cell", type(_fe.cell), flush=True)
+        # Assign tree paths to face elements (needed by exhibit_inputs / open_path)
+        self._assign_face_element_paths()
+
+        # Build the reactive-input hierarchy (empty list when no ReactiveInputs)
+        self.input_hierarchy = self.group_paths_hierarchical_and_inputs()
+
+    # ── Face-element path assignment ─────────────────────────────────────────
+
+    def _assign_face_element_paths(self):
+        """Write a unique root path into each face element so exhibit_inputs works."""
+        for fe_idx, (fe_id, fe) in enumerate(self.face_elements.items()):
+            if isinstance(fe, (ShapeModule, SmartShape, SelectShape)):
+                fe.write_path(path=(), door=fe_idx)
+
+    # ── Helpers ──────────────────────────────────────────────────────────────
+
+    def _find_ref_cell(self, geom) -> Polygon:
+        """Return the lattice cell containing (or nearest to) geom's centroid."""
+        if not self._cells_flat:
+            return None
+        if not hasattr(geom, 'centroid'):
+            return self._cells_flat[0]
+        pt = geom.centroid
+        containing = next((c for c in self._cells_flat if c.contains(pt)), None)
+        if containing:
+            return containing
+        return min(self._cells_flat, key=lambda c: c.centroid.distance(pt))
+
+    def _cell_position_for_index(self, idx: int):
+        return self._cell_positions[idx] if 0 <= idx < len(self._cell_positions) else (None, None, None)
+
+    def _input_group_fingerprint(self, inp: ReactiveInput):
+        return (
+            inp.rel,
+            inp.layer_id,
+            inp.geo_ref,
+            inp.subtype,
+            json.dumps(inp.kwargs, sort_keys=True, default=str),
+        )
+
+    # ── Reactive-input hierarchy ──────────────────────────────────────────────
+
+    def group_paths_hierarchical_and_inputs(self):
+        """
+        Scan all face elements for ReactiveInput instances and organise them
+        into a resolution hierarchy ordered by ``res_order``.
+
+        Each bucket groups (cell_index, fe_id, path, input_index) tuples that
+        share the same ReactiveInput configuration, so they can be evaluated
+        together in one pass (e.g. a single zonal_stats call for all cells).
+
+        Returns
+        -------
+        list[list[dict]]
+            Outer list: one entry per unique res_order, sorted ascending.
+            Inner list: one dict per unique input fingerprint at that level.
+            Each dict: {"input_layer": ReactiveInput, "keys": [(n, fe_id, path, input_index), ...]}
+        """
+        self._assign_face_element_paths()
+
+        # Collect input maps for each unique face element just once
+        unique_fe_input_maps: dict = {}
+        for fe_id in dict.fromkeys(self.face_element_repetition):
+            fe = self.face_elements.get(fe_id)
+            if fe is None or not isinstance(fe, (ShapeModule, SmartShape, SelectShape)):
+                continue
+            input_map: dict = {}
+            fe.exhibit_inputs(input_map)
+            if input_map:
+                unique_fe_input_maps[fe_id] = input_map
+
+        if not unique_fe_input_maps:
+            self.input_hierarchy = []
+            return self.input_hierarchy
+
+        grouped: dict = {}
+        for n, _ in enumerate(self._cells_flat):
+            fe_id = self.face_element_repetition[n]
+            input_map = unique_fe_input_maps.get(fe_id)
+            if not input_map:
+                continue
+            for path, inputs in input_map.items():
+                for input_index, inp in enumerate(inputs):
+                    bucket_key = (inp.res_order, self._input_group_fingerprint(inp))
+                    bucket = grouped.setdefault(bucket_key, {"input_layer": inp, "keys": []})
+                    bucket["keys"].append((n, fe_id, path, input_index))
+
+        # Sort keys within each bucket deepest-path first, then by cell index
+        for bucket in grouped.values():
+            bucket["keys"].sort(
+                key=lambda k: (-len(k[2]), k[2], k[0], k[1], k[3])
+            )
+
+        hierarchy: dict = {}
+        for (res_order, _), bucket in grouped.items():
+            hierarchy.setdefault(res_order, []).append(bucket)
+
+        self.input_hierarchy = [hierarchy[k] for k in sorted(hierarchy.keys())]
+        return self.input_hierarchy
+
+    # ── Input resolution ─────────────────────────────────────────────────────
+
+    def _resolve_pixel_input(
+            self, 
+            react_input: ReactiveInput, #todo 
+            geom
+            ):
+        color = getattr(react_input, 'color', None)
+        if color is not None and len(color) >= 3:
+            r, g, b = color[0] / 255.0, color[1] / 255.0, color[2] / 255.0
+            if getattr(react_input, 'subtype', 'unit') == 'rgb':
+                return (r, g, b)
+            return rgb_to_luminance(r, g, b)
+        layer = self.input_layers.get(react_input.layer_id)
+        if layer is None:
+            return react_input.default
+        try:
+            stats = zonal_stats(
+                geometries=[geom],
+                pixels=layer.pixels,
+                anchor=layer.anchor,
+                resolution=layer.resolution,
+                statistic="mean",
+                strategy="weighted",
+            )
+            return stats[0] if stats else react_input.default
+        except Exception:
+            return react_input.default
+
+    def _resolve_input_value(
+            self, 
+            react_input: ReactiveInput, 
+            geom, 
+            cell, 
+            cell_index: int, 
+            context):
+        rel = react_input.rel
+        start_val = react_input.start_val
+        factor = react_input.factor
+        if rel == "pixel":
+            return start_val + factor * self._resolve_pixel_input(react_input, geom)
+        if rel == "index":
+            row, col, _ = self._cell_position_for_index(cell_index)
+            sub = react_input.subtype
+            if sub == "row_col_index": return (start_val + factor * row, start_val + factor * col) # TODO this does not allow for differences among rows and cols yet.
+            if sub == "row_index":     return start_val + factor * row
+            if sub == "col_index":     return start_val + factor * col
+            if sub == "cell_index":    return start_val + factor * cell_index
+            return start_val + factor * cell_index
+        if rel == "coords":
+            centroid = geom.centroid
+            sub = react_input.subtype
+            if sub == "x":  return start_val + factor * centroid.x
+            if sub == "y":  return start_val + factor * centroid.y
+            if sub == "xy": return (start_val + factor * centroid.x, start_val + factor * centroid.y)
+            return (start_val + factor * centroid.x, start_val + factor * centroid.y)
+        if rel in ("shape", "self"):
+            metric = react_input.kwargs.get("metric", "area")
+            if metric == "length": return start_val + factor * geom.length
+            if metric == "bounds": return start_val + factor * geom.bounds
+            return start_val + factor * geom.area
+        return start_val + factor * react_input.default
+
+    def _resolve_input_group(
+            self, 
+            react_input, 
+            keys, 
+            context
+            ):
+        results: dict = {}
+
+        if isinstance(react_input, OptimizingInput):
+            for full_key in keys:
+                results[full_key] = react_input.optimize(full_key, self, context)
+            return results
+
+        geom_cache: dict = {}
+        for full_key in keys:
+            n, fe_id, path, input_index = full_key
+            cell = self._cells_flat[n]
+
+            if react_input.geo_ref == "cell" and react_input.rel != "self":
+                geom = cell
+            else:
+                face_element = self.face_elements[fe_id]
+                target = face_element.open_path(path[1:]) if len(path) > 1 else face_element
+                cache_key = (fe_id, path)
+                geom = geom_cache.get(cache_key)
+                if geom is None:
+                    geom = target.build(context) if isinstance(target, (ShapeModule, SmartShape)) else target
+                    geom_cache[cache_key] = geom
+
+            if geom is None or getattr(geom, "is_empty", False):
+                results[full_key] = react_input.default
+                continue
+
+            results[full_key] = self._resolve_input_value(react_input, geom, cell, n, context)
+
+        return results
+
+    def _evaluate_color_score(self, cell, geom, react_input):
+        layer = self.input_layers[react_input.layer_id]
+        return get_pixel_color_score(
+            geom,
+            pixels=layer.pixels,
+            anchor=layer.anchor,
+            resolution=layer.resolution,
+        )
+
+    def resolve_all_inputs(self, context):
+        """Populate context.input_lookup for every ReactiveInput."""
+        for hierarchy_level in self.input_hierarchy:
+            for group in hierarchy_level:
+                results = self._resolve_input_group(
+                    group["input_layer"], group["keys"], context
+                )
+                for full_key, val in results.items():
+                    _, _, path, input_index = full_key
+                    context.input_lookup[(path, input_index)] = val
+
+    # ── Main build ───────────────────────────────────────────────────────────
+
+    def build(self, format: Literal['flat','nested','geom'] = False, by_layer:bool=False):
+        import numpy as _np
+        print(
+            "faceelement types build",
+            [((type(f), f.is_random) if isinstance(f, ShapeModule) else type(f))
+             for f in self.face_elements.values()],
+            flush=True,
+        )
+
+        # 1. Resolve all reactive inputs into context.input_lookup
+        self.resolve_all_inputs(self.context)
+
+        # 2. Pre-generate per-cell seeds upfront so that the seeding within
+        #    individual face-element builds cannot affect the seed pool.
+        per_cell_seeds = [
+            int(_np.random.randint(10_000))
+            for _ in range(self.size)
+        ]
+        print("per_cell_seeds", per_cell_seeds[:10], flush=True)
+
+        # 3. Build every cell
+        import uuid as _uuid_mod
+        finalbuild: dict = {}
+        n = -1
+        print("self.lattice", type(self.lattice), len(self.lattice), flush=True)
+        for i, row in enumerate(self.lattice):
+            if i==0: print("type(row)",type(row), len(row), flush=True)
+            for j, cellgroup in enumerate(row):
+                if j==0: print("type(cellgroup)",type(cellgroup), len(cellgroup), flush=True)
+                for k, cell in enumerate(cellgroup):
+                    if k==0: print("type(cell)",type(cell), flush=True)
+                    n += 1
+                    cell_uuid = str(_uuid_mod.uuid4())
+                    fe_id = self.face_element_repetition[n]
+                    try:
+                        if fe_id not in self._prebuild_uv:
+                            # Random / reactive face element — build per cell
+                            if n<1: print("n",n,flush=True)
+                            face_element = self.face_elements[fe_id]
+                            if n<1:
+                                if isinstance(face_element, (ShapeModule, SmartShape, SelectShape)):
+                                    print("face_element.cell",type(face_element.cell),flush=True)
+                                    print("face_element.is_random",face_element.is_random,flush=True)
+                            if isinstance(face_element, (ShapeModule, SmartShape, SelectShape)) and face_element.is_random:
+                                # Seed numpy before each build:
+                                # • user set a seed       → same realization in every cell
+                                # • no user seed, n==0   → use element's natural seed (matches SVG preview)
+                                # • no user seed, n>0    → unique realization per cell
+                                if n<1: print("face_element._seed_user_set",face_element._seed_user_set,flush=True)
+                                if face_element._seed_user_set:
+                                    _np.random.seed(face_element.seed)
+                                elif n == 0:
+                                    _np.random.seed(face_element.seed)
+                                else:
+                                    _np.random.seed(per_cell_seeds[n])
+                            if n<1: print("face_element",type(face_element),flush=True)
+                            build_element = face_element.build(self.context, return_type=ShapeModule)
+                            if n<1: print("build_element",type(build_element),flush=True)
+                            if n<1: print("build_element.build().area",build_element.build().area,flush=True)
+                            if n<1: print("build_element.cell",type(build_element.cell),flush=True)
+                            uv_element = build_element.to_uv(context=self.context)
+                            if n<1: print("uv_element",type(uv_element),flush=True)
+                            if n<1: print("uv_element.uv.area",uv_element.uv.area,flush=True)
+                            finalbuild[n] = (None, cell_uuid, uv_to_geom(uv_element.uv, cell, proj_meth=self.proj_meth))
+                            if n<1: print("finalbuild[n]",type(finalbuild[n]),flush=True)
+                            if n<1: print("types",type(face_element),type(build_element),type(uv_element),flush=True)
+                        else:
+                            # Static element — use cached UV
+                            finalbuild[n] = (None, cell_uuid, uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth))
+                            if n<1: print("cell.area",cell.area,flush=True)
+                            if n<1: print("self._prebuild_uv[fe_id].area",self._prebuild_uv[fe_id].area,flush=True)
+                            if n<1: print("uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area",uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area,flush=True)
+
+                    except Exception as e:
+                        if n<1: print(f"[PatternModule.build] cell {n} error: {e}",  _tb.format_exc(), fe_id not in self._prebuild_uv, flush=True)
+
+        
+        print("done.", len(finalbuild), flush=True)
+        if not by_layer:
+            if format == 'flat':
+                return [geom for n, (_, _cid, geom) in finalbuild.items()]
+            if format in ('nested', 'geom'):
+                return [geom for n, (_, _cid, geom) in finalbuild.items()]
+
+        from shapely.geometry import MultiPolygon as _MPoly
+
+        def _collect_polys(geom, split):
+            if geom is None or (hasattr(geom, 'is_empty') and geom.is_empty):
+                return []
+            if split and isinstance(geom, _MPoly):
+                return list(geom.geoms)
+            return [geom]
+
+        # --- Fit Colors assignment ---
+        if (self.assigning_rule == 'fit_colors'
+                and len(self.output_layers) >= 2
+                and self.input_layers.get('main_image') is not None
+                and self.input_layers['main_image'].pixels is not None):
+
+            all_polys = []
+            for (_, _cid, geom) in finalbuild.values():
+                all_polys.extend(_collect_polys(geom, self.split_multipolygons))
+
+            il = self.input_layers['main_image']
+            fit_cfg = self.fit_colors_config
+
+            bg_str = fit_cfg.get('background_color', '255 255 255')
+            try:
+                br, bg_c, bb = [int(x) for x in bg_str.split()]
+                bg_rgb = np.array([[[br, bg_c, bb]]], dtype=np.float32) / 255.0
+                background_lab = rgb_to_lab(bg_rgb)[0][0].tolist()
+            except Exception:
+                background_lab = [100.0, 0.0, 0.0]  # white
+
+            layer_labs = [lab for _, lab in self.output_layers if lab is not None]
+            layer_ids  = [lid for lid, lab in self.output_layers if lab is not None]
+
+            assignments = fit_colors_to_layers(
+                all_polys,
+                layer_labs,
+                background_lab,
+                il.pixels,
+                il.anchor,
+                il.resolution,
+                tile_size        = int(fit_cfg.get('tile_size', 10)),
+                aggregation      = fit_cfg.get('aggregation', 'mean'),
+                penalty_exponent = float(fit_cfg.get('penalty_exponent', 2.0)),
+            )
+
+            # fit_colors assigns individual polys to layers — group each poly as its own cell
+            flat_by_layer: dict = {lid: [] for lid in layer_ids}
+            for poly, idx in zip(all_polys, assignments):
+                if 0 <= idx < len(layer_ids):
+                    flat_by_layer[layer_ids[idx]].append(poly)
+            geoms_by_layer = {
+                lid: {'pattern_id': self.id, 'cells': [{'cell_id': str(_uuid_mod.uuid4()), 'geoms': [p]} for p in polys]}
+                for lid, polys in flat_by_layer.items()
+            }
+        else:
+            # Simple assignment — group by cell for structured output
+            first_layer_id = self.output_layers[0][0] if self.output_layers else None
+            geoms_by_layer = {ol[0]: {'pattern_id': self.id, 'cells': []} for ol in self.output_layers}
+
+            for (output_layer_id, cell_uuid, geom) in finalbuild.values():
+                ol_id = output_layer_id if output_layer_id is not None else first_layer_id
+                cell_polys = _collect_polys(geom, self.split_multipolygons)
+                if cell_polys:
+                    geoms_by_layer[ol_id]['cells'].append({'cell_id': cell_uuid, 'geoms': cell_polys})
+
+        print("done.", len(finalbuild), flush=True)
+        return geoms_by_layer
+            

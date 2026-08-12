@@ -1,0 +1,617 @@
+import React, { createContext, useContext } from 'react';
+import { Form } from 'react-bootstrap';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type ReactiveValue = {
+    __reactive__: true;
+    rel: string;
+    [key: string]: unknown;
+};
+
+export function isReactiveValue(v: unknown): v is ReactiveValue {
+    return !!v && typeof v === 'object' && !Array.isArray(v) &&
+        (v as Record<string, unknown>).__reactive__ === true;
+}
+
+// ---------------------------------------------------------------------------
+// Easing config
+// ---------------------------------------------------------------------------
+
+export const EASING_FUNCTIONS = [
+    'linear', 'ease_in_quad', 'ease_out_quad', 'ease_in_out_sine',
+    'exponential', 'step', 'power', 'bias', 'elastic', 'bell',
+];
+
+export const EASING_LABELS: Record<string, string> = {
+    linear: 'Linear',
+    ease_in_quad: 'Ease In (Quad)',
+    ease_out_quad: 'Ease Out (Quad)',
+    ease_in_out_sine: 'Ease In/Out (Sine)',
+    exponential: 'Exponential',
+    step: 'Step',
+    power: 'Power',
+    bias: 'Bias',
+    elastic: 'Elastic',
+    bell: 'Bell',
+};
+
+type EasingExtraParam = { name: string; type: 'int' | 'float'; default: number };
+
+export const EASING_EXTRA_PARAMS: Record<string, EasingExtraParam[]> = {
+    step:    [{ name: 'steps',     type: 'int',   default: 5   }],
+    power:   [{ name: 'exponent',  type: 'float', default: 2.0 }],
+    bias:    [{ name: 'bias',      type: 'float', default: 0.5 }],
+    elastic: [{ name: 'intensity', type: 'float', default: 0.3 }],
+    bell:    [{ name: 'spread',    type: 'float', default: 0.2 }],
+};
+
+// ---------------------------------------------------------------------------
+// Operation types
+// ---------------------------------------------------------------------------
+
+
+export const REACTIVE_REL_LABELS: Record<string, string> = {
+    pixel: 'Pixel Image',
+    index: 'Lattice Index',
+    coords: 'Coordinates',
+    shape: 'Shape Layer',
+    self: 'Shape Itself'
+};
+
+export const SUBTYPE_LABELS = {
+    pixel: {
+        unit: 'Unit Values',
+        rgb: 'RGB Values',
+    },
+    index: {
+        row_col_index: 'Row & Column Index', 
+        row_index: 'Row Index',
+        col_index: 'Column Index',
+        cell_index: 'Cell Index',
+    },
+    coords: {
+        xy: 'X-Y Coordinates',
+        x:  'X Coordinates',
+        y:  'Y Coordinates',
+    },
+    shape: {
+        intersection: 'Intersection',
+        difference: 'Difference'
+    },
+    self: {
+        default: 'Default' // Vermeide leere Objekte, falls möglich
+    }
+} as const;
+
+// Hilfstyp, um die Subtypen einer bestimmten Kategorie zu bekommen
+export type SubtypeCategory = keyof typeof SUBTYPE_LABELS;
+
+
+export type ReactiveOp = keyof typeof REACTIVE_REL_LABELS;
+
+export type LayerOption = { id: string; name: string };
+
+export const ReactiveLayersContext = createContext<{ imageLayers: LayerOption[]; shapeLayers: LayerOption[] }>({
+    imageLayers: [],
+    shapeLayers: [],
+});
+
+export function defaultReactiveValue(op: ReactiveOp): ReactiveValue {
+    const base = {
+        __reactive__: true as const,
+        rel: op,
+        progress: 1.0,
+        start_val: 0.0,
+        factor: 1.0,
+        geo_ref: 'cell',
+        layer_id: null as string | null,
+        color: null as [number, number, number] | null,
+        anchor: [0,0],
+        default: 0.5,
+        res_order: 1.0,
+        easing_fun: 'linear',
+        easing_kwargs: {lowerbound: 0, upperbound: 1}
+    };
+    switch (op) {
+        case 'pixel':
+            return { ...base, subtype: 'unit', };
+        case 'index':
+            return { ...base, subtype: 'row_index', };
+        case 'coords':
+            return { ...base, subtype: 'xy', };
+        case 'shape':
+        case 'self':
+            return { ...base, subtype: 'intersection', };
+        default:
+            return { ...base, subtype: 'unit', };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared styles
+// ---------------------------------------------------------------------------
+
+const labelStyle: React.CSSProperties = {
+    fontSize: '0.72rem', color: '#555', minWidth: '5.5rem', flexShrink: 0,
+};
+
+
+// ---------------------------------------------------------------------------
+// StartValue+FactorForm
+// ---------------------------------------------------------------------------
+
+function StartValueFactorForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+    return (
+        <>
+            <div className="d-flex gap-3 mb-2">
+                <div className="d-flex align-items-center gap-1">
+                    <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0 }}>Start value</span>
+                    <Form.Control size="sm" type="number" step="1.0"
+                        value={(value.start_val as number)}
+                        onChange={e => onChange({ ...value, start_val: parseFloat(e.target.value) || 0.0 })}
+                        style={{ fontSize: '0.73rem', width: '5rem' }} />
+                </div>
+                <div className="d-flex align-items-center gap-1">
+                    <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0 }}>Factor</span>
+                    <Form.Control size="sm" type="number" step="0.2"
+                        value={(value.factor as number)}
+                        onChange={e => onChange({ ...value, factor: parseFloat(e.target.value) || 1.0 })}
+                        style={{ fontSize: '0.73rem', width: '5rem' }} />
+                </div>
+            </div>
+        </>
+    );
+}
+
+
+
+// ---------------------------------------------------------------------------
+// EasingSection — shared by Pixel Image / Lattice Position / Cell Coordinates
+// ---------------------------------------------------------------------------
+
+// All param names that belong to easing_fun (to strip on op change)
+const ALL_EASING_EXTRA_KEYS = new Set(
+    Object.values(EASING_EXTRA_PARAMS).flatMap(ps => ps.map(p => p.name))
+);
+
+function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+    const easing_fun = (value.easing_fun as string) ?? 'linear';
+    const extra = EASING_EXTRA_PARAMS[easing_fun] ?? [];
+
+    const setEasing = (newEasing: string) => {
+        // Remove old extra easing_fun params, set new defaults
+        const cleaned: ReactiveValue = { __reactive__: true, rel: value.rel };
+        for (const [k, v] of Object.entries(value)) {
+            if (k !== 'easing_fun' && ALL_EASING_EXTRA_KEYS.has(k)) continue;
+            cleaned[k] = v;
+        }
+        const newDefaults = Object.fromEntries(
+            (EASING_EXTRA_PARAMS[newEasing] ?? []).map(p => [p.name, p.default])
+        );
+        onChange({ ...cleaned, easing_fun: newEasing, ...newDefaults });
+    };
+
+    return (
+        <>  
+        <StartValueFactorForm value={value} onChange={onChange} />
+        <div className="border-top pt-2 mt-1">
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Easing function</span>
+                <Form.Select size="sm" value={easing_fun}
+                    onChange={e => setEasing(e.target.value)}
+                    style={{ fontSize: '0.73rem' }}>
+                    {EASING_FUNCTIONS.map(f => <option key={f} value={f}>{EASING_LABELS[f] ?? f}</option>)}
+                </Form.Select>
+            </div>
+            <div className="d-flex gap-3 mb-2">
+                <div className="d-flex align-items-center gap-1">
+                    <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0 }}>lb</span>
+                    <Form.Control size="sm" type="number" step="any"
+                        value={(value.easing_kwargs.lowerbound as number) ?? 0}
+                        onChange={e => onChange({ ...value, easing_kwargs: {...value.easing_kwargs, lowerbound: parseFloat(e.target.value) || 0 }})}
+                        style={{ fontSize: '0.73rem', width: '5rem' }} />
+                </div>
+                <div className="d-flex align-items-center gap-1">
+                    <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0 }}>ub</span>
+                    <Form.Control size="sm" type="number" step="any"
+                        value={(value.easing_kwargs.upperbound as number) ?? 1}
+                        onChange={e => onChange({ ...value, easing_kwargs: {...value.easing_kwargs, upperbound: parseFloat(e.target.value) || 1 }})}
+                        style={{ fontSize: '0.73rem', width: '5rem' }} />
+                </div>
+            </div>
+            {extra.map(p => (
+                <div key={p.name} className="d-flex align-items-center gap-2 mb-2">
+                    <span style={labelStyle}>{p.name}</span>
+                    <Form.Control size="sm" type="number"
+                        step={p.type === 'int' ? 1 : 'any'}
+                        value={(value[p.name] as number) ?? p.default}
+                        onChange={e => onChange({
+                            ...value,
+                            easing_kwargs: {...value.easing_kwargs, 
+                            [p.name]: p.type === 'int'
+                                ? (parseInt(e.target.value) || p.default)
+                                : (parseFloat(e.target.value) || p.default),}
+                        })}
+                        style={{ fontSize: '0.73rem', width: '5rem' }} />
+                </div>
+            ))}
+        </div>
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// GeoRefForm
+// ---------------------------------------------------------------------------
+
+function GeoRefForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+    return (
+        <>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Geo Ref</span>
+                <Form.Select size="sm" value={(value.geo_ref as string) ?? 'cell'}
+                    onChange={e => onChange({ ...value, geo_ref: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    <option value="cell">Cell</option>
+                    <option value="self">Shape Itself</option>
+                </Form.Select>
+            </div>
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ImageLayerInput — layer dropdown + optional color picker for pixel reactive
+// ---------------------------------------------------------------------------
+
+function hexToRgb(hex: string): [number, number, number] {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return [r, g, b];
+}
+
+function rgbToHex(rgb: [number, number, number]): string {
+    return '#' + rgb.map(c => Math.round(c).toString(16).padStart(2, '0')).join('');
+}
+
+// ITU BT.601 luminance — mirrors the same formula in shape_operations.py _resolve_pixel_input
+function rgbToGray([r, g, b]: [number, number, number]): number {
+    return Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+}
+
+function ImageLayerInput({ value, onChange, imageLayers }: {
+    value: ReactiveValue;
+    onChange: (v: ReactiveValue) => void;
+    imageLayers: LayerOption[];
+}) {
+    const currentLayerId = (value.layer_id as string | null) ?? imageLayers[0]?.id ?? null;
+    const storedColor = (value.color as [number, number, number] | null) ?? [128, 128, 128];
+    const isUnit = (value.subtype as string) === 'unit';
+    // Display as grayscale in unit mode; the stored RGB is preserved for round-tripping back to RGB
+    const displayColor: [number, number, number] = isUnit
+        ? (g => [g, g, g] as [number, number, number])(rgbToGray(storedColor))
+        : storedColor;
+    const hexColor = rgbToHex(displayColor);
+
+    return (
+        <>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Input Layer</span>
+                {imageLayers.length > 0 ? (
+                    <Form.Select size="sm" value={currentLayerId ?? ''}
+                        onChange={e => onChange({ ...value, layer_id: e.target.value })}
+                        style={{ fontSize: '0.73rem' }}>
+                        {imageLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                    </Form.Select>
+                ) : (
+                    <span style={{ fontSize: '0.72rem', color: '#999', fontStyle: 'italic' }}>No image layers</span>
+                )}
+            </div>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Color</span>
+                <Form.Control type="color" size="sm" value={hexColor}
+                    onChange={e => onChange({ ...value, color: hexToRgb(e.target.value) })}
+                    style={{ width: '3rem', padding: '1px 2px', height: '1.6rem' }} />
+            </div>
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ShapeLayerInput — layer dropdown for shape reactive
+// ---------------------------------------------------------------------------
+
+function ShapeLayerInput({ value, onChange, shapeLayers }: {
+    value: ReactiveValue;
+    onChange: (v: ReactiveValue) => void;
+    shapeLayers: LayerOption[];
+}) {
+    const currentLayerId = (value.layer_id as string | null) ?? null;
+    const bestLayerId = currentLayerId ?? shapeLayers[0]?.id ?? null;
+
+    return (
+        <div className="d-flex align-items-center gap-2 mb-2">
+            <span style={labelStyle}>Shape Layer</span>
+            {shapeLayers.length > 0 ? (
+                <Form.Select size="sm" value={bestLayerId ?? ''}
+                    onChange={e => onChange({ ...value, layer_id: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    {shapeLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </Form.Select>
+            ) : (
+                <span style={{ fontSize: '0.72rem', color: '#999', fontStyle: 'italic' }}>No shape layers</span>
+            )}
+        </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ProgressForm
+// ---------------------------------------------------------------------------
+
+function ProgressForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+    return (
+        <>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Geo. progress</span>
+                <Form.Control size="sm" type="number" step="0.05"
+                    value={(value.progress as number)}
+                    onChange={e => onChange({ ...value, progress: parseFloat(e.target.value) || 1.0 })}
+                    style={{ fontSize: '0.73rem', width: '5rem' }} />
+            </div>
+        </>
+    );
+}
+
+
+// ---------------------------------------------------------------------------
+// PixelImageForm
+// ---------------------------------------------------------------------------
+
+function PixelImageForm({ value, onChange, imageLayers }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; imageLayers: LayerOption[] }) {
+    return (
+        <>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>subtype</span>
+                <Form.Select size="sm" value={(value.subtype as string) ?? 'unit'}
+                    onChange={e => onChange({ ...value, subtype: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    {Object.entries(SUBTYPE_LABELS.pixel).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </Form.Select>
+            </div>
+            <ImageLayerInput value={value} onChange={onChange} imageLayers={imageLayers} />
+            <GeoRefForm value={value} onChange={onChange} />
+            <ProgressForm value={value} onChange={onChange} />
+            <EasingSection value={value} onChange={onChange} />
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// LatticePositionForm
+// ---------------------------------------------------------------------------
+
+function LatticePositionForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+    const subtype = (value.subtype as string) ?? 'Row Index';
+    const hasRow  = subtype === 'row_col_index' || subtype === 'row_index';
+    const hasCol  = subtype === 'row_col_index' || subtype === 'col_index';
+    const hasCell = subtype === 'cell_index';
+
+    const anchorField = (label: string, i: number, is_int: boolean) => {
+        // 1. Extract current anchor safely
+        const currentAnchor = (value.easing_kwargs?.anchor as [number, number]) || [0, 0];
+        const currentValue = currentAnchor[i];
+
+        return (
+            <div key={i} className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>{label}</span>
+                <Form.Control 
+                    size="sm" 
+                    type="number" 
+                    // "any" allows decimals for floats, "1" forces integers
+                    step={is_int ? "1" : "any"}
+                    value={currentValue ?? ''}
+                    placeholder="0"
+                    onChange={e => {
+                        const val = e.target.value;
+                        if (val === '') return;
+
+                        // 2. Parse based on is_int flag
+                        const parsedVal = is_int ? parseInt(val, 10) : parseFloat(val);
+                        if (isNaN(parsedVal)) return;
+
+                        // 3. Create new anchor array updating only the index 'i'
+                        const newAnchor = [...currentAnchor] as [number, number];
+                        newAnchor[i] = parsedVal;
+
+                        onChange({ 
+                            ...value, 
+                            easing_kwargs: {
+                                ...value.easing_kwargs, 
+                                anchor: newAnchor 
+                            }
+                        });
+                    }}
+                    style={{ fontSize: '0.73rem', width: '5rem' }} 
+                />
+            </div>
+        );
+    };
+
+
+    return (
+        <>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>subtype</span>
+                <Form.Select size="sm" value={subtype}
+                    onChange={e => onChange({ ...value, subtype: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    {Object.entries(SUBTYPE_LABELS.index).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </Form.Select>
+            </div>
+            {hasRow  && anchorField('anchor row',  0, true)}
+            {hasCol  && anchorField('anchor col',  1, true)}
+            {hasCell && anchorField('anchor cell', 0, true)}
+            <EasingSection value={value} onChange={onChange} />
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// CellCoordinatesForm
+// ---------------------------------------------------------------------------
+
+function CellCoordinatesForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+    const subtype = (value.subtype as string) ?? 'x-y Coordinates';
+    const hasX = subtype === 'xy' || subtype === 'x';
+    const hasY = subtype === 'xy' || subtype === 'y';
+    const anchorField = (label: string, i: number, is_int: boolean) => {
+        // 1. Extract current anchor safely
+        const currentAnchor = (value.easing_kwargs?.anchor as [number, number]) || [0, 0];
+        const currentValue = currentAnchor[i];
+
+        return (
+            <div key={i} className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>{label}</span>
+                <Form.Control 
+                    size="sm" 
+                    type="number" 
+                    // "any" allows decimals for floats, "1" forces integers
+                    step={is_int ? "1" : "any"}
+                    value={currentValue ?? ''}
+                    placeholder="0"
+                    onChange={e => {
+                        const val = e.target.value;
+                        if (val === '') return;
+
+                        // 2. Parse based on is_int flag
+                        const parsedVal = is_int ? parseInt(val, 10) : parseFloat(val);
+                        if (isNaN(parsedVal)) return;
+
+                        // 3. Create new anchor array updating only the index 'i'
+                        const newAnchor = [...currentAnchor] as [number, number];
+                        newAnchor[i] = parsedVal;
+
+                        onChange({ 
+                            ...value, 
+                            easing_kwargs: {
+                                ...value.easing_kwargs, 
+                                anchor: newAnchor 
+                            }
+                        });
+                    }}
+                    style={{ fontSize: '0.73rem', width: '5rem' }} 
+                />
+            </div>
+        );
+    };
+
+    return (
+        <>
+            <GeoRefForm value={value} onChange={onChange} />
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>subtype</span>
+                <Form.Select size="sm" value={subtype}
+                    onChange={e => onChange({ ...value, subtype: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    {Object.entries(SUBTYPE_LABELS.coords).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </Form.Select>
+            </div>
+            {hasX  && anchorField('anchor x',  0, true)}
+            {hasY  && anchorField('anchor y',  1, true)}
+            <EasingSection value={value} onChange={onChange} />
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ShapeLayerForm
+// ---------------------------------------------------------------------------
+
+function ShapeLayerForm({ value, onChange, shapeLayers }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; shapeLayers: LayerOption[] }) {
+    return (
+        <>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>subtype</span>
+                <Form.Select size="sm" value={(value.subtype as string) ?? 'intersection'}
+                    onChange={e => onChange({ ...value, subtype: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    <option value="intersection">intersection</option>
+                    <option value="difference">difference</option>
+                </Form.Select>
+            </div>
+            <ShapeLayerInput value={value} onChange={onChange} shapeLayers={shapeLayers} />
+            <GeoRefForm value={value} onChange={onChange} />
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Area measure</span>
+                <Form.Select size="sm" value={(value.area_measure as string) ?? 'area_rel'}
+                    onChange={e => onChange({ ...value, area_measure: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    <option value="area_abs">absolute area</option>
+                    <option value="area_rel">relative area</option>
+                </Form.Select>
+            </div>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>geo_ref</span>
+                <Form.Select size="sm" value={(value.geo_ref as string) ?? 'cell'}
+                    onChange={e => onChange({ ...value, geo_ref: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    <option value="cell">Cell</option>
+                    <option value="self">Self</option>
+                </Form.Select>
+            </div>
+            <EasingSection value={value} onChange={onChange} />
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ReactivePicker — main exported component
+// ---------------------------------------------------------------------------
+
+export function ReactivePicker({ value, onChange, imageLayers = [], shapeLayers = [] }: {
+    value: unknown;
+    onChange: (v: ReactiveValue) => void;
+    imageLayers?: LayerOption[];
+    shapeLayers?: LayerOption[];
+}) {
+    const rv = isReactiveValue(value) ? value : null;
+    const currentOp = ((rv?.rel) as ReactiveOp | undefined) ?? Object.keys(REACTIVE_REL_LABELS)[0];
+    const current = rv ?? defaultReactiveValue(currentOp);
+
+    return (
+        <div>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>relation</span>
+                <Form.Select size="sm" value={currentOp}
+                    onChange={e => onChange(defaultReactiveValue(e.target.value as ReactiveOp))}
+                    style={{ fontSize: '0.73rem' }}>
+                    {Object.entries(REACTIVE_REL_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </Form.Select>
+            </div>
+            {currentOp === 'pixel'  && <PixelImageForm      value={current} onChange={onChange} imageLayers={imageLayers} />}
+            {currentOp === 'index'  && <LatticePositionForm value={current} onChange={onChange} />}
+            {currentOp === 'coords' && <CellCoordinatesForm value={current} onChange={onChange} />}
+            {currentOp === 'shape'  && <ShapeLayerForm      value={current} onChange={onChange} shapeLayers={shapeLayers} />}
+            {currentOp === 'self'   && <ShapeLayerForm      value={current} onChange={onChange} shapeLayers={shapeLayers} />}
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Default</span>
+                <Form.Control size="sm" type="number" step="any" min={0} max={1}
+                    value={(current.default as number) ?? 1.0}
+                    onChange={e => onChange({ ...current, default: parseFloat(e.target.value) || 1.0 })}
+                    style={{ fontSize: '0.73rem', width: '5rem' }} />
+            </div>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Resolution Order</span>
+                <Form.Control size="sm" type="number" step="any" min={0} max={1}
+                    value={(current.res_order as number) ?? 1.0}
+                    onChange={e => onChange({ ...current, res_order: parseFloat(e.target.value) || 1.0 })}
+                    style={{ fontSize: '0.73rem', width: '5rem' }} />
+            </div>
+        </div>
+    );
+}

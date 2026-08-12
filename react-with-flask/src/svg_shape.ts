@@ -1,4 +1,4 @@
-import type { Path, Svg } from '@svgdotjs/svg.js';
+import type { G, Path, Svg } from '@svgdotjs/svg.js';
 import type { Point, PolygonRings, ShapeRings } from './types';
 
 /** Convert ShapeRings to an SVG path `d` string (fill-rule: evenodd). */
@@ -85,8 +85,9 @@ export class SvgPathShape {
     }
 }
 
-/** Create a new SvgPathShape in the given svg.js drawing context. */
-export function createSvgShape(drawInst: Svg, rings: ShapeRings): SvgPathShape {
+/** Create a new SvgPathShape in the given svg.js drawing context (Svg or G). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function createSvgShape(drawInst: Svg | any, rings: ShapeRings): SvgPathShape {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const path = (drawInst as any).path(ringsToPathD(rings)) as Path;
     return new SvgPathShape(path, rings);
@@ -94,6 +95,155 @@ export function createSvgShape(drawInst: Svg, rings: ShapeRings): SvgPathShape {
 
 export function isSvgPathShape(inst: unknown): inst is SvgPathShape {
     return inst instanceof SvgPathShape;
+}
+
+/**
+ * Group shape: one <path fill-rule="evenodd"> per PolygonRings entry, all inside a <g>.
+ * Used when inserting multi-polygon results (e.g. pattern output) so each polygon
+ * is independently addressable in the SVG while still acting as one ShapeRecord.
+ */
+export class SvgGroupShape {
+    rings: ShapeRings;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private _group: any;
+    private _paths: Path[] = [];
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    constructor(group: any, rings: ShapeRings) {
+        this._group = group;
+        this.rings = rings;
+        this._buildPaths(rings);
+    }
+
+    private _buildPaths(rings: ShapeRings): void {
+        this._paths.forEach(p => (p as any).remove()); // eslint-disable-line @typescript-eslint/no-explicit-any
+        this._paths = [];
+        for (const ring of rings) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const p = (this._group as any).path(ringsToPathD([ring])) as Path;
+            (p as any).attr('fill-rule', 'evenodd'); // eslint-disable-line @typescript-eslint/no-explicit-any
+            this._paths.push(p);
+        }
+    }
+
+    get node(): SVGGElement {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (this._group as any).node as SVGGElement;
+    }
+
+    plot(rings: ShapeRings): void {
+        this.rings = rings;
+        this._buildPaths(rings);
+    }
+
+    show(): void { (this._group as any).show(); }    // eslint-disable-line @typescript-eslint/no-explicit-any
+    hide(): void { (this._group as any).hide(); }    // eslint-disable-line @typescript-eslint/no-explicit-any
+    remove(): void { (this._group as any).remove(); } // eslint-disable-line @typescript-eslint/no-explicit-any
+
+    transform(): { rotate?: number } {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (this._group as any).transform() ?? {};
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    animate(duration: number): any { return (this._group as any).animate(duration); }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    opacity(o: number): any { return (this._group as any).opacity(o); }
+
+    on(event: string, handler: (e: Event) => void): void {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (this._group as any).on(event, handler);
+    }
+}
+
+/** Create a group shape with one <path> per polygon ring. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function createSvgShapeGroup(drawInst: Svg | any, rings: ShapeRings): SvgGroupShape {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const group = (drawInst as any).group() as G;
+    return new SvgGroupShape(group, rings);
+}
+
+export type PatternCell = { id: string; rings: ShapeRings };
+
+/**
+ * Two-level group: outer <g id="pattern_id"> containing per-cell <g id="cell_id"> elements.
+ * Ungrouping the outer group yields one SvgGroupShape (or SvgPathShape) per cell.
+ * Ungrouping a cell group yields individual paths (standard SvgGroupShape ungroup).
+ */
+export class SvgNestedGroupShape {
+    rings: ShapeRings;   // flat union of all cell rings (for compatibility)
+    cells: PatternCell[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private _outerGroup: any;
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    constructor(outerGroup: any, cells: PatternCell[]) {
+        this._outerGroup = outerGroup;
+        this.cells = cells;
+        this.rings = cells.flatMap(c => c.rings);
+        this._buildDOM(cells);
+    }
+
+    private _buildDOM(cells: PatternCell[]): void {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (this._outerGroup as any).clear();
+        for (const cell of cells) {
+            if (cell.rings.length === 0) continue;
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const g = (this._outerGroup as any).group();
+            (g.node as SVGGElement).id = cell.id;
+            for (const ring of cell.rings) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const p = (g as any).path(ringsToPathD([ring]));
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                (p as any).attr('fill-rule', 'evenodd');
+            }
+        }
+    }
+
+    get node(): SVGGElement {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (this._outerGroup as any).node as SVGGElement;
+    }
+
+    plot(rings: ShapeRings): void {
+        this.rings = rings;
+        // When plotted with flat rings (e.g. after an API update), treat each ring as its own cell
+        this.cells = rings.map((r, i) => ({ id: `cell_${i}`, rings: [r] }));
+        this._buildDOM(this.cells);
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    show(): void { (this._outerGroup as any).show(); }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    hide(): void { (this._outerGroup as any).hide(); }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    remove(): void { (this._outerGroup as any).remove(); }
+
+    transform(): { rotate?: number } {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (this._outerGroup as any).transform() ?? {};
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    animate(duration: number): any { return (this._outerGroup as any).animate(duration); }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    opacity(o: number): any { return (this._outerGroup as any).opacity(o); }
+
+    on(event: string, handler: (e: Event) => void): void {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (this._outerGroup as any).on(event, handler);
+    }
+}
+
+/** Create a two-level group shape for pattern output. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function createSvgNestedGroupShape(drawInst: Svg | any, patternId: string, cells: PatternCell[]): SvgNestedGroupShape {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const outerGroup = (drawInst as any).group();
+    (outerGroup.node as SVGGElement).id = patternId;
+    return new SvgNestedGroupShape(outerGroup, cells);
 }
 
 /**

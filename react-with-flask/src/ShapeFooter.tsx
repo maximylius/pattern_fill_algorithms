@@ -2,34 +2,43 @@ import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaUndo, FaRedo } from 'react-icons/fa';
 import { TbGrid4X4 } from 'react-icons/tb';
 import { VscDebugBreakpointData } from 'react-icons/vsc';
-import { MdOutlineZoomOutMap } from 'react-icons/md';
+import ZoomProvider, { ZoomInputUI } from './ZoomInput';
+import './styles/zoom-slider.css';
 
 interface ShapeFooterProps {
-    zoom: number;
-    setZoom: React.Dispatch<React.SetStateAction<number>>;
-    zoomStr: string;
-    setZoomStr: (s: string) => void;
-    zoomInputActiveRef: React.MutableRefObject<boolean>;
     showGrid: boolean;
     setShowGrid: React.Dispatch<React.SetStateAction<boolean>>;
     selectVertices: boolean;
-    onToggleSelectVertices: () => void;
+    toggleSelectVertices: () => void;
+    shapesInteractable: boolean;
+    toggleShapesInteractable: () => void;
     canUndo: boolean;
     canRedo: boolean;
     onUndo: React.MouseEventHandler;
     onRedo: React.MouseEventHandler;
     onFitToShapes: () => void;
+    onZoomChange?: (zoom: number) => void;
+    showImageBackground?: boolean;
+    setShowImageBackground?: (v: boolean) => void;
+    cursorPosRef?: React.RefObject<HTMLSpanElement | null>;
+    children?: React.ReactNode;
 }
 
 export default function ShapeFooter({
-    zoom, setZoom, zoomStr, setZoomStr, zoomInputActiveRef,
     showGrid, setShowGrid,
-    selectVertices, onToggleSelectVertices,
+    selectVertices, toggleSelectVertices,
+    shapesInteractable, toggleShapesInteractable,
     canUndo, canRedo, onUndo, onRedo,
     onFitToShapes,
+    onZoomChange,
+    showImageBackground,
+    setShowImageBackground,
+    cursorPosRef,
+    children,
 }: ShapeFooterProps) {
     return (
-        <>
+        <ZoomProvider onZoomChange={onZoomChange}>
+            {children}
             <div className="d-flex align-items-center justify-content-center gap-2 px-2 border-top bg-light"
                 style={{ flexShrink: 0, height: '2.5rem' }}>
 
@@ -50,36 +59,39 @@ export default function ShapeFooter({
                 </OverlayTrigger>
                 <OverlayTrigger placement="top" overlay={<Tooltip>Select Vertices</Tooltip>}>
                     <Button variant={selectVertices ? 'secondary' : 'outline-secondary'} size="sm"
-                        onClick={onToggleSelectVertices}>
+                        onClick={toggleSelectVertices}>
+                        <VscDebugBreakpointData />
+                    </Button>
+                </OverlayTrigger>
+                <OverlayTrigger placement="top" overlay={<Tooltip>Shapes Interactable</Tooltip>}>
+                    <Button variant={shapesInteractable ? 'secondary' : 'outline-secondary'} size="sm"
+                        onClick={toggleShapesInteractable}>
                         <VscDebugBreakpointData />
                     </Button>
                 </OverlayTrigger>
 
-                <div className="vr" />
+                {setShowImageBackground !== undefined && (
+                    <OverlayTrigger placement="top" overlay={<Tooltip>Image background {showImageBackground ? 'on' : 'off'}</Tooltip>}>
+                        <Button variant={showImageBackground ? 'secondary' : 'outline-secondary'} size="sm"
+                            onClick={() => setShowImageBackground!(!showImageBackground)}>
+                            <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}>
+                                <rect x="0.5" y="0.5" width="9" height="9" rx="1" fill="none" stroke="currentColor" strokeWidth="0.7"/>
+                                <circle cx="3" cy="3" r="1.2" fill="currentColor" fillOpacity="0.5"/>
+                                <polyline points="1,8 3.5,5 5.5,6.5 8,3.5 9.5,5" fill="none" stroke="currentColor" strokeWidth="0.8"/>
+                            </svg>
+                        </Button>
+                    </OverlayTrigger>
+                )}
 
-                <OverlayTrigger placement="top" overlay={<Tooltip>Zoom Out</Tooltip>}>
-                    <Button variant="outline-secondary" size="sm" onClick={() => setZoom(prev => Math.max(0.1, prev * 0.9))}>-</Button>
-                </OverlayTrigger>
-                <input type="range" min="0.1" max="10" step="0.1" value={zoom}
-                    onChange={(e) => setZoom(parseFloat(e.target.value))}
-                    style={{ width: '160px' }} />
-                <OverlayTrigger placement="top" overlay={<Tooltip>Zoom In</Tooltip>}>
-                    <Button variant="outline-secondary" size="sm" onClick={() => setZoom(prev => Math.min(10, prev * 1.1))}>+</Button>
-                </OverlayTrigger>
-                <input type="number" value={zoomStr}
-                    onFocus={() => { zoomInputActiveRef.current = true; }}
-                    onChange={(e) => setZoomStr(e.target.value)}
-                    onBlur={(e) => {
-                        zoomInputActiveRef.current = false;
-                        const v = parseFloat(e.target.value);
-                        if (!isNaN(v)) setZoom(Math.max(0.001, Math.min(1000, v)));
-                    }}
-                    onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-                    className="form-control form-control-sm" style={{ width: '64px' }} step="any" />
-                <OverlayTrigger placement="top" overlay={<Tooltip>Fit to Shapes</Tooltip>}>
-                    <Button variant="outline-secondary" size="sm" onClick={onFitToShapes}><MdOutlineZoomOutMap /></Button>
-                </OverlayTrigger>
+                <ZoomInputUI onFitToShapes={onFitToShapes} />
+
+                <div style={{ marginLeft: 'auto', fontFamily: 'monospace', fontSize: '0.72rem', color: '#888', minWidth: '110px', textAlign: 'right', userSelect: 'none' }}>
+                    <span ref={cursorPosRef} />
+                </div>
             </div>
-        </>
+        </ZoomProvider>
     );
 }
+
+// Export useZoom hook from ZoomInput
+export { useZoom } from './ZoomInput';

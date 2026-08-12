@@ -1,0 +1,752 @@
+import { useState, useEffect, useRef } from 'react';
+import { Button, Form } from 'react-bootstrap';
+import { MdClose, MdAdd, MdDragHandle } from 'react-icons/md';
+import type { ShapeOriginData } from './types';
+
+/** One entry in the shapes dict sent to /api/create-pattern */
+export type PatternShapeEntry =
+    | { id: string; label: string; shapeClass: string; geom: number[][][] }
+    | { id: string; label: string; shapeClass: string; origin: ShapeOriginData };
+
+/** One output layer entry: which shapes layer + an override color */
+export interface OutputLayerEntry {
+    /** Existing shapes layer ID, or null = create new layer */
+    layerId: string | null;
+    /** "r g b" (0-255) or null = use layer's own color */
+    color: string | null;
+}
+
+export interface OutputLayerAssignment {
+    layers: OutputLayerEntry[];
+    split_multipolygons: boolean;
+    rule: AssigningRule;
+    fit_colors?: FitColorsConfig;
+}
+
+export interface CreatePatternParams {
+    /** Shape ID of the lattice */
+    lattice: string;
+    /** Ordered list of shape IDs (with repetitions) */
+    face_element_repetition: string[];
+    proj_meth: 'auto' | 'homography' | 'radial' | 'mvc' | 'bounds';
+    output_layer_assignment: OutputLayerAssignment;
+    /** Global RNG seed. null = unique realizations per run/cell. */
+    seed: number | null;
+}
+
+export interface ShapeLayerOption {
+    id: string;
+    name: string;
+    color: string | null;
+}
+
+export interface ImageLayerOption {
+    id: string;
+    name: string;
+    svgX: number;
+    svgY: number;
+    svgW: number;
+    svgH: number;
+    imgW: number;
+    imgH: number;
+    dataUrl: string | null;
+}
+
+export type AssigningRule = 'none' | 'fit_colors';
+
+export interface FitColorsConfig {
+    backgroundColorRgb: string;   // "r g b" 0-255
+    imageLayerId: string | null;
+    tileSize: number;
+    aggregation: 'mean' | 'median';
+    penaltyExponent: number;
+}
+
+interface CreatePatternPanelProps {
+    /** All canvas shapes as {id, label} for dropdown display */
+    shapeEntries: { id: string; label: string }[];
+    /** Full reduced shape data keyed by ID, used for the preview API call */
+    shapesData: Record<string, PatternShapeEntry>;
+    /** Default selected lattice shape ID */
+    defaultLattice?: string | null;
+    /** Default selected face-element shape ID */
+    defaultModuleLabel?: string | null;
+    /** Existing shapes layers for output_layers dropdown */
+    shapeLayers?: ShapeLayerOption[];
+    /** Currently active shapes layer ID — used to seed the default output layer */
+    activeLayerId?: string;
+    /** Image layers available for Fit Colors assignment */
+    imageLayers?: ImageLayerOption[];
+    /** Create a new shapes layer and return its ID */
+    onAddShapesLayer?: () => string;
+    onClose: () => void;
+    /** cachedPolygons is provided when the preview already has an up-to-date result */
+    onRun: (params: CreatePatternParams, cachedPolygons?: number[][][][]) => void;
+    onPreviewUpdate?: (polygons: number[][][][] | null) => void;
+    isRunning?: boolean;
+    error?: string | null;
+}
+
+function hexToRgbString(hex: string): string {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `${r} ${g} ${b}`;
+}
+
+function rgbStringToHex(rgb: string): string {
+    const [r, g, b] = rgb.split(' ').map(Number);
+    return `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`;
+}
+
+const BACKGROUND_LATTICE = 'Background Lattice';
+
+const CP_KEY = 'create-pattern-panel-last';
+function lsGetCP(): Record<string, unknown> {
+    try { return JSON.parse(localStorage.getItem(CP_KEY) ?? 'null') ?? {}; } catch { return {}; }
+}
+
+const sectionStyle: React.CSSProperties = {
+    padding: '10px 12px',
+    borderBottom: '1px solid #f0f0f0',
+};
+
+export default function CreatePatternPanel({
+    shapeEntries,
+    shapesData,
+    defaultLattice,
+    defaultModuleLabel,
+    shapeLayers = [],
+    activeLayerId,
+    imageLayers,
+    onAddShapesLayer,
+    onClose,
+    onRun,
+    onPreviewUpdate,
+    isRunning = false,
+    error = null,
+}: CreatePatternPanelProps) {
+    const ids = shapeEntries.map(e => e.id);
+    const layerIds = shapeLayers.map(l => l.id);
+
+    const [lattice, setLattice] = useState<string>(() => {
+        const sv = lsGetCP().lattice as string | undefined;
+        if (sv && (sv === BACKGROUND_LATTICE || ids.includes(sv))) return sv;
+        return defaultLattice && ids.includes(defaultLattice) ? defaultLattice : BACKGROUND_LATTICE;
+    });
+    const [repetition, setRepetition] = useState<string[]>(() => {
+        const sv = lsGetCP().repetition as string[] | undefined;
+        if (Array.isArray(sv) && sv.length > 0) {
+            const valid = sv.filter(id => ids.includes(id) || id === '__empty__');
+            if (valid.length > 0) return valid;
+        }
+        const initial = defaultModuleLabel && ids.includes(defaultModuleLabel)
+            ? defaultModuleLabel
+            : ids[0] ?? '__empty__';
+        return [initial];
+    });
+    const [proj_meth, setReproj_meth] = useState<'auto' | 'homography' | 'radial' | 'mvc' | 'bounds'>(() =>
+        (lsGetCP().proj_meth as 'auto' | 'homography' | 'radial' | 'mvc' | 'bounds') ?? 'auto'
+    );
+    const [outputLayers, setOutputLayers] = useState<OutputLayerEntry[]>(() => {
+        const sv = lsGetCP().outputLayers as OutputLayerEntry[] | undefined;
+        if (Array.isArray(sv) && sv.length > 0) {
+            const valid = sv.map(e => ({
+                layerId: e.layerId && layerIds.includes(e.layerId) ? e.layerId : (activeLayerId ?? layerIds[0] ?? null),
+                color: e.color ?? null,
+            }));
+            return valid;
+        }
+        const defaultId = activeLayerId ?? shapeLayers[0]?.id ?? null;
+        const defaultColor = shapeLayers.find(l => l.id === defaultId)?.color ?? null;
+        return [{ layerId: defaultId, color: defaultColor }];
+    });
+    const [splitMultipolygons, setSplitMultipolygons] = useState<boolean>(() =>
+        (lsGetCP().splitMultipolygons as boolean) ?? true
+    );
+    const [assigningRule, setAssigningRule] = useState<AssigningRule>(() =>
+        (lsGetCP().assigningRule as AssigningRule) ?? 'none'
+    );
+    const [fitBgColor, setFitBgColor] = useState<string>(() =>
+        (lsGetCP().fitBgColor as string) ?? '255 255 255'
+    );
+    const [fitImageLayerId, setFitImageLayerId] = useState<string | null>(() => {
+        const sv = lsGetCP().fitImageLayerId as string | null | undefined;
+        return sv ?? null;
+    });
+    const [tileSize, setTileSize] = useState<number>(() =>
+        (lsGetCP().tileSize as number) ?? 10
+    );
+    const [colorAggregation, setColorAggregation] = useState<'mean' | 'median'>(() =>
+        (lsGetCP().colorAggregation as 'mean' | 'median') ?? 'mean'
+    );
+    const [penaltyExponent, setPenaltyExponent] = useState<number>(() =>
+        (lsGetCP().penaltyExponent as number) ?? 2
+    );
+    const [seed, setSeed] = useState<number | null>(() => {
+        const sv = lsGetCP().seed;
+        return (typeof sv === 'number') ? sv : null;
+    });
+    const [previewing, setPreviewing] = useState(false);
+    const [rerollNonce, setRerollNonce] = useState(0);
+    const suppressPreviewRef = useRef(false);
+    const previewAbortRef = useRef<AbortController | null>(null);
+    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Persist form state to localStorage
+    useEffect(() => {
+        localStorage.setItem(CP_KEY, JSON.stringify({
+            lattice, repetition, proj_meth, outputLayers,
+            splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId,
+            tileSize, colorAggregation, penaltyExponent, seed,
+        }));
+    }, [lattice, repetition, proj_meth, outputLayers, splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId, tileSize, colorAggregation, penaltyExponent, seed]);
+    /** Key (JSON body string) of the last successfully completed preview */
+    const lastCacheKeyRef = useRef<string | null>(null);
+    /** Polygons from the last successfully completed preview */
+    const lastResultRef = useRef<number[][][][] | null>(null);
+    /** Currently in-flight request, so identical concurrent triggers can share it */
+    const inFlightRef = useRef<{ key: string; promise: Promise<number[][][][] | null> } | null>(null);
+
+    // Debounced live preview whenever params change
+    useEffect(() => {
+        if (!onPreviewUpdate) return;
+
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        debounceRef.current = setTimeout(async () => {
+            // If preview was frozen after a run (and nothing meaningful changed), show cached result
+            if (suppressPreviewRef.current) {
+                suppressPreviewRef.current = false;
+                if (lastResultRef.current !== null) onPreviewUpdate(lastResultRef.current);
+                return;
+            }
+
+            if (lattice === BACKGROUND_LATTICE || lattice === '' || repetition.length === 0) {
+                onPreviewUpdate(null);
+                lastCacheKeyRef.current = null;
+                lastResultRef.current = null;
+                return;
+            }
+
+            // Build the API body (no nonce — backend ignores it anyway, but keep clean)
+            const body = { lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData };
+            // Cache key includes nonce so Re-roll always busts it
+            let key: string;
+            try {
+                key = JSON.stringify({ ...body, rerollNonce });
+            } catch {
+                key = '';
+            }
+
+            // ── Cache hit: params unchanged since last completed request ──────────
+            if (key && key === lastCacheKeyRef.current) {
+                onPreviewUpdate(lastResultRef.current);
+                return;
+            }
+
+            // ── In-flight deduplication: same request already running ─────────────
+            if (key && inFlightRef.current?.key === key) {
+                setPreviewing(true);
+                try {
+                    onPreviewUpdate(await inFlightRef.current.promise);
+                } catch { /* aborted / network */ } finally {
+                    setPreviewing(false);
+                }
+                return;
+            }
+
+            // ── New request ───────────────────────────────────────────────────────
+            previewAbortRef.current?.abort();
+            const ctrl = new AbortController();
+            previewAbortRef.current = ctrl;
+
+            const promise: Promise<number[][][][] | null> = fetch('/api/create-pattern', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: ctrl.signal,
+                body: JSON.stringify(body),
+            }).then(async res => {
+                const data = await res.json();
+                if (!res.ok) return null;
+                if (data.geoms_by_layer) {
+                    const all: number[][][][] = [];
+                    for (const layerData of Object.values(data.geoms_by_layer)) {
+                        if (Array.isArray(layerData)) {
+                            all.push(...(layerData as number[][][][]));
+                        } else if (layerData && typeof layerData === 'object' && 'cells' in (layerData as object)) {
+                            for (const cell of (layerData as {cells: {polygons: number[][][][]}[]}).cells) {
+                                all.push(...cell.polygons);
+                            }
+                        }
+                    }
+                    return all.length ? all : null;
+                }
+                return (Array.isArray(data.polygons) && data.polygons.length)
+                    ? data.polygons as number[][][][]
+                    : null;
+            }).catch(() => null);
+
+            if (key) inFlightRef.current = { key, promise };
+            setPreviewing(true);
+
+            try {
+                const result = await promise;
+                if (!ctrl.signal.aborted) {
+                    if (key) {
+                        lastCacheKeyRef.current = key;
+                        lastResultRef.current = result;
+                        inFlightRef.current = null;
+                    }
+                    onPreviewUpdate(result);
+                }
+            } catch { /* aborted */ } finally {
+                if (!ctrl.signal.aborted) setPreviewing(false);
+            }
+        }, 400);
+
+        return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+    }, [lattice, repetition, proj_meth, seed, rerollNonce, shapesData, onPreviewUpdate]);
+
+    // Clear preview on unmount
+    useEffect(() => {
+        return () => {
+            previewAbortRef.current?.abort();
+            onPreviewUpdate?.(null);
+        };
+    }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Initialize fitImageLayerId to first available image layer
+    useEffect(() => {
+        if (imageLayers && imageLayers.length > 0 && !fitImageLayerId) {
+            setFitImageLayerId(imageLayers[0].id);
+        }
+    }, [imageLayers]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+    function addRepetitionItem() {
+        setRepetition(prev => [...prev, ids[0] ?? '__empty__']);
+    }
+
+    function removeRepetitionItem(idx: number) {
+        setRepetition(prev => prev.filter((_, i) => i !== idx));
+    }
+
+    function updateRepetitionItem(idx: number, value: string) {
+        setRepetition(prev => prev.map((v, i) => (i === idx ? value : v)));
+    }
+
+    function addOutputLayerItem() {
+        const firstLayer = shapeLayers[0];
+        setOutputLayers(prev => [...prev, { layerId: firstLayer?.id ?? null, color: firstLayer?.color ?? null }]);
+    }
+
+    function removeOutputLayerItem(idx: number) {
+        setOutputLayers(prev => prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx));
+    }
+
+    function updateOutputLayerItem(idx: number, patch: Partial<OutputLayerEntry>) {
+        setOutputLayers(prev => prev.map((v, i) => i === idx ? { ...v, ...patch } : v));
+    }
+
+    function handleAddNewShapesLayer(idx: number) {
+        if (!onAddShapesLayer) return;
+        const newId = onAddShapesLayer();
+        updateOutputLayerItem(idx, { layerId: newId });
+    }
+
+    function handleRun() {
+        const rule: AssigningRule = outputLayers.length >= 2 ? assigningRule : 'none';
+        const params: CreatePatternParams = {
+            lattice,
+            face_element_repetition: repetition,
+            proj_meth,
+            seed,
+            output_layer_assignment: {
+                layers: outputLayers,
+                split_multipolygons: splitMultipolygons,
+                rule,
+                ...(rule === 'fit_colors' ? {
+                    fit_colors: {
+                        backgroundColorRgb: fitBgColor,
+                        imageLayerId: fitImageLayerId,
+                        tileSize,
+                        aggregation: colorAggregation,
+                        penaltyExponent,
+                    }
+                } : {}),
+            },
+        };
+        // If the preview cache is current, pass the result so the parent can skip the API call
+        let cached: number[][][][] | undefined;
+        try {
+            const key = JSON.stringify({ lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData, rerollNonce });
+            if (key && key === lastCacheKeyRef.current && lastResultRef.current) {
+                cached = lastResultRef.current;
+            }
+        } catch { /* ignore */ }
+        suppressPreviewRef.current = true;
+        onRun(params, cached);
+    }
+
+    return (
+        <div>
+            {/* Header */}
+            {/* <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                padding: '8px 12px', borderBottom: '1px solid #dee2e6',
+                background: '#f8f9fa', flexShrink: 0,
+            }}>
+                <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>
+                    Create Pattern
+                    {previewing && <span style={{ fontSize: '0.7rem', color: '#888', marginLeft: '6px' }}>…</span>}
+                </span>
+                <button onClick={onClose} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#666', padding: '2px', fontSize: '1.1rem', lineHeight: 1 }}>
+                    <MdClose />
+                </button>
+            </div> */}
+
+            {/* Lattice */}
+            <div style={sectionStyle}>
+                {/* <label style={{ fontWeight: 600, marginBottom: '4px', display: 'block', color: '#555' }}>
+                    Lattice
+                </label> */}
+                <Form.Select
+                    size="sm"
+                    value={lattice}
+                    onChange={e => setLattice(e.target.value)}
+                    style={{ fontSize: '0.8rem' }}
+                >
+                    <option value={BACKGROUND_LATTICE}>{BACKGROUND_LATTICE}</option>
+                    {shapeEntries.map((e, i) => (
+                        <option key={i} value={e.id}>{e.label}</option>
+                    ))}
+                </Form.Select>
+                {lattice === BACKGROUND_LATTICE && (
+                    <div style={{ fontSize: '0.73rem', color: '#888', marginTop: '3px' }}>
+                        Select a shape as lattice to enable preview
+                    </div>
+                )}
+            </div>
+
+            {/* Face Elements */}
+            <div style={{ ...sectionStyle, flex: 1 }}>
+                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                    Face Elements
+                </label>
+                <div style={{ fontSize: '0.73rem', color: '#888', marginBottom: '6px' }}>
+                    Order and repetition of shapes in lattice cells
+                </div>
+
+                {repetition.length === 0 && (
+                    <div style={{ color: '#aaa', fontSize: '0.78rem', fontStyle: 'italic', marginBottom: '6px' }}>
+                        No face elements — all cells will be empty
+                    </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '6px' }}>
+                    {repetition.map((item, idx) => (
+                        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <MdDragHandle style={{ color: '#bbb', flexShrink: 0 }} />
+                            <span style={{ color: '#999', fontSize: '0.72rem', minWidth: '1.2rem' }}>
+                                {idx + 1}.
+                            </span>
+                            <Form.Select
+                                size="sm"
+                                value={item}
+                                onChange={e => updateRepetitionItem(idx, e.target.value)}
+                                style={{ fontSize: '0.78rem', flex: 1 }}
+                            >
+                                <option value="__empty__">(empty)</option>
+                                {shapeEntries.map((e, i) => (
+                                    <option key={i} value={e.id}>{e.label}</option>
+                                ))}
+                            </Form.Select>
+                            <button
+                                onClick={() => removeRepetitionItem(idx)}
+                                style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#dc3545', padding: '1px 3px', fontSize: '0.9rem', lineHeight: 1, flexShrink: 0 }}
+                            >
+                                ×
+                            </button>
+                        </div>
+                    ))}
+                </div>
+
+                <Button
+                    size="sm"
+                    variant="outline-secondary"
+                    onClick={addRepetitionItem}
+                    disabled={shapeEntries.length === 0}
+                    style={{ fontSize: '0.76rem', padding: '2px 8px' }}
+                >
+                    <MdAdd style={{ verticalAlign: 'middle' }} /> Add Shape
+                </Button>
+            </div>
+
+            {/* Transformation */}
+            <div style={sectionStyle}>
+                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                    Transformation
+                </label>
+                <select
+                    value={proj_meth}
+                    onChange={e => setReproj_meth(e.target.value as typeof proj_meth)}
+                    style={{
+                        padding: '3px 8px', border: '1px solid #ced4da',
+                        borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
+                        background: 'white', color: '#555',
+                    }}
+                >
+                    {(['auto', 'homography', 'radial', 'mvc', 'bounds'] as const).map(t => (
+                        <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
+                    ))}
+                </select>
+            </div>
+
+            {/* Seed */}
+            <div style={sectionStyle}>
+                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                    Seed
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <input
+                        type="number"
+                        value={seed ?? ''}
+                        placeholder="random"
+                        onChange={e => {
+                            const v = e.target.value.trim();
+                            setSeed(v === '' ? null : parseInt(v, 10));
+                        }}
+                        style={{
+                            width: '90px', padding: '3px 6px', fontSize: '0.78rem',
+                            border: '1px solid #ced4da', borderRadius: '4px',
+                        }}
+                    />
+                    {seed !== null && (
+                        <button
+                            onClick={() => setSeed(null)}
+                            title="Clear seed"
+                            style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#888', fontSize: '0.85rem', lineHeight: 1, padding: '2px 4px' }}
+                        >
+                            ×
+                        </button>
+                    )}
+                    <span style={{ fontSize: '0.72rem', color: '#999' }}>
+                        {seed === null ? 'unique per run' : 'fixed realizations'}
+                    </span>
+                </div>
+            </div>
+
+            {/* Output Layers */}
+            <div style={sectionStyle}>
+                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                    Output Layers
+                </label>
+                <div style={{ fontSize: '0.73rem', color: '#888', marginBottom: '6px' }}>
+                    Assign pattern output to shapes layers
+                </div>
+
+                {outputLayers.length === 0 && (
+                    <div style={{ color: '#aaa', fontSize: '0.78rem', fontStyle: 'italic', marginBottom: '6px' }}>
+                        No output layers — pattern goes to default layer
+                    </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '6px' }}>
+                    {outputLayers.map((entry, idx) => (
+                        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ color: '#999', fontSize: '0.72rem', minWidth: '1.2rem' }}>
+                                {idx + 1}.
+                            </span>
+                            <Form.Select
+                                size="sm"
+                                value={entry.layerId ?? '__new__'}
+                                onChange={e => {
+                                    if (e.target.value === '__new__') {
+                                        handleAddNewShapesLayer(idx);
+                                    } else {
+                                        const layer = shapeLayers.find(l => l.id === e.target.value);
+                                        updateOutputLayerItem(idx, { layerId: e.target.value, color: layer?.color ?? null });
+                                    }
+                                }}
+                                style={{ fontSize: '0.75rem', flex: 1 }}
+                            >
+                                {onAddShapesLayer && (
+                                    <option value="__new__">+ New Shapes Layer</option>
+                                )}
+                                {shapeLayers.map(l => (
+                                    <option key={l.id} value={l.id}>{l.name}</option>
+                                ))}
+                            </Form.Select>
+                            <input
+                                type="color"
+                                title="Override color for this output layer"
+                                value={entry.color ? rgbStringToHex(entry.color) : '#888888'}
+                                onChange={e => updateOutputLayerItem(idx, { color: hexToRgbString(e.target.value) })}
+                                style={{ width: 24, height: 22, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer', background: 'none', flexShrink: 0, opacity: entry.color ? 1 : 0.35 }}
+                            />
+                            <button
+                                title={entry.color ? 'Clear color override' : 'No color override'}
+                                onClick={() => updateOutputLayerItem(idx, { color: entry.color ? null : '106 146 255' })}
+                                style={{ border: 'none', background: 'none', cursor: 'pointer', color: entry.color ? '#0d6efd' : '#bbb', padding: '1px 2px', fontSize: '0.7rem', lineHeight: 1, flexShrink: 0 }}
+                            >
+                                {entry.color ? '●' : '○'}
+                            </button>
+                            <button
+                                onClick={() => removeOutputLayerItem(idx)}
+                                disabled={outputLayers.length <= 1}
+                                style={{ border: 'none', background: 'none', cursor: outputLayers.length <= 1 ? 'default' : 'pointer', color: outputLayers.length <= 1 ? '#ccc' : '#dc3545', padding: '1px 3px', fontSize: '0.9rem', lineHeight: 1, flexShrink: 0 }}
+                            >
+                                ×
+                            </button>
+                        </div>
+                    ))}
+                </div>
+
+                <Button
+                    size="sm"
+                    variant="outline-secondary"
+                    onClick={addOutputLayerItem}
+                    style={{ fontSize: '0.76rem', padding: '2px 8px' }}
+                >
+                    <MdAdd style={{ verticalAlign: 'middle' }} /> Add Output Layer
+                </Button>
+            </div>
+
+            {/* Split Multipolygons */}
+            <div style={sectionStyle}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Form.Check
+                        type="checkbox"
+                        id="split-multipolygons"
+                        checked={splitMultipolygons}
+                        onChange={e => setSplitMultipolygons(e.target.checked)}
+                        label="Split Multipolygons"
+                        style={{ fontSize: '0.82rem', margin: 0 }}
+                    />
+                </div>
+            </div>
+
+            {/* Assigning Rule */}
+            {outputLayers.length >= 2 && (
+                <div style={sectionStyle}>
+                    <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                        Assigning Rule
+                    </label>
+                    <div style={{ display: 'flex', gap: '6px', marginBottom: assigningRule === 'fit_colors' ? '10px' : 0 }}>
+                        {(['none', 'fit_colors'] as AssigningRule[]).map(r => (
+                            <button key={r}
+                                onClick={() => setAssigningRule(r)}
+                                style={{
+                                    padding: '3px 10px', border: '1px solid',
+                                    borderColor: assigningRule === r ? '#0d6efd' : '#ced4da',
+                                    borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
+                                    background: assigningRule === r ? 'rgba(13,110,253,0.08)' : 'white',
+                                    color: assigningRule === r ? '#0d6efd' : '#555',
+                                    fontWeight: assigningRule === r ? 600 : 400,
+                                }}>
+                                {r === 'none' ? 'None' : 'Fit Colors'}
+                            </button>
+                        ))}
+                    </div>
+
+                    {assigningRule === 'fit_colors' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            {/* Background color */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{ fontSize: '0.78rem', color: '#555', minWidth: '110px' }}>Background Color</span>
+                                <input type="color"
+                                    value={rgbStringToHex(fitBgColor)}
+                                    onChange={e => setFitBgColor(hexToRgbString(e.target.value))}
+                                    style={{ width: 28, height: 24, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer' }} />
+                            </div>
+
+                            {/* Image layer selector */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{ fontSize: '0.78rem', color: '#555', minWidth: '110px' }}>Image Layer</span>
+                                {(!imageLayers || imageLayers.length === 0)
+                                    ? <span style={{ fontSize: '0.75rem', color: '#dc3545' }}>No image layers with data</span>
+                                    : <Form.Select size="sm"
+                                        value={fitImageLayerId ?? ''}
+                                        onChange={e => setFitImageLayerId(e.target.value || null)}
+                                        style={{ fontSize: '0.78rem', flex: 1 }}>
+                                        {imageLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                                      </Form.Select>
+                                }
+                            </div>
+
+                            {/* Precision controls */}
+                            <div style={{ borderTop: '1px solid #f0f0f0', paddingTop: '6px', marginTop: '2px' }}>
+                                <div style={{ fontSize: '0.72rem', color: '#888', marginBottom: '4px' }}>Precision</div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <span style={{ fontSize: '0.75rem', color: '#555', minWidth: '110px' }}>Tile Size (px)</span>
+                                        <Form.Control size="sm" type="number" min={1} max={100}
+                                            value={tileSize}
+                                            onChange={e => setTileSize(Math.max(1, parseInt(e.target.value) || 1))}
+                                            style={{ fontSize: '0.78rem', width: '70px' }} />
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <span style={{ fontSize: '0.75rem', color: '#555', minWidth: '110px' }}>Aggregation</span>
+                                        <div style={{ display: 'flex', gap: '4px' }}>
+                                            {(['mean', 'median'] as const).map(a => (
+                                                <button key={a} onClick={() => setColorAggregation(a)}
+                                                    style={{
+                                                        padding: '2px 8px', border: '1px solid',
+                                                        borderColor: colorAggregation === a ? '#6c757d' : '#ced4da',
+                                                        borderRadius: '4px', fontSize: '0.73rem', cursor: 'pointer',
+                                                        background: colorAggregation === a ? 'rgba(108,117,125,0.1)' : 'white',
+                                                        color: colorAggregation === a ? '#495057' : '#777',
+                                                    }}>
+                                                    {a.charAt(0).toUpperCase() + a.slice(1)}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <span style={{ fontSize: '0.75rem', color: '#555', minWidth: '110px' }}>Penalty Exp.</span>
+                                        <Form.Control size="sm" type="number" min={1} max={10} step={0.5}
+                                            value={penaltyExponent}
+                                            onChange={e => setPenaltyExponent(Math.max(1, parseFloat(e.target.value) || 2))}
+                                            style={{ fontSize: '0.78rem', width: '70px' }} />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Run button */}
+            <div style={{ padding: '10px 12px', borderTop: '1px solid #dee2e6', flexShrink: 0, background: '#fafafa' }}>
+                {error && (
+                    <div style={{ color: '#dc3545', fontSize: '0.76rem', marginBottom: '6px', wordBreak: 'break-word' }}>
+                        {error}
+                    </div>
+                )}
+                <div style={{ display: 'flex', gap: '6px' }}>
+                    <Button
+                        size="sm"
+                        variant="outline-secondary"
+                        onClick={() => {
+                            suppressPreviewRef.current = false;
+                            setRerollNonce(n => n + 1);
+                        }}
+                        disabled={isRunning || lattice === BACKGROUND_LATTICE || lattice === ''}
+                        title="Generate a new random realization"
+                        style={{ fontSize: '0.82rem', flexShrink: 0 }}
+                    >
+                        Re-roll
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={handleRun}
+                        disabled={isRunning || repetition.length === 0 || lattice === BACKGROUND_LATTICE || lattice === ''}
+                        style={{ flex: 1, fontSize: '0.82rem' }}
+                    >
+                        {isRunning ? 'Running…' : 'Create Pattern'}
+                    </Button>
+                </div>
+            </div>
+        </div>
+    );
+}

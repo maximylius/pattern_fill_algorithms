@@ -1,18 +1,19 @@
-import { useState } from 'react';
+import { useState, memo } from 'react';
 import { Button, Form, InputGroup } from 'react-bootstrap';
 import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams } from './SmartShapeForm';
 
-type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom';
+type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 
 interface ShapePropsPanelProps {
   selectedCount: number;
   onCopy: () => void;
   onCut: () => void;
   onRotate: (angleDeg: number) => void;
-  onScale: (xfact: number, yfact: number) => void;
-  onSkew: (xs: number, ys: number) => void;
+  onScale: (xfact: number, yfact: number, origin: TransformOrigin) => void;
+  onSkew: (xs: number, ys: number, origin: TransformOrigin) => void;
   onBuffer: (distance: number) => void;
   onSimplify: (tolerance: number) => void;
   onSkeleton: (kwargs: { progress: number; hole_bias: number; join_style: number; mitre_limit: number; resolution: number; simplify_tolerance: number; dist_factor: number }) => void;
@@ -28,6 +29,8 @@ interface ShapePropsPanelProps {
   onDeselect: () => void;
   selectedSmartOrigin?: { shapeName: string; args: Record<string, unknown> };
   onReroll?: () => void;
+  isTextShape?: boolean;
+  onEditText?: () => void;
   onUpdateSmartShape?: (polygons: number[][][][], dumb?: boolean, shapeName?: string, args?: Record<string, unknown>) => void;
   onPreviewSmartUpdate?: (polygons: number[][][][]) => void;
   preloadedShapesData?: SmartShapesData;
@@ -35,7 +38,7 @@ interface ShapePropsPanelProps {
   preloadedWiggleDefaults?: ShapeParams;
 }
 
-export default function ShapePropsPanel({
+function ShapePropsPanel({
   selectedCount,
   onCopy,
   onCut,
@@ -57,6 +60,8 @@ export default function ShapePropsPanel({
   onDeselect,
   selectedSmartOrigin,
   onReroll,
+  isTextShape,
+  onEditText,
   onUpdateSmartShape,
   onPreviewSmartUpdate,
   preloadedShapesData,
@@ -70,6 +75,8 @@ export default function ShapePropsPanel({
   const [scaleY, setScaleY] = useState(1);
   const [skewX, setSkewX] = useState(0);
   const [skewY, setSkewY] = useState(0);
+  const [scaleOrigin, setScaleOrigin] = useState<TransformOrigin>('center');
+  const [skewOrigin, setSkewOrigin] = useState<TransformOrigin>('center');
   const [bufferDist, setBufferDist] = useState(10);
   const [simplifyTol, setSimplifyTol] = useState(5);
   const [skelMoreExpanded, setSkelMoreExpanded] = useState(false);
@@ -148,6 +155,10 @@ export default function ShapePropsPanel({
           {selectedCount > 1 && <option value="group">Group ctr</option>}
           <option value="origin">Origin</option>
           <option value="custom">Custom</option>
+          <option value="bottom-left">Bot-L</option>
+          <option value="bottom-right">Bot-R</option>
+          <option value="top-left">Top-L</option>
+          <option value="top-right">Top-R</option>
         </Form.Select>
         {applyBtn(() => onRotate(rotateAngle))}
       </div>
@@ -191,7 +202,16 @@ export default function ShapePropsPanel({
               style={{ fontSize: '0.75rem' }} />
           </InputGroup>
         </div>
-        {applyBtn(() => onScale(scaleX, scaleY))}
+        <Form.Select size="sm" value={scaleOrigin} onChange={e => setScaleOrigin(e.target.value as TransformOrigin)}
+          style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
+          <option value="center">Center</option>
+          <option value="centroid">Centroid</option>
+          <option value="bottom-left">Bot-L</option>
+          <option value="bottom-right">Bot-R</option>
+          <option value="top-left">Top-L</option>
+          <option value="top-right">Top-R</option>
+        </Form.Select>
+        {applyBtn(() => onScale(scaleX, scaleY, scaleOrigin))}
       </div>
 
       {/* Skew */}
@@ -213,7 +233,16 @@ export default function ShapePropsPanel({
             <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
           </InputGroup>
         </div>
-        {applyBtn(() => onSkew(skewX, skewY))}
+        <Form.Select size="sm" value={skewOrigin} onChange={e => setSkewOrigin(e.target.value as TransformOrigin)}
+          style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
+          <option value="center">Center</option>
+          <option value="centroid">Centroid</option>
+          <option value="bottom-left">Bot-L</option>
+          <option value="bottom-right">Bot-R</option>
+          <option value="top-left">Top-L</option>
+          <option value="top-right">Top-R</option>
+        </Form.Select>
+        {applyBtn(() => onSkew(skewX, skewY, skewOrigin))}
       </div>
 
       {/* Buffer */}
@@ -354,6 +383,16 @@ export default function ShapePropsPanel({
         )}
       </div>
 
+      {/* Edit Text — only when a text shape is selected */}
+      {isTextShape && (
+        <div className="border-top mt-2 pt-2">
+          <Button size="sm" variant="outline-secondary" onClick={onEditText}
+            style={{ fontSize: '0.78rem', padding: '2px 10px', width: '100%' }}>
+            Edit Text
+          </Button>
+        </div>
+      )}
+
       {/* Edit Smart Shape — collapsible, only when a smart shape is selected */}
       {selectedSmartOrigin && (
         <div className="border-top mt-2 pt-1">
@@ -384,3 +423,5 @@ export default function ShapePropsPanel({
     </div>
   );
 }
+
+export default memo(ShapePropsPanel);

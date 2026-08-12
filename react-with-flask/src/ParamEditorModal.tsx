@@ -1,0 +1,328 @@
+import { useState, useEffect, useContext } from 'react';
+import { Modal, Button, Form } from 'react-bootstrap';
+import {
+    type RandomizerValue,
+    type RandomizersData,
+    type ParamInfo,
+    isRandomizerValue,
+    isSeqItem,
+    pickBestRandomizer,
+} from './ParameterRenderer';
+import { RandomizerPicker } from './SmartShapeForm';
+import { ReactivePicker, isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './ReactivePicker';
+import { ConfigStoreContext, generateConfigLabel } from './RandomizerConfigStore';
+import { CalcPicker, isCalculationValue, defaultCalculationValue, type CalculationValue } from './CalcPicker';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type ParamEditorTab = 'rand' | 'reactive' | 'calc';
+
+export type ParamEditorModalProps = {
+    show: boolean;
+    onHide: () => void;
+    /** Called with the updated value when the user clicks Set / Set All */
+    onCommit: (v: RandomizerValue | ReactiveValue | CalculationValue) => void;
+    /** Current value — determines which tab opens and pre-fills the form */
+    value?: RandomizerValue | ReactiveValue | CalculationValue | unknown;
+    randomizersData?: RandomizersData;
+    /** Full param descriptor — used to pick the best default randomizer type */
+    paramInfo?: ParamInfo;
+    /** Param metadata for smart randomizer defaults */
+    paramType?: string;
+    paramDefault?: unknown;
+    paramName?: string;
+    /** Modal title */
+    title?: string;
+    /** Module/shape name for auto-labeling saved configs (e.g. "Circular Sectors") */
+    moduleName?: string;
+    imageLayers?: LayerOption[];
+    shapeLayers?: LayerOption[];
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function initRandForType(typeName: string, rdata: RandomizersData): RandomizerValue {
+    const params = rdata[typeName] ?? [];
+    const rv: RandomizerValue = { __type__: typeName };
+    for (const p of params) {
+        if (p.name === 'size') continue;
+        rv[p.name] = p.default ?? null;
+    }
+    return rv;
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export default function ParamEditorModal({
+    show,
+    onHide,
+    onCommit,
+    value,
+    randomizersData = {},
+    paramInfo,
+    paramType,
+    paramDefault,
+    paramName,
+    title,
+    moduleName,
+    imageLayers = [],
+    shapeLayers = [],
+}: ParamEditorModalProps) {
+    const randTypes = Object.keys(randomizersData);
+    const hasRandomizers = randTypes.length > 0;
+
+    const configStore = useContext(ConfigStoreContext);
+    const layersCtx = useContext(ReactiveLayersContext);
+    const resolvedImageLayers = imageLayers.length > 0 ? imageLayers : layersCtx.imageLayers;
+    const resolvedShapeLayers = shapeLayers.length > 0 ? shapeLayers : layersCtx.shapeLayers;
+
+    // ── Tab ──────────────────────────────────────────────────────────────────
+    const [tab, setTab] = useState<ParamEditorTab>('rand');
+
+    // ── Randomizer state ─────────────────────────────────────────────────────
+    const [randValue, setRandValue] = useState<RandomizerValue | null>(null);
+
+    // ── Reactive state ───────────────────────────────────────────────────────
+    const [reactiveValue, setReactiveValue] = useState<ReactiveValue>(() => defaultReactiveValue(Object.keys(REACTIVE_REL_LABELS)[0]));
+
+    // ── Calculation state ─────────────────────────────────────────────────────
+    const [calcValue, setCalcValue] = useState<CalculationValue>(defaultCalculationValue);
+
+    // ── Link / Copy state ─────────────────────────────────────────────────────
+    const [linkCopyMode, setLinkCopyMode] = useState<'none' | 'link' | 'copy'>('none');
+    const [selectedConfigId, setSelectedConfigId] = useState('');
+
+    // ── Init on open ─────────────────────────────────────────────────────────
+    useEffect(() => {
+        if (!show) return;
+        setLinkCopyMode('none');
+        setSelectedConfigId('');
+        if (isCalculationValue(value)) {
+            setTab('calc');
+            setCalcValue({ ...value });
+        } else if (isReactiveValue(value)) {
+            setTab('reactive');
+            setReactiveValue({ ...value });
+        } else if (isRandomizerValue(value)) {
+            setTab('rand');
+            setRandValue({ ...value });
+        } else {
+            // Fresh open — default to rand if available, else reactive
+            const defaultTab: ParamEditorTab = hasRandomizers ? 'rand' : 'reactive';
+            setTab(defaultTab);
+            if (defaultTab === 'rand' && randTypes.length > 0) {
+                const bestType = pickBestRandomizer(paramInfo, randTypes);
+                setRandValue(initRandForType(bestType, randomizersData));
+            } else {
+                setReactiveValue(defaultReactiveValue(Object.keys(REACTIVE_REL_LABELS)[0]));
+            }
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [show]);
+
+    // Auto-init randValue when switching to rand tab with nothing set
+    useEffect(() => {
+        if (tab === 'rand' && !randValue && randTypes.length > 0) {
+            const bestType = pickBestRandomizer(paramInfo, randTypes);
+            setRandValue(initRandForType(bestType, randomizersData));
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tab]);
+
+    // ── Load a saved config into the form ────────────────────────────────────
+    const loadConfig = (configId: string) => {
+        const cfg = configStore.configs.find(c => c.id === configId);
+        if (!cfg) return;
+        const v = cfg.value;
+        if (isCalculationValue(v)) {
+            setTab('calc');
+            const { __config_id__: _cid, ...clean } = v as CalculationValue & { __config_id__?: string };
+            void _cid;
+            setCalcValue(clean as CalculationValue);
+        } else if (isRandomizerValue(v)) {
+            setTab('rand');
+            const { __config_id__: _cid, ...clean } = v as RandomizerValue & { __config_id__?: string };
+            void _cid;
+            setRandValue(clean as RandomizerValue);
+        } else if (isReactiveValue(v)) {
+            setTab('reactive');
+            const { __config_id__: _cid, ...clean } = v as ReactiveValue & { __config_id__?: string };
+            void _cid;
+            setReactiveValue(clean as ReactiveValue);
+        }
+    };
+
+    // ── Commit ───────────────────────────────────────────────────────────────
+    const handleCommit = () => {
+        let finalValue: RandomizerValue | ReactiveValue | CalculationValue;
+        if (tab === 'rand' && randValue) {
+            const { __config_id__: _cid, realization: _r, ...clean } = randValue as RandomizerValue & { __config_id__?: string; realization?: unknown };
+            void _cid; void _r;
+            finalValue = clean as RandomizerValue;
+        } else if (tab === 'reactive') {
+            const { __config_id__: _cid, ...clean } = reactiveValue as ReactiveValue & { __config_id__?: string };
+            void _cid;
+            finalValue = clean as ReactiveValue;
+        } else if (tab === 'calc') {
+            const { __config_id__: _cid, ...clean } = calcValue as CalculationValue & { __config_id__?: string };
+            void _cid;
+            finalValue = clean as CalculationValue;
+        } else {
+            return;
+        }
+
+        if (linkCopyMode === 'link' && selectedConfigId) {
+            // Update existing config and propagate to all linked instances
+            configStore.updateConfig(selectedConfigId, finalValue);
+            onCommit({ ...finalValue, __config_id__: selectedConfigId } as RandomizerValue | ReactiveValue | CalculationValue);
+        } else {
+            // Copy or fresh: create a new config with an auto-generated label
+            const label = generateConfigLabel(moduleName ?? 'Config', paramName, configStore.configs);
+            const id = configStore.addConfig(label, finalValue);
+            onCommit({ ...finalValue, __config_id__: id } as RandomizerValue | ReactiveValue | CalculationValue);
+        }
+
+        setLinkCopyMode('none');
+        setSelectedConfigId('');
+        onHide();
+    };
+
+    const canCommit = (tab === 'rand' && !!randValue) || tab === 'reactive' || tab === 'calc';
+    const isLinkMode = linkCopyMode === 'link' && !!selectedConfigId;
+
+    // ── Tab definitions ──────────────────────────────────────────────────────
+    const tabDefs: { key: ParamEditorTab; label: string; available: boolean }[] = [
+        { key: 'rand',     label: 'Randomizer', available: hasRandomizers },
+        { key: 'reactive', label: 'Reactive',   available: true },
+        { key: 'calc',     label: 'Calc',        available: true },
+    ];
+
+    const tabColor = (key: ParamEditorTab) => {
+        if (key === 'reactive') return { border: '#0f766e', text: '#0f766e', bg: '#f0fdf4' };
+        if (key === 'calc')     return { border: '#b45309', text: '#92400e', bg: '#fffbeb' };
+        return                         { border: '#7c3aed', text: '#5b21b6', bg: '#faf5ff' };
+    };
+
+    const hasExistingConfigs = configStore.configs.length > 0;
+
+    return (
+        <Modal show={show} onHide={onHide} size="sm" centered>
+            <Modal.Header closeButton style={{ padding: '8px 14px', borderBottom: '1px solid #dee2e6' }}>
+                <Modal.Title style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+                    {title ?? (paramName ? `Set: ${paramName}` : 'Set Parameter')}
+                </Modal.Title>
+            </Modal.Header>
+
+            <Modal.Body style={{ padding: '12px 14px' }}>
+                {/* ── Link / Copy section (shown when saved configs exist) ── */}
+                {hasExistingConfigs && (
+                    <div className="mb-3">
+                        <div className="d-flex align-items-center gap-1 flex-wrap">
+                            {(['link', 'copy'] as const).map(mode => {
+                                const active = linkCopyMode === mode;
+                                return (
+                                    <button
+                                        key={mode}
+                                        onClick={() => {
+                                            const next = active ? 'none' : mode;
+                                            setLinkCopyMode(next);
+                                            if (next === 'none') setSelectedConfigId('');
+                                        }}
+                                        style={{
+                                            fontSize: '0.72rem', padding: '2px 10px',
+                                            border: '1px solid',
+                                            borderRadius: '4px',
+                                            cursor: 'pointer',
+                                            background: active ? '#1e3a5f' : '#f8f9fa',
+                                            borderColor: active ? '#1e3a5f' : '#adb5bd',
+                                            color: active ? '#fff' : '#495057',
+                                            fontWeight: active ? 600 : 400,
+                                        }}>
+                                        {mode === 'link' ? 'Link' : 'Copy'}
+                                    </button>
+                                );
+                            })}
+
+                            {linkCopyMode !== 'none' && (
+                                <Form.Select
+                                    size="sm"
+                                    value={selectedConfigId}
+                                    onChange={e => {
+                                        setSelectedConfigId(e.target.value);
+                                        if (e.target.value) loadConfig(e.target.value);
+                                    }}
+                                    style={{ fontSize: '0.72rem', flex: 1, minWidth: '8rem' }}>
+                                    <option value="">— select config —</option>
+                                    {configStore.configs.filter(c => !isSeqItem(c.value)).map(c => (
+                                        <option key={c.id} value={c.id}>{c.label}</option>
+                                    ))}
+                                </Form.Select>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* Tab switcher */}
+                <div className="d-flex gap-1 mb-3">
+                    {tabDefs.map(t => {
+                        const active = tab === t.key;
+                        const colors = tabColor(t.key);
+                        return (
+                            <button
+                                key={t.key}
+                                onClick={() => t.available && setTab(t.key)}
+                                disabled={!t.available}
+                                style={{
+                                    fontSize: '0.75rem', padding: '3px 12px',
+                                    border: '1px solid', borderRadius: '4px',
+                                    cursor: t.available ? 'pointer' : 'not-allowed',
+                                    background: active ? colors.bg : 'white',
+                                    borderColor: active ? colors.border : '#dee2e6',
+                                    color: active ? colors.text : (t.available ? '#555' : '#ccc'),
+                                    fontWeight: active ? 600 : 400,
+                                    transition: 'all 0.1s',
+                                }}>
+                                {t.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {/* ── Randomizer form ───────────────────────────────────────── */}
+                {tab === 'rand' && hasRandomizers && (
+                    <RandomizerPicker
+                        value={randValue}
+                        onChange={v => setRandValue(v as RandomizerValue)}
+                        randomizersData={randomizersData}
+                        parentParamType={paramType}
+                        parentDefaultValue={paramDefault}
+                        parentParamName={paramName}
+                    />
+                )}
+
+                {/* ── Reactive form ─────────────────────────────────────────── */}
+                {tab === 'reactive' && (
+                    <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
+                )}
+
+                {/* ── Calculation form ─────────────────────────────────────── */}
+                {tab === 'calc' && (
+                    <CalcPicker value={calcValue} onChange={setCalcValue} />
+                )}
+            </Modal.Body>
+
+            <Modal.Footer style={{ padding: '6px 14px', borderTop: '1px solid #dee2e6' }}>
+                <Button size="sm" variant="outline-secondary" onClick={onHide}>Cancel</Button>
+                <Button size="sm" variant="primary" onClick={handleCommit} disabled={!canCommit}>
+                    {isLinkMode ? 'Set All' : 'Set'}
+                </Button>
+            </Modal.Footer>
+        </Modal>
+    );
+}

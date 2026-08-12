@@ -1,0 +1,285 @@
+import { useState, useCallback, useRef } from 'react';
+import {
+  type ImageLayer, uid, cloneImageData, pixelsToDataUrl,
+  computeImageSvgLayout,
+} from './useImageLayers';
+import { lowestUnusedLabel } from '../utils/labelUtils';
+
+// ─── Types ─────────────────────────────────────────────────────────────────
+
+export interface ShapesLayerMeta {
+  kind: 'shapes';
+  id: string;
+  name: string;
+  visible: boolean;
+  collapsed: boolean;
+  color: string | null;  // "r g b" space-separated (0-255), null = no color
+}
+
+export interface ImageLayerEntry extends ImageLayer {
+  kind: 'image';
+  autoNameBase?: string;
+}
+
+export type UnifiedLayer = ShapesLayerMeta | ImageLayerEntry;
+
+type LayerAction =
+  | { type: 'ADD';    layer: UnifiedLayer }
+  | { type: 'REMOVE'; layer: UnifiedLayer; index: number }
+  | { type: 'UPDATE'; layerId: string; prev: Partial<UnifiedLayer>; next: Partial<UnifiedLayer> }
+  | { type: 'APPLY_FILTER'; layerId: string; prevPx: ImageData | null; prevUrl: string | null; nextPx: ImageData | null; nextUrl: string | null };
+
+function makeShapesLayer(name: string): ShapesLayerMeta {
+  return { kind: 'shapes', id: uid(), name, visible: true, collapsed: false, color: null };
+}
+
+function makeImageLayer(name: string): ImageLayerEntry {
+  return {
+    kind: 'image', id: uid(), name, type: 'rgb',
+    pixels: null, dataUrl: null,
+    svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
+    opacity: 1, visible: true, collapsed: false,
+  };
+}
+
+// ─── Hook ──────────────────────────────────────────────────────────────────
+
+export function useUnifiedLayers() {
+  const defaultShapesLayer = makeShapesLayer('Shapes Layer 1');
+  const defaultImageLayer  = makeImageLayer('Image Layer 1');
+
+  const [layers, setLayers] = useState<UnifiedLayer[]>([defaultShapesLayer, defaultImageLayer]);
+  const [activeId, setActiveId] = useState<string>(defaultShapesLayer.id);
+  const [undoStack, setUndoStack] = useState<LayerAction[]>([]);
+  const [redoStack, setRedoStack] = useState<LayerAction[]>([]);
+  const layersRef = useRef<UnifiedLayer[]>([]);
+  layersRef.current = layers;
+
+  const activeLayer = layers.find(l => l.id === activeId) ?? layers[0];
+  const isImageMode = activeLayer?.kind === 'image';
+
+  const allHidden = layers.length > 0 && layers.every(l => !l.visible);
+
+  // ── Undo / Redo ────────────────────────────────────────────────────────
+
+  const pushAction = useCallback((action: LayerAction) => {
+    setUndoStack(s => [...(s.length >= 50 ? s.slice(1) : s), action]);
+    setRedoStack([]);
+  }, []);
+
+  const applyAction = useCallback((action: LayerAction, invert: boolean) => {
+    if (action.type === 'APPLY_FILTER') {
+      const px  = invert ? action.prevPx  : action.nextPx;
+      const url = invert ? action.prevUrl : action.nextUrl;
+      setLayers(ls => ls.map(l => l.id === action.layerId && l.kind === 'image'
+        ? { ...l, pixels: px, dataUrl: url } : l));
+    } else if (action.type === 'ADD') {
+      if (invert) setLayers(ls => ls.filter(l => l.id !== action.layer.id));
+      else        setLayers(ls => [...ls, action.layer]);
+    } else if (action.type === 'REMOVE') {
+      if (invert) setLayers(ls => { const n = [...ls]; n.splice(action.index, 0, action.layer); return n; });
+      else        setLayers(ls => ls.filter(l => l.id !== action.layer.id));
+    } else if (action.type === 'UPDATE') {
+      const patch = invert ? action.prev : action.next;
+      setLayers(ls => ls.map(l => l.id === action.layerId ? { ...l, ...patch } as UnifiedLayer : l));
+    }
+  }, []);
+
+  const undo = useCallback(() => {
+    setUndoStack(s => {
+      if (s.length === 0) return s;
+      const action = s[s.length - 1];
+      applyAction(action, true);
+      setRedoStack(r => [action, ...r]);
+      return s.slice(0, -1);
+    });
+  }, [applyAction]);
+
+  const redo = useCallback(() => {
+    setRedoStack(s => {
+      if (s.length === 0) return s;
+      const action = s[0];
+      applyAction(action, false);
+      setUndoStack(r => [...r, action]);
+      return s.slice(1);
+    });
+  }, [applyAction]);
+
+  // ── Layer CRUD ─────────────────────────────────────────────────────────
+
+  const setActive = useCallback((id: string) => {
+    setActiveId(id);
+    // auto-show the selected layer
+    setLayers(ls => ls.map(l => l.id === id ? { ...l, visible: true } as UnifiedLayer : l));
+  }, []);
+
+  const addShapesLayer = useCallback((): string => {
+    const n = layersRef.current.filter(l => l.kind === 'shapes').length;
+    const layer = makeShapesLayer(`Shapes Layer ${n + 1}`);
+    // Insert at top (end of array = foreground)
+    setLayers(ls => [...ls, layer]);
+    setActiveId(layer.id);
+    pushAction({ type: 'ADD', layer });
+    return layer.id;
+  }, [pushAction]);
+
+  const addImageLayer = useCallback(() => {
+    const n = layersRef.current.filter(l => l.kind === 'image').length;
+    const layer = makeImageLayer(`Image Layer ${n + 1}`);
+    // Insert just above the topmost existing image layer
+    setLayers(ls => {
+      const topImgIdx = ls.map((l, i) => ({ l, i })).filter(({ l }) => l.kind === 'image').map(({ i }) => i).pop();
+      if (topImgIdx === undefined) return [...ls, layer];
+      const next = [...ls];
+      next.splice(topImgIdx + 1, 0, layer);
+      return next;
+    });
+    setActiveId(layer.id);
+    pushAction({ type: 'ADD', layer });
+  }, [pushAction]);
+
+  const removeLayer = useCallback((id: string) => {
+    const idx = layersRef.current.findIndex(l => l.id === id);
+    const layer = layersRef.current[idx];
+    if (!layer) return;
+    pushAction({ type: 'REMOVE', layer, index: idx });
+    if (layersRef.current.length === 1) {
+      // Keep at least one shapes layer
+      const fresh = makeShapesLayer('Shapes Layer 1');
+      setLayers([fresh]);
+      setActiveId(fresh.id);
+    } else {
+      setLayers(ls => ls.filter(l => l.id !== id));
+      if (activeId === id) {
+        const next = layersRef.current.find(l => l.id !== id);
+        if (next) setActiveId(next.id);
+      }
+    }
+  }, [activeId, pushAction]);
+
+  const duplicateLayer = useCallback((id: string) => {
+    const src = layersRef.current.find(l => l.id === id);
+    if (!src) return;
+    let copy: UnifiedLayer;
+    if (src.kind === 'image') {
+      copy = {
+        ...src, id: uid(), name: `${src.name} copy`,
+        pixels: src.pixels ? cloneImageData(src.pixels) : null,
+        dataUrl: src.dataUrl,
+      } as ImageLayerEntry;
+    } else {
+      copy = { ...src, id: uid(), name: `${src.name} copy` };
+    }
+    setLayers(ls => [...ls, copy]);
+    setActiveId(copy.id);
+    pushAction({ type: 'ADD', layer: copy });
+  }, [pushAction]);
+
+  const updateLayerProps = useCallback((id: string, props: Partial<UnifiedLayer>) => {
+    const prev = layersRef.current.find(l => l.id === id);
+    if (!prev) return;
+    const prevSlice: Partial<UnifiedLayer> = {};
+    for (const k of Object.keys(props) as (keyof UnifiedLayer)[]) {
+      (prevSlice as Record<string, unknown>)[k] = prev[k as keyof typeof prev];
+    }
+    setLayers(ls => ls.map(l => l.id === id ? { ...l, ...props } as UnifiedLayer : l));
+    pushAction({ type: 'UPDATE', layerId: id, prev: prevSlice, next: props });
+  }, [pushAction]);
+
+  const toggleAllVisibility = useCallback(() => {
+    const all = layersRef.current;
+    const newVisible = !all.every(l => !l.visible);
+    setLayers(ls => ls.map(l => ({ ...l, visible: newVisible }) as UnifiedLayer));
+  }, []);
+
+  // ── Image layer operations ─────────────────────────────────────────────
+
+  const loadFromImageEl = useCallback((
+    imgEl: HTMLImageElement,
+    vbCenterX: number, vbCenterY: number, zoom: number,
+    fileName?: string,
+    layoutOverride?: { svgX: number; svgY: number; svgW: number; svgH: number }
+  ) => {
+    const layer = layersRef.current.find(l => l.id === activeId);
+    if (!layer || layer.kind !== 'image') return;
+    const c = document.createElement('canvas');
+    c.width = imgEl.naturalWidth; c.height = imgEl.naturalHeight;
+    c.getContext('2d')!.drawImage(imgEl, 0, 0);
+    const nextPx = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+    const nextUrl = c.toDataURL('image/png');
+    const layout = layoutOverride ?? computeImageSvgLayout(c.width, c.height, vbCenterX, vbCenterY, zoom);
+    const prevPx = (layer as ImageLayerEntry).pixels;
+    const prevUrl = (layer as ImageLayerEntry).dataUrl;
+
+    let namePatch: { name: string; autoNameBase: string } | undefined;
+    if (fileName) {
+      const base = fileName.replace(/\.[^.]+$/, '');
+      const currentName = layer.name;
+      const prevAutoBase = (layer as ImageLayerEntry).autoNameBase;
+      const isDefaultName = /^Image Layer \d+$/.test(currentName);
+      const isPrevAutoName = prevAutoBase != null && (
+        currentName === prevAutoBase ||
+        new RegExp(`^${prevAutoBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\d+$`).test(currentName)
+      );
+      if (isDefaultName || isPrevAutoName) {
+        const otherNames = layersRef.current.filter(l => l.id !== activeId).map(l => l.name);
+        namePatch = { name: lowestUnusedLabel(base, otherNames), autoNameBase: base };
+      }
+    }
+
+    setLayers(ls => ls.map(l => l.id === activeId
+      ? { ...l, pixels: nextPx, dataUrl: nextUrl, ...layout, visible: true, ...namePatch } as ImageLayerEntry
+      : l));
+    pushAction({ type: 'APPLY_FILTER', layerId: activeId, prevPx, prevUrl, nextPx, nextUrl });
+  }, [activeId, pushAction]);
+
+  const applyFilter = useCallback((filterFn: (px: ImageData) => ImageData) => {
+    const layer = layersRef.current.find(l => l.id === activeId) as ImageLayerEntry | undefined;
+    if (!layer?.pixels) return;
+    const prevPx = cloneImageData(layer.pixels);
+    const prevUrl = layer.dataUrl;
+    const nextPx = filterFn(layer.pixels);
+    const nextUrl = pixelsToDataUrl(nextPx);
+    setLayers(ls => ls.map(l => l.id === activeId
+      ? { ...l, pixels: nextPx, dataUrl: nextUrl } as ImageLayerEntry : l));
+    pushAction({ type: 'APPLY_FILTER', layerId: activeId, prevPx, prevUrl, nextPx, nextUrl });
+  }, [activeId, pushAction]);
+
+  const exportLayer = useCallback((layer: UnifiedLayer, format: 'png' | 'jpg') => {
+    if (layer.kind !== 'image' || !layer.pixels) return;
+    const c = document.createElement('canvas');
+    c.width = layer.pixels.width; c.height = layer.pixels.height;
+    c.getContext('2d')!.putImageData(layer.pixels, 0, 0);
+    const a = document.createElement('a');
+    a.href = c.toDataURL(format === 'jpg' ? 'image/jpeg' : 'image/png', 0.95);
+    a.download = `${layer.name.replace(/\s+/g, '_')}.${format}`;
+    a.click();
+  }, []);
+
+  const activeImageLayer = isImageMode ? (activeLayer as ImageLayerEntry) : null;
+
+  return {
+    layers,
+    setLayers,
+    activeId,
+    activeLayer,
+    activeImageLayer,
+    isImageMode,
+    allHidden,
+    undoStack,
+    redoStack,
+    setActive,
+    addShapesLayer,
+    addImageLayer,
+    removeLayer,
+    duplicateLayer,
+    updateLayerProps,
+    toggleAllVisibility,
+    loadFromImageEl,
+    applyFilter,
+    exportLayer,
+    undo,
+    redo,
+    pushAction,
+  };
+}

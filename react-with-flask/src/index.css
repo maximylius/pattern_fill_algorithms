@@ -21,6 +21,13 @@ a {
 
 #root {
   width: 100%;
+  --default-line-preview-color: 106 106 106;
+  --default-dumb-color: 106 146 255;
+  --default-simple-color: 103 176 200;
+  --default-text-color: 103 180 180;
+  --default-smart-color: 100 200 130;
+  --default-chain-color: 255 150 40; 
+  --default-lattice-color: 205 205 205; 
 }
 a:hover {
   color: #535bf2;
@@ -70,44 +77,286 @@ button:focus-visible {
   }
 }
 
-#drawing-area > svg > :is(path, polygon):not(.grid-bg) {
-  /* Base Styles */
-  stroke: #000000;
-  stroke-width: 2;
-  fill-opacity: 0.5;
-  transition: fill-opacity 0.2s ease-out, stroke-width 0.2s ease-out;
+/* --- CENTRAL CONTAINER --- */
+#drawing-area > svg {
+  transform: translateZ(0);
+  will-change: transform;
+  transition: none;
 
-  /* State: Hovered */
-  &.hovered {
-    stroke-width: 5;
-    fill-opacity: 0.7;
-    transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
+  &.smooth-zoom {
+    transition: none !important;
   }
 
-  /* State: Selected */
-  &.selected {
-    stroke-width: 4;
-    fill-opacity: 0.8;
-    
+  /* --- 1. SHAPES (Path, Polygon, and group-of-paths for multipolygons) --- */
+  & g.shapes-layer.hidden {
+    display: none;
+    pointer-events: none;
+  }
+
+  & g.shapes-layer:not(.active-layer) {
+    pointer-events: none !important;
+    & :is(path, polygon):not(.lattice-shape) {
+      stroke: none !important;
+    }
+  }
+  /* Paths directly in the layer group or one level deeper */
+  & > :is(path, polygon):not(.grid-bg),
+  & > g > :is(path, polygon):not(.grid-bg) {
+    stroke: none;
+    stroke: #000;
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
+    fill-opacity: calc(0.5 * var(--layer-opacity, 1));
+    transition: fill-opacity 0.2s ease-out, stroke-width 0.2s ease-out;
+
+    &.lattice-shape { fill: none; }
+
     &.hovered {
-      fill-opacity: 1;
+      stroke-width: 3px;
+      fill-opacity: calc(0.7 * var(--layer-opacity, 1));
+      transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
+      &.lattice-shape { fill: url(#hatch-pattern); }
+    }
+
+    &.selected {
+      stroke-width: 3px;
+      fill-opacity: calc(0.8 * var(--layer-opacity, 1));
+      &.lattice-shape { fill: url(#hatch-pattern); }
+      &.hovered { fill-opacity: calc(1 * var(--layer-opacity, 1)); }
+    }
+
+    &.line-preview {
+      pointer-events: none;
+      fill-opacity: 1 !important;
+      fill: rgb(var(--layer-color-line-preview, var(--default-line-preview-color)));
+      stroke: none !important;
+    }
+
+    &.dumb-shape     { fill: rgb(var(--layer-color-dumb,  var(--default-dumb-color))); }
+    &.simple-shape   { fill: rgb(var(--layer-simple-dumb, var(--default-simple-color))); }
+    &.text-shape     { fill: rgb(var(--layer-text-dumb,   var(--default-text-color))); }
+    &.smart-shape    { fill: rgb(var(--layer-color-smart, var(--default-smart-color))); }
+    &.chain-shape,
+    &.module-shape   { fill: rgb(var(--layer-color-chain, var(--default-chain-color))); }
+    &.selection      { fill: rgb(var(--layer-color-selection, var(--default-selection-color))); }
+  
+    &.substract-shape {
+      fill: #ff1493; /* Das typische Pink */
+      fill-opacity: 0.25;
+      stroke: #ff0000;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      opacity: 0.4;
+      pointer-events: none;
+      vector-effect: non-scaling-stroke;
+
+      /* Erzwungener Vorrang: Falls das Shape als Preview fungiert */
+      &.preview-line,
+      &.line-preview {
+        stroke: none !important; /* Entfernt den roten Stroke */
+        fill: #ff1493 !important; /* Stellt sicher, dass es pink bleibt und nicht blau/default */
+        fill-opacity: 0.25 !important;
+        opacity: 0.4 !important;
+      }
+      
+      &.fade-out {
+        animation: fadeOutSubstractShape 1s ease-out forwards;
+      }
+    }
+
+  }
+
+  /* Multipolygon groups (<g class="smart-shape …">) — style child paths using the group's class */
+  & > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
+  & > g > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path {
+    stroke: #000;
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
+    fill-opacity: calc(0.5 * var(--layer-opacity, 1));
+    transition: fill-opacity 0.2s ease-out, stroke-width 0.2s ease-out;
+  }
+
+  & > g.hovered:not(.shapes-layer) > path,
+  & > g > g.hovered:not(.shapes-layer) > path {
+    stroke-width: 3px;
+    fill-opacity: calc(0.7 * var(--layer-opacity, 1));
+    transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
+  }
+  & > g.selected:not(.shapes-layer) > path,
+  & > g > g.selected:not(.shapes-layer) > path {
+    stroke-width: 3px;
+    fill-opacity: calc(0.8 * var(--layer-opacity, 1));
+  }
+  & > g.selected.hovered:not(.shapes-layer) > path,
+  & > g > g.selected.hovered:not(.shapes-layer) > path {
+    fill-opacity: calc(1 * var(--layer-opacity, 1));
+  }
+  & > g.lattice-shape:not(.shapes-layer) > path,
+  & > g > g.lattice-shape:not(.shapes-layer) > path { fill: none; }
+
+  & > g.dumb-shape:not(.shapes-layer) > path,
+  & > g > g.dumb-shape:not(.shapes-layer) > path    { fill: rgb(var(--layer-color-dumb,  var(--default-dumb-color))); }
+  & > g.simple-shape:not(.shapes-layer) > path,
+  & > g > g.simple-shape:not(.shapes-layer) > path  { fill: rgb(var(--layer-simple-dumb, var(--default-simple-color))); }
+  & > g.text-shape:not(.shapes-layer) > path,
+  & > g > g.text-shape:not(.shapes-layer) > path    { fill: rgb(var(--layer-text-dumb,   var(--default-text-color))); }
+  & > g.smart-shape:not(.shapes-layer) > path,
+  & > g > g.smart-shape:not(.shapes-layer) > path   { fill: rgb(var(--layer-color-smart, var(--default-smart-color))); }
+  & > g.chain-shape:not(.shapes-layer) > path,
+  & > g > g.chain-shape:not(.shapes-layer) > path,
+  & > g.module-shape:not(.shapes-layer) > path,
+  & > g > g.module-shape:not(.shapes-layer) > path  { fill: rgb(var(--layer-color-chain, var(--default-chain-color))); }
+
+  /* --- 3. VERTICES --- */
+  & > g > g > circle {
+    cursor: move;
+    will-change: r;
+    vector-effect: non-scaling-stroke;
+
+    &.selected-vertex   { fill: red; r: 16px; }
+    &.unselected-vertex { fill: black; r: 8px; }
+  }
+
+  /* --- 4. AXIS & TICKS --- */
+  & line.bg-coord-axis {
+    fill: none;
+    stroke: #000;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+
+  & line.axis-tick {
+    fill: none;
+    stroke: #333;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+    will-change: opacity;
+
+    &[data-tick-level="10th"] { stroke-width: 3; }
+    &[data-tick-level="5th"]  { 
+      stroke-width: 2.25; 
+      opacity: clamp(0.3, calc(1.5 * var(--zoom, 1) - 0.2), 1);
     }
   }
 
-  /* Shape Variations using Variables for cleaner fill management */
-  &.dumb-shape   { fill: rgba(106, 146, 255, 0.4); }
-  &.smart-shape  { fill: rgba(100, 200, 130, 0.4); }
-  &.chain-shape  { fill: rgba(255, 150, 40, 0.4); }
-  &.selection    { fill: rgba(248, 236, 60, 0.35); }
+  & g.axis-ticks {
+    display: none;
+    
+    &[data-tick-spacing="25"],  &[data-tick-spacing="50"]  { display: block; opacity: clamp(0, calc(var(--zoom, 1) * 0.3 - 0.4), 1); }
+    &[data-tick-spacing="100"], &[data-tick-spacing="200"] { display: block; opacity: clamp(0, calc(var(--zoom, 1) * 0.4 - 0.1), 1); }
+    &[data-tick-spacing="300"], &[data-tick-spacing="400"],
+    &[data-tick-spacing="500"], &[data-tick-spacing="600"],
+    &[data-tick-spacing="800"], &[data-tick-spacing="1000"] { display: block; opacity: clamp(0, calc(var(--zoom, 1) * 0.2 + 0.2), 1); }
+  }
+
+  /* --- 5. GRID DOTS --- */
+  & defs > pattern > circle.grid {
+    fill: #c0c0c0;
+    r: max(3px, calc(10px - 0.5px * var(--zoom, 1)));
+    opacity: clamp(0, calc((2.0 - 1/var(--zoom, 1)) * 1000), 1);
+    will-change: r, opacity;
+  }
+
+  /* --- 6. BOUNDING BOX & HANDLES --- */
+  & .bbox-rect {
+    fill: none;
+    stroke: black;
+    stroke-dasharray: 4, 6;
+    stroke-width: calc(2px / var(--zoom, 1));
+    pointer-events: stroke;
+    
+    &.bbox-rect-old { stroke: #999; }
+  }
+
+  & .bbox-handle {
+    fill: white;
+    stroke: black;
+    stroke-width: calc(2.4px / var(--zoom, 1));
+    cursor: move;
+    will-change: fill;
+
+    &:hover  { fill: #ccc; }
+    &:active { fill: #aaa; opacity: 1; }
+    
+    &.nw, &.se { cursor: nwse-resize; }
+    &.ne, &.sw { cursor: nesw-resize; }
+    &.n,  &.s  { cursor: ns-resize; }
+    &.e,  &.w  { cursor: ew-resize; }
+  }
+
+  /* --- 7. ANCHORS & LATTICE ELEMENTS --- */
+  & :is(line, circle).circle-anchor {
+    stroke: black;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+
+  & line.circle-anchor {
+    stroke-width: 2;
+    stroke-dasharray: 4, 4;
+  }
+
+  & circle.circle-anchor {
+    fill: black;
+    r: 1;
+    stroke-width: 15;
+  }
+
+  & path.lattice-element {
+    fill: none;
+    stroke: #999;
+    stroke-width: 1;
+    stroke-dasharray: 2, 4;
+    opacity: 0.6;
+    pointer-events: none;
+    vector-effect: non-scaling-stroke;
+
+    &.center-element {
+      stroke: #0d6efd;
+      stroke-width: 2;
+      opacity: 0.9;
+    }
+  }
+
+  /* --- 8. GHOST OVERLAY --- */
+  & g.ghost-overlay :is(polygon, path) {
+    fill: rgba(13, 110, 253, 0.15);
+    stroke: rgba(13, 110, 253, 0.8);
+    stroke-width: calc(10px / var(--zoom, 1));
+    stroke-dasharray: 8 5;
+    pointer-events: none;
+    vector-effect: non-scaling-stroke;
+  }
+  
+  &#svg-background-elements { 
+    pointer-events: none; 
+  }
 }
 
-/* Vertex Styles */
-#drawing-area > svg > g > g > circle {
-  cursor: move;
-  
-  &.selected-vertex   { fill: red; }
-  &.unselected-vertex { fill: black; }
+/* --- OUTSIDE ROOT LOGIC --- */
+#drawing-area {
+  transition: --zoom 0.15s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+
+  /* Complex Grid Color Logic */
+  &.zoom-025 .grid.zoom-500,  &.zoom-050 .grid.zoom-500,
+  &.zoom-100 .grid.zoom-300,  &.zoom-200 .grid.zoom-200,
+  &.zoom-300 .grid.zoom-100,  &.zoom-500 .grid.zoom-050,
+  &.zoom-1000 .grid.zoom-050  { fill: #999; }
+
+  &.zoom-025 .grid.zoom-1000, &.zoom-050 .grid.zoom-1000,
+  &.zoom-100 .grid.zoom-500,  &.zoom-200 .grid.zoom-300,
+  &.zoom-300 .grid.zoom-200,  &.zoom-500 .grid.zoom-100,
+  &.zoom-1000 .grid.zoom-100  { fill: #666; }
 }
+
+svg.selected-bbox {
+  & > * { opacity: 0.5; }
+  &:has(> :hover) > *  { opacity: 0.9; }
+  &:has(> :active) > * { opacity: 1; }
+}
+
+
 
 
 .shape-list-item {
@@ -116,225 +365,75 @@ button:focus-visible {
   justify-content: 'space-between';
   padding: '5px';
   border-bottom: '1px solid #444';
-  background-color: #ffad6a88;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.5);
 }
 .shape-list-item.hovered {
   transition: background-color 0.01s ease-in;
-  background-color: #ffad6abb;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.7);
 }
 .shape-list-item.freehand {
-  background-color: #63afff88;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.5);
 }
 .shape-list-item.hovered.freehand {
-  background-color: #63afffbb;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.7);
 }
 .shape-list-item.selected {
-  background-color: #ffad6add;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.8);
 }
 .shape-list-item.selected.freehand {
-  background-color: #63afffdd;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.8);
 }
 .shape-list-item.hovered.selected {
-  background-color: #ffad6aff;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 1);
 }
 .shape-list-item.hovered.selected.freehand {
-  background-color: #63afffff;
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 1);
 }
 
 .shape-list-item.dumb-shape {
-  background-color: rgba(106, 146, 255, 0.15);
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.5);
 }
 .shape-list-item.dumb-shape.hovered {
-  background-color: rgba(106, 146, 255, 0.3);
+  background-color: rgb( var(--layer-color-dumb, var(--default-dumb-color)) / 0.7);
 }
 .shape-list-item.dumb-shape.selected {
-  background-color: rgba(106, 146, 255, 0.5);
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.8);
 }
 .shape-list-item.dumb-shape.selected.hovered {
-  background-color: rgba(106, 146, 255, 0.7);
+  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 1);
 }
 
 .shape-list-item.smart-shape {
-  background-color: rgba(100, 200, 130, 0.15);
+  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 0.5);
 }
 .shape-list-item.smart-shape.hovered {
-  background-color: rgba(100, 200, 130, 0.3);
+  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 0.7);
 }
 .shape-list-item.smart-shape.selected {
-  background-color: rgba(100, 200, 130, 0.5);
+  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 0.8);
 }
 .shape-list-item.smart-shape.selected.hovered {
-  background-color: rgba(100, 200, 130, 0.7);
+  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 1);
 }
 
-.shape-list-item.chain-shape {
-  background-color: rgba(255, 150, 40, 0.15);
+.shape-list-item.chain-shape, .shape-list-item.module-shape {
+  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 0.5);
 }
-.shape-list-item.chain-shape.hovered {
-  background-color: rgba(255, 150, 40, 0.3);
+.shape-list-item.chain-shape.hovered, .shape-list-item.module-shape.hovered {
+  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 0.7);
 }
-.shape-list-item.chain-shape.selected {
-  background-color: rgba(255, 150, 40, 0.5);
+.shape-list-item.chain-shape.selected, .shape-list-item.module-shape.selected {
+  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 0.8);
 }
-.shape-list-item.chain-shape.selected.hovered {
-  background-color: rgba(255, 150, 40, 0.7);
+.shape-list-item.chain-shape.selected.hovered, .shape-list-item.module-shape.selected.hovered {
+  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 1);
 }
 
 .shape-id {
   font-size: clamp(0.5rem, 1vw, 1rem);
 }
 
-line.bg-coord-axis {
-  fill: none;
-  stroke: #000;
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
-}
-/* Grid dot base styles (inside each pattern).
-   r scales inversely with zoom so dots maintain a roughly constant screen size,
-   with a minimum of 2px so they remain visible when zoomed in. */
-#drawing-area > svg > defs > pattern > circle.grid {
-  fill: #c0c0c0;
-  r: max(10px, calc(5px + 2px / (var(--zoom, 1))));
-  opacity: clamp(0, calc((2.0 - 1/var(--zoom, 1)) * 1000), 1);
-}
 
-/* Dot fill by role: finest in set = lightest, middle = medium, coarsest = darkest.
-   Zoomed-out states show coarse grids; zoomed-in states show fine grids.
-   zoom-025+050 share visible set {300,500,1000}; zoom-500+1000 share {025,050,100}. */
-
-#drawing-area.zoom-025 > svg > defs > pattern > circle.grid.zoom-500,
-#drawing-area.zoom-050 > svg > defs > pattern > circle.grid.zoom-500,
-#drawing-area.zoom-100 > svg > defs > pattern > circle.grid.zoom-300,
-#drawing-area.zoom-200 > svg > defs > pattern > circle.grid.zoom-200,
-#drawing-area.zoom-300 > svg > defs > pattern > circle.grid.zoom-100,
-#drawing-area.zoom-500 > svg > defs > pattern > circle.grid.zoom-050,
-#drawing-area.zoom-1000 > svg > defs > pattern > circle.grid.zoom-050 {
-  fill: #999;
-}
-
-#drawing-area.zoom-025 > svg > defs > pattern > circle.grid.zoom-1000,
-#drawing-area.zoom-050 > svg > defs > pattern > circle.grid.zoom-1000,
-#drawing-area.zoom-100 > svg > defs > pattern > circle.grid.zoom-500,
-#drawing-area.zoom-200 > svg > defs > pattern > circle.grid.zoom-300,
-#drawing-area.zoom-300 > svg > defs > pattern > circle.grid.zoom-200,
-#drawing-area.zoom-500 > svg > defs > pattern > circle.grid.zoom-100,
-#drawing-area.zoom-1000 > svg > defs > pattern > circle.grid.zoom-100 {
-  fill: #666;
-}
-
-/* Base: hide all background rects */
-#drawing-area > svg > rect.grid-bg {
-  display: block;
-}
-
-/* Show 3 appropriate grid layers per zoom state.
-   Coarse grids when zoomed out, fine grids when zoomed in.
-   zoom-025 + zoom-050 share visible set {300, 500, 1000}.
-   zoom-500 + zoom-1000 share visible set {025, 050, 100}. */
-
-#drawing-area.zoom-025 > svg > rect.grid-bg.zoom-300,
-#drawing-area.zoom-025 > svg > rect.grid-bg.zoom-500,
-#drawing-area.zoom-025 > svg > rect.grid-bg.zoom-1000,
-#drawing-area.zoom-050 > svg > rect.grid-bg.zoom-300,
-#drawing-area.zoom-050 > svg > rect.grid-bg.zoom-500,
-#drawing-area.zoom-050 > svg > rect.grid-bg.zoom-1000 { display: block; }
-
-#drawing-area.zoom-100 > svg > rect.grid-bg.zoom-200,
-#drawing-area.zoom-100 > svg > rect.grid-bg.zoom-300,
-#drawing-area.zoom-100 > svg > rect.grid-bg.zoom-500 { display: block; }
-
-#drawing-area.zoom-200 > svg > rect.grid-bg.zoom-100,
-#drawing-area.zoom-200 > svg > rect.grid-bg.zoom-200,
-#drawing-area.zoom-200 > svg > rect.grid-bg.zoom-300 { display: block; }
-
-#drawing-area.zoom-300 > svg > rect.grid-bg.zoom-050,
-#drawing-area.zoom-300 > svg > rect.grid-bg.zoom-100,
-#drawing-area.zoom-300 > svg > rect.grid-bg.zoom-200 { display: block; }
-
-#drawing-area.zoom-500 > svg > rect.grid-bg.zoom-025,
-#drawing-area.zoom-500 > svg > rect.grid-bg.zoom-050,
-#drawing-area.zoom-500 > svg > rect.grid-bg.zoom-100,
-#drawing-area.zoom-1000 > svg > rect.grid-bg.zoom-025,
-#drawing-area.zoom-1000 > svg > rect.grid-bg.zoom-050,
-#drawing-area.zoom-1000 > svg > rect.grid-bg.zoom-100 { display: block; }
-
-/* Bounding Box Styles for Multiple Selection */
-svg.selected-bbox > * {
-    opacity: 0.5;
-}
-svg.selected-bbox:has(> :hover) > * {
-    opacity: 0.9;
-}
-svg.selected-bbox:has(> :active) > * {
-    opacity: 1;
-}
-.bbox-rect {
-  fill: none;
-  stroke: black;
-  stroke-dasharray: 4, 6;
-  pointer-events: stroke;
-}
-
-.bbox-handle {
-  fill: white;
-  stroke: black;
-  cursor: move;
-
-  &:hover {
-    fill: #ccc;
-    /* opacity: 0.9; */
-  }
-
-  &:active {
-    fill: #aaa;
-    opacity: 1;
-  }
-}
-
-.bbox-handle.nw { cursor: nwse-resize; }
-.bbox-handle.ne { cursor: nesw-resize; }
-.bbox-handle.sw { cursor: nesw-resize; }
-.bbox-handle.se { cursor: nwse-resize; }
-
-.bbox-handle.n { cursor: ns-resize; }
-.bbox-handle.s { cursor: ns-resize; }
-.bbox-handle.e { cursor: ew-resize; }
-.bbox-handle.w { cursor: ew-resize; }
-
-/* Lattice Element Styles */
-path.lattice-element {
-  fill: none;
-  stroke: #999;
-  stroke-width: 1;
-  stroke-dasharray: 2, 4;
-  opacity: 0.6;
-  pointer-events: none;
-  vector-effect: non-scaling-stroke;
-}
-
-path.lattice-element.center-element {
-  stroke: #0d6efd;
-  stroke-width: 2;
-  opacity: 0.9;
-}
-
-/* Substract Polygon Shape Styles */
-path.substract-shape, polygon.substract-shape {
-  fill: #ff1493;
-  fill-opacity: 0.25;
-  stroke: #ff0000;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.4;
-  vector-effect: non-scaling-stroke;
-}
-
-/* Fade out animation for substract shape after drawing */
-path.substract-shape.fade-out, polygon.substract-shape.fade-out {
-  animation: fadeOutSubstractShape 1s ease-out forwards;
-}
 
 @keyframes fadeOutSubstractShape {
   0% {
@@ -344,3 +443,5 @@ path.substract-shape.fade-out, polygon.substract-shape.fade-out {
     opacity: 0;
   }
 }
+
+

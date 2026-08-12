@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useEffect, memo } from 'react';
+import { createPortal } from 'react-dom';
 import type { ShapesDict, SelectedShapeEntry } from './types';
 import { allExteriorPoints } from './svg_shape';
 
@@ -17,10 +18,9 @@ interface BboxDragState {
 }
 
 interface BoundingBoxOverlayProps {
+    svgRef: SVGSVGElement;
     selectedShapeIds: SelectedShapeEntry[];
     shapes: ShapesDict;
-    zoom: number;
-    viewBoxCenter: { x: number; y: number };
     onDragStart: (dragState: BboxDragState) => void;
     onDragEnd?: () => void;  // Called when mouse is released
     dragPreview?: BoundingBox | null;  // Shows new bbox while dragging
@@ -47,10 +47,9 @@ function computeBoundingBox(shapes: ShapesDict, selectedIds: (string | number)[]
 }
 
 export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
+    svgRef,
     selectedShapeIds,
     shapes,
-    zoom,
-    viewBoxCenter,
     onDragStart,
     onDragEnd,
     dragPreview,
@@ -63,7 +62,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     const bbox = useMemo(() => computeBoundingBox(shapes, ids), [shapes, ids]);
 
     // Set up global mouseup listener to end drag
-    React.useEffect(() => {
+    useEffect(() => {
         if (!dragPreview) return; // Only listen when actively dragging
 
         const handleMouseUp = () => {
@@ -75,11 +74,6 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     }, [dragPreview, onDragEnd]);
 
     if (ids.length < 2 || !bbox) return null;
-
-    const vbSize = 10000 / zoom;
-    const vbX = viewBoxCenter.x - vbSize / 2;
-    const vbY = viewBoxCenter.y - vbSize / 2;
-    const handleSize = vbSize * 0.006;
 
     const handleMouseDown = (corner: BboxDragState['corner']) => (e: React.MouseEvent) => {
         e.preventDefault();
@@ -98,8 +92,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
             className={'bbox-handle ' + pos}
             cx={cx}
             cy={cy}
-            r={handleSize}
-            strokeWidth={handleSize / 5}
+            r="calc(60px / var(--zoom, 1))"
             onMouseDown={handleMouseDown(pos)}
             style={{ pointerEvents: 'auto' }}
         />
@@ -107,50 +100,43 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
 
     const displayBbox = dragPreview || bbox;
 
-    return (
-        <svg
-            className='selected-bbox'
-            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 9 }}
-            viewBox={`${vbX} ${vbY} ${vbSize} ${vbSize}`}
-        >
-            <g>
-                {/* Old bounding box (greyed out during drag) */}
-                {dragPreview && (
-                    <rect
-                        className="bbox-rect"
-                        x={bbox.minX}
-                        y={bbox.minY}
-                        width={bbox.maxX - bbox.minX}
-                        height={bbox.maxY - bbox.minY}
-                        strokeWidth={handleSize / 5}
-                        opacity={0.3}
-                        stroke="#999"
-                    />
-                )}
-
-                {/* Current/new bounding box rect */}
+    return createPortal(
+        <g className='selected-shapes-bbox'>
+            {/* Old bounding box (greyed out during drag) */}
+            {dragPreview && (
                 <rect
-                    className="bbox-rect"
-                    x={displayBbox.minX}
-                    y={displayBbox.minY}
-                    width={displayBbox.maxX - displayBbox.minX}
-                    height={displayBbox.maxY - displayBbox.minY}
-                    strokeWidth={handleSize / 5}
+                    className="bbox-rect bbox-rect-old"
+                    x={bbox.minX}
+                    y={bbox.minY}
+                    width={bbox.maxX - bbox.minX}
+                    height={bbox.maxY - bbox.minY}
+                    opacity={0.3}
+                    stroke="#999"
                 />
+            )}
 
-                {/* Corner handles */}
-                {make_bbox_handle('nw', displayBbox.minX, displayBbox.minY)}
-                {make_bbox_handle('ne', displayBbox.maxX, displayBbox.minY)}
-                {make_bbox_handle('sw', displayBbox.minX, displayBbox.maxY)}
-                {make_bbox_handle('se', displayBbox.maxX, displayBbox.maxY)}
-                {/* Edge midpoint handles */}
-                {make_bbox_handle('n', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.minY)}
-                {make_bbox_handle('s', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.maxY)}
-                {make_bbox_handle('e', displayBbox.maxX, (displayBbox.minY + displayBbox.maxY) / 2)}
-                {make_bbox_handle('w', displayBbox.minX, (displayBbox.minY + displayBbox.maxY) / 2)}
-            </g>
-        </svg>
+            {/* Current/new bounding box rect */}
+            <rect
+                className="bbox-rect"
+                x={displayBbox.minX}
+                y={displayBbox.minY}
+                width={displayBbox.maxX - displayBbox.minX}
+                height={displayBbox.maxY - displayBbox.minY}
+            />
+
+            {/* Corner handles */}
+            {make_bbox_handle('nw', displayBbox.minX, displayBbox.minY)}
+            {make_bbox_handle('ne', displayBbox.maxX, displayBbox.minY)}
+            {make_bbox_handle('sw', displayBbox.minX, displayBbox.maxY)}
+            {make_bbox_handle('se', displayBbox.maxX, displayBbox.maxY)}
+            {/* Edge midpoint handles */}
+            {make_bbox_handle('n', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.minY)}
+            {make_bbox_handle('s', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.maxY)}
+            {make_bbox_handle('e', displayBbox.maxX, (displayBbox.minY + displayBbox.maxY) / 2)}
+            {make_bbox_handle('w', displayBbox.minX, (displayBbox.minY + displayBbox.maxY) / 2)}
+        </g>,
+        svgRef
     );
 };
 
-export default BoundingBoxOverlay;
+export default memo(BoundingBoxOverlay);

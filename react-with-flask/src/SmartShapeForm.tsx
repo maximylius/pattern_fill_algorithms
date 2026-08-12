@@ -1,15 +1,18 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useContext } from 'react';
+import { cachedFetch } from './apiCache';
 import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
-import { ParameterRenderer, ChipListEditor, TupleEditor, ModeSelect, parseToken, type ParamInfo, type ParamMode } from './ParameterRenderer';
+import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, parseToken, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
+import { ReactivePicker, ReactiveLayersContext, type LayerOption } from './ReactivePicker';
+import ParamEditorModal from './ParamEditorModal';
+import { CalcPicker, isCalculationValue, type CalculationValue } from './CalcPicker';
+import { ConfigStoreContext, type ConfigStore, type ConfigValue } from './RandomizerConfigStore';
 
 export type ShapeParams = ParamInfo[];
 export type SmartShapesData = Record<string, ShapeParams>;
-export type RandomizersData = Record<string, ShapeParams>;
-
-export type RandomizerValue = { __type__: string; [key: string]: unknown };
+export type { RandomizersData };
 
 const PRESETS_KEY = 'smart-shape-presets';
 
@@ -37,25 +40,144 @@ function savePresets(presets: Preset[]) {
     localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
 }
 
+const SSF_KEY = 'smart-shape-form-last';
+function lsGetSSF(): Record<string, unknown> {
+    try { return JSON.parse(localStorage.getItem(SSF_KEY) ?? 'null') ?? {}; } catch { return {}; }
+}
+
+// ---------------------------------------------------------------------------
+// Realization helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Walk the flat backend realization array and assign realized values back to
+ * the state list items (RandomizerValues).  SeqItems expand to `num` slots;
+ * RandomizerValues with size=N occupy N consecutive slots.
+ * For linked items (with __config_id__), also propagates via ConfigStore.
+ */
+function mapListRealizations(
+    stateItems: unknown[],
+    flatRealizations: (unknown | null)[],
+    configStore: ConfigStore,
+): unknown[] {
+    const result = [...stateItems];
+    let realIdx = 0;
+    for (let i = 0; i < result.length; i++) {
+        const item = result[i];
+        if (isSeqItem(item)) {
+            realIdx += item.num > 0 ? item.num : 0;
+        } else if (isRandomizerValue(item)) {
+            const sz = typeof item.size === 'number' && item.size > 1 ? item.size : 1;
+            const slice = flatRealizations.slice(realIdx, realIdx + sz).filter(v => v !== null && v !== undefined);
+            if (slice.length > 0) {
+                const realization = sz === 1 ? slice[0] : slice;
+                const configId = (item as Record<string, unknown>).__config_id__ as string | undefined;
+                const updated: RandomizerValue = { ...item, realization };
+                if (configId) configStore.updateConfig(configId, updated as ConfigValue);
+                result[i] = configId ? { ...updated, __config_id__: configId } : updated;
+            }
+            realIdx += sz;
+        } else {
+            realIdx++;
+        }
+    }
+    return result;
+}
+
+/**
+ * Merge backend `realizations` into `args`, storing each realized value inside
+ * its corresponding RandomizerValue.  For linked randomizers (those with
+ * __config_id__), also updates the ConfigStore so every shape sharing that
+ * config receives the same realization.
+ */
+function storeRealizations(
+    args: Record<string, unknown>,
+    realizations: Record<string, unknown>,
+    configStore: ConfigStore,
+): Record<string, unknown> {
+    const next = { ...args };
+    for (const [key, realized] of Object.entries(realizations)) {
+        const v = next[key];
+        if (v === undefined || v === null) continue;
+        if (isRandomizerValue(v)) {
+            const updated: RandomizerValue = { ...(v as RandomizerValue), realization: realized };
+            const configId = (v as Record<string, unknown>).__config_id__ as string | undefined;
+            if (configId) configStore.updateConfig(configId, updated as ConfigValue);
+            next[key] = configId ? { ...updated, __config_id__: configId } : updated;
+        } else if (Array.isArray(v) && Array.isArray(realized)) {
+            next[key] = mapListRealizations(v, realized as (unknown | null)[], configStore);
+        }
+    }
+    return next;
+}
+
+/**
+ * Remove the `realization` field from every RandomizerValue in `args`.
+ * For linked randomizers, also clears the realization in the ConfigStore
+ * so all other shapes sharing that config are cleared too (hierarchical sync).
+ */
+function clearRealizations(
+    args: Record<string, unknown>,
+    configStore: ConfigStore,
+): Record<string, unknown> {
+    const next = { ...args };
+    for (const [key, v] of Object.entries(next)) {
+        if (isRandomizerValue(v) && 'realization' in v) {
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            const { realization: _r, ...rest } = v as RandomizerValue & { realization: unknown };
+            const configId = (rest as Record<string, unknown>).__config_id__ as string | undefined;
+            if (configId) configStore.updateConfig(configId, rest as ConfigValue);
+            next[key] = rest;
+        } else if (Array.isArray(v)) {
+            let changed = false;
+            const updated = v.map(item => {
+                if (!isRandomizerValue(item) || !('realization' in item)) return item;
+                changed = true;
+                // eslint-disable-next-line @typescript-eslint/no-unused-vars
+                const { realization: _r, ...rest } = item as RandomizerValue & { realization: unknown };
+                const configId = (rest as Record<string, unknown>).__config_id__ as string | undefined;
+                if (configId) configStore.updateConfig(configId, rest as ConfigValue);
+                return rest;
+            });
+            if (changed) next[key] = updated;
+        }
+    }
+    return next;
+}
+
 function isFuncRepr(val: unknown): boolean {
     return typeof val === 'string' && val.startsWith('<');
 }
-function isRandomizerValue(val: unknown): val is RandomizerValue {
-    return !!val && typeof val === 'object' && '__type__' in (val as object);
-}
 function detectMode(val: unknown): ParamMode {
-    return isRandomizerValue(val) ? 'random' : 'static';
+    if (isCalculationValue(val)) return 'calc';
+    if (isReactiveValue(val)) return 'reactive';
+    if (isRandomizerValue(val)) return 'random';
+    return 'static';
+}
+
+/** Return the appropriate `size` value for a randomizer given the parent param.
+ *  null → leave blank (single value). */
+function computeDefaultSize(paramName: string, param: ParamInfo | undefined): number | null {
+    if (paramName === 'inner_cntrd_rel') return 2;
+    if (!param) return null;
+    const t = param.type;
+    if (t === 'int' || t === 'float' || t === 'bool' || t === 'str') return null;
+    if (t === 'tuple' && Array.isArray(param.default)) return (param.default as unknown[]).length || null;
+    if (t === 'list' && Array.isArray(param.default) && (param.default as unknown[]).length > 0)
+        return (param.default as unknown[]).length;
+    return null;
 }
 
 // ---------------------------------------------------------------------------
 // RandomizerPicker — searchable list of randomizer classes + sub-param form
 // ---------------------------------------------------------------------------
-export function RandomizerPicker({ value, onChange, randomizersData, parentParamType, parentDefaultValue }: {
+export function RandomizerPicker({ value, onChange, randomizersData, parentParamType, parentDefaultValue, parentParamName }: {
     value: unknown;
     onChange: (v: unknown) => void;
     randomizersData: RandomizersData;
     parentParamType?: string;
     parentDefaultValue?: unknown;
+    parentParamName?: string;
 }) {
     const rv = isRandomizerValue(value) ? value : null;
     const currentType = rv?.__type__ ?? '';
@@ -73,13 +195,21 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
+    const parentParamInfo: ParamInfo | undefined = parentParamType !== undefined
+        ? { name: parentParamName ?? '', type: parentParamType, default: parentDefaultValue } as ParamInfo
+        : undefined;
+
     const selectType = (typeName: string) => {
         const params = randomizersData[typeName] ?? [];
         const init: RandomizerValue = { __type__: typeName };
+        const defSize = computeDefaultSize(parentParamName ?? '', parentParamInfo);
         for (const p of params) {
-            // Pre-populate 'n' or 'n_steps' with list length if parent is a list type
             if ((p.name === 'n' || p.name === 'n_steps') && parentParamType === 'list' && Array.isArray(parentDefaultValue)) {
-                init[p.name] = parentDefaultValue.length;
+                init[p.name] = (parentDefaultValue as unknown[]).length;
+            } else if (p.name === 'size') {
+                init[p.name] = defSize;
+            } else if (p.name === 'choices' && (parentParamInfo?.element_options?.length ?? 0) > 0) {
+                init[p.name] = parentParamInfo!.element_options;
             } else {
                 init[p.name] = p.default ?? null;
             }
@@ -89,9 +219,11 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
         setSearch('');
     };
 
-    // Auto-select first type on mount if nothing is selected
+    // Auto-select best-fit type on mount if nothing is selected
     useEffect(() => {
-        if (!currentType && allTypes.length > 0) selectType(allTypes[0]);
+        if (!currentType && allTypes.length > 0) {
+            selectType(pickBestRandomizer(parentParamInfo, allTypes));
+        }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [allTypes.length]);
 
@@ -100,10 +232,12 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
     };
 
     const randParams = currentType ? (randomizersData[currentType] ?? []) : [];
-    const stripped = (t: string) => t.replace(/^Randomizer/, '');
+    const stripped = (t: string) => t.replace(/^Randomizer/, '').replace(/^Rand/, '');
     const filtered = search
         ? allTypes.filter(t => stripped(t).toLowerCase().includes(search.toLowerCase()))
         : allTypes;
+
+    const predeterminedSize = computeDefaultSize(parentParamName ?? '', parentParamInfo);
 
     return (
         <div>
@@ -140,10 +274,9 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
             {currentType && randParams.length > 0 && (
                 <div className="ms-1 border-start ps-2">
                     {randParams.map(p => {
-                        // Hide 'n' or 'n_steps' parameter if parent type is not 'list'
-                        if ((p.name === 'n' || p.name === 'n_steps') && parentParamType !== 'list') {
-                            return null;
-                        }
+                        if ((p.name === 'n' || p.name === 'n_steps') && parentParamType !== 'list') return null;
+                        // Hide size for single-value params (only list types can produce multiple values)
+                        if (p.name === 'size' && parentParamType !== 'list') return null;
                         return (
                             <div key={p.name} className="d-flex align-items-center gap-1 mb-1">
                                 <span style={{ minWidth: '3.5rem', fontSize: '0.7rem', color: '#555' }}>{p.name}</span>
@@ -157,64 +290,41 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
     );
 }
 
-// Simple input for primitive types (used in randomizer sub-form & wiggle sub-form)
-function renderSimpleInput(info: ParamInfo, val: unknown, onChange: (v: unknown) => void) {
-    if (info.type === 'bool') {
-        return <Form.Check type="switch" id={`si-${info.name}-${Math.random()}`} checked={!!val}
-            onChange={e => onChange(e.target.checked)} />;
-    }
-    if (info.type === 'int') {
-        return <Form.Control size="sm" type="number" step={1} value={val == null ? '' : val as number}
-            placeholder={String(info.default ?? '')}
-            onChange={e => onChange(e.target.value === '' ? null : parseInt(e.target.value))} />;
-    }
-    if (info.type === 'float') {
-        return <Form.Control size="sm" type="number" step="any" value={val == null ? '' : val as number}
-            placeholder={String(info.default ?? '')}
-            onChange={e => onChange(e.target.value === '' ? null : parseFloat(e.target.value))} />;
-    }
-    return <Form.Control size="sm" type="text" value={val as string ?? ''}
-        onChange={e => onChange(e.target.value)} />;
-}
-
-
 // Fallback used while /api/load-interface/wiggle-params is still loading
 const WIGGLE_FALLBACK: ShapeParams = [
-    { name: 'max_angle',      default: 30,   type: 'float' },
-    { name: 'step_constrain', default: 15,   type: 'float' },
-    { name: 'noise_points',   default: 20,   type: 'int'   },
-    { name: 'smoothing',      default: true, type: 'bool'  },
-    { name: 'seed',           default: null, type: 'int'   },
+    { name: 'max_angle',      default: [30],   type: 'list', element_type: 'float' },
+    { name: 'step_constrain', default: [15],   type: 'list', element_type: 'float' },
+    { name: 'noise_points',   default: [20],   type: 'list', element_type: 'int'   },
+    { name: 'smoothing',      default: [true], type: 'list', element_type: 'bool'  },
+    { name: 'seed',           default: [null], type: 'list', element_type: 'int'   },
+    { name: 'max_dist',       default: [null], type: 'list', element_type: 'float' },
 ];
 
 // ---------------------------------------------------------------------------
 // WiggleEditor — special composite for wiggle_args
 // ---------------------------------------------------------------------------
-function WiggleEditor({ value, onChange, wiggleDefaults }: {
+function WiggleEditor({ value, onChange, wiggleDefaults, randomizersData }: {
     value: unknown;
     onChange: (v: unknown) => void;
     wiggleDefaults: ShapeParams;
+    randomizersData?: RandomizersData;
 }) {
     const defs = wiggleDefaults.length > 0 ? wiggleDefaults : WIGGLE_FALLBACK;
-    const items = Array.isArray(value) && (value as unknown[]).length > 0 ? value as unknown[] : null;
-    const isEnabled = items !== null;
 
-    // Current per-param values: from items if enabled, else from defaults
-    const vals: unknown[] = defs.map((p, i) => (items != null && items[i] !== undefined ? items[i] : p.default));
+    // Enabled when value is a non-array object (dict); disabled when [] or absent
+    const isEnabled = typeof value === 'object' && value !== null && !Array.isArray(value);
+    const dict = (isEnabled ? value : {}) as Record<string, unknown[]>;
 
-    // Build the positional list, dropping trailing null/empty values (seed)
-    const buildList = (v: unknown[]): unknown[] => {
-        const arr = [...v];
-        while (arr.length > 0 && (arr[arr.length - 1] === null || arr[arr.length - 1] === ''))
-            arr.pop();
-        return arr;
+    const getParamList = (p: ParamInfo): unknown[] => {
+        const v = dict[p.name];
+        if (Array.isArray(v) && v.length > 0) return v;
+        return Array.isArray(p.default) ? p.default as unknown[] : [p.default];
     };
 
-    const handleUpdate = (i: number, v: unknown) => {
-        const next = [...vals];
-        next[i] = v;
-        onChange(buildList(next));
-    };
+    const buildDict = () => Object.fromEntries(defs.map(p => [p.name, getParamList(p)]));
+
+    const handleParamChange = (name: string, newList: unknown[]) =>
+        onChange({ ...dict, [name]: newList });
 
     const labelStyle: React.CSSProperties = { minWidth: '5.5rem', fontSize: '0.72rem' };
     const bs: React.CSSProperties = { fontSize: '0.55rem', verticalAlign: 'middle', marginLeft: '3px' };
@@ -223,25 +333,124 @@ function WiggleEditor({ value, onChange, wiggleDefaults }: {
         <div>
             <Form.Check type="switch" id="wiggle-enable" checked={isEnabled}
                 label={<span style={{ fontSize: '0.75rem' }}>wiggle</span>}
-                onChange={e => onChange(e.target.checked ? buildList(vals) : [])} />
-            {isEnabled && defs.map((p, i) => (
+                onChange={e => onChange(e.target.checked ? buildDict() : [])} />
+            {isEnabled && defs.map(p => (
                 <div key={p.name} className="d-flex align-items-center gap-2 mb-1 mt-1">
                     {p.description ? (
                         <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>{p.description}</Tooltip>}>
                             <span style={{ ...labelStyle, cursor: 'help', textDecorationLine: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '2px' }}>
                                 {p.name}
-                                {p.type && <Badge bg="secondary" style={bs}>{p.type}</Badge>}
+                                {p.element_type && <Badge bg="secondary" style={bs}>{p.element_type}</Badge>}
                             </span>
                         </OverlayTrigger>
                     ) : (
                         <span style={labelStyle}>
                             {p.name}
-                            {p.type && <Badge bg="secondary" style={bs}>{p.type}</Badge>}
+                            {p.element_type && <Badge bg="secondary" style={bs}>{p.element_type}</Badge>}
                         </span>
                     )}
-                    {renderSimpleInput({ ...p, name: `wiggle-${p.name}` }, vals[i], v => handleUpdate(i, v))}
+                    <ListEditor value={getParamList(p)} onChange={v => handleParamChange(p.name, v as unknown[])} randomizersData={randomizersData} paramName={p.name} />
                 </div>
             ))}
+        </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// InputWithRandom — wraps any static input; random/reactive modes open a modal
+// ---------------------------------------------------------------------------
+function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange, randomizersData, moduleName, children }: {
+    paramKey: string;
+    param: ParamInfo;
+    value: unknown;
+    onChange: (v: unknown) => void;
+    mode: ParamMode;
+    onModeChange: (m: ParamMode) => void;
+    randomizersData: RandomizersData;
+    moduleName?: string;
+    children: React.ReactNode;
+}) {
+    const [focused, setFocused] = useState(false);
+    const [modalShow, setModalShow] = useState(false);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const prevModeRef = useRef(mode);
+    useEffect(() => {
+        if ((mode === 'random' || mode === 'reactive' || mode === 'calc') && prevModeRef.current === 'static') {
+            setModalShow(true);
+        }
+        prevModeRef.current = mode;
+    }, [mode]);
+
+    useEffect(() => {
+        const handler = (e: MouseEvent) => {
+            if (containerRef.current && !containerRef.current.contains(e.target as Node))
+                setFocused(false);
+        };
+        document.addEventListener('mousedown', handler);
+        return () => document.removeEventListener('mousedown', handler);
+    }, []);
+
+    // Pill shown when mode is random, reactive, or calc — click to re-open modal, × to revert
+    if (mode === 'random' || mode === 'reactive' || mode === 'calc') {
+        const pillColor = mode === 'random' ? '#7c3aed' : mode === 'reactive' ? '#0f766e' : '#b45309';
+        const pillLabel = mode === 'random' ? 'Rndm' : mode === 'reactive' ? 'Rx' : 'Calc';
+        const detectCommitMode = (v: unknown): ParamMode =>
+            isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive';
+        return (
+            <>
+                <div className="d-flex align-items-center gap-1 border rounded px-2"
+                    style={{ background: '#fff', minHeight: '1.8rem', fontSize: '0.75rem', fontFamily: 'monospace', cursor: 'pointer' }}
+                    onClick={() => setModalShow(true)}>
+                    <span style={{ color: pillColor }}>{pillLabel}</span>
+                    <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onModeChange('static'); }}
+                        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: '2px' }}>
+                        ×
+                    </button>
+                </div>
+                <ParamEditorModal
+                    show={modalShow}
+                    onHide={() => setModalShow(false)}
+                    onCommit={v => { onChange(v); onModeChange(detectCommitMode(v)); }}
+                    value={value}
+                    randomizersData={randomizersData}
+                    paramType={param.type}
+                    paramDefault={param.default}
+                    paramName={paramKey}
+                    paramInfo={param}
+                    moduleName={moduleName}
+                />
+            </>
+        );
+    }
+
+    return (
+        <div ref={containerRef} style={{ position: 'relative' }} onFocus={() => setFocused(true)}>
+            {children}
+            {focused && (
+                <div style={{
+                    position: 'absolute', left: 0, right: 0, zIndex: 1050,
+                    background: 'white', border: '1px solid #dee2e6', borderRadius: '4px',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.15)', marginTop: '2px',
+                }}>
+                    {Object.keys(randomizersData).length > 0 && (
+                        <button
+                            onMouseDown={e => { e.preventDefault(); onModeChange('random'); setFocused(false); setModalShow(true); }}
+                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#7c3aed' }}>
+                            Rndm
+                        </button>
+                    )}
+                    <button
+                        onMouseDown={e => { e.preventDefault(); onModeChange('reactive'); setFocused(false); setModalShow(true); }}
+                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#0f766e' }}>
+                        Reactive
+                    </button>
+                    <button
+                        onMouseDown={e => { e.preventDefault(); onModeChange('calc'); setFocused(false); setModalShow(true); }}
+                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#b45309' }}>
+                        Calc
+                    </button>
+                </div>
+            )}
         </div>
     );
 }
@@ -255,34 +464,54 @@ function renderInput(
     val: unknown,
     onChange: (v: unknown) => void,
     mode: ParamMode,
+    onModeChange: (m: ParamMode) => void,
     randomizersData: RandomizersData,
     wiggleDefaults: ShapeParams,
+    moduleName?: string,
 ) {
-    if (mode === 'random') {
-        return <RandomizerPicker value={val} onChange={onChange} randomizersData={randomizersData} parentParamType={info.type} parentDefaultValue={info.default} />;
-    }
-    if (mode === 'reactive') {
-        return <span style={{ fontSize: '0.72rem', color: '#888', fontStyle: 'italic' }}>Reactive modules not yet available</span>;
+    if (key === 'wiggle_args') return <WiggleEditor value={val} onChange={onChange} wiggleDefaults={wiggleDefaults} randomizersData={randomizersData} />;
+
+    // List inputs: static mode shows ListEditor with per-element randomizer support;
+    // random mode replaces the whole list with a single randomizer.
+    if (info.type === 'list') {
+        if (mode === 'random') return <RandomizerPicker value={val} onChange={onChange} randomizersData={randomizersData} parentParamType={info.type} parentDefaultValue={info.default} parentParamName={key} />;
+        if (mode === 'reactive') return <div style={{ padding: '6px 8px', border: '1px solid #d1fae5', borderRadius: '4px', background: '#f0fdf4' }}><ReactivePicker value={val} onChange={onChange} /></div>;
+        if (mode === 'calc') return <div style={{ padding: '6px 8px', border: '1px solid #fde68a', borderRadius: '4px', background: '#fffbeb' }}><CalcPicker value={val as CalculationValue} onChange={onChange} /></div>;
+        return <ListEditor value={val} onChange={onChange} randomizersData={randomizersData} moduleName={moduleName} paramName={key} />;
     }
 
-    if (key === 'wiggle_args') return <WiggleEditor value={val} onChange={onChange} wiggleDefaults={wiggleDefaults} />;
-    if (info.type === 'tuple') return <TupleEditor value={val} info={info} onChange={onChange} />;
-    if (info.type === 'list') return <ChipListEditor value={val} onChange={onChange} />;
-    if (info.type === 'bool') {
-        return <Form.Check type="switch" id={`param-${key}`} checked={!!val}
-            onChange={e => onChange(e.target.checked)} />;
-    }
-    if (info.type === 'int') {
-        return <Form.Control size="sm" type="number" step={1} value={val as number ?? ''}
-            onChange={e => onChange(e.target.value === '' ? '' : parseInt(e.target.value))} />;
-    }
-    if (info.type === 'float') {
-        const step = key === 'apex' ? 0.01 : 'any';
-        return <Form.Control size="sm" type="number" step={step} value={val as number ?? ''}
-            onChange={e => onChange(e.target.value === '' ? '' : parseFloat(e.target.value))} />;
-    }
-    return <Form.Control size="sm" type="text" value={val as string ?? ''}
-        onChange={e => onChange(e.target.value)} />;
+    const cp = constraintsToInputProps(info.constraints);
+    const staticInput = (() => {
+        if (info.type === 'tuple') return <TupleEditor value={val} info={info} onChange={onChange} />;
+        if (info.type === 'bool') {
+            return <Form.Check type="switch" id={`param-${key}`} checked={!!val}
+                onChange={e => onChange(e.target.checked)} />;
+        }
+        const nullable = info.has_default === true && info.default === null;
+        if (info.type === 'int') {
+            return <Form.Control size="sm" type="number" step={cp.step ?? 1} min={cp.min} max={cp.max}
+                value={val == null ? '' : val as number}
+                placeholder={nullable ? 'None' : undefined}
+                onChange={e => onChange(e.target.value === '' ? (nullable ? null : '') : parseInt(e.target.value))} />;
+        }
+        if (info.type === 'float') {
+            const step = key === 'apex' ? 0.01 : (cp.step ?? 'any');
+            return <Form.Control size="sm" type="number" step={step} min={cp.min} max={cp.max}
+                value={val == null ? '' : val as number}
+                placeholder={nullable ? 'None' : undefined}
+                onChange={e => onChange(e.target.value === '' ? (nullable ? null : '') : parseFloat(e.target.value))} />;
+        }
+        return <Form.Control size="sm" type="text" value={val as string ?? ''}
+            onChange={e => onChange(e.target.value)} />;
+    })();
+
+    return (
+        <InputWithRandom paramKey={key} param={info} value={val} onChange={onChange}
+            mode={mode} onModeChange={onModeChange} randomizersData={randomizersData}
+            moduleName={moduleName}>
+            {staticInput}
+        </InputWithRandom>
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +519,29 @@ function renderInput(
 // ---------------------------------------------------------------------------
 function toDumbLabel(label: string): string {
     return label.replace(/Smart/g, 'Dumb').replace(/smart/g, 'dumb');
+}
+
+function isParamValueEmpty(p: ParamInfo, val: unknown): boolean {
+    if (p.type === 'bool') return false;
+    if (p.type === 'list') return !Array.isArray(val) || (val as unknown[]).length === 0;
+    return val === null || val === undefined || val === '';
+}
+
+function computeInvalidParams(
+    params: ParamInfo[],
+    args: Record<string, unknown>,
+    modes: Record<string, ParamMode>,
+): Set<string> {
+    const invalid = new Set<string>();
+    for (const p of params) {
+        // Skip if param has any default (including None) — only truly required params have has_default=false
+        if (p.has_default !== false) continue;
+        if (isFuncRepr(p.default) || p.name === 'plot') continue;
+        const mode = modes[p.name] ?? 'static';
+        if (mode !== 'static') continue; // randomizer / reactive → valid
+        if (isParamValueEmpty(p, args[p.name])) invalid.add(p.name);
+    }
+    return invalid;
 }
 
 function lowestUnusedLabel(base: string, existingLabels: string[]): string {
@@ -320,9 +572,13 @@ type SmartShapeFormProps = {
     preloadedShapesData?: SmartShapesData;
     preloadedRandomizersData?: RandomizersData;
     preloadedWiggleDefaults?: ShapeParams;
+    /** When provided, enables the SVG anchor pick button */
+    onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
+    imageLayers?: LayerOption[];
+    shapeLayers?: LayerOption[];
 };
 
-export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults }: SmartShapeFormProps) {
+export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [] }: SmartShapeFormProps) {
     const [shapesData, setShapesData] = useState<SmartShapesData>({});
     const [randomizersData, setRandomizersData] = useState<RandomizersData>({});
     const [wiggleDefaults, setWiggleDefaults] = useState<ShapeParams>([]);
@@ -338,11 +594,68 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const [anchorPickPending, setAnchorPickPending] = useState(false);
+
     const containerRef = useRef<HTMLDivElement>(null);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const onPreviewUpdateRef = useRef(onPreviewUpdate);
+    const argsRef = useRef(args);
+    const selectedShapeRef = useRef(selectedShape);
+    const scaleRef = useRef(scale);
+    /** AbortController for any in-flight preview fetch */
+    const previewAbortRef = useRef<AbortController | null>(null);
+    /** Cache key (serialised body) of the last completed preview */
+    const lastPreviewKeyRef = useRef<string | null>(null);
+    /** Result from the last completed preview */
+    const lastPreviewResultRef = useRef<{ polygons: number[][][][]; realizations: Record<string, unknown> } | null>(null);
+    /** Currently in-flight promise — shared if same key fires twice during debounce */
+    const inFlightPreviewRef = useRef<{ key: string; promise: Promise<{ polygons: number[][][][]; realizations: Record<string, unknown> } | null> } | null>(null);
+
+    // Subscribe to linked config updates — propagate new value to all args that share the same __config_id__
+    const configStore = useContext(ConfigStoreContext);
+    // Stable ref so fetchPreview (useCallback with no deps) can always read the latest configStore
+    const configStoreRef = useRef(configStore);
+    useEffect(() => { configStoreRef.current = configStore; }, [configStore]);
+    useEffect(() => {
+        return configStore.subscribeToUpdate((id, newValue) => {
+            setArgs(prev => {
+                let globalChanged = false;
+                const next = { ...prev };
+                for (const key of Object.keys(next)) {
+                    const v = next[key];
+                    if (Array.isArray(v)) {
+                        // Scan list items (SeqItem, RandomizerValue, ReactiveValue) for linked configs
+                        let listChanged = false;
+                        const updated = v.map(item => {
+                            if (item && typeof item === 'object' &&
+                                (item as Record<string, unknown>).__config_id__ === id) {
+                                listChanged = true;
+                                return { ...newValue, __config_id__: id };
+                            }
+                            return item;
+                        });
+                        if (listChanged) { next[key] = updated; globalChanged = true; }
+                    } else if (v && typeof v === 'object' && !Array.isArray(v) &&
+                        (v as Record<string, unknown>).__config_id__ === id) {
+                        next[key] = { ...newValue, __config_id__: id };
+                        globalChanged = true;
+                    }
+                }
+                return globalChanged ? next : prev;
+            });
+        });
+    }, [configStore.subscribeToUpdate]);
     useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
     useEffect(() => { onPreviewUpdateRef.current = onPreviewUpdate; }, [onPreviewUpdate]);
+    useEffect(() => { argsRef.current = args; }, [args]);
+    useEffect(() => { selectedShapeRef.current = selectedShape; }, [selectedShape]);
+    useEffect(() => { scaleRef.current = scale; }, [scale]);
+
+    // Persist insert-mode form state
+    useEffect(() => {
+        if (mode !== 'insert' || !selectedShape) return;
+        localStorage.setItem(SSF_KEY, JSON.stringify({ selectedShape, args, modes, scale, scaleMode }));
+    }, [mode, selectedShape, args, modes, scale, scaleMode]);
 
     // Auto-update instance name when shape selection changes
     useEffect(() => {
@@ -352,30 +665,37 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
 
     // Load shapes + randomizers — use preloaded data if available, otherwise fetch
     useEffect(() => {
+        const pickAndApply = (data: SmartShapesData) => {
+            if (initialShapeName && data[initialShapeName]) {
+                applySelection(initialShapeName, data, initialArgs);
+                return;
+            }
+            if (mode === 'insert') {
+                const sv = lsGetSSF();
+                const savedShape = typeof sv.selectedShape === 'string' ? sv.selectedShape : null;
+                if (savedShape && data[savedShape]) {
+                    applySelection(savedShape, data,
+                        sv.args as Record<string, unknown> | undefined,
+                        sv.modes as Record<string, ParamMode> | undefined,
+                    );
+                    if (Array.isArray(sv.scale) && sv.scale.length === 2) setScale(sv.scale as [number, number]);
+                    if (typeof sv.scaleMode === 'string') setScaleMode(sv.scaleMode as ParamMode);
+                    return;
+                }
+            }
+            const fallback = data['create_circle_sectors'] ? 'create_circle_sectors' : Object.keys(data)[0];
+            if (fallback) applySelection(fallback, data);
+        };
+
         if (preloadedShapesData) {
             setShapesData(preloadedShapesData);
-            if (initialShapeName && preloadedShapesData[initialShapeName]) {
-                applySelection(initialShapeName, preloadedShapesData, initialArgs);
-            } else if (preloadedShapesData['create_circle_sectors']) {
-                applySelection('create_circle_sectors', preloadedShapesData);
-            } else {
-                const first = Object.keys(preloadedShapesData)[0];
-                if (first) applySelection(first, preloadedShapesData);
-            }
+            pickAndApply(preloadedShapesData);
         } else {
-            fetch('/api/load-interface/smart-shapes')
-                .then(r => r.json())
-                .then((data: SmartShapesData & { error?: string; traceback?: string }) => {
+            cachedFetch<SmartShapesData & { error?: string; traceback?: string }>('/api/load-interface/smart-shapes')
+                .then((data) => {
                     if (data.error) { setError(`Failed to load shapes: ${data.error}\n${data.traceback ?? ''}`); return; }
                     setShapesData(data);
-                    if (initialShapeName && data[initialShapeName]) {
-                        applySelection(initialShapeName, data, initialArgs);
-                    } else if (data['create_circle_sectors']) {
-                        applySelection('create_circle_sectors', data);
-                    } else {
-                        const first = Object.keys(data)[0];
-                        if (first) applySelection(first, data);
-                    }
+                    pickAndApply(data);
                 })
                 .catch(e => setError(`Network error: ${e}`));
         }
@@ -383,13 +703,13 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         if (preloadedRandomizersData) {
             setRandomizersData(preloadedRandomizersData);
         } else {
-            fetch('/api/load-interface/randomizers').then(r => r.json()).then(setRandomizersData).catch(console.error);
+            cachedFetch('/api/load-interface/randomizers').then(setRandomizersData).catch(console.error);
         }
 
         if (preloadedWiggleDefaults) {
             setWiggleDefaults(preloadedWiggleDefaults);
         } else {
-            fetch('/api/load-interface/wiggle-params').then(r => r.json()).then(setWiggleDefaults).catch(console.error);
+            cachedFetch('/api/load-interface/wiggle-params').then(setWiggleDefaults).catch(console.error);
         }
     }, []);
 
@@ -407,30 +727,80 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         if (!shapeName) return;
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(async () => {
-            setIsLoading(true);
-            setError(null);
-            try {
-                const resp = await fetch('/api/load-interface/smart-shapes/generate', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ shape_name: shapeName, args: currentArgs, scale: currentScale }),
-                });
+            // Serialise body — key doubles as the fetch body string
+            let key: string;
+            const bodyObj = { shape_name: shapeName, args: prepareArgsForApi(currentArgs), scale: currentScale };
+            try { key = JSON.stringify(bodyObj); } catch { key = ''; }
+
+            // ── Cache hit ─────────────────────────────────────────────────────
+            if (key && key === lastPreviewKeyRef.current && lastPreviewResultRef.current) {
+                const cached = lastPreviewResultRef.current;
+                setCurrentPolygons(cached.polygons);
+                onPreviewUpdateRef.current(cached.polygons);
+                return;
+            }
+
+            // ── In-flight deduplication ───────────────────────────────────────
+            if (key && inFlightPreviewRef.current?.key === key) {
+                setIsLoading(true);
+                try {
+                    const result = await inFlightPreviewRef.current.promise;
+                    if (result) {
+                        setCurrentPolygons(result.polygons);
+                        onPreviewUpdateRef.current(result.polygons);
+                        if (result.realizations && Object.keys(result.realizations).length > 0)
+                            setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
+                    }
+                } catch { /* aborted */ } finally { setIsLoading(false); }
+                return;
+            }
+
+            // ── New request ───────────────────────────────────────────────────
+            previewAbortRef.current?.abort();
+            const ctrl = new AbortController();
+            previewAbortRef.current = ctrl;
+
+            type PreviewResult = { polygons: number[][][][]; realizations: Record<string, unknown> } | null;
+            const promise: Promise<PreviewResult> = fetch('/api/load-interface/smart-shapes/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: ctrl.signal,
+                body: key || JSON.stringify(bodyObj),
+            }).then(async resp => {
                 if (!resp.ok) {
                     const text = await resp.text();
                     const match = text.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
-                    setError(match ? match[1].trim() : `HTTP ${resp.status}`);
-                    return;
+                    throw new Error(match ? match[1].trim() : `HTTP ${resp.status}`);
                 }
                 const data = await resp.json();
-                if (data.error) { setError(data.error); return; }
-                if (data.polygons) {
-                    setCurrentPolygons(data.polygons);
-                    onPreviewUpdateRef.current(data.polygons);
+                if (data.error) throw new Error(data.error);
+                if (!data.polygons) return null;
+                return { polygons: data.polygons as number[][][][], realizations: (data.realizations ?? {}) as Record<string, unknown> };
+            }).catch(err => { if (!ctrl.signal.aborted) throw err; return null; });
+
+            if (key) inFlightPreviewRef.current = { key, promise };
+            setIsLoading(true);
+            setError(null);
+
+            try {
+                const result = await promise;
+                if (!ctrl.signal.aborted) {
+                    if (key) {
+                        lastPreviewKeyRef.current = key;
+                        lastPreviewResultRef.current = result;
+                        inFlightPreviewRef.current = null;
+                    }
+                    if (result) {
+                        setCurrentPolygons(result.polygons);
+                        onPreviewUpdateRef.current(result.polygons);
+                        if (result.realizations && Object.keys(result.realizations).length > 0)
+                            setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
+                    }
                 }
             } catch (e) {
-                setError(String(e));
+                if (!ctrl.signal.aborted) setError(String(e));
             } finally {
-                setIsLoading(false);
+                if (!ctrl.signal.aborted) setIsLoading(false);
             }
         }, 300);
     }, []);
@@ -439,6 +809,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         setSelectedShape(name);
         setSearch('');
         setDropdownOpen(false);
+        setAnchorPickPending(false);
         const defaults: Record<string, unknown> = {};
         for (const p of data[name] ?? [])
             defaults[p.name] = p.default ?? '';
@@ -459,30 +830,50 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         setModes(newModes);
         setScale([1, 1]);
         setScaleMode('static');
-        fetchPreview(name, newArgs, [1, 1]);
+        const newShapeParams = (data[name] ?? []).filter(p => !isFuncRepr(p.default) && p.name !== 'plot');
+        const newInvalid = computeInvalidParams(newShapeParams, newArgs, newModes);
+        if (newInvalid.size === 0) fetchPreview(name, newArgs, [1, 1]);
     };
 
     const handleArgChange = (key: string, val: unknown) => {
         const newArgs = { ...args, [key]: val };
         setArgs(newArgs);
-        fetchPreview(selectedShape, newArgs, scale);
+        const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+        if (newInvalid.size === 0) fetchPreview(selectedShape, newArgs, scale);
     };
 
     const handleModeChange = (paramName: string, newMode: ParamMode) => {
+        const newModes = { ...modes, [paramName]: newMode };
         setModes(prev => ({ ...prev, [paramName]: newMode }));
         if (newMode === 'random') {
             if (!isRandomizerValue(args[paramName])) {
                 const allTypes = Object.keys(randomizersData);
                 if (allTypes.length > 0) {
-                    const typeName = allTypes[0];
+                    const paramDef = shapeParams.find(p => p.name === paramName);
+                    const typeName = pickBestRandomizer(paramDef, allTypes);
                     const init: RandomizerValue = { __type__: typeName };
-                    for (const p of randomizersData[typeName] ?? []) init[p.name] = p.default ?? null;
+                    const defSize = computeDefaultSize(paramName, paramDef);
+                    for (const p of randomizersData[typeName] ?? []) {
+                        if (p.name === 'size') {
+                            init[p.name] = defSize;
+                        } else if (p.name === 'choices' && (paramDef?.element_options?.length ?? 0) > 0) {
+                            init[p.name] = paramDef!.element_options;
+                        } else if ((p.name === 'n' || p.name === 'n_steps') && paramDef?.type === 'list' && Array.isArray(paramDef.default)) {
+                            init[p.name] = (paramDef.default as unknown[]).length;
+                        } else {
+                            init[p.name] = p.default ?? null;
+                        }
+                    }
                     handleArgChange(paramName, init);
                 }
             }
         } else if (newMode === 'static') {
             const paramDef = shapeParams.find(p => p.name === paramName);
             handleArgChange(paramName, paramDef?.default ?? '');
+        } else if (newMode === 'reactive' || newMode === 'calc') {
+            // No arg change — check validity with updated modes and fetch if valid
+            const newInvalid = computeInvalidParams(visibleParams, args, newModes);
+            if (newInvalid.size === 0) fetchPreview(selectedShape, args, scale);
         }
     };
 
@@ -512,10 +903,15 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [instanceName, setInstanceName] = useState('');
     const shapeParams = selectedShape ? (shapesData[selectedShape] ?? []) : [];
     const visibleParams = shapeParams.filter(p => !isFuncRepr(p.default) && p.name !== 'plot');
+    const hasAnchorParams = visibleParams.some(p => p.name === 'anchor_x');
+    const renderableParams = visibleParams.filter(p => p.name !== 'anchor_x' && p.name !== 'anchor_y');
     const hasRandomParams = Object.values(modes).some(m => m === 'random');
+    const invalidParams = computeInvalidParams(visibleParams, args, modes);
+    const isFormValid = invalidParams.size === 0;
 
     return (
-        <div className="border rounded p-2 mb-2 bg-white shadow-sm" style={{ fontSize: '0.8rem' }}>
+        <ReactiveLayersContext.Provider value={{ imageLayers, shapeLayers }}>
+        <div className="bg-white border-bottom" style={{ fontSize: '0.8rem' }}>
             {/* Header */}
             <div className="d-flex justify-content-between align-items-center mb-2">
                 <span className="fw-semibold d-flex align-items-center gap-1" style={{ fontSize: '0.85rem' }}>
@@ -526,8 +922,14 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                     <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>Reroll random values</Tooltip>}>
                         <span>
                             <Button variant="outline-secondary" size="sm"
-                                disabled={!hasRandomParams}
-                                onClick={() => fetchPreview(selectedShape, args, scale)}
+                                disabled={!hasRandomParams || !isFormValid}
+                                onClick={() => {
+                                    // Clear stored realizations so the backend re-randomizes.
+                                    // For linked randomizers, clearRealizations propagates via ConfigStore.
+                                    const clearedArgs = clearRealizations(args, configStore);
+                                    setArgs(clearedArgs);
+                                    fetchPreview(selectedShape, clearedArgs, scale);
+                                }}
                                 style={{ lineHeight: 1, padding: '1px 6px', color: hasRandomParams ? undefined : '#ccc' }}>
                                 <GiRollingDices />
                             </Button>
@@ -552,7 +954,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                     <div className="border rounded bg-white shadow"
                         style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200, maxHeight: '200px', overflowY: 'auto' }}>
                         {(() => {
-                            const latticeNames = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Kairo-Pentagon Lattice', 'Octagon Square Lattice', 'Triangle Lattice'];
+                            const latticeNames = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Kairo-Pentagon Lattice', 'Octagon Square Lattice', 'Triangle Lattice', 'Spiral Lattice'];
                             const functionNames = filteredShapeNames.filter(n => !latticeNames.includes(n));
                             const filteredLattices = filteredShapeNames.filter(n => latticeNames.includes(n));
                             return (
@@ -598,14 +1000,14 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             {!collapsed && error && <div className="text-danger mb-1" style={{ fontSize: '0.75rem' }}>{error}</div>}
             {!collapsed && selectedShape && (
                 <div>
-                    {visibleParams.map((p, i) => {
+                    {renderableParams.map((p, i) => {
                         const mode = modes[p.name] ?? 'static';
                         const isWiggle = p.name === 'wiggle_args';
                         const rowBg = i % 2 === 0 ? '#f4f4f4' : 'transparent';
                         if (isWiggle) {
                             return (
                                 <Form.Group key={p.name} className="mb-0 px-1 py-1" style={{ background: rowBg, borderRadius: '3px' }}>
-                                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, randomizersData, wiggleDefaults)}
+                                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
                                 </Form.Group>
                             );
                         }
@@ -619,17 +1021,81 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                     ) : (
                                         <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }} title={p.name}>{p.name}</span>
                                     )}
-                                    <div className="d-flex align-items-center gap-1 mt-1">
-                                        <ModeSelect mode={mode} onChange={m => handleModeChange(p.name, m)} />
-                                        {p.type && <Badge bg="secondary" style={{ fontSize: '0.6rem' }}>{p.type}</Badge>}
-                                    </div>
+                                    {p.type && <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>{p.type}</Badge>}
                                 </div>
-                                <div className="flex-grow-1">
-                                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, randomizersData, wiggleDefaults)}
+                                <div className="flex-grow-1" style={invalidParams.has(p.name) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
                                 </div>
                             </Form.Group>
                         );
                     })}
+
+                    {/* Anchor widget — replaces separate anchor_x / anchor_y rows */}
+                    {hasAnchorParams && (() => {
+                        const rowBg = renderableParams.length % 2 === 0 ? '#f4f4f4' : 'transparent';
+                        const ax = (args.anchor_x as number) ?? 0;
+                        const ay = (args.anchor_y as number) ?? 0;
+                        const isDefault = ax === 0 && ay === 0;
+                        const handleAnchorChange = (x: number, y: number) => {
+                            const newArgs = { ...argsRef.current, anchor_x: x, anchor_y: y };
+                            setArgs(newArgs);
+                            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+                            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs, scaleRef.current);
+                        };
+                        const smallBtn = {
+                            fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6' as string,
+                            borderRadius: '3px', cursor: 'pointer' as const, background: 'white',
+                            lineHeight: '1.4', whiteSpace: 'nowrap' as const,
+                        };
+                        return (
+                            <Form.Group className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
+                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                                    <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>anchor</span>
+                                    <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
+                                </div>
+                                <div className="flex-grow-1">
+                                    <div className="d-flex gap-1 align-items-center flex-wrap">
+                                        <Form.Control size="sm" type="number" step="any"
+                                            value={ax}
+                                            onChange={e => handleAnchorChange(parseFloat(e.target.value) || 0, ay)}
+                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                            placeholder="x"
+                                        />
+                                        <Form.Control size="sm" type="number" step="any"
+                                            value={ay}
+                                            onChange={e => handleAnchorChange(ax, parseFloat(e.target.value) || 0)}
+                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                            placeholder="y"
+                                        />
+                                        {!isDefault && (
+                                            <button onClick={() => handleAnchorChange(0, 0)} style={{ ...smallBtn, color: '#888' }} title="Reset to center">
+                                                ↺
+                                            </button>
+                                        )}
+                                        {onStartAnchorPick && (
+                                            <button
+                                                onClick={() => {
+                                                    setAnchorPickPending(true);
+                                                    onStartAnchorPick((x, y) => {
+                                                        setAnchorPickPending(false);
+                                                        handleAnchorChange(x, y);
+                                                    });
+                                                }}
+                                                style={{
+                                                    ...smallBtn,
+                                                    background: anchorPickPending ? '#dbeafe' : 'white',
+                                                    borderColor: anchorPickPending ? '#3b82f6' : '#dee2e6',
+                                                    color: anchorPickPending ? '#1d4ed8' : '#555',
+                                                }}
+                                                title="Click on the canvas to set anchor">
+                                                {anchorPickPending ? '⊕ picking…' : '⊕ Pick'}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </Form.Group>
+                        );
+                    })()}
 
                     {/* Scale Parameter */}
                     <Form.Group className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: visibleParams.length % 2 === 0 ? '#f4f4f4' : 'transparent', borderRadius: '3px' }}>
@@ -644,13 +1110,13 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             <div className="d-flex gap-1">
                                 <Form.Control size="sm" type="number" step={1}
                                     value={scale[0]}
-                                    onChange={e => { const newScale: [number, number] = [parseFloat(e.target.value) || 1, scale[1]]; setScale(newScale); fetchPreview(selectedShape, args, newScale); }}
+                                    onChange={e => { const newScale: [number, number] = [parseFloat(e.target.value) || 1, scale[1]]; setScale(newScale); if (isFormValid) fetchPreview(selectedShape, args, newScale); }}
                                     style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
                                     placeholder="Scale X"
                                 />
                                 <Form.Control size="sm" type="number" step={1}
                                     value={scale[1]}
-                                    onChange={e => { const newScale: [number, number] = [scale[0], parseFloat(e.target.value) || 1]; setScale(newScale); fetchPreview(selectedShape, args, newScale); }}
+                                    onChange={e => { const newScale: [number, number] = [scale[0], parseFloat(e.target.value) || 1]; setScale(newScale); if (isFormValid) fetchPreview(selectedShape, args, newScale); }}
                                     style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
                                     placeholder="Scale Y"
                                 />
@@ -680,12 +1146,12 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             <MdBookmarkAdd />
                         </Button>
                         <Button variant="primary" size="sm" className="flex-grow-1"
-                            disabled={!selectedShape || currentPolygons.length === 0}
+                            disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
                             onClick={() => onInsert(currentPolygons, instanceName || selectedShape, false, selectedShape, args)}>
                             {mode === 'update' ? 'Update' : 'Insert'}
                         </Button>
                         <Button variant="outline-primary" size="sm" className="flex-grow-1"
-                            disabled={!selectedShape || currentPolygons.length === 0}
+                            disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
                             title={mode === 'update' ? 'Update as plain polygon, discarding smart connections' : 'Insert as plain polygon, discarding smart connections'}
                             onClick={() => onInsert(currentPolygons, toDumbLabel(instanceName || selectedShape), true)}>
                             {mode === 'update' ? 'Update Dumb' : 'Insert Dumb'}
@@ -694,5 +1160,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 </>
             )}
         </div>
+        </ReactiveLayersContext.Provider>
     );
 }

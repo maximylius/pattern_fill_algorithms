@@ -65,7 +65,9 @@ export interface ShapeRecord {
   shapeClass: string;
   shapeInstance: SvgShape;   // always an SvgPathShape; rings holds all polygon parts + holes
   label?: string;
+  layerId?: string;          // which shapes layer this shape belongs to
   origin?: ShapeOriginData;  // generation recipe for smart/chain shapes
+  skeleton?: { path: Point[]; timestamps: number[] };
 }
 
 export type ShapesDict = Record<ShapeId, ShapeRecord>;
@@ -77,9 +79,36 @@ export interface ShapeObjItem {
   label?: string;      // exact final label (used as-is)
   labelBase?: string;  // base for auto-numbering: createShapes appends " N"
   origin?: ShapeOriginData;
+  skeleton?: { path: Point[]; timestamps: number[] };
 }
 
-// JSON-serializable chain module configuration
+// ---------------------------------------------------------------------------
+// ShapeModuleData — mirrors Python's ShapeModule class in shape_operations.py
+// ---------------------------------------------------------------------------
+
+/**
+ * A recursive shape operation node. Maps 1:1 to Python's ShapeModule class.
+ *
+ * shape    — primary input: another ShapeModuleData (nested) or a shape label string
+ * operation — key from SHAPE_OPERATIONS (null means identity / leaf node)
+ * args     — positional args; elements may be nested ShapeModuleData for binary ops
+ * kwargs   — keyword args passed to the operation function
+ * skeleton — optional skeleton input for interpolation operations
+ * shapeClass — 'ShapeModule' | 'dumb-shape' | 'smart-shape'
+ *
+ * shapeInstance is ONLY present at the outermost level after a successful build.
+ */
+export type ShapeModuleData = {
+  shape: ShapeModuleData | string;
+  operation: string | null;
+  args: (ShapeModuleData | string | unknown)[];
+  kwargs: Record<string, unknown>;
+  skeleton: ShapeModuleData | string | null;
+  shapeClass: 'ShapeModule' | 'dumb-shape' | 'smart-shape';
+  shapeInstance?: number[][][][];          // only at outermost level, set after build
+};
+
+// JSON-serializable chain node (internal editor format, used for /api/chain/execute)
 export type ChainNodeData = {
   id: string;
   shapes: string[];
@@ -94,12 +123,21 @@ export type ChainNodeOpData = {
   collapsed: boolean;
 };
 
+// Text shape params — stored in origin so it can be re-edited
+export type TextShapeParams = {
+  text: string;
+  fontUrl: string;
+  fontSize: number;
+  letterSpacing: number;
+};
+
 // Origin recipe for smart/chain shapes — lets them be re-edited later
 export type ShapeOriginData =
   | { type: 'smart'; shapeName: string; args: Record<string, unknown> }
-  | { type: 'chain'; chain: ChainNodeData };
+  | { type: 'module'; module: ShapeModuleData; chainNode: ChainNodeData }
+  | { type: 'text'; textParams: TextShapeParams };
 
-export type DumbShapeKind = 'rectangle' | 'circle' | 'ellipse' | 'square';
+export type DumbShapeKind = 'rectangle' | 'circle' | 'ellipse' | 'square' | 'triangle-eq' | 'triangle-right';
 export type SelectionMode = 'touched' | 'contained' | 'majority';
 
 export type OriginType = 'action' | 'undo' | 'redo';
@@ -114,4 +152,5 @@ export type UndoRedoAction =
   | { type: 'UNGROUP_SHAPE'; data: { source: ShapeRecord; created: ShapeRecord[]; originalRings: ShapeRings } }
   | { type: 'UNION_SHAPES'; data: { result: ShapeRecord; sources: ShapeRecord[] } }
   | { type: 'MOVE_VERTICES'; data: { moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> } }
-  | { type: 'BBOX_DRAG_SHAPES'; data: { bboxDragData: Array<{ id: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; shapeUpdateArr: ShapeObjItem[] } };
+  | { type: 'BBOX_DRAG_SHAPES'; data: { bboxDragData: Array<{ id: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; shapeUpdateArr: ShapeObjItem[] } }
+  | { type: 'SPLIT_SHAPES'; data: { splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> } };

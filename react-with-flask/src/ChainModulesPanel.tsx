@@ -1,10 +1,17 @@
-import { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useContext } from 'react';
+import { cachedFetch } from './apiCache';
 import { Form, Button } from 'react-bootstrap';
 import { GiRollingDices } from 'react-icons/gi';
 import { TbRotateClockwise2, TbChecks, TbTarget } from 'react-icons/tb';
 import { MdOutlineOpenWith } from 'react-icons/md';
-import { type ParamMode, ModeSelect } from './ParameterRenderer';
+import { type ParamMode, isRandomizerValue, stripConfigIds } from './ParameterRenderer';
 import { type RandomizersData, RandomizerPicker } from './SmartShapeForm';
+import { ReactivePicker, defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from './ReactivePicker';
+import ParamEditorModal from './ParamEditorModal';
+import { isCalculationValue, defaultCalculationValue } from './CalcPicker';
+import { chainNodeToShapeModule } from './shapeModule';
+import type { ChainNodeData, ShapeModuleData } from './types';
+import { ConfigStoreContext } from './RandomizerConfigStore';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -15,8 +22,9 @@ type OpParam =
   | { name: string; label?: string; type: 'enum';   default: string; options: string[] }
   | { name: string; label?: string; type: 'bool';   default: boolean };
 
+import type { ReactiveValue } from './ReactivePicker';
 type RandomizerValue = { __type__: string; [key: string]: unknown };
-type OpParamValue = number | string | boolean | RandomizerValue;
+type OpParamValue = number | string | boolean | RandomizerValue | ReactiveValue;
 
 type OpDef = {
   value: string;
@@ -76,7 +84,7 @@ const OPERATIONS: OpDef[] = [
     value: 'rotate', label: 'Rotate', group: 'edit',
     params: [
       { name: 'angle',       type: 'number', default: 0.0,      step: 'any', width: '5rem' },
-      { name: 'origin',      type: 'enum',   default: 'center', options: ['center', 'centroid'] },
+      { name: 'origin',      type: 'enum',   default: 'center', options: ['center', 'centroid', 'bottom-left', 'bottom-right', 'top-left', 'top-right'] },
       { name: 'use_radians', type: 'bool',   default: false,    label: 'radians' },
     ],
   },
@@ -86,7 +94,7 @@ const OPERATIONS: OpDef[] = [
       { name: 'xfact',  type: 'number', default: 1.0, step: 'any', width: '5rem' },
       { name: 'yfact',  type: 'number', default: 1.0, step: 'any', width: '5rem' },
       { name: 'zfact',  type: 'number', default: 1.0, step: 'any', width: '5rem' },
-      { name: 'origin', type: 'enum',   default: 'center', options: ['center', 'centroid'] },
+      { name: 'origin', type: 'enum',   default: 'center', options: ['center', 'centroid', 'bottom-left', 'bottom-right', 'top-left', 'top-right'] },
     ],
   },
   {
@@ -101,7 +109,7 @@ const OPERATIONS: OpDef[] = [
     params: [
       { name: 'xs',          type: 'number', default: 0.0, step: 'any', width: '5rem' },
       { name: 'ys',          type: 'number', default: 0.0, step: 'any', width: '5rem' },
-      { name: 'origin',      type: 'enum',   default: 'center', options: ['center', 'centroid'] },
+      { name: 'origin',      type: 'enum',   default: 'center', options: ['center', 'centroid', 'bottom-left', 'bottom-right', 'top-left', 'top-right'] },
       { name: 'use_radians', type: 'bool',   default: false, label: 'radians' },
     ],
   },
@@ -112,6 +120,37 @@ const OPERATIONS: OpDef[] = [
       { name: 'join_style',         type: 'enum',   default: 'mitre', options: ['round', 'mitre', 'bevel'] },
       { name: 'mitre_limit',        type: 'number', default: 5.0,   step: 'any', width: '4rem', label: 'mitre lim' },
       { name: 'simplify_tolerance', type: 'number', default: 0.001, step: 'any', width: '5rem', label: 'simplify' },
+    ],
+  },
+  {
+    value: 'remove_collinear_points', label: 'Remove Collinear', group: 'edit',
+    params: [
+      { name: 'tolerance', type: 'number', default: 1e-9, step: 'any', width: '6rem' },
+    ],
+  },
+  {
+    value: 'densify_polygon', label: 'Densify', group: 'edit',
+    params: [
+      { name: 'points_per_segment',     type: 'number', default: 1,    step: 1,    width: '4rem', label: 'pts/seg' },
+      { name: 'sparse_bias',            type: 'bool',   default: true,  label: 'sparse bias' },
+      { name: 'remove_collinear_first', type: 'bool',   default: true,  label: 'rm collinear' },
+    ],
+  },
+  {
+    value: 'densify_smart', label: 'Densify Smart', group: 'edit',
+    params: [
+      { name: 'iterations',             type: 'number', default: 3,    step: 1,    width: '4rem' },
+      { name: 'curvature_influence',    type: 'number', default: 0.5,  step: 'any', width: '5rem', label: 'curvature' },
+      { name: 'sharp_corner_threshold', type: 'number', default: 45.0, step: 'any', width: '5rem', label: 'sharp °' },
+      { name: 'sparse_bias',            type: 'bool',   default: true,  label: 'sparse bias' },
+      { name: 'remove_collinear_first', type: 'bool',   default: true,  label: 'rm collinear' },
+    ],
+  },
+  {
+    value: 'smooth_geom', label: 'Smooth', group: 'edit',
+    params: [
+      { name: 'simplify_tolerance', type: 'number', default: 0.5, step: 'any', width: '5rem', label: 'simplify' },
+      { name: 'buffer_distance',    type: 'number', default: 1.0, step: 'any', width: '5rem', label: 'buffer' },
     ],
   },
 ];
@@ -151,6 +190,7 @@ const OP_ICONS: Record<string, React.ReactNode> = {
       <rect x="5" y="0.5" width="10" height="7.5" rx="1" fill="currentColor" fillOpacity="0.3" stroke="currentColor" strokeWidth="1" />
     </svg>
   ),
+  bind_to_cell: <TbTarget style={{ fontSize: '1em', verticalAlign: 'middle' }} />,
   skeleton_of: (
     <svg viewBox="0 0 16 12" width="1.15em" height="0.9em" style={{ display: 'inline-block', verticalAlign: 'middle' }}>
       <rect x="0.5" y="0.5" width="15" height="11" rx="1" fill="none" stroke="currentColor" strokeWidth="0.8" strokeDasharray="2 1.5" />
@@ -241,18 +281,42 @@ function buildOpLabel(op: ChainNodeOp): string {
 }
 
 // ---------------------------------------------------------------------------
-// buildPreview — recursive expression string
+// collectChainShapeIds — all shape IDs referenced anywhere in a chain tree
 // ---------------------------------------------------------------------------
 
-function buildPreview(node: ChainNode): string {
-  const sfStr = node.shapes.length > 0 ? node.shapes.join(', ') : '?';
+function collectChainShapeIds(node: ChainNode): string[] {
+  const ids = new Set<string>(node.shapes);
+  for (const op of node.ops) {
+    for (const id of collectChainShapeIds(op.secondaryInput)) ids.add(id);
+  }
+  return [...ids];
+}
+
+// ---------------------------------------------------------------------------
+// buildPreview — recursive expression string (shows labels, union for multi)
+// ---------------------------------------------------------------------------
+
+function buildPreview(node: ChainNode, labelMap: Record<string, string> = {}): string {
+  const getLabel = (id: string) => labelMap[id] ?? id;
+  let sfStr: string;
+  if (node.shapes.length === 0) {
+    sfStr = '?';
+  } else if (node.shapes.length === 1) {
+    sfStr = getLabel(node.shapes[0]);
+  } else {
+    sfStr = `union(${node.shapes.map(getLabel).join(', ')})`;
+  }
   if (node.ops.length === 0) return sfStr;
   let result = sfStr;
   for (const op of node.ops) {
     const opDef = op.operation ? OPERATIONS.find(o => o.value === op.operation) : null;
     const opLabel = opDef?.label ?? op.operation ?? '?';
     if (opDef?.group === 'combine') {
-      result = `(${result} ${opLabel} ${buildPreview(op.secondaryInput)})`;
+      if (op.operation === 'bind_to_cell') {
+        result = `bind_to_cell(${result}, cell=${buildPreview(op.secondaryInput, labelMap)})`;
+      } else {
+        result = `(${result} ${opLabel} ${buildPreview(op.secondaryInput, labelMap)})`;
+      }
     } else {
       result = `${opLabel}(${result})`;
     }
@@ -264,18 +328,33 @@ function buildPreview(node: ChainNode): string {
 // ShapeSelector — searchable multi-select chip input
 // ---------------------------------------------------------------------------
 
-function ShapeSelector({ value, onChange, loadedShapeLabels, selectedShapeLabels = [], onStartPicking, onHoverShape }: {
+/** Returns true when the chain root has at least one shape selected.
+ *  Also checks secondaryInput of every combine-group op recursively. */
+function chainIsValid(node: ChainNode): boolean {
+  if (node.shapes.length === 0) return false;
+  for (const op of node.ops) {
+    const opDef = OPERATIONS.find(o => o.value === op.operation);
+    if (opDef?.group === 'combine' && !chainIsValid(op.secondaryInput)) return false;
+  }
+  return true;
+}
+
+function ShapeSelector({ value, onChange, shapeEntries, selectedShapeIds = [], onStartPicking, onHoverShape, isInvalid = false }: {
   value: string[];
   onChange: (v: string[]) => void;
-  loadedShapeLabels: string[];
-  selectedShapeLabels?: string[];
-  onStartPicking?: (onPicked: (label: string | null) => void) => void;
-  onHoverShape?: (label: string | null) => void;
+  shapeEntries: { id: string; label: string }[];
+  selectedShapeIds?: string[];
+  onStartPicking?: (onPicked: (id: string | null) => void) => void;
+  onHoverShape?: (id: string | null) => void;
+  isInvalid?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+
+  // Lookup label for a given id (or the value itself for predefined shapes)
+  const getLabel = (id: string) => shapeEntries.find(e => e.id === id)?.label ?? id;
 
   useEffect(() => {
     const h = (e: MouseEvent) => {
@@ -285,28 +364,28 @@ function ShapeSelector({ value, onChange, loadedShapeLabels, selectedShapeLabels
     return () => document.removeEventListener('mousedown', h);
   }, []);
 
-  const add = (label: string) => {
-    if (!value.includes(label)) onChange([...value, label]);
+  const add = (id: string) => {
+    if (!value.includes(id)) onChange([...value, id]);
     setSearch('');
   };
-  const remove = (label: string) => onChange(value.filter(v => v !== label));
+  const remove = (id: string) => onChange(value.filter(v => v !== id));
 
   const addSelected = () => {
-    const toAdd = selectedShapeLabels.filter(l => !value.includes(l));
+    const toAdd = selectedShapeIds.filter(id => !value.includes(id));
     if (toAdd.length) onChange([...value, ...toAdd]);
   };
 
   const handlePick = () => {
     if (!onStartPicking) return;
     setPicking(true);
-    onStartPicking(label => {
-      if (label) add(label);
+    onStartPicking(id => {
+      if (id) add(id);
       setPicking(false);
     });
   };
 
   const q = search.toLowerCase();
-  const filteredLoaded = loadedShapeLabels.filter(l => l.toLowerCase().includes(q) && !value.includes(l));
+  const filteredLoaded = shapeEntries.filter(e => e.label.toLowerCase().includes(q) && !value.includes(e.id));
   const filteredPredef = PREDEFINED_SHAPES.filter(s => s.toLowerCase().includes(q) && !value.includes(s));
   const hasResults = filteredLoaded.length > 0 || filteredPredef.length > 0;
 
@@ -321,7 +400,7 @@ function ShapeSelector({ value, onChange, loadedShapeLabels, selectedShapeLabels
     <div ref={ref} className="position-relative flex-grow-1">
       <div
         className="d-flex flex-wrap align-items-center gap-1 border rounded px-1 py-1"
-        style={{ minHeight: '2rem', background: '#fff', cursor: 'text' }}
+        style={{ minHeight: '2rem', background: '#fff', cursor: 'text', borderColor: isInvalid ? '#dc3545' : undefined }}
         onClick={() => setOpen(true)}
       >
         {value.map(v => (
@@ -329,7 +408,7 @@ function ShapeSelector({ value, onChange, loadedShapeLabels, selectedShapeLabels
             style={{ background: '#e9ecef', borderRadius: '3px', padding: '1px 5px', fontSize: '0.72rem', lineHeight: 1.4 }}
             onMouseEnter={() => onHoverShape?.(v)}
             onMouseLeave={() => onHoverShape?.(null)}>
-            {v}
+            {getLabel(v)}
             <button
               onClick={e => { e.stopPropagation(); remove(v); }}
               style={{ background: 'none', border: 'none', padding: 0, lineHeight: 1, cursor: 'pointer', color: '#888', fontSize: '0.65rem' }}>
@@ -355,9 +434,9 @@ function ShapeSelector({ value, onChange, loadedShapeLabels, selectedShapeLabels
                 style={{ fontSize: '0.62rem', color: '#888', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 Currently loaded
               </div>
-              {filteredLoaded.map(l => (
-                <div key={l} className="px-2 py-1" style={{ cursor: 'pointer', fontSize: '0.78rem' }}
-                  onMouseDown={() => add(l)}>{l}</div>
+              {filteredLoaded.map(e => (
+                <div key={e.id} className="px-2 py-1" style={{ cursor: 'pointer', fontSize: '0.78rem' }}
+                  onMouseDown={() => add(e.id)}>{e.label}</div>
               ))}
             </>
           )}
@@ -376,8 +455,8 @@ function ShapeSelector({ value, onChange, loadedShapeLabels, selectedShapeLabels
         </div>
       )}
     </div>
-      <button title="Add selected shapes" style={{ ...btnStyle, color: selectedShapeLabels.length ? '#0d6efd' : '#aaa' }}
-        onClick={addSelected} disabled={!selectedShapeLabels.length}>
+      <button title="Add selected shapes" style={{ ...btnStyle, color: selectedShapeIds.length ? '#0d6efd' : '#aaa' }}
+        onClick={addSelected} disabled={!selectedShapeIds.length}>
         <TbChecks />
       </button>
       <button title="Pick shape from canvas" style={{ ...btnStyle, color: picking ? '#0d6efd' : '#555' }}
@@ -469,15 +548,36 @@ function OpSelector({ value, onChange, placeholder = 'Select operation…' }: {
 // Per-param input renderer
 // ---------------------------------------------------------------------------
 
-function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData }: {
+function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData, moduleName }: {
   p: OpParam;
   value: OpParamValue | undefined;
   onChange: (v: OpParamValue) => void;
   mode?: ParamMode;
-  onModeChange?: (m: ParamMode) => void;
+  onModeChange?: (m: ParamMode, v?: OpParamValue) => void;
   randomizersData?: RandomizersData;
+  moduleName?: string;
 }) {
   const label = p.label ?? p.name;
+  const [modalShow, setModalShow] = React.useState(false);
+  const [focused, setFocused] = React.useState(false);
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const prevModeRef = React.useRef(mode);
+
+  React.useEffect(() => {
+    if ((mode === 'random' || mode === 'reactive' || mode === 'calc') && prevModeRef.current === 'static') {
+      setModalShow(true);
+    }
+    prevModeRef.current = mode;
+  }, [mode]);
+
+  React.useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node))
+        setFocused(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
 
   const staticInput = () => {
     if (p.type === 'enum') {
@@ -507,18 +607,81 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData 
     );
   };
 
+  const isNonStatic = mode === 'random' || mode === 'reactive' || mode === 'calc';
+  const pillColor   = mode === 'reactive' ? '#0f766e' : mode === 'calc' ? '#b45309' : '#7c3aed';
+  const pillLabel   = mode === 'reactive' ? 'Rx' : mode === 'calc' ? 'Calc' : 'Rndm';
+  const canUseRandom = mode !== undefined && onModeChange && randomizersData;
+
   return (
     <div className="d-flex flex-column align-items-start" style={{ flexShrink: 0 }}>
-      <div className="d-flex align-items-center gap-1" style={{ marginBottom: '2px' }}>
-        <span style={{ fontSize: '0.6rem', color: '#888', lineHeight: 1 }}>{label}</span>
-        {mode !== undefined && onModeChange && (
-          <ModeSelect mode={mode} onChange={onModeChange} />
-        )}
-      </div>
-      {mode === 'random' && randomizersData
-        ? <RandomizerPicker value={value} onChange={v => onChange(v as OpParamValue)} randomizersData={randomizersData} />
-        : staticInput()
-      }
+      <span style={{ fontSize: '0.6rem', color: '#888', lineHeight: 1, marginBottom: '2px' }}>{label}</span>
+
+      {isNonStatic ? (
+        <>
+          <div className="d-flex align-items-center gap-1 border rounded px-1"
+            style={{ background: '#fff', minHeight: '1.6rem', fontSize: '0.72rem', fontFamily: 'monospace', cursor: 'pointer' }}
+            onClick={() => setModalShow(true)}>
+            <span style={{ color: pillColor }}>{pillLabel}</span>
+            <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onModeChange?.('static'); }}
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: '2px' }}>
+              ×
+            </button>
+          </div>
+          {randomizersData && (
+            <ParamEditorModal
+              show={modalShow}
+              onHide={() => setModalShow(false)}
+              onCommit={v => { onModeChange?.(isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive', v as OpParamValue); }}
+              value={value}
+              randomizersData={randomizersData}
+              paramName={p.name}
+              moduleName={moduleName}
+            />
+          )}
+        </>
+      ) : (
+        <div ref={canUseRandom ? containerRef : undefined}
+          style={{ position: 'relative' }}
+          onFocus={canUseRandom ? () => setFocused(true) : undefined}>
+          {staticInput()}
+          {canUseRandom && focused && (
+            <div style={{
+              position: 'absolute', left: 0, right: 0, zIndex: 1050,
+              background: 'white', border: '1px solid #dee2e6', borderRadius: '4px',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.15)', marginTop: '2px',
+            }}>
+              {Object.keys(randomizersData!).length > 0 && (
+                <button
+                  onMouseDown={e => { e.preventDefault(); onModeChange!('random'); setFocused(false); setModalShow(true); }}
+                  style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.73rem', color: '#7c3aed' }}>
+                  Rndm
+                </button>
+              )}
+              <button
+                onMouseDown={e => { e.preventDefault(); onModeChange!('reactive'); setFocused(false); setModalShow(true); }}
+                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.73rem', color: '#0f766e' }}>
+                Reactive
+              </button>
+              <button
+                onMouseDown={e => { e.preventDefault(); onModeChange!('calc'); setFocused(false); setModalShow(true); }}
+                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.73rem', color: '#b45309' }}>
+                Calc
+              </button>
+            </div>
+          )}
+          {canUseRandom && modalShow && (
+            <ParamEditorModal
+              show={modalShow}
+              onHide={() => setModalShow(false)}
+              onCommit={v => { onModeChange?.(isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive', v as OpParamValue); }}
+              value={value}
+              randomizersData={randomizersData!}
+              paramName={p.name}
+              moduleName={moduleName}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -528,11 +691,11 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData 
 // ---------------------------------------------------------------------------
 
 type SharedEditorProps = {
-  loadedShapeLabels: string[];
+  shapeEntries: { id: string; label: string }[];
   randomizersData: RandomizersData;
-  selectedShapeLabels: string[];
-  onStartPicking: (onPicked: (label: string | null) => void) => void;
-  onHoverShape: (label: string | null) => void;
+  selectedShapeIds: string[];
+  onStartPicking: (onPicked: (id: string | null) => void) => void;
+  onHoverShape: (id: string | null) => void;
 };
 
 // ---------------------------------------------------------------------------
@@ -554,19 +717,27 @@ function ChainNodeEditor({ node, onUpdate, depth, shared }: {
   const addOp = () =>
     onUpdate({ ...node, ops: [...node.ops, newChainNodeOp()] });
 
-  const handleModeChange = (opId: string, paramName: string, newMode: ParamMode, pDefault: number | string | boolean) => {
+  const handleModeChange = (opId: string, paramName: string, newMode: ParamMode, pDefault: number | string | boolean, precommittedValue?: unknown) => {
     const op = node.ops.find(o => o.id === opId);
     if (!op) return;
     const newModes = { ...op.paramModes, [paramName]: newMode };
     const newParams = { ...op.params };
     if (newMode === 'random') {
-      const firstType = Object.keys(shared.randomizersData)[0];
-      if (firstType) {
-        const rparams = (shared.randomizersData[firstType] as { name: string; default: unknown }[]) ?? [];
-        const init: RandomizerValue = { __type__: firstType };
-        for (const rp of rparams) init[rp.name] = rp.default ?? null;
-        newParams[paramName] = init;
+      if (precommittedValue !== undefined) {
+        newParams[paramName] = precommittedValue as OpParamValue;
+      } else {
+        const firstType = Object.keys(shared.randomizersData)[0];
+        if (firstType) {
+          const rparams = (shared.randomizersData[firstType] as { name: string; default: unknown }[]) ?? [];
+          const init: RandomizerValue = { __type__: firstType };
+          for (const rp of rparams) init[rp.name] = rp.default ?? null;
+          newParams[paramName] = init;
+        }
       }
+    } else if (newMode === 'reactive') {
+      newParams[paramName] = (precommittedValue ?? defaultReactiveValue(Object.keys(REACTIVE_REL_LABELS)[0])) as OpParamValue;
+    } else if (newMode === 'calc') {
+      newParams[paramName] = (precommittedValue ?? defaultCalculationValue()) as OpParamValue;
     } else {
       newParams[paramName] = pDefault;
     }
@@ -579,15 +750,16 @@ function ChainNodeEditor({ node, onUpdate, depth, shared }: {
     <div
       style={depth > 0 ? { borderLeft: `2px solid ${borderColor}`, paddingLeft: '6px' } : undefined}
     >
-      {/* Shape selector */}
+      {/* Shape selector — red border when empty (required input) */}
       <div className="mb-1">
         <ShapeSelector
           value={node.shapes}
           onChange={shapes => onUpdate({ ...node, shapes })}
-          loadedShapeLabels={shared.loadedShapeLabels}
-          selectedShapeLabels={shared.selectedShapeLabels}
+          shapeEntries={shared.shapeEntries}
+          selectedShapeIds={shared.selectedShapeIds}
           onStartPicking={shared.onStartPicking}
           onHoverShape={shared.onHoverShape}
+          isInvalid={node.shapes.length === 0}
         />
       </div>
 
@@ -630,8 +802,9 @@ function ChainNodeEditor({ node, onUpdate, depth, shared }: {
                         value={op.params[p.name]}
                         onChange={v => updateOp(op.id, { params: { ...op.params, [p.name]: v } })}
                         mode={opDef.group === 'edit' ? (op.paramModes?.[p.name] ?? 'static') : undefined}
-                        onModeChange={opDef.group === 'edit' ? (m => handleModeChange(op.id, p.name, m, p.default)) : undefined}
+                        onModeChange={opDef.group === 'edit' ? ((m, v) => handleModeChange(op.id, p.name, m, p.default, v)) : undefined}
                         randomizersData={opDef.group === 'edit' ? shared.randomizersData : undefined}
+                        moduleName={opDef.label}
                       />
                     ))}
                   </div>
@@ -681,51 +854,174 @@ function ChainNodeEditor({ node, onUpdate, depth, shared }: {
 // ChainModulesPanel
 // ---------------------------------------------------------------------------
 
-export type ChainModulesPanelProps = {
+export type ShapeModulePanelProps = {
   onClose: () => void;
-  loadedShapeLabels: string[];
-  loadedShapesData: Record<string, number[][][]>;
-  onInsert: (polygons: number[][][][], label: string, dumb?: boolean, chain?: unknown) => void;
-  selectedShapeLabels: string[];
-  onStartPicking: (onPicked: (label: string | null) => void) => void;
-  onHoverShape: (label: string | null) => void;
-  /** Pre-filled chain from the currently selected chain shape — shows the Update section */
-  selectedChainOrigin?: unknown;
+  shapeEntries: { id: string; label: string }[];
+  /** Full shape data keyed by ID: {geom: rings} for simple, {origin} for smart/module */
+  shapesFullData: Record<string, { id: string; label: string; shapeClass: string; geom?: number[][][]; origin?: import('./types').ShapeOriginData }>;
+  onInsert: (polygons: number[][][][], label: string, dumb?: boolean, module?: ShapeModuleData, chainNode?: ChainNodeData) => void;
+  selectedShapeIds: string[];
+  /** Default cell source shape ID for bind_to_cell (e.g. last inserted lattice center ID) */
+  defaultBindCellId?: string | null;
+  onStartPicking: (onPicked: (id: string | null) => void) => void;
+  onHoverShape: (id: string | null) => void;
+  /** Pre-filled chain from the currently selected shape module — shows the Update section */
+  selectedModuleOrigin?: ChainNodeData;
   /** Called when the user clicks Update in the edit section */
-  onUpdateChain?: (polygons: number[][][][], label: string, dumb?: boolean, chain?: unknown) => void;
+  onUpdateModule?: (polygons: number[][][][], label: string, dumb?: boolean, module?: ShapeModuleData, chainNode?: ChainNodeData) => void;
+  /** Called with live-preview polygons whenever the chain changes (debounced 500ms) */
+  onPreviewUpdate?: (polygons: number[][][][]) => void;
+  /**
+   * Re-roll all smart-shape inputs used by this module in one batch request.
+   * The caller fetches /api/reroll, updates the affected shapes in-place (same IDs,
+   * updated geometry + realizations), then shapesFullData changes and the module
+   * preview auto-regenerates.
+   */
+  onRerollShapes?: (shapes: { id: string; shapeName: string; args: Record<string, unknown>; scale?: [number, number] }[]) => Promise<void>;
+  imageLayers?: LayerOption[];
+  shapeLayers?: LayerOption[];
 };
 
-const CHAIN_MODULES_KEY = 'chain-modules-saved';
+// Backward-compat alias
+export type ChainModulesPanelProps = ShapeModulePanelProps;
+
+const SHAPE_MODULES_KEY = 'shape-modules-saved';
+const CHAIN_LAST_KEY = 'shape-module-chain-last';
 type SavedModule = { id: string; name: string; chain: ChainNode };
 
 function loadSavedModules(): SavedModule[] {
-  try { return JSON.parse(localStorage.getItem(CHAIN_MODULES_KEY) || '[]'); } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(SHAPE_MODULES_KEY) || '[]'); } catch { return []; }
+}
+function loadLastChain(): ChainNode | null {
+  try { return JSON.parse(localStorage.getItem(CHAIN_LAST_KEY) ?? 'null'); } catch { return null; }
 }
 
-export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedShapesData, onInsert, selectedShapeLabels, onStartPicking, onHoverShape, selectedChainOrigin, onUpdateChain }: ChainModulesPanelProps) {
+export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData, onInsert, selectedShapeIds, defaultBindCellId, onStartPicking, onHoverShape, selectedModuleOrigin, onUpdateModule, onPreviewUpdate, onRerollShapes, imageLayers = [], shapeLayers = [] }: ShapeModulePanelProps) {
   const [collapsed, setCollapsed] = useState(false);
-  const [chain, setChain] = useState<ChainNode>(() => ({ ...newChainNode(), shapes: selectedShapeLabels }));
+  const [chain, setChain] = useState<ChainNode>(() => {
+    const saved = loadLastChain();
+    if (saved) return { ...saved, shapes: selectedShapeIds };
+    return { ...newChainNode(), shapes: selectedShapeIds };
+  });
   const [savedModules, setSavedModules] = useState<SavedModule[]>(loadSavedModules);
   const [randomizersData, setRandomizersData] = useState<RandomizersData>({});
   const [executing, setExecuting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editChain, setEditChain] = useState<ChainNode | null>(() =>
-    selectedChainOrigin ? (selectedChainOrigin as ChainNode) : null
+    selectedModuleOrigin ? (selectedModuleOrigin as ChainNode) : null
   );
   const [editChainExpanded, setEditChainExpanded] = useState(false);
   const [editExecuting, setEditExecuting] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [rerolling, setRerolling] = useState(false);
 
-  // Sync editChain when selectedChainOrigin changes (different chain shape selected)
+  // Label map: id → label for use in buildPreview and expression display
+  const labelMap = React.useMemo(
+    () => Object.fromEntries(shapeEntries.map(e => [e.id, e.label])),
+    [shapeEntries]
+  );
+
+  // Sync editChain when selectedModuleOrigin changes (different shape module selected)
   useEffect(() => {
-    setEditChain(selectedChainOrigin ? (selectedChainOrigin as ChainNode) : null);
-  }, [selectedChainOrigin]);
+    setEditChain(selectedModuleOrigin ? (selectedModuleOrigin as ChainNode) : null);
+  }, [selectedModuleOrigin]);
+
+  // Persist chain (ops only — shapes come from current selection)
+  useEffect(() => {
+    localStorage.setItem(CHAIN_LAST_KEY, JSON.stringify(chain));
+  }, [chain]);
 
   useEffect(() => {
-    fetch('/api/load-interface/randomizers').then(r => r.json()).then(setRandomizersData).catch(console.error);
+    cachedFetch('/api/load-interface/randomizers').then(setRandomizersData).catch(console.error);
   }, []);
 
-  const shared: SharedEditorProps = { loadedShapeLabels, randomizersData, selectedShapeLabels, onStartPicking, onHoverShape };
+  // Subscribe to linked config updates — propagate to any op.params with matching __config_id__
+  const configStore = useContext(ConfigStoreContext);
+  useEffect(() => {
+    return configStore.subscribeToUpdate((id, newValue) => {
+      const updateLinkedParams = (node: ChainNode): ChainNode => ({
+        ...node,
+        ops: node.ops.map(op => {
+          const updatedParams = { ...op.params };
+          let changed = false;
+          for (const key of Object.keys(updatedParams)) {
+            const v = updatedParams[key];
+            if (v && typeof v === 'object' && !Array.isArray(v) &&
+                (v as Record<string, unknown>).__config_id__ === id) {
+              updatedParams[key] = { ...(newValue as RandomizerValue | ReactiveValue), __config_id__: id };
+              changed = true;
+            }
+          }
+          const updatedOp = changed ? { ...op, params: updatedParams } : op;
+          return { ...updatedOp, secondaryInput: updateLinkedParams(op.secondaryInput) };
+        }),
+      });
+      setChain(prev => updateLinkedParams(prev));
+      setEditChain(prev => prev ? updateLinkedParams(prev) : prev);
+    });
+  }, [configStore.subscribeToUpdate]);
+
+  const previewDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const previewCacheRef = useRef<{ chainKey: string; polygons: number[][][][] } | null>(null);
+  const inFlightPreviewRef = useRef<{ key: string; promise: Promise<number[][][][] | null> } | null>(null);
+  useEffect(() => {
+    if (!onPreviewUpdate) return;
+    if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current);
+    if (!chainIsValid(chain)) return; // don't fetch with missing shape inputs
+    previewDebounceRef.current = setTimeout(async () => {
+      let key: string;
+      try { key = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })); } catch { key = ''; }
+
+      // ── Cache hit ─────────────────────────────────────────────────────────
+      if (key && previewCacheRef.current?.chainKey === key) {
+        onPreviewUpdate(previewCacheRef.current.polygons);
+        return;
+      }
+
+      // ── In-flight deduplication ───────────────────────────────────────────
+      if (key && inFlightPreviewRef.current?.key === key) {
+        try {
+          const result = await inFlightPreviewRef.current.promise;
+          if (result) onPreviewUpdate(result);
+        } catch { /* aborted */ }
+        return;
+      }
+
+      // ── New request ───────────────────────────────────────────────────────
+      previewAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      previewAbortRef.current = ctrl;
+
+      const promise: Promise<number[][][][] | null> = fetch('/api/chain/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ctrl.signal,
+        body: key || JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })),
+      }).then(async res => {
+        if (!res.ok) return null;
+        const data = await res.json();
+        return data.polygons?.length > 0 ? data.polygons as number[][][][] : null;
+      }).catch(() => null);
+
+      if (key) inFlightPreviewRef.current = { key, promise };
+
+      try {
+        const result = await promise;
+        if (!ctrl.signal.aborted && result) {
+          if (key) {
+            previewCacheRef.current = { chainKey: key, polygons: result };
+            inFlightPreviewRef.current = null;
+          }
+          onPreviewUpdate(result);
+        }
+      } catch { /* aborted */ }
+    }, 500);
+    return () => { if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chain, shapesFullData]);
+
+  const shared: SharedEditorProps = { shapeEntries, randomizersData, selectedShapeIds, onStartPicking, onHoverShape };
 
   const bindSkeleton = () => {
     const op = newChainNodeOp();
@@ -734,12 +1030,40 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
     setChain(prev => ({ ...prev, ops: [...prev.ops, op] }));
   };
 
+  // bind_to_cell is applied automatically whenever bindCellSource is non-empty
+  const [bindCellSource, setBindCellSource] = useState<string[]>(() => {
+    if (defaultBindCellId) return [defaultBindCellId];
+    return [];
+  });
+  const bindToCellEnabled = bindCellSource.length > 0;
+
+  const handleReroll = async () => {
+    if (!onRerollShapes) return;
+    // Collect all smart-shape IDs referenced anywhere in the chain tree
+    const inputIds = collectChainShapeIds(chain);
+    const toReroll = inputIds
+      .map(id => {
+        const entry = shapesFullData[id];
+        if (!entry?.origin || entry.origin.type !== 'smart') return null;
+        const { shapeName, args } = entry.origin as { shapeName: string; args: Record<string, unknown> };
+        return { id, shapeName, args };
+      })
+      .filter((x): x is { id: string; shapeName: string; args: Record<string, unknown> } => x !== null);
+    if (toReroll.length === 0) return;
+    setRerolling(true);
+    try {
+      await onRerollShapes(toReroll);
+    } finally {
+      setRerolling(false);
+    }
+  };
+
   const handleSave = () => {
     const name = window.prompt('Module name:');
     if (!name) return;
     const entry: SavedModule = { id: Date.now().toString(), name, chain };
     const updated = [...savedModules, entry];
-    localStorage.setItem(CHAIN_MODULES_KEY, JSON.stringify(updated));
+    localStorage.setItem(SHAPE_MODULES_KEY, JSON.stringify(updated));
     setSavedModules(updated);
   };
 
@@ -751,7 +1075,7 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
       const res = await fetch('/api/chain/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chain: editChain, shapes: loadedShapesData }),
+        body: JSON.stringify(stripConfigIds({ chain: editChain, shapes: shapesFullData })),
       });
       if (!res.ok) {
         const text = await res.text();
@@ -763,7 +1087,9 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
       if (data.error) {
         setEditError(data.error);
       } else if (data.polygons?.length > 0) {
-        onUpdateChain?.(data.polygons, 'Chain', dumb, dumb ? undefined : editChain);
+        const module = dumb ? undefined : chainNodeToShapeModule(editChain);
+        const chainNode = dumb ? undefined : editChain as unknown as import('./types').ChainNodeData;
+        onUpdateModule?.(data.polygons, 'Shape Module', dumb, module, chainNode);
       }
     } catch (e) {
       setEditError(String(e));
@@ -776,22 +1102,50 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
     setExecuting(true);
     setError(null);
     try {
-      const res = await fetch('/api/chain/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chain, shapes: loadedShapesData }),
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        const match = text.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
-        setError(match ? match[1].trim() : `HTTP ${res.status}`);
-        return;
+      // Build the chain metadata (with bind_to_cell if enabled)
+      let chainToSend = chain;
+      if (bindToCellEnabled) {
+        const op = newChainNodeOp();
+        op.operation = 'bind_to_cell';
+        op.secondaryInput = { ...newChainNode(), shapes: bindCellSource };
+        chainToSend = { ...chain, ops: [...chain.ops, op] };
       }
-      const data = await res.json();
-      if (data.error) {
-        setError(data.error);
-      } else if (data.polygons?.length > 0) {
-        onInsert(data.polygons, 'Chain', dumb, dumb ? undefined : chain);
+
+      // Reuse cached preview result if the base chain hasn't changed
+      const cacheKey = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData }));
+      const cached = previewCacheRef.current;
+      let polygons: number[][][][] | null = null;
+
+      if (cached && cached.chainKey === cacheKey) {
+        polygons = cached.polygons;
+      } else {
+        const res = await fetch('/api/chain/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(stripConfigIds({ chain: chainToSend, shapes: shapesFullData })),
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          const match = text.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
+          setError(match ? match[1].trim() : `HTTP ${res.status}`);
+          return;
+        }
+        const data = await res.json();
+        if (data.error) {
+          setError(data.error + (data.traceback ? '\n' + data.traceback : ''));
+          return;
+        }
+        if (data.polygons?.length > 0) {
+          polygons = data.polygons;
+        }
+      }
+
+      if (polygons && polygons.length > 0) {
+        const module = dumb ? undefined : chainNodeToShapeModule(chainToSend);
+        const chainNode = dumb ? undefined : chainToSend as unknown as import('./types').ChainNodeData;
+        onInsert(polygons, 'Shape Module', dumb, module, chainNode);
+      } else {
+        setError('No geometry produced. Check that input shapes are selected and the operation is valid.');
       }
     } catch (e) {
       setError(String(e));
@@ -801,14 +1155,17 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
   };
 
   return (
-    <div className="border rounded p-2 mb-2 bg-white shadow-sm" style={{ fontSize: '0.8rem' }}>
+    <ReactiveLayersContext.Provider value={{ imageLayers, shapeLayers }}>
+    <div className="bg-white border-bottom" style={{ fontSize: '0.8rem' }}>
       {/* Header */}
       <div className="d-flex justify-content-between align-items-center mb-2">
-        <span className="fw-semibold" style={{ fontSize: '0.85rem' }}>Chain Modules</span>
+        <span className="fw-semibold" style={{ fontSize: '0.85rem' }}>Shape Module</span>
         <div className="d-flex gap-1">
           <Button variant="outline-secondary" size="sm"
-            title="Randomize parameters (not yet implemented)"
-            style={{ lineHeight: 1, padding: '1px 6px', color: '#ccc', cursor: 'not-allowed' }}>
+            title={onRerollShapes ? 'Re-roll all randomizers in input shapes' : 'Re-roll (no handler provided)'}
+            disabled={!onRerollShapes || rerolling || !chainIsValid(chain)}
+            onClick={handleReroll}
+            style={{ lineHeight: 1, padding: '1px 6px', color: (!onRerollShapes || !chainIsValid(chain)) ? '#ccc' : undefined }}>
             <GiRollingDices />
           </Button>
           <Button variant="outline-secondary" size="sm" onClick={() => setCollapsed(c => !c)}
@@ -841,7 +1198,15 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
           {/* Expression preview */}
           <div className="border rounded p-1 mb-2"
             style={{ fontSize: '0.7rem', color: '#555', fontFamily: 'monospace', background: '#f8f9fa', wordBreak: 'break-all', lineHeight: 1.5 }}>
-            {buildPreview(chain) || '—'}
+            {(() => {
+              const base = buildPreview(chain, labelMap) || '—';
+              if (!bindToCellEnabled) return base;
+              const getL = (id: string) => labelMap[id] ?? id;
+              const cell = bindCellSource.length === 1
+                ? getL(bindCellSource[0])
+                : `union(${bindCellSource.map(getL).join(', ')})`;
+              return `bind_to_cell(${base}, cell=${cell})`;
+            })()}
           </div>
 
           {/* Error display */}
@@ -849,30 +1214,59 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
             <div className="text-danger mb-1" style={{ fontSize: '0.7rem', wordBreak: 'break-all' }}>{error}</div>
           )}
 
-          {/* Save + Insert */}
-          <div className="d-flex gap-1">
-            <Button variant="outline-secondary" size="sm" style={{ flexShrink: 0 }} onClick={handleSave}
-              title="Save module to library">
-              Save
-            </Button>
-            <Button variant="primary" size="sm" className="flex-grow-1"
-              disabled={executing}
-              onClick={() => handleInsert(false)}>
-              {executing ? '…' : 'Insert'}
-            </Button>
-            <Button variant="outline-primary" size="sm" className="flex-grow-1"
-              disabled={executing}
-              onClick={() => handleInsert(true)}>
-              {executing ? '…' : 'Insert Dumb'}
-            </Button>
+          {/* Bind to Cell — applied automatically when a cell is entered */}
+          <div className="d-flex align-items-start gap-1 mb-2 pt-1 border-top">
+            <span style={{ color: '#aaa', fontSize: '0.85rem', paddingTop: '4px' }}>→</span>
+            <div className="d-flex flex-column gap-1 flex-grow-1">
+              <span style={{
+                fontSize: '0.72rem', lineHeight: 1.6,
+                color: bindToCellEnabled ? '#0d6efd' : '#888',
+                fontWeight: bindToCellEnabled ? 600 : 400,
+              }}>
+                <TbTarget style={{ verticalAlign: 'middle', marginRight: '3px' }} />
+                Bind to Cell
+              </span>
+              <ShapeSelector
+                value={bindCellSource}
+                onChange={setBindCellSource}
+                shapeEntries={shapeEntries}
+                selectedShapeIds={selectedShapeIds}
+                onStartPicking={onStartPicking}
+                onHoverShape={onHoverShape}
+              />
+            </div>
           </div>
+
+          {/* Save + Insert */}
+          {(() => {
+            const isValid = chainIsValid(chain);
+            return (
+              <div className="d-flex gap-1">
+                <Button variant="outline-secondary" size="sm" style={{ flexShrink: 0 }} onClick={handleSave}
+                  disabled={!isValid}
+                  title="Save module to library">
+                  Save
+                </Button>
+                <Button variant="primary" size="sm" className="flex-grow-1"
+                  disabled={executing || !isValid}
+                  onClick={() => handleInsert(false)}>
+                  {executing ? '…' : 'Insert'}
+                </Button>
+                <Button variant="outline-primary" size="sm" className="flex-grow-1"
+                  disabled={executing || !isValid}
+                  onClick={() => handleInsert(true)}>
+                  {executing ? '…' : 'Insert Dumb'}
+                </Button>
+              </div>
+            );
+          })()}
 
           {/* Edit chain shape — collapsible, only when a chain-origin shape is selected */}
           {editChain && (
             <div className="border-top mt-2 pt-1">
               <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
                 onClick={() => setEditChainExpanded(x => !x)}>
-                <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Edit Module</span>
+                <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Edit Shape Module</span>
                 <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{editChainExpanded ? '−' : '+'}</span>
               </div>
               {editChainExpanded && (
@@ -905,5 +1299,6 @@ export default function ChainModulesPanel({ onClose, loadedShapeLabels, loadedSh
         </>
       )}
     </div>
+    </ReactiveLayersContext.Provider>
   );
 }

@@ -4,7 +4,6 @@ import LatticeElementForm, { type LatticesData } from './LatticeElementForm';
 
 interface LatticeElementPanelProps {
     preloadedLatticesData?: LatticesData;
-    show?: boolean;
     onClose?: () => void;
     collapsed?: boolean;
     setCollapsed?: (collapsed: boolean) => void;
@@ -14,12 +13,11 @@ interface LatticeElementPanelProps {
 }
 
 const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>(
-    ({ preloadedLatticesData, show = false, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice }, ref) => {
-        if (!show) return null;
+    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice }, ref) => {
 
         return (
             <div ref={ref} style={{ borderTop: '1px solid #dee2e6', paddingTop: '0.5rem', marginTop: '0.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', cursor: 'pointer' }} onClick={() => setCollapsed?.(!collapsed)}>
+                {/* <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', cursor: 'pointer' }} onClick={() => setCollapsed?.(!collapsed)}>
                     <h5 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, flex: 1 }}>
                         Lattice Element
                     </h5>
@@ -27,26 +25,24 @@ const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>
                         {collapsed ? '+' : '−'}
                     </span>
                     <Button variant="close" onClick={(e) => { e.stopPropagation(); onClose?.(); }} size="sm" style={{ padding: 0 }} />
+                </div> */}
+                {/* Keep mounted while collapsed so state is preserved — just hide visually */}
+                <div style={{ display: collapsed ? 'none' : undefined, paddingBottom: '0.5rem' }}>
+                    <LatticeElementForm
+                        preloadedLatticesData={preloadedLatticesData}
+                        onUpdate={(latticeData) => {
+                            onUpdate?.(latticeData);
+                        }}
+                        onInsertCenterElement={(polygons, latticeName) => {
+                            onInsertCenterElement?.(polygons, latticeName);
+                        }}
+                        onInsertLattice={(polygons, latticeName) => {
+                            onInsertLattice?.(polygons, latticeName);
+                            onClose?.();
+                        }}
+                        onClose={onClose}
+                    />
                 </div>
-                {!collapsed && (
-                    <div style={{ paddingBottom: '0.5rem' }}>
-                        <LatticeElementForm
-                            preloadedLatticesData={preloadedLatticesData}
-                            onUpdate={(latticeData) => {
-                                onUpdate?.(latticeData);
-                            }}
-                            onInsertCenterElement={(polygons, latticeName) => {
-                                onInsertCenterElement?.(polygons, latticeName);
-                                onClose?.();
-                            }}
-                            onInsertLattice={(polygons, latticeName) => {
-                                onInsertLattice?.(polygons, latticeName);
-                                onClose?.();
-                            }}
-                            onClose={onClose}
-                        />
-                    </div>
-                )}
             </div>
         );
     }

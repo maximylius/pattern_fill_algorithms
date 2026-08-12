@@ -8,10 +8,9 @@ interface SvgPointsProps {
   selectedShapeIds: SelectedShapeEntry[];
   filteredShapes: Record<string, ShapeRecord>;
   selectedVerticesRef: RefObject<SVGGElement | null>;
-  zoom: number;
 }
 
-const SvgPoints = memo(function SvgPoints({ svgRef, selectedShapeIds, filteredShapes, selectedVerticesRef, zoom }: SvgPointsProps) {
+const SvgPoints = memo(function SvgPoints({ svgRef, selectedShapeIds, filteredShapes, selectedVerticesRef }: SvgPointsProps) {
     const renderCount = useRef(0);
     renderCount.current += 1;
 
@@ -35,7 +34,7 @@ const SvgPoints = memo(function SvgPoints({ svgRef, selectedShapeIds, filteredSh
                             {allPts.map(([x, y], i) => !selectedSet.has(i) && (
                                 <circle
                                     key={"sg" + id + "_bg" + i}
-                                    cx={x} cy={y} r={30/zoom}
+                                    cx={x} cy={y}
                                     className="unselected-vertex"
                                 />
                             ))}
@@ -47,7 +46,7 @@ const SvgPoints = memo(function SvgPoints({ svgRef, selectedShapeIds, filteredSh
                                 return (
                                     <circle
                                         key={"sg" + id + "_sel" + ptid}
-                                        cx={x} cy={y} r={60/zoom}
+                                        cx={x} cy={y}
                                         className="selected-vertex"
                                     />
                                 );

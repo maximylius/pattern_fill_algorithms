@@ -1,8 +1,10 @@
+import React, { memo } from 'react';
 import { Button, ListGroup, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdDeleteForever, MdCallSplit, MdVisibility, MdVisibilityOff, MdLock, MdLockOpen } from 'react-icons/md';
 import { TbGeometry } from 'react-icons/tb';
 import { FaPen } from 'react-icons/fa';
 import type { ShapeId, ShapesDict, SelectedShapeEntry } from './types';
+import { SvgNestedGroupShape } from './svg_shape';
 
 interface ShapesListProps {
     shapes: ShapesDict;
@@ -28,7 +30,7 @@ interface ShapesListProps {
     onClearAll: () => void;
 }
 
-export default function ShapesList({
+function ShapesList({
     shapes, selectedShapeIds, hoveredShapeId, setHoveredShapeId,
     editingLabelId, setEditingLabelId, editingLabelVal, setEditingLabelVal,
     collapsed, setCollapsed,
@@ -40,7 +42,10 @@ export default function ShapesList({
     const selectedIds = selectedShapeIds.map(([sid]) => sid);
     const allIds = Object.keys(shapes);
     const allHidden = allIds.length > 0 && allIds.every(id => hiddenShapeIds.has(id));
-    const groupIds = allIds.filter(id => shapes[id].shapeInstance.rings.length > 1 && shapes[id].shapeClass !== 'smart-shape');
+    const groupIds = allIds.filter(id =>
+        shapes[id].shapeInstance instanceof SvgNestedGroupShape ||
+        (shapes[id].shapeInstance.rings.length > 1 && shapes[id].shapeClass !== 'smart-shape')
+    );
     const allLocked = groupIds.length > 0 && groupIds.every(id => !unlockedGroupIds.has(id));
 
     return (
@@ -81,9 +86,12 @@ export default function ShapesList({
             {!collapsed && (
                 <ListGroup variant="flush">
                     {Object.entries(shapes).map(([id, shape]) => {
+                        const isNested = shape.shapeInstance instanceof SvgNestedGroupShape;
                         const isMulti = shape.shapeInstance.rings.length > 1;
-                        const canUngroup = isMulti && shape.shapeClass !== 'smart-shape';
-                        const partCount = shape.shapeInstance.rings.length;
+                        const canUngroup = (isNested || isMulti) && (isNested || shape.shapeClass !== 'smart-shape');
+                        const partCount = isNested
+                            ? (shape.shapeInstance as SvgNestedGroupShape).cells.length
+                            : shape.shapeInstance.rings.length;
 
                         return (
                             <ListGroup.Item key={id}
@@ -141,7 +149,7 @@ export default function ShapesList({
                                         </OverlayTrigger>
                                     )}
                                     {canUngroup && (
-                                        <OverlayTrigger placement="left" overlay={<Tooltip>Ungroup ({partCount} parts)</Tooltip>}>
+                                        <OverlayTrigger placement="left" overlay={<Tooltip>Ungroup ({partCount} {isNested ? 'cells' : 'parts'})</Tooltip>}>
                                             <Button variant="outline-primary" size="sm" style={{ padding: '1px 4px', flexShrink: 0 }} onClick={e => { e.stopPropagation(); onUngroup(id); }}>
                                                 <MdCallSplit />
                                             </Button>
@@ -161,3 +169,5 @@ export default function ShapesList({
         </div>
     );
 }
+
+export default memo(ShapesList);
