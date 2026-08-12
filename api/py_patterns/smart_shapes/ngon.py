@@ -160,12 +160,17 @@ def create_ngon(
                 # Map 1.0 -> maxy, 0.0 -> miny
                 h_top = miny + cuts_list[i] * (maxy - miny)
                 h_bottom = miny + cuts_list[i+1] * (maxy - miny)
-                
-                # Slicing box
-                box = Polygon([(-diag, h_top), (diag, h_top), (diag, h_bottom), (-diag, h_bottom)])
-                # Rotate box around polygon center before intersection
-                box = rotate(box, angles_list[min(i, len(angles_list)-1)], origin=poly.centroid)
-                part = poly.intersection(box)
+
+                # Two independently-rotated half-planes, intersected, instead of one rotated
+                # box — lets each stripe's two boundary lines take different angles (wedge/fan
+                # cuts), not just parallel bands. Ported from circle_segments' cut logic.
+                angle_top = angles_list[min(i, len(angles_list) - 1)]
+                angle_bottom = angles_list[min(i + 1, len(angles_list) - 1)]
+                half_top = rotate(Polygon([(-diag, h_top), (diag, h_top), (diag, -diag), (-diag, -diag)]),
+                                   angle_top, origin=poly.centroid)
+                half_bottom = rotate(Polygon([(-diag, diag), (diag, diag), (diag, h_bottom), (-diag, h_bottom)]),
+                                      angle_bottom, origin=poly.centroid)
+                part = poly.intersection(half_top).intersection(half_bottom)
                 if not part.is_empty: sliced_geoms.append(part)
         poly = unary_union(sliced_geoms)
 
