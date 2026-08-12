@@ -444,7 +444,7 @@ export default function ShapeToolbar({
             {/* Dumb Shape split button */}
             <div ref={dumbShapeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={<Tooltip>{DUMB_SHAPES.find(s => s.kind === dumbShapeType)?.label ?? 'Shape'}</Tooltip>}>
-                    <Button variant="link" onClick={() => setShapeType(dumbShapeType)} style={{
+                    <Button variant="link" onClick={() => setShapeType(dumbShapeType)} data-testid="tool-dumb-shape" style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',
@@ -459,6 +459,7 @@ export default function ShapeToolbar({
                     <div style={{ ...dropdownStyle, minWidth: '120px' }}>
                         {DUMB_SHAPES.map(({ kind, label, icon }) => (
                             <button key={kind} onClick={() => { setDumbShapeType(kind); setShapeType(kind); setDumbShapeMenuOpen(false); }}
+                                data-testid={`dumb-shape-${kind}`}
                                 style={menuItemStyle(dumbShapeType === kind)}>
                                 <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
                                 {label}

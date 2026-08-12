@@ -48,6 +48,7 @@ export const P_ShapesCanvas: React.FC<P_ShapesCanvasProps> = ({
     return (
         <div
             ref={drawingAreaRef}
+            data-testid="shapes-canvas"
             style={{
                 width: '100%',
                 height: '100%',

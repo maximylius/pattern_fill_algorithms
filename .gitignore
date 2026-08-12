@@ -20,6 +20,12 @@ dist/
 .env
 .env.local
 
+# Playwright
+react-with-flask/test-results/
+react-with-flask/playwright-report/
+react-with-flask/blob-report/
+react-with-flask/playwright/.cache/
+
 # OS
 .DS_Store
 Thumbs.db

@@ -8,6 +8,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
     "setup-py": "if not exist ..\\api mkdir ..\\api && cd ..\\api && if not exist patterns (py -3.14 -m venv patterns) && patterns\\Scripts\\pip install flask flask-cors geopandas matplotlib numpy shapely",
     "api": "cd ..\\api && .\\patterns\\Scripts\\python -m flask --app api run",
     "start": "concurrently \"npm run dev\" \"npm run api\""
@@ -26,6 +28,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@playwright/test": "^1.62.1",
     "@types/opentype.js": "^1.3.9",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
