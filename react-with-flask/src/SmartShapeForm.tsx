@@ -440,6 +440,7 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
                     onHide={() => setModalShow(false)}
                     onCommit={v => { onChange(v); onModeChange(detectCommitMode(v)); }}
                     value={value}
+                    initialTab={mode === 'random' ? 'rand' : mode === 'reactive' ? 'reactive' : 'calc'}
                     randomizersData={randomizersData}
                     paramType={param.type}
                     paramDefault={param.default}

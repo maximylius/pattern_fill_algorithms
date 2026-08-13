@@ -190,7 +190,7 @@ export function CalcPicker({ value, onChange }: CalcPickerProps) {
                     {tokens.map(t => (
                         <div key={t.id}
                             style={{ display: 'flex', alignItems: 'center', gap: 2, border: '1px solid #dee2e6', borderRadius: 3, padding: '1px 4px', background: 'white' }}>
-                            <span style={{ color: TOKEN_COLORS[t.type], fontSize: '0.65rem', lineHeight: 1 }}>
+                            <span title={`Token type: ${t.type}`} style={{ color: TOKEN_COLORS[t.type], fontSize: '0.65rem', lineHeight: 1 }}>
                                 {t.type[0].toUpperCase()}
                             </span>
                             <input
@@ -200,11 +200,12 @@ export function CalcPicker({ value, onChange }: CalcPickerProps) {
                             />
                             <select
                                 value={t.mode}
+                                title="How this token's value is resolved: Static (fixed value), Random (drawn from a randomizer), Reactive (driven by another input)"
                                 onChange={e => updateMode(t.id, e.target.value as CalcTokenMode)}
                                 style={{ fontSize: '0.65rem', border: 'none', background: 'transparent', cursor: 'pointer' }}>
-                                <option value="static">S</option>
-                                <option value="random">R</option>
-                                <option value="reactive">Rx</option>
+                                <option value="static" title="Static: a fixed value">S</option>
+                                <option value="random" title="Random: drawn from a randomizer">R</option>
+                                <option value="reactive" title="Reactive: driven by another input">Rx</option>
                             </select>
                             <button
                                 onClick={() => removeToken(t.id)}

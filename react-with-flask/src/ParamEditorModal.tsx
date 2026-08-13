@@ -26,6 +26,9 @@ export type ParamEditorModalProps = {
     onCommit: (v: RandomizerValue | ReactiveValue | CalculationValue) => void;
     /** Current value — determines which tab opens and pre-fills the form */
     value?: RandomizerValue | ReactiveValue | CalculationValue | unknown;
+    /** Which tab to open on a fresh (non-typed) value — e.g. the caller clicked "Add Reactive"
+     *  specifically, not just "add something". Ignored once `value` already has a concrete type. */
+    initialTab?: ParamEditorTab;
     randomizersData?: RandomizersData;
     /** Full param descriptor — used to pick the best default randomizer type */
     paramInfo?: ParamInfo;
@@ -64,6 +67,7 @@ export default function ParamEditorModal({
     onHide,
     onCommit,
     value,
+    initialTab,
     randomizersData = {},
     paramInfo,
     paramType,
@@ -113,8 +117,9 @@ export default function ParamEditorModal({
             setTab('rand');
             setRandValue({ ...value });
         } else {
-            // Fresh open — default to rand if available, else reactive
-            const defaultTab: ParamEditorTab = hasRandomizers ? 'rand' : 'reactive';
+            // Fresh open — honor which "Add X" button the caller actually clicked; only fall back
+            // to a generic default (rand if available, else reactive) when that's not known.
+            const defaultTab: ParamEditorTab = initialTab ?? (hasRandomizers ? 'rand' : 'reactive');
             setTab(defaultTab);
             if (defaultTab === 'rand' && randTypes.length > 0) {
                 const bestType = pickBestRandomizer(paramInfo, randTypes);
