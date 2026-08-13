@@ -311,6 +311,17 @@ for low certainty of being what's wanted).
   Playwright before landing). Eraser's Shapes/Vertices sub-mode and the vertex-removal radius
   slider now show in a flyout next to the group whenever Erase is active, instead of behind a
   right-click menu.
+- **"Pattern not generating, neither is the preview."** Not a backend failure — verified directly
+  by driving a real lattice + face-element selection through `/api/create-pattern` and confirming
+  it returns 200 with real polygon geometry every time. The actual bug was two compounding
+  silent-failure paths in the frontend: (1) `CreatePatternPanel`'s debounced auto-preview fetch
+  discarded any non-ok backend response (`if (!res.ok) return null;`) and any network error, with
+  zero indication to the user — a failure looked identical to "nothing selected yet." Now tracked
+  in a new `previewError` state, surfaced in the same error `<div>` the explicit "Create Pattern"
+  button already used. (2) `P_Shapes.tsx` already had `createPatternError`/`createPatternRunning`
+  state, correctly set inside `handleCreatePattern`'s try/catch/finally — but never passed them as
+  `error`/`isRunning` props to `<CreatePatternPanel>`, even though the panel already fully
+  implements displaying both. Both were missing-wiring bugs, not missing features.
 
 ## Testing infrastructure
 

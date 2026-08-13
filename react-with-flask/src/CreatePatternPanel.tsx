@@ -188,6 +188,10 @@ export default function CreatePatternPanel({
         return (typeof sv === 'number') ? sv : null;
     });
     const [previewing, setPreviewing] = useState(false);
+    /** Surfaces a failed auto-preview request the same way a failed "Create Pattern" run does —
+     *  previously the preview fetch discarded any error response entirely (just returned null),
+     *  so a backend failure showed as "nothing happened" with no indication why. */
+    const [previewError, setPreviewError] = useState<string | null>(null);
     const [rerollNonce, setRerollNonce] = useState(0);
     const suppressPreviewRef = useRef(false);
     const previewAbortRef = useRef<AbortController | null>(null);
@@ -225,6 +229,7 @@ export default function CreatePatternPanel({
                 onPreviewUpdate(null);
                 lastCacheKeyRef.current = null;
                 lastResultRef.current = null;
+                setPreviewError(null);
                 return;
             }
 
@@ -267,7 +272,13 @@ export default function CreatePatternPanel({
                 body: JSON.stringify(body),
             }).then(async res => {
                 const data = await res.json();
-                if (!res.ok) return null;
+                if (!res.ok) {
+                    // Previously discarded entirely — a backend failure looked identical to "no
+                    // preview yet", with no indication anything had gone wrong.
+                    setPreviewError(data.error ?? `Preview failed (${res.status})`);
+                    return null;
+                }
+                setPreviewError(null);
                 if (data.geoms_by_layer) {
                     const all: number[][][][] = [];
                     for (const layerData of Object.values(data.geoms_by_layer)) {
@@ -284,7 +295,12 @@ export default function CreatePatternPanel({
                 return (Array.isArray(data.polygons) && data.polygons.length)
                     ? data.polygons as number[][][][]
                     : null;
-            }).catch(() => null);
+            }).catch((e: unknown) => {
+                if ((e as { name?: string })?.name !== 'AbortError') {
+                    setPreviewError(e instanceof Error ? e.message : String(e));
+                }
+                return null;
+            });
 
             if (key) inFlightRef.current = { key, promise };
             setPreviewing(true);
@@ -717,9 +733,9 @@ export default function CreatePatternPanel({
 
             {/* Run button */}
             <div style={{ padding: '10px 12px', borderTop: '1px solid #dee2e6', flexShrink: 0, background: '#fafafa' }}>
-                {error && (
+                {(error || previewError) && (
                     <div style={{ color: '#dc3545', fontSize: '0.76rem', marginBottom: '6px', wordBreak: 'break-word' }}>
-                        {error}
+                        {error || previewError}
                     </div>
                 )}
                 <div style={{ display: 'flex', gap: '6px' }}>

@@ -5563,6 +5563,8 @@ function P_Shapes() {
                                     onClose={() => setActiveTab('props')}
                                     onRun={handleCreatePattern}
                                     onPreviewUpdate={setGhostPolygons}
+                                    isRunning={createPatternRunning}
+                                    error={createPatternError}
                                 />
                             )}
 
