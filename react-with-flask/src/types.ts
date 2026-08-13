@@ -155,4 +155,7 @@ export type UndoRedoAction =
   | { type: 'MOVE_SHAPES'; data: { moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> } }
   | { type: 'BBOX_DRAG_SHAPES'; data: { bboxDragData: Array<{ id: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; shapeUpdateArr: ShapeObjItem[] } }
   | { type: 'SPLIT_SHAPES'; data: { splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> } }
-  | { type: 'CONVERT_TO_DUMB'; data: { conversions: Array<{ oldRecord: ShapeRecord; newRecord: ShapeRecord }> } };
+  | { type: 'CONVERT_TO_DUMB'; data: { conversions: Array<{ oldRecord: ShapeRecord; newRecord: ShapeRecord }> } }
+  | { type: 'ERASE_HOLES'; data: { modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; deletedRecords: ShapeRecord[] } }
+  | { type: 'ERASE_SHAPES'; data: { shapeRecords: ShapeRecord[] } }
+  | { type: 'ERASE_VERTICES'; data: { modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; deletedRecords: ShapeRecord[] } };

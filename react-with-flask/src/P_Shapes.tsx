@@ -1255,7 +1255,6 @@ function P_Shapes() {
                     e.preventDefault();
                     if (points.length >= 3) {
                         if (substractMode) {
-                            poly!.node.classList.add('fade-out');
                             const pathBounds = getPathBoundingBox(points);
                             const affectedShapeIds: ShapeId[] = [];
                             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
@@ -1267,8 +1266,7 @@ function P_Shapes() {
                             if (affectedShapeIds.length > 0) {
                                 performHoleSubtraction(affectedShapeIds, points);
                             }
-                            const polyElement = poly!.node as unknown as Element;
-                            setTimeout(() => polyElement.remove(), 1000);
+                            fadeOutAndRemove(poly!.node as unknown as Element);
                         } else {
                             if (!shapeType.includes('selection')) {
                                 cleanRedoStack();
@@ -1341,10 +1339,6 @@ function P_Shapes() {
                 } else {
                     // Handle substract mode (Substract Polygon)
                     if (substractMode) {
-                        // Apply fade-out animation
-                        poly.node.classList.add('fade-out');
-
-                        // Perform subtraction after animation starts
                         const affectedShapeIds: ShapeId[] = [];
                         const pathBounds = getPathBoundingBox(points);
 
@@ -1359,11 +1353,7 @@ function P_Shapes() {
                             performHoleSubtraction(affectedShapeIds, points);
                         }
 
-                        // Remove element after fade-out animation
-                        const polyElement = poly.node as unknown as Element;
-                        setTimeout(() => {
-                            polyElement.remove();
-                        }, 1000);
+                        fadeOutAndRemove(poly.node as unknown as Element);
                     } else {
                         // Normal shape creation for freehand and other modes
                         console.log("create freehand shape");
@@ -1511,9 +1501,7 @@ function P_Shapes() {
                         performHoleSubtraction(affectedShapeIds, finalPoints as Point[]);
                     }
 
-                    poly.node.classList.add('fade-out');
-                    const node = poly.node as unknown as Element;
-                    setTimeout(() => node.remove(), 1000);
+                    fadeOutAndRemove(poly.node as unknown as Element);
                 } else {
                     console.log("Punkte nach Workaround (Anzahl):", finalPoints.length);
 
@@ -2241,6 +2229,23 @@ function P_Shapes() {
         };
     }, [isPanning, shapeType]);
 
+    // Fade out a temporary substract-mode shape and remove it once the fade animation
+    // genuinely finishes, instead of guessing its duration with a fixed setTimeout — which
+    // can fire late (or very late) if the tab loses focus, since browsers throttle JS timers
+    // in background tabs but keep CSS animations running normally, leaving the element visibly
+    // stuck. The timeout is kept only as a fallback (e.g. reduced-motion disabling the animation).
+    const fadeOutAndRemove = (node: Element) => {
+        node.classList.add('fade-out');
+        let removed = false;
+        const remove = () => {
+            if (removed) return;
+            removed = true;
+            node.remove();
+        };
+        node.addEventListener('animationend', remove, { once: true });
+        setTimeout(remove, 1200);
+    };
+
     // Helper function to perform hole subtraction via backend
     const performHoleSubtraction = async (shapeIds: ShapeId[], holePath: Point[]) => {
         try {
@@ -2269,9 +2274,12 @@ function P_Shapes() {
                 return;
             }
 
-            // Apply the modified shapes and record for undo
+            // Apply the modified shapes and record for undo. Deleted shapes are hidden, not
+            // destroyed, and their full record is kept (not just the id) — the same
+            // hide-and-keep-the-record pattern DELETE_SHAPES/MERGE_SHAPES use — so undo can
+            // actually bring them back; a bare id isn't enough to reconstruct a shape.
             const modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
-            const deletedIds: ShapeId[] = [];
+            const deletedRecords: ShapeRecord[] = [];
 
             for (const result of data.results) {
                 const shapeId = result.shapeId as ShapeId;
@@ -2279,8 +2287,8 @@ function P_Shapes() {
                 if (!shapeRecord) continue;
 
                 if (result.deleted) {
-                    deletedIds.push(shapeId);
-                    shapeRecord.shapeInstance.remove();
+                    deletedRecords.push(shapeRecord);
+                    shapeRecord.shapeInstance.hide();
                     delete shapesRef.current[shapeId];
                 } else if (result.rings) {
                     // Convert API format [[exterior, hole1, ...], ...] to ShapeRings format
@@ -2298,10 +2306,24 @@ function P_Shapes() {
                 }
             }
 
-            if (modifications.length > 0 || deletedIds.length > 0) {
+            if (modifications.length > 0 || deletedRecords.length > 0) {
+                // Sync React state now — this mutated shapesRef.current directly (real-time
+                // tools like this bypass setShapes for performance during the drag), but nothing
+                // else was going to reconcile shapes state with it otherwise, leaving the Shapes
+                // List etc. stale until some unrelated update happened to re-sync them.
+                setShapes(prev => {
+                    const next = { ...prev };
+                    // shapeInstance.plot() already mutated the geometry in place above; spread
+                    // a new object per touched id so React's shallow-compare notices the change.
+                    for (const { shapeId } of modifications) {
+                        if (shapeId in next) next[shapeId] = { ...next[shapeId] };
+                    }
+                    for (const rec of deletedRecords) delete next[rec.id];
+                    return next;
+                });
                 pushUndoAction({
                     type: 'ERASE_HOLES',
-                    data: { modifications, deletedIds }
+                    data: { modifications, deletedRecords }
                 });
             }
         } catch (error) {
@@ -2318,7 +2340,11 @@ function P_Shapes() {
         let eraserPath: Point[] = [];
         let affectedShapeIds: Set<ShapeId> = new Set();
         let deletedShapeIds: ShapeId[] = [];
-        let modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings }> = [];
+        // Full records for anything deleted this stroke — a bare id isn't enough to restore a
+        // shape on undo, and by the time handleEraserMouseUp ran, shapesRef.current[id] had
+        // already been deleted, so re-deriving records from there always came up empty.
+        let deletedRecords: ShapeRecord[] = [];
+        let modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
         let eraserPathElement: any = null;
         let cursorCircle: any = null;
 
@@ -2330,6 +2356,7 @@ function P_Shapes() {
             eraserPath = [];
             affectedShapeIds.clear();
             deletedShapeIds = [];
+            deletedRecords = [];
             modifications = [];
             isErasingRef.current = true;
 
@@ -2372,7 +2399,8 @@ function P_Shapes() {
                 if (isPointInShape(lastPoint, shapeRecord.shapeInstance.rings)) {
                     affectedShapeIds.add(shapeId as ShapeId);
                     deletedShapeIds.push(shapeId as ShapeId);
-                    shapeRecord.shapeInstance.remove();
+                    deletedRecords.push(shapeRecord);
+                    shapeRecord.shapeInstance.hide();
                     delete shapesRef.current[shapeId as ShapeId];
                 }
             }
@@ -2395,13 +2423,15 @@ function P_Shapes() {
                     const totalVertices = newRings.reduce((sum, ring) => sum + ring.exterior.length, 0);
                     if (totalVertices < 3) {
                         deletedShapeIds.push(shapeId as ShapeId);
-                        shapeRecord.shapeInstance.remove();
+                        deletedRecords.push(shapeRecord);
+                        shapeRecord.shapeInstance.hide();
                         delete shapesRef.current[shapeId as ShapeId];
                     } else {
                         shapeRecord.shapeInstance.plot(newRings);
                         modifications.push({
                             shapeId: shapeId as ShapeId,
-                            oldRings
+                            oldRings,
+                            newRings
                         });
                     }
                 }
@@ -2414,28 +2444,28 @@ function P_Shapes() {
             isErasingRef.current = false;
             e.stopPropagation();
 
-            if (eraserMode === 'shapes' && deletedShapeIds.length > 0) {
-                const deletedRecords = deletedShapeIds
-                    .map(id => {
-                        const rec = shapesRef.current[id];
-                        return rec ? { ...rec } : null;
-                    })
-                    .filter(Boolean);
-
-                if (deletedRecords.length > 0) {
-                    pushUndoAction({
-                        type: 'ERASE_SHAPES',
-                        data: { shapeIds: deletedShapeIds, shapeRecords: deletedRecords }
-                    });
-                }
-            } else if (eraserMode === 'vertices' && (modifications.length > 0 || deletedShapeIds.length > 0)) {
+            if (eraserMode === 'shapes' && deletedRecords.length > 0) {
+                setShapes(prev => {
+                    const next = { ...prev };
+                    for (const rec of deletedRecords) delete next[rec.id];
+                    return next;
+                });
+                pushUndoAction({
+                    type: 'ERASE_SHAPES',
+                    data: { shapeRecords: deletedRecords }
+                });
+            } else if (eraserMode === 'vertices' && (modifications.length > 0 || deletedRecords.length > 0)) {
+                setShapes(prev => {
+                    const next = { ...prev };
+                    for (const { shapeId } of modifications) {
+                        if (shapeId in next) next[shapeId] = { ...next[shapeId] };
+                    }
+                    for (const rec of deletedRecords) delete next[rec.id];
+                    return next;
+                });
                 pushUndoAction({
                     type: 'ERASE_VERTICES',
-                    data: {
-                        modifications,
-                        deletedShapeIds,
-                        deletedRecords: deletedShapeIds.map(id => shapesRef.current[id]).filter(Boolean)
-                    }
+                    data: { modifications, deletedRecords }
                 });
             } else if (eraserMode === 'line-split' && eraserPath.length >= 2) {
                 // Roadmap 2.17: only cut polygons in scope (selected, by default, or all visible),
@@ -2671,7 +2701,7 @@ function P_Shapes() {
     };
 
     // Helper function to push undo action
-    const pushUndoAction = (action: any) => {
+    const pushUndoAction = (action: UndoRedoAction) => {
         setUndoStack(prev => [...prev, action]);
         setRedoStack([]);
     };
@@ -3483,6 +3513,48 @@ function P_Shapes() {
                 for (const { oldRecord } of conversions) next[oldRecord.id] = oldRecord;
                 return next;
             });
+        } else if (lastAction.type === 'ERASE_HOLES') {
+            const { modifications, deletedRecords } = lastAction.data;
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { shapeId, oldRings } of modifications) {
+                    if (shapeId in next) {
+                        next[shapeId].shapeInstance.plot(oldRings);
+                        next[shapeId] = { ...next[shapeId] };
+                    }
+                }
+                for (const rec of deletedRecords) {
+                    next[rec.id] = rec;
+                    rec.shapeInstance.show();
+                }
+                return next;
+            });
+        } else if (lastAction.type === 'ERASE_SHAPES') {
+            const { shapeRecords } = lastAction.data;
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const rec of shapeRecords) {
+                    next[rec.id] = rec;
+                    rec.shapeInstance.show();
+                }
+                return next;
+            });
+        } else if (lastAction.type === 'ERASE_VERTICES') {
+            const { modifications, deletedRecords } = lastAction.data;
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { shapeId, oldRings } of modifications) {
+                    if (shapeId in next) {
+                        next[shapeId].shapeInstance.plot(oldRings);
+                        next[shapeId] = { ...next[shapeId] };
+                    }
+                }
+                for (const rec of deletedRecords) {
+                    next[rec.id] = rec;
+                    rec.shapeInstance.show();
+                }
+                return next;
+            });
         }
         setUndoStack(prev => prev.slice(0, -1));
         setRedoStack(prev => [lastAction, ...prev]);
@@ -3586,6 +3658,48 @@ function P_Shapes() {
             setShapes(prev => {
                 const next = { ...prev };
                 for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
+                return next;
+            });
+        } else if (nextAction.type === 'ERASE_HOLES') {
+            const { modifications, deletedRecords } = nextAction.data;
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { shapeId, newRings } of modifications) {
+                    if (shapeId in next) {
+                        next[shapeId].shapeInstance.plot(newRings);
+                        next[shapeId] = { ...next[shapeId] };
+                    }
+                }
+                for (const rec of deletedRecords) {
+                    rec.shapeInstance.hide();
+                    delete next[rec.id];
+                }
+                return next;
+            });
+        } else if (nextAction.type === 'ERASE_SHAPES') {
+            const { shapeRecords } = nextAction.data;
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const rec of shapeRecords) {
+                    rec.shapeInstance.hide();
+                    delete next[rec.id];
+                }
+                return next;
+            });
+        } else if (nextAction.type === 'ERASE_VERTICES') {
+            const { modifications, deletedRecords } = nextAction.data;
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { shapeId, newRings } of modifications) {
+                    if (shapeId in next) {
+                        next[shapeId].shapeInstance.plot(newRings);
+                        next[shapeId] = { ...next[shapeId] };
+                    }
+                }
+                for (const rec of deletedRecords) {
+                    rec.shapeInstance.hide();
+                    delete next[rec.id];
+                }
                 return next;
             });
         }
