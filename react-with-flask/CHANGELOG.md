@@ -10,6 +10,8 @@ or listed as done here.
 
 1.2. Toolbar submenus (all 5 split-buttons) now correctly close when a different toolbar button is clicked — two of them (eraser, lattice) were missing the "close on outside click" effect the other three already had.
 
+1.5. Layer order (move up/down) and per-layer opacity already existed on the live layer system — added the missing piece, `exportCombinedLayers(format)`: computes the envelope (union bounding box) of every visible image layer, sets the output resolution from the highest pixel-density layer involved, composites all layers onto an offscreen canvas in order with each layer's opacity applied, and downloads as PNG or JPEG. Uncovered space stays transparent for PNG; JPEG (no alpha channel) fills white there instead. New "Export ▾" button in `UnifiedLayersPanel`'s header. Scoped to the export itself — feeding the result into `pixel_to_np_array` (a backend, file-path-based utility) wasn't specified enough to implement.
+
 1.6. Image layers can now be rotated (-180 to 180) via a slider in the layers panel, applied as an SVG `rotate()` transform around the layer's own center.
 
 1.9. "Fit to Size" button added for image layers — sets zoom/viewBoxCenter so the selected image layer fills the canvas.

@@ -84,9 +84,9 @@ where I'm starting:
 4. ~~**2.17** (polygon cutter tool)~~ — **Done.** The actual cutting mechanism turned out to already
    exist and ship (the eraser's "Split by Line" mode) — added the two things actually missing: scope
    (selected vs all-visible polygons) and vertex-snapping. See CHANGELOG.md.
-5. **1.5** (combine layers: order/opacity/export) — order + opacity already substantially exist on
-   the live layer system; the export-to-png/jpg-with-envelope half touches a `pixel_to_np_array`
-   pipeline I haven't looked at this session.
+5. ~~**1.5** (combine layers: order/opacity/export)~~ — **Done.** Order + opacity already existed;
+   added the combined envelope export (PNG/JPG). The `pixel_to_np_array` hookup wasn't specified
+   enough to implement — see Notes below. See CHANGELOG.md.
 6. **3.1 / 3.3 / 3.5** (bbox-scale / skew / rotate, direct on-canvas, for dumb/smart/module/lattice) —
    the underlying operations (`ext_scale`/`ext_skew`/`ext_rotate`) exist and a bbox-resize gizmo
    already exists (`BoundingBoxOverlay`) to extend for scale, but skew/rotate need new on-canvas
@@ -121,7 +121,11 @@ either genuinely someone-else's-call or open questions, not implementation tasks
 
 #1, #2, and #4 done (see above). #3 (2.33) intentionally skipped for now — flagged above as a formula
 I'd be guessing at, not implementing, which doesn't fit "start with those where you know what to do."
-Next up: #5 (1.5, combine layers).
+#5 (1.5) done too. Remaining, #6 and #7, are genuinely the two I'm least sure about even among
+what I'm willing to attempt — both need real design mapping (new on-canvas drag-handle interactions
+for #6; several touched systems for #7's CSS-cascade/apply-to-future-shapes semantics) before there's
+a concrete "the steps" the way #1-5 had. Pausing the Large-item sweep here rather than starting one
+of those without that groundwork.
 
 ## Overview
 
@@ -143,7 +147,7 @@ Next up: #5 (1.5, combine layers).
 | 1.2 | Toolbar submenu closes on other button click | Done |
 | 1.3 | Auto-pre-select Randomizer type by param type | Already fine |
 | 1.4 | api.py param defaults fallback | Already fine |
-| 1.5 | Combine layers (order/opacity/export) | Large |
+| 1.5 | Combine layers (order/opacity/export) | Done |
 | 1.6 | Image layer rotation slider | Done |
 | 1.7 | SVG-on-top-of-picture default toggle | Medium |
 | 1.8 | Layer color picker/opacity + centroid markers overlay | Medium |
@@ -235,8 +239,6 @@ Next up: #5 (1.5, combine layers).
 1.3. When switchin the input type to random it shall pre-select the Randomizer type that fits the input datatype. Size shall be chosen appropriately. For inputs that only accept a single input of a fixed length parameter size shall be automatically set. If size needs to be set to 1 leaving the input blank is preffered. For inner_cntrd_rel the input size should be fixed to 2.
 
 1.4. in line 514 in api - instead of falling back to the hardcoded param defaults use the defaults of the function itself.
-
-1.5. add function to combine layers - allows to order them which overlaps which and set individual opacity. When this layer is then exported or used within pixel_to_np_array: the following should happen: first an envelope around the combined layer shall be drawn. and they shall be combined into one .png or .jpg - with empty space whereever no layer covers the space.
 
 1.7. When in the image processing page at the bottom of the layer list, there shall be an option = default = True whether to display the svg on top of picture or not.
 
@@ -425,7 +427,9 @@ shapes within the *active* layer via a `hiddenShapeIds` set; "syncing" them requ
 that should mean across layers, not just wiring two existing toggle functions together — investigated,
 intentionally not guessed at), 2.9's first half ("Disallow shape modification of smart shapes outside
 of the chain module process?" — phrased as a question in the source, not a spec; the actionable half,
-the Convert/Copy as Dumb buttons, is done — see CHANGELOG.md)
+the Convert/Copy as Dumb buttons, is done — see CHANGELOG.md), 1.5's `pixel_to_np_array` mention
+(the export-combined-layers half is done; how the result should feed into that backend, file-path-based
+utility isn't specified beyond noting it exists, so not guessed at)
 
 **Already fine, no action needed (continued):** 0.11 — re-tested directly: `create_circle_sectors(r_outer=650)`
 vs `r_outer=1300` produces bounds and area that scale exactly proportionally (4x area for 2x radius),
