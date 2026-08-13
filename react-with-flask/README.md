@@ -6,6 +6,10 @@ table or off to `CHANGELOG.md`. One table, sorted thematically; open/actionable 
 each theme, low-priority and Done items pushed toward the bottom.
 
 ## new untracked to-dos (dont delete this heading)
+- the selection tool is sometimes broken: in the way that i keep the selection rectangle following the mouse after mouse released an that it does not clean up the selection rectangles afterwards.
+- the buffer handle shall be sitting on the bounding box top line. and moving it upwards creates a buffer by that margin while moving it down creates a negative buffer of that margin
+- the handles for rotation and skewness shall be placed 50% closer to the bounding box than currently
+- all the handles and the line width of this bounding box shall be increased in   
 
 **Investigated 2.46's seed-reuse part — found it's not just missing, the existing code's own claim
 about it is false.** `PatternModule.build()` (`pattern_module.py:444-455`) already has code + a
@@ -113,7 +117,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | **Drawing tools & canvas interaction** | | |
 | new | ~~Add on-canvas control UI handles, starting with the bounding box~~ — **Done**, see notes above. Scope so far: dumb shapes only (module/lattice not yet wired to the same handles). | — |
 | new | ~~Ungroup "Draw Outline" and "Draw Line" into separate tools, add a drag/click toggle~~ — **Done**, see CHANGELOG (this session). | — |
-| 2.48 | After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line. | You floated: maybe this should be its own smart-shape type, with the line panel on the right side when a draw-line is selected, only affecting the selected line(s). Confirm that's the direction before I build it, or keep discussing here. ANSWER: yes that the way i want it to be. |
+| 2.48 | ~~After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line.~~ — **Done.** Drawn lines now store their pen params + raw skeleton in `origin` (new `{type:'line', lineParams}` variant); selecting one shows an "Edit Line" section in PROPS (Width/Y-Scale/Tip Shape/Rotation, Apply button) that regenerates the same shape's rings from its stored skeleton via `drawStyledLine`, undo/redo-tracked, matching the "Edit Smart Shape" pattern. | — |
 | new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer received: represent as a true Python line (e.g. Shapely `LineString`), not a polygon. Not yet implemented — this is a real data-model addition (new shape kind alongside dumb/smart/module, new SVG rendering, new backend serialization) — flagging before starting since it touches a lot of surface area. |
 | — | Idea: track dumb shapes back to the smart-shape params that generated them. | **Postponed** per your note. |
 | 3.7 | Lattice: click a width/height line to modify the `nth % len` input; angle placement at the topmost-visible or leftmost element. | Answer: needs a concrete UX spec for the click-to-modify interaction — which input, what does the click do exactly? |
