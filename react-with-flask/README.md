@@ -6,8 +6,20 @@ table or off to `CHANGELOG.md`. One table, sorted thematically; open/actionable 
 each theme, low-priority and Done items pushed toward the bottom.
 
 ## new untracked to-dos (dont delete this heading)
-- extend vanishing_point/concentric_offset/shift to circle_segments and ngon (in progress); rename `shift` to `anchor` for all smart shapes (in progress)
 - 2.46: do both grouping and seed-reuse, seed-reuse first, tie it to the hierarchical-randomness (0.8) discussion
+
+**Done — offset system rename + extension:** `shift`→`anchor` renamed everywhere (circle_sectors,
+circle_rays). Extended to circle_segments (renamed its existing `c_rel_x/y`→`concentric_offset_x/y`,
+same behavior; added a new `anchor_x/y` rigid shift) and ngon (renamed `c_rel_x/y`→
+`concentric_offset_x/y` likewise; didn't add a separate anchor since ngon's existing `center`
+tuple param already does that job). Neither got a `vanishing_point` — that's specifically about a
+wedge/ray-origin point that doesn't exist for continuous rings (circle_segments) or a single
+polygon (ngon); a fake mapping would've been guessing. Along the way, found and removed a genuine
+naming collision this created: an old, dead "anchor" widget in the frontend (matched only
+`pixel_transformer.py`, never an actual reachable smart shape) — folded into the same unified
+offset-triple UI instead. All 4 shapes verified building correctly in Python; frontend typechecks
+clean. **Still needs a Flask restart to see live** — the dev server's reloader hasn't picked up any
+`py_patterns` changes from this whole session.
 
 **Done — bounding-box handles (3.1/3.4, 3.3, 3.5, 2.31, and the buffer-handle addition):**
 `BoundingBoxOverlay` now shows for single-shape selections too (corner handles resize, same math
@@ -62,7 +74,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | # | Item | What I need from you |
 |---|---|---|
 | **Smart shapes** | | |
-| new | Give each smart shape's 3 center-offset concepts (shift / apex_shift / distort) their own independently-set x/y coordinate pair instead of one shared pair behind a mode selector, with a compact 3x2 layout like "scale" and per-pair pick-on-canvas. Backend done for `circle_sectors`/`circle_rays` (all 3 now combine simultaneously); frontend UI in progress. | — |
+| new | ~~Give each smart shape's 3 center-offset concepts (anchor / vanishing_point / concentric_offset) their own independently-set x/y coordinate pair~~ — **Done**, see notes above. All 4 circle-family shapes now expose whichever of the 3 they meaningfully support. | — |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. | — |
 | 0.4 | Replace selected vertices with a SmartShape (auto-infers, selects, adjusts); its children (circles, circle segments, rectangles) become clickable/editable in place. | Answer: what should "children become clickable" mean concretely — click opens that child's own editor panel, like a nested SmartShapeForm? |
 | 2.1 | Improve UI for Polygon N-side input. | Answer: what's currently wrong with it — a specific pain point, or just "make it nicer"? |
