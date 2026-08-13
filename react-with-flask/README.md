@@ -6,8 +6,6 @@ table or off to `CHANGELOG.md`. One table, sorted thematically; open/actionable 
 each theme, low-priority and Done items pushed toward the bottom.
 
 ## new untracked to-dos (dont delete this heading)
-- ungroup the click only option from the selection tool and place it between the selection tool and the pan tool.
-- group the erase tool into the add and substract mode. and it show the eraser radius radius.
 - the preview if often not representing the fill value correctly the space between rings is often not empty but still filled with the preview color. There must be some difference in construction vs the real shape that causes this.
 - somehow the pattern is not generating, whats the problem
 - lets think about a way of referencing the background lattice elements. I think it would be nice to not have to have manually click insert center element. But rather have a way to in module select bind to cell but then select the lattice and then have a double dropdown with one for the row and another one for the column. And when hovering over the option it should highlight the selected row or column. So this would probably mean that we either need to setup a datastructure that track the individual components of the lattice (do we have anything in place here? maybe we do, which is the explode function?) Or to somehow store the indices for row and column on the DOM svg objects for each lattice cell and then copy the highlighting logic we follow for our general shapes when they are hovered over (it selects the correct lattice in case there a multiple and highlight the row and columns and especially highlights the cell). and to make it easier for the user is shall automatically preselect the cell in which the module centroid lies.

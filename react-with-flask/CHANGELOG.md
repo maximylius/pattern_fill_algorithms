@@ -301,6 +301,16 @@ for low certainty of being what's wanted).
   two disconnected plain number inputs in the parameter list. Canvas drag/pick (like the new
   `OffsetPointsOverlay` for smart shapes) not wired up for lattice anchor — flagged as a natural
   follow-up, not part of this ask.
+- **Ungrouped "Click Only" selection into its own toolbar button** — it never had sub-options of
+  its own, so being buried in the Selection split button's right-click dropdown alongside
+  Freehand/Rectangle never made much sense. Now sits between Pan and Selection as a plain tool.
+- **Grouped Add/Substract/Erase into one control, eraser radius always visible.** Erase used to be
+  a fully separate toolbar tool with its own split-button dropdown; grouped with the existing
+  Add/Substract toggle into one 3-segment control (stacked vertically — 3 icons side-by-side would
+  have overflowed the toolbar's narrow column and overlapped the main content area, caught via
+  Playwright before landing). Eraser's Shapes/Vertices sub-mode and the vertex-removal radius
+  slider now show in a flyout next to the group whenever Erase is active, instead of behind a
+  right-click menu.
 
 ## Testing infrastructure
 
