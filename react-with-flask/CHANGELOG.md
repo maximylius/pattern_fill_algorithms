@@ -277,6 +277,21 @@ for low certainty of being what's wanted).
   nothing. Whole-shape erase doesn't need to inspect a shape's own geometry the way Remove Vertices
   does, so there's no reason for the restriction; removed it (Remove Vertices itself stays
   dumb-shape-only, matching vertex-editing being a dumb-shape concept elsewhere in the file).
+- **Fixed vanishing_point/concentric_offset canvas-picking when the shape's anchor != (0,0).**
+  Backend math for those two offsets is anchor-relative (e.g. `vp_absolute = vp*radius +
+  anchor_x*radius`), but the "pick point on canvas" handler just divided the click by radius,
+  correct only when anchor was (0,0). Now subtracts the anchor's own absolute position first.
+- **Draggable anchor/vanishing_point/concentric_offset markers on canvas** — direct dragging
+  instead of only the one-shot "pick" button (kept alongside, unchanged). New
+  `OffsetPointsOverlay` renders each present triple as a small circle at its live absolute
+  position (portalled into the SVG, same pattern as `BoundingBoxOverlay`). Since the triples
+  usually all default to the same point, a mousedown checks for coincident markers and — if more
+  than one — opens a small keyboard-navigable popup (arrow keys or mouse wheel) without
+  interrupting the drag already in progress; dragging without touching the popup applies to the
+  first/default candidate (anchor, when it's one of the coincident points). Drag updates are
+  throttled (60ms) rather than per animation frame, learned from the earlier bbox-handle work.
+  Caught the same `cursor: move` CDP-hang issue found with the rotate/skew pivot markers before it
+  bit here too (copy-pasted from that code) — switched to `cursor: pointer`.
 
 ## Testing infrastructure
 
