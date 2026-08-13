@@ -2913,7 +2913,10 @@ function P_Shapes() {
 
             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
                 if (affectedShapeIds.has(shapeId as ShapeId)) continue; // Already marked for deletion
-                if (shapeRecord.shapeClass !== 'dumb-shape') continue;
+                // Whole-shape erase (unlike Remove Vertices below) doesn't need to inspect a
+                // shape's own points, so it works the same for smart/module shapes as dumb ones —
+                // was restricted to 'dumb-shape' only, which silently no-op'd the eraser over any
+                // smart/module shape.
 
                 // Skip lattice background/center elements unless explicitly selected first —
                 // matching label text ("Lattice") missed the center element, whose label has
