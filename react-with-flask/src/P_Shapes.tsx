@@ -400,6 +400,13 @@ function P_Shapes() {
         shapeLayerGroupsRef.current.get(uniActiveIdRef.current) ?? drawInstance.current!;
 
     const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
+    // Roadmap 2.17 (polygon cutter / "Split by Line" eraser mode): which polygons the cutting
+    // line can split, and whether its endpoints snap to their vertices. Selected-only + snap-on
+    // is the default (matches the roadmap's "default True for selected Polygons"); switching to
+    // all-visible defaults snap off ("default False: all visible Polygons") but stays user-toggleable.
+    const [lineSplitScope, setLineSplitScope] = useState<'selected' | 'all'>('selected');
+    const [lineSplitSnap, setLineSplitSnap] = useState(true);
+    const [lineSplitSnapRadius, setLineSplitSnapRadius] = useState(20);
     const [substractMode, setSubstractMode] = useState(false);
     const [latticeMenuOpen, setLatticeMenuOpen] = useState(false);
     const latticeMenuRef = useRef<HTMLDivElement>(null);
@@ -2430,12 +2437,36 @@ function P_Shapes() {
                     }
                 });
             } else if (eraserMode === 'line-split' && eraserPath.length >= 2) {
-                const lineStart = eraserPath[0];
-                const lineEnd = eraserPath[eraserPath.length - 1];
+                // Roadmap 2.17: only cut polygons in scope (selected, by default, or all visible),
+                // and — when enabled — snap the cutting line's endpoints to the nearest vertex of
+                // any in-scope polygon within the snap radius.
+                const candidateEntries = Object.entries(shapesRef.current).filter(([shapeId, rec]) => {
+                    if (rec.shapeClass !== 'dumb-shape') return false;
+                    if (lineSplitScope === 'selected') {
+                        return selectedShapeIdsRef.current.some(([id]) => id === shapeId);
+                    }
+                    return true;
+                });
+                const snapToNearestVertex = (pt: Point): Point => {
+                    if (!lineSplitSnap) return pt;
+                    let best: Point | null = null;
+                    let bestDist = lineSplitSnapRadius;
+                    for (const [, rec] of candidateEntries) {
+                        for (const ring of rec.shapeInstance.rings) {
+                            for (const v of ring.exterior) {
+                                const d = Math.hypot(v[0] - pt[0], v[1] - pt[1]);
+                                if (d < bestDist) { bestDist = d; best = v; }
+                            }
+                        }
+                    }
+                    return best ?? pt;
+                };
+
+                const lineStart = snapToNearestVertex(eraserPath[0]);
+                const lineEnd = snapToNearestVertex(eraserPath[eraserPath.length - 1]);
                 const splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> = [];
 
-                for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                    if (shapeRecord.shapeClass !== 'dumb-shape') continue;
+                for (const [shapeId, shapeRecord] of candidateEntries) {
                     const result = splitShapeByLine(shapeRecord.shapeInstance.rings, lineStart, lineEnd);
                     if (!result) continue;
 
@@ -2527,7 +2558,7 @@ function P_Shapes() {
                 cursorCircle = null;
             }
         };
-    }, [shapeType, eraserMode, vertexRemovalRadius]);
+    }, [shapeType, eraserMode, vertexRemovalRadius, lineSplitScope, lineSplitSnap, lineSplitSnapRadius]);
 
     // Auto-collapse lattice panel when other panels open
     useEffect(() => {
@@ -4373,6 +4404,9 @@ function P_Shapes() {
                 eraserMenuOpen={eraserMenuOpen} setEraserMenuOpen={setEraserMenuOpen}
                 eraserMenuRef={eraserMenuRef}
                 vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
+                lineSplitScope={lineSplitScope} setLineSplitScope={setLineSplitScope}
+                lineSplitSnap={lineSplitSnap} setLineSplitSnap={setLineSplitSnap}
+                lineSplitSnapRadius={lineSplitSnapRadius} setLineSplitSnapRadius={setLineSplitSnapRadius}
                 substractMode={substractMode} setSubstractMode={setSubstractMode}
                 linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
                 shapes={shapes}

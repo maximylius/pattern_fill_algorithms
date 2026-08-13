@@ -126,6 +126,12 @@ interface ShapeToolbarProps {
     eraserMenuRef: React.RefObject<HTMLDivElement | null>;
     vertexRemovalRadius: number;
     setVertexRemovalRadius: (r: number) => void;
+    lineSplitScope: 'selected' | 'all';
+    setLineSplitScope: (s: 'selected' | 'all') => void;
+    lineSplitSnap: boolean;
+    setLineSplitSnap: (v: boolean) => void;
+    lineSplitSnapRadius: number;
+    setLineSplitSnapRadius: (r: number) => void;
     substractMode: boolean;
     setSubstractMode: (v: boolean) => void;
     linePenOptions: LinePenOptions;
@@ -157,6 +163,7 @@ export default function ShapeToolbar({
     onEndClickPolygon,
     eraserMode, setEraserMode, eraserMenuOpen, setEraserMenuOpen, eraserMenuRef,
     vertexRemovalRadius, setVertexRemovalRadius,
+    lineSplitScope, setLineSplitScope, lineSplitSnap, setLineSplitSnap, lineSplitSnapRadius, setLineSplitSnapRadius,
     substractMode, setSubstractMode,
     linePenOptions, setLinePenOptions,
     shapes,
@@ -532,7 +539,7 @@ export default function ShapeToolbar({
                                     onClick={() => {
                                         setEraserMode(mode);
                                         setShapeType('eraser');
-                                        if (mode === 'vertices') {
+                                        if (mode === 'vertices' || mode === 'line-split') {
                                             setVertexSubmenuOpen(true);
                                         } else {
                                             setEraserMenuOpen(false);
@@ -542,7 +549,7 @@ export default function ShapeToolbar({
                                     style={menuItemStyle(eraserMode === mode)}>
                                     <span style={{ fontSize: '0.9rem' }}>{icon}</span>
                                     {label}
-                                    {mode === 'vertices' && <span style={{ marginLeft: 'auto', fontSize: '0.7rem' }}>▶</span>}
+                                    {(mode === 'vertices' || mode === 'line-split') && <span style={{ marginLeft: 'auto', fontSize: '0.7rem' }}>▶</span>}
                                 </button>
                             ))}
                         </div>
@@ -558,6 +565,36 @@ export default function ShapeToolbar({
                                     style={{ width: '100%' }}
                                 />
                                 <div style={{ fontSize: '0.75rem', textAlign: 'center' }}>{vertexRemovalRadius}px</div>
+                            </div>
+                        )}
+                        {vertexSubmenuOpen && eraserMode === 'line-split' && (
+                            <div style={{ borderLeft: '1px solid #ddd', paddingLeft: '12px', paddingRight: '12px', minWidth: '150px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '8px' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 'bold', margin: 0 }}>Cuts</label>
+                                <select value={lineSplitScope}
+                                    onChange={e => setLineSplitScope(e.target.value as 'selected' | 'all')}
+                                    style={{ fontSize: '0.72rem', padding: '2px 4px' }}>
+                                    <option value="selected">Selected Polygons</option>
+                                    <option value="all">All Visible Polygons</option>
+                                </select>
+                                <label style={{ fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '4px', margin: 0 }}>
+                                    <input type="checkbox" checked={lineSplitSnap}
+                                        onChange={e => setLineSplitSnap(e.target.checked)} />
+                                    Snap to vertices
+                                </label>
+                                {lineSplitSnap && (
+                                    <>
+                                        <label style={{ fontSize: '0.75rem', fontWeight: 'bold', margin: 0 }}>Snap radius</label>
+                                        <input
+                                            type="range"
+                                            min="5"
+                                            max="100"
+                                            value={lineSplitSnapRadius}
+                                            onChange={(e) => setLineSplitSnapRadius(Number(e.target.value))}
+                                            style={{ width: '100%' }}
+                                        />
+                                        <div style={{ fontSize: '0.75rem', textAlign: 'center' }}>{lineSplitSnapRadius}px</div>
+                                    </>
+                                )}
                             </div>
                         )}
                     </div>
