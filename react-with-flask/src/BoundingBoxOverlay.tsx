@@ -113,7 +113,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
             className={'bbox-handle ' + pos}
             cx={cx}
             cy={cy}
-            r="calc(60px / var(--zoom, 1))"
+            r="calc(180px / var(--zoom, 1))"
             onMouseDown={handleMouseDown(pos)}
             style={{ pointerEvents: 'auto' }}
         />
@@ -121,36 +121,40 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
 
     const displayBbox = dragPreview || bbox;
 
-    // Rotate/skew/buffer handles — a stick rising from the top edge with a symbol at the end,
-    // positioned at 25% (buffer), 50% (rotate), 75% (skew) along the bbox width. Stick length
-    // scales with the bbox so it stays proportionate at any shape size.
+    // Rotate/skew handles — a stick rising from the top edge with a symbol at the end,
+    // positioned at 50% (rotate), 75% (skew) along the bbox width. Stick length scales with
+    // the bbox so it stays proportionate at any shape size. The buffer handle instead sits
+    // directly on the top edge itself (no stick) at 25% — dragging it up/down maps straight
+    // to a positive/negative buffer distance, so there's no "raised" position to imply.
     const topY = displayBbox.minY;
     const bboxWidth = displayBbox.maxX - displayBbox.minX;
     const bboxHeight = displayBbox.maxY - displayBbox.minY;
-    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60);
+    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 0.5;
     const handleTopY = topY - stickLen;
 
     const make_transform_handle = (kind: TransformHandleKind, xFraction: number, symbol: string) => {
         if (!onHandleDragStart) return null;
         const hx = displayBbox.minX + bboxWidth * xFraction;
         const active = activeHandle === kind;
+        const onEdge = kind === 'buffer';
+        const hy = onEdge ? topY : handleTopY;
         return (
             <g key={kind} className={'transform-handle ' + kind + (active ? ' active' : '')}>
-                <line x1={hx} y1={topY} x2={hx} y2={handleTopY} className="transform-handle-stick" />
+                {!onEdge && <line x1={hx} y1={topY} x2={hx} y2={hy} className="transform-handle-stick" />}
                 <circle
                     cx={hx}
-                    cy={handleTopY}
-                    r="calc(50px / var(--zoom, 1))"
+                    cy={hy}
+                    r="calc(150px / var(--zoom, 1))"
                     className="transform-handle-hit"
                     onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onHandleDragStart(kind, e); }}
                     style={{ pointerEvents: 'auto', cursor: kind === 'rotate' ? 'grab' : 'pointer' }}
                 />
                 <text
                     x={hx}
-                    y={handleTopY}
+                    y={hy}
                     textAnchor="middle"
                     dominantBaseline="central"
-                    style={{ pointerEvents: 'none', fontSize: 'calc(70px / var(--zoom, 1))', userSelect: 'none' }}
+                    style={{ pointerEvents: 'none', fontSize: 'calc(210px / var(--zoom, 1))', userSelect: 'none' }}
                     className="transform-handle-symbol"
                 >
                     {symbol}

@@ -295,22 +295,22 @@ button:focus-visible {
     fill: none;
     stroke: black;
     stroke-dasharray: 4, 6;
-    stroke-width: calc(2px / var(--zoom, 1));
+    stroke-width: calc(6px / var(--zoom, 1));
     pointer-events: stroke;
-    
+
     &.bbox-rect-old { stroke: #999; }
   }
 
   & .bbox-handle {
     fill: white;
     stroke: black;
-    stroke-width: calc(2.4px / var(--zoom, 1));
+    stroke-width: calc(7.2px / var(--zoom, 1));
     cursor: move;
     will-change: fill;
 
     &:hover  { fill: #ccc; }
     &:active { fill: #aaa; opacity: 1; }
-    
+
     &.nw, &.se { cursor: nwse-resize; }
     &.ne, &.sw { cursor: nesw-resize; }
     &.n,  &.s  { cursor: ns-resize; }
@@ -319,14 +319,14 @@ button:focus-visible {
 
   & .transform-handle-stick {
     stroke: #666;
-    stroke-width: calc(2px / var(--zoom, 1));
+    stroke-width: calc(6px / var(--zoom, 1));
     pointer-events: none;
   }
 
   & .transform-handle-hit {
     fill: white;
     stroke: #666;
-    stroke-width: calc(2px / var(--zoom, 1));
+    stroke-width: calc(6px / var(--zoom, 1));
 
     &:hover  { fill: #e0e7ff; stroke: #3b82f6; }
     &:active { fill: #c7d2fe; }
