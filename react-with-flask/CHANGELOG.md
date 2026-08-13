@@ -456,6 +456,18 @@ for low certainty of being what's wanted).
   before, 5/5 clean after, and a broader smoke test (insert smart shape → select → resize → rotate)
   showed zero console errors across the full sequence, versus reliably erroring on resize alone
   before the fix.
+- **Roadmap 3.1/3.4, 3.3, 3.5 (bbox scale/skew/rotate): verified working on smart and module shapes,
+  not just dumb shapes.** These were previously believed dumb-shapes-only (nothing in the code
+  actually enforced that, it was just the working assumption — presumably because of the resize
+  loop above making smart shapes visibly break). With that fixed, tested all 6 combinations directly
+  (resize/rotate/skew × smart-shape/module-shape, each with a real shape selected via Ctrl+A and a
+  handle actually dragged): all 6 pass with zero console errors. No code changes were needed for
+  this beyond the loop fix itself — the handles' geometry math already operates generically on
+  `ShapeRings` via `.plot()`, which every shape class (`SvgPathShape`/`SvgGroupShape`/
+  `SvgNestedGroupShape`) implements. Lattices still have no on-canvas transform handles of any kind
+  (separate from the curvature handle added this session), and the offset-triple markers (anchor/
+  vanishing_point/concentric_offset) are still smart-shape-only, not modules — those remain
+  genuinely not-yet-done.
 
 ## Testing infrastructure
 
