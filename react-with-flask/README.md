@@ -9,8 +9,6 @@ each theme, low-priority and Done items pushed toward the bottom.
 - the preview if often not representing the fill value correctly the space between rings is often not empty but still filled with the preview color. There must be some difference in construction vs the real shape that causes this.
 - there shall be a way in the UI to directly drag the anchor, vanish point or concentric offset point. the problem is that they initially often lie at the exact same location. so on mousedown if they are sufficiently close a pop up menu shall open which can be controlled with the scroll wheel or the arrow keys (it gets focus) to select which of the points the user wants to drag. if the user just drags it then it shall just take the top entry point  of the list (which will be the anchor) and this one will be dragged while the rest stays in place. clear? 
 - i also noticed one problem: when picking the concentric offset (and vanish point) it works fine if our shape is anchored at 0,0 but if its not then its not working correctly: then picking our vanish point or concentric offset shall interpreted relative to the anchor position and the outer radius. 
-- what do you think about renaming r_outer to radius and r_levels to rings? If you agree implement that. (at best consistently everywhere also in backend)
-- in circle sector argument center_segment shall be called center_sector. (at best consistently everywhere also in backend)
 - the erase full shape should also work on smart shapes and modules. 
 - clean up the README again.
 - somehow the pattern is not generating, whats the problem
