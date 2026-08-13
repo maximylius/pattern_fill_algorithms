@@ -6,7 +6,29 @@ table or off to `CHANGELOG.md`. One table, sorted thematically; open/actionable 
 each theme, low-priority and Done items pushed toward the bottom.
 
 ## new untracked to-dos (dont delete this heading)
-- 2.46: do both grouping and seed-reuse, seed-reuse first, tie it to the hierarchical-randomness (0.8) discussion
+
+**Investigated 2.46's seed-reuse part — found it's not just missing, the existing code's own claim
+about it is false.** `PatternModule.build()` (`pattern_module.py:444-455`) already has code + a
+comment claiming cell 0 "uses the element's natural seed (matches SVG preview)" when no seed is
+set. Traced it end to end and neither half holds:
+1. `/api/create-pattern` rebuilds every face element fresh from serialized JSON on each request
+   (`api.py` ~1292/1305, via `_shape_module_data_to_py`/`SmartShape(...)`) — no per-element seed is
+   sent from the frontend, so each rebuilt `ShapeModule`/`SmartShape` draws a brand-new random seed
+   at construction (`shape_module.py:59-62`, `smart_shape.py:126-129`). The seed used for "cell 0"
+   is uncorrelated with whatever the live SVG preview last showed.
+2. Cell index 0 isn't even the lattice's geometric center — `create_pattern()` just takes
+   `list(lattice_geom.geoms)` in whatever order Shapely returns (`api.py:1267`), no center
+   selection. The actual "center cell" concept the rest of the app uses (e.g. "Insert Center
+   Element") comes from a *different* route (`/api/load-interface/lattice-elements/generate`),
+   which explicitly computes a `centered_index` via row/col/el matching (`api.py:560-601) — that
+   index is generally not 0, and `PatternModule` never uses it.
+
+A real fix needs: (a) the frontend to send the live-preview face element's actual current seed
+through to `/api/create-pattern`, and (b) `PatternModule` to identify the true center cell using
+the same logic `centered_index` already uses, not `n==0`. Given this touches the request/response
+contract between frontend and backend plus ties into the still-undiscussed 0.8 (hierarchical
+randomness) design question, I stopped here to report rather than build a fix blind — is this
+still worth doing now, and does the fix direction above look right?
 
 **Done — offset system rename + extension:** `shift`→`anchor` renamed everywhere (circle_sectors,
 circle_rays). Extended to circle_segments (renamed its existing `c_rel_x/y`→`concentric_offset_x/y`,
