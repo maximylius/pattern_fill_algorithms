@@ -15,18 +15,6 @@ from annotated_types import Gt, Ge, Interval, Len
 # Note: apply_on_params, cycle_list, and apply_geom_transforms 
 # are assumed to be part of your project environment.
 
-def apply_easing(t: float, mode: str) -> float:
-    """Transforms linear progress based on the selected easing mode."""
-    if mode == "cosine":
-        return 0.5 * (1 - np.cos(t * pi))
-    elif mode == "quad_in":
-        return t**2
-    elif mode == "quad_out":
-        return 1 - (1 - t)**2
-    elif mode == "exp":
-        return (np.exp(3 * t) - 1) / (np.exp(3) - 1)
-    return t  # "linear" default
-
 @apply_on_params(resolveRandomizer)
 @apply_geom_transforms
 def create_circle_segments(
@@ -38,7 +26,6 @@ def create_circle_segments(
     slice_angle: Annotated[float, "Global rotation around the calculated center"] = 0.0,
     c_rel_x: Annotated[float, "Relative center offset x (factor of r_outer)"] = 0.5,
     c_rel_y: Annotated[float, "Relative center offset y (factor of r_outer)"] = 0.5,
-    easing_mode: Annotated[Literal["linear", "cosine", "quad_in", "quad_out", "exp"], "Type of interpolation"] = "linear", # TODO should that not be wrapped around r_levels?
     meld: Annotated[bool, "Whether to merge overlapping geometries into one"] = True,
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     plot: Annotated[bool, "If True, renders a preview plot immediately"] = False,
@@ -69,10 +56,9 @@ def create_circle_segments(
     ring_geoms = []
     for i in range(len(r_points) - 1):
         if i % 2 == 0:
-            # Apply chosen easing to the steps
-            s_hi = apply_easing(r_points[i], easing_mode)
-            s_lo = apply_easing(r_points[i+1], easing_mode)
-            
+            s_hi = r_points[i]
+            s_lo = r_points[i+1]
+
             # Point logic: s * (fixed_outer) + (1-s) * center_offset
             coords_hi = np.column_stack([
                 s_hi * (r_outer * np.sin(angles)) + (1 - s_hi) * cx,
