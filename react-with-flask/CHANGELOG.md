@@ -345,6 +345,43 @@ for low certainty of being what's wanted).
   `backendPolygonsToRings` + `ringsToPathD` construction, one evenodd `<path>` per polygon part.
   Verified directly: the ghost path for `circle_segments` now has 2 subpaths (exterior + a hole
   ring) instead of 1.
+- **Reactive-input correctness audit — 3 real bugs found and fixed.**
+  - `ReactivePicker.tsx`'s easing-function extra params (`steps`/`exponent`/`bias`/`intensity`/
+    `spread`) were written to `easing_kwargs[name]` but *read* from the top-level `value[name]` —
+    a location mismatch, so the input's displayed value never updated (it reverted every keystroke,
+    since its controlled `value` prop never changed) even though the write itself landed in the
+    right place. Fixed the read to match the write.
+  - `setEasing()` (switching the active easing function) reset the new easing type's extra-param
+    default at the top level too, and never stripped the *old* easing type's extra key out of
+    `easing_kwargs` — so `easing_kwargs` could carry a stale key (e.g. `steps` left over from
+    `step` easing) into a different easing function's call. Backend: `ReactiveInput.realize()` calls
+    `easing_fun(zonal_stat, **self.easing_kwargs)`, and none of `progress_easing.py`'s transformers
+    accept unknown kwargs, so this crashes with "unexpected keyword argument" the moment that
+    reactive value gets evaluated. Confirmed directly:
+    `power_transformer(0.5, lowerbound=0, upperbound=1, steps=5)` raises `TypeError`. Fixed
+    `setEasing()` to strip every extra key from `easing_kwargs` before merging in the new type's
+    defaults.
+  - `pattern_module.py`'s `_resolve_input_value()` applied `start_val + factor * raw_value` when
+    building the value stored in `context.input_lookup` — then `ReactiveInput.realize()` (in
+    `inputs.py`) reads that back as `zonal_stat` and applies `start_val + factor *
+    easing_fun(zonal_stat, ...)` *again*, using the same two numbers both times. Confirmed the
+    magnitude directly: `start_val=10, factor=2, row=5` with default linear easing produced `50`
+    instead of the mathematically-correct `20`. Fixed by having `_resolve_input_value()` return the
+    raw geometric fact only (row/col/cell index, x/y centroid, pixel value, shape metric) —
+    `realize()` is now the single place start_val/factor/easing apply.
+  - Also found (and fixed the crash risk for, but the semantics need a decision — see README): the
+    "anchor row/col/x/y" fields in `LatticePositionForm`/`CellCoordinatesForm` wrote into
+    `easing_kwargs.anchor`, which (a) no easing function accepts as a kwarg — same crash class as
+    above — and (b) `pattern_module.py` never read `anchor` for `rel="index"`/`"coords"` at all, so
+    the field was a complete no-op regardless. Relocated `anchor` to the top-level `ReactiveInput`
+    field it actually matches (`inputs.py`'s `anchor` constructor param), and wired
+    `_resolve_input_value()` to subtract it from row/col/cell-index/x/y before returning — verified
+    directly (`row=5, anchor=3` → `2`).
+  - Verified all of the above with direct Python execution against `inputs.py`/`pattern_module.py`
+    (bypassing the Flask dev server, which has repeatedly failed to reload `py_patterns` changes
+    this session) and `npx tsc --noEmit` for the frontend half (net effect: 8 fewer pre-existing
+    type errors in `ReactivePicker.tsx`, from tightening `ReactiveValue.easing_kwargs`'s type instead
+    of leaving it as an untyped index-signature fallback).
 
 ## Testing infrastructure
 

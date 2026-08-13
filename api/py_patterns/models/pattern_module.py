@@ -306,38 +306,46 @@ class PatternModule:
             return react_input.default
 
     def _resolve_input_value(
-            self, 
-            react_input: ReactiveInput, 
-            geom, 
-            cell, 
-            cell_index: int, 
+            self,
+            react_input: ReactiveInput,
+            geom,
+            cell,
+            cell_index: int,
             context):
+        # NOTE: start_val/factor are intentionally NOT applied here. This value is stored in
+        # context.input_lookup and read back as `zonal_stat` by ReactiveInput.realize(), which
+        # already applies `start_val + factor * easing_fun(zonal_stat, **easing_kwargs)` — applying
+        # them here too would double-scale every reactive value (and, for non-identity easing
+        # functions, feed a pre-scaled rather than raw value into the easing curve). This function
+        # returns the raw geometric fact only; realize() is the single place start_val/factor apply.
         rel = react_input.rel
-        start_val = react_input.start_val
-        factor = react_input.factor
         if rel == "pixel":
-            return start_val + factor * self._resolve_pixel_input(react_input, geom)
+            return self._resolve_pixel_input(react_input, geom)
         if rel == "index":
             row, col, _ = self._cell_position_for_index(cell_index)
             sub = react_input.subtype
-            if sub == "row_col_index": return (start_val + factor * row, start_val + factor * col) # TODO this does not allow for differences among rows and cols yet.
-            if sub == "row_index":     return start_val + factor * row
-            if sub == "col_index":     return start_val + factor * col
-            if sub == "cell_index":    return start_val + factor * cell_index
-            return start_val + factor * cell_index
+            anchor = react_input.anchor or (0, 0)
+            row_a, col_a, cell_a = row - anchor[0], col - anchor[1], cell_index - anchor[0]
+            if sub == "row_col_index": return (row_a, col_a) # TODO this does not allow for differences among rows and cols yet.
+            if sub == "row_index":     return row_a
+            if sub == "col_index":     return col_a
+            if sub == "cell_index":    return cell_a
+            return cell_a
         if rel == "coords":
             centroid = geom.centroid
             sub = react_input.subtype
-            if sub == "x":  return start_val + factor * centroid.x
-            if sub == "y":  return start_val + factor * centroid.y
-            if sub == "xy": return (start_val + factor * centroid.x, start_val + factor * centroid.y)
-            return (start_val + factor * centroid.x, start_val + factor * centroid.y)
+            anchor = react_input.anchor or (0, 0)
+            x_a, y_a = centroid.x - anchor[0], centroid.y - anchor[1]
+            if sub == "x":  return x_a
+            if sub == "y":  return y_a
+            if sub == "xy": return (x_a, y_a)
+            return (x_a, y_a)
         if rel in ("shape", "self"):
             metric = react_input.kwargs.get("metric", "area")
-            if metric == "length": return start_val + factor * geom.length
-            if metric == "bounds": return start_val + factor * geom.bounds
-            return start_val + factor * geom.area
-        return start_val + factor * react_input.default
+            if metric == "length": return geom.length
+            if metric == "bounds": return geom.bounds
+            return geom.area
+        return react_input.default
 
     def _resolve_input_group(
             self, 

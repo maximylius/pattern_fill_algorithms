@@ -8,6 +8,7 @@ import { Form } from 'react-bootstrap';
 export type ReactiveValue = {
     __reactive__: true;
     rel: string;
+    easing_kwargs?: Record<string, unknown>;
     [key: string]: unknown;
 };
 
@@ -182,16 +183,23 @@ function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v
     const extra = EASING_EXTRA_PARAMS[easing_fun] ?? [];
 
     const setEasing = (newEasing: string) => {
-        // Remove old extra easing_fun params, set new defaults
-        const cleaned: ReactiveValue = { __reactive__: true, rel: value.rel };
-        for (const [k, v] of Object.entries(value)) {
-            if (k !== 'easing_fun' && ALL_EASING_EXTRA_KEYS.has(k)) continue;
-            cleaned[k] = v;
+        // The backend calls easing_fun(zonal_stat, **easing_kwargs) — every extra param (steps,
+        // exponent, bias, intensity, spread) must live INSIDE easing_kwargs, or (a) it's silently
+        // ignored (the Python function just uses its own default) and (b) a stale extra key left
+        // over from a previously-selected easing type raises "unexpected keyword argument" the
+        // moment a different easing_fun is evaluated, since none of the other transformers accept
+        // it. So on switching easing type: strip every extra key from easing_kwargs, then seed in
+        // only the new easing type's own defaults.
+        const oldKwargs = (value.easing_kwargs as Record<string, unknown>) ?? {};
+        const cleanedKwargs: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(oldKwargs)) {
+            if (ALL_EASING_EXTRA_KEYS.has(k)) continue;
+            cleanedKwargs[k] = v;
         }
         const newDefaults = Object.fromEntries(
             (EASING_EXTRA_PARAMS[newEasing] ?? []).map(p => [p.name, p.default])
         );
-        onChange({ ...cleaned, easing_fun: newEasing, ...newDefaults });
+        onChange({ ...value, easing_fun: newEasing, easing_kwargs: { ...cleanedKwargs, ...newDefaults } });
     };
 
     return (
@@ -210,14 +218,14 @@ function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v
                 <div className="d-flex align-items-center gap-1">
                     <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0 }}>lb</span>
                     <Form.Control size="sm" type="number" step="any"
-                        value={(value.easing_kwargs.lowerbound as number) ?? 0}
+                        value={(value.easing_kwargs?.lowerbound as number) ?? 0}
                         onChange={e => onChange({ ...value, easing_kwargs: {...value.easing_kwargs, lowerbound: parseFloat(e.target.value) || 0 }})}
                         style={{ fontSize: '0.73rem', width: '5rem' }} />
                 </div>
                 <div className="d-flex align-items-center gap-1">
                     <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0 }}>ub</span>
                     <Form.Control size="sm" type="number" step="any"
-                        value={(value.easing_kwargs.upperbound as number) ?? 1}
+                        value={(value.easing_kwargs?.upperbound as number) ?? 1}
                         onChange={e => onChange({ ...value, easing_kwargs: {...value.easing_kwargs, upperbound: parseFloat(e.target.value) || 1 }})}
                         style={{ fontSize: '0.73rem', width: '5rem' }} />
                 </div>
@@ -227,10 +235,10 @@ function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v
                     <span style={labelStyle}>{p.name}</span>
                     <Form.Control size="sm" type="number"
                         step={p.type === 'int' ? 1 : 'any'}
-                        value={(value[p.name] as number) ?? p.default}
+                        value={(value.easing_kwargs?.[p.name] as number) ?? p.default}
                         onChange={e => onChange({
                             ...value,
-                            easing_kwargs: {...value.easing_kwargs, 
+                            easing_kwargs: {...value.easing_kwargs,
                             [p.name]: p.type === 'int'
                                 ? (parseInt(e.target.value) || p.default)
                                 : (parseFloat(e.target.value) || p.default),}
@@ -402,16 +410,20 @@ function LatticePositionForm({ value, onChange }: { value: ReactiveValue; onChan
     const hasCell = subtype === 'cell_index';
 
     const anchorField = (label: string, i: number, is_int: boolean) => {
-        // 1. Extract current anchor safely
-        const currentAnchor = (value.easing_kwargs?.anchor as [number, number]) || [0, 0];
+        // anchor is a top-level ReactiveInput field (backend: inputs.py's ReactiveInput.anchor),
+        // not part of easing_kwargs — easing_kwargs gets spread as **kwargs straight into
+        // whichever progress_easing.py transformer is active (linear_transformer, step_transformer,
+        // ...), none of which accept an "anchor" kwarg, so nesting it there would raise "unexpected
+        // keyword argument" the moment the reactive value's easing_fun actually runs.
+        const currentAnchor = (value.anchor as [number, number]) || [0, 0];
         const currentValue = currentAnchor[i];
 
         return (
             <div key={i} className="d-flex align-items-center gap-2 mb-2">
                 <span style={labelStyle}>{label}</span>
-                <Form.Control 
-                    size="sm" 
-                    type="number" 
+                <Form.Control
+                    size="sm"
+                    type="number"
                     // "any" allows decimals for floats, "1" forces integers
                     step={is_int ? "1" : "any"}
                     value={currentValue ?? ''}
@@ -428,15 +440,9 @@ function LatticePositionForm({ value, onChange }: { value: ReactiveValue; onChan
                         const newAnchor = [...currentAnchor] as [number, number];
                         newAnchor[i] = parsedVal;
 
-                        onChange({ 
-                            ...value, 
-                            easing_kwargs: {
-                                ...value.easing_kwargs, 
-                                anchor: newAnchor 
-                            }
-                        });
+                        onChange({ ...value, anchor: newAnchor });
                     }}
-                    style={{ fontSize: '0.73rem', width: '5rem' }} 
+                    style={{ fontSize: '0.73rem', width: '5rem' }}
                 />
             </div>
         );
@@ -470,16 +476,20 @@ function CellCoordinatesForm({ value, onChange }: { value: ReactiveValue; onChan
     const hasX = subtype === 'xy' || subtype === 'x';
     const hasY = subtype === 'xy' || subtype === 'y';
     const anchorField = (label: string, i: number, is_int: boolean) => {
-        // 1. Extract current anchor safely
-        const currentAnchor = (value.easing_kwargs?.anchor as [number, number]) || [0, 0];
+        // anchor is a top-level ReactiveInput field (backend: inputs.py's ReactiveInput.anchor),
+        // not part of easing_kwargs — easing_kwargs gets spread as **kwargs straight into
+        // whichever progress_easing.py transformer is active (linear_transformer, step_transformer,
+        // ...), none of which accept an "anchor" kwarg, so nesting it there would raise "unexpected
+        // keyword argument" the moment the reactive value's easing_fun actually runs.
+        const currentAnchor = (value.anchor as [number, number]) || [0, 0];
         const currentValue = currentAnchor[i];
 
         return (
             <div key={i} className="d-flex align-items-center gap-2 mb-2">
                 <span style={labelStyle}>{label}</span>
-                <Form.Control 
-                    size="sm" 
-                    type="number" 
+                <Form.Control
+                    size="sm"
+                    type="number"
                     // "any" allows decimals for floats, "1" forces integers
                     step={is_int ? "1" : "any"}
                     value={currentValue ?? ''}
@@ -496,15 +506,9 @@ function CellCoordinatesForm({ value, onChange }: { value: ReactiveValue; onChan
                         const newAnchor = [...currentAnchor] as [number, number];
                         newAnchor[i] = parsedVal;
 
-                        onChange({ 
-                            ...value, 
-                            easing_kwargs: {
-                                ...value.easing_kwargs, 
-                                anchor: newAnchor 
-                            }
-                        });
+                        onChange({ ...value, anchor: newAnchor });
                     }}
-                    style={{ fontSize: '0.73rem', width: '5rem' }} 
+                    style={{ fontSize: '0.73rem', width: '5rem' }}
                 />
             </div>
         );
