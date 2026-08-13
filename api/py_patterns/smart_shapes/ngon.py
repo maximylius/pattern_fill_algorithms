@@ -19,7 +19,7 @@ import numpy as np
 def create_ngon(
     n: Annotated[int, Ge(3), "Number of vertices"] = 4,
     scale: Annotated[float, Gt(0), "Global scaling factor"] = 1000.0,
-    r_levels: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0)"] = 0.3,
+    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0)"] = 0.3,
     equiangular: Annotated[bool, "Force equal interior angles"] = False,
     angles: Annotated[List[float], "Custom interior angles"] = [],
     equilateral: Annotated[bool, "Force equal side lengths"] = False,
@@ -32,8 +32,8 @@ def create_ngon(
     # Geometry variations
     wiggle_args: Annotated[list, "Parameters for organic distortion"] = [],
     avoid_touch: Annotated[bool, "Prevent edge self-intersection"] = True,
-    concentric_offset_x: Annotated[float, "Relative center offset x (factor of r_outer)"] = 0.,
-    concentric_offset_y: Annotated[float, "Relative center offset y (factor of r_outer)"] = 0.,
+    concentric_offset_x: Annotated[float, "Relative center offset x (factor of scale)"] = 0.,
+    concentric_offset_y: Annotated[float, "Relative center offset y (factor of scale)"] = 0.,
     center: Annotated[Tuple[float, float], Len(2), "Initial vertex start point"] = (0.0, 0.0),
     scale_x: float = 1.0,
     scale_y: float = 1.0,
@@ -43,7 +43,7 @@ def create_ngon(
     if isinstance(seed, (float,int)):
         np.random.seed(int(seed))
     
-    levels = sorted(np.atleast_1d(r_levels).flatten().tolist(), reverse=True)
+    levels = sorted(np.atleast_1d(rings).flatten().tolist(), reverse=True)
     r_points = [1.0] + levels + ([0.0] if not levels or levels[-1] > 0 else [])
     # 1. Resolve Angles and Side Lengths (Full logic from original)
     target_sum = (n - 2) * 180

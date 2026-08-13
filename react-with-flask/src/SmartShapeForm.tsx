@@ -1066,7 +1066,13 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         const ox = (args[xKey] as number) ?? 0;
                         const oy = (args[yKey] as number) ?? 0;
                         const isDefault = ox === 0 && oy === 0;
-                        const rOuter = typeof args['r_outer'] === 'number' && (args['r_outer'] as number) !== 0 ? args['r_outer'] as number : 1;
+                        // Offsets are stored as a factor of whichever size param the shape uses as
+                        // its outer-radius reference — 'radius' for the circle-family shapes
+                        // (renamed from r_outer), 'scale' for ngon (which has no radius param at
+                        // all). Falls back to 1 (i.e. treat the offset as an absolute value) for
+                        // any shape using neither.
+                        const sizeRef = (args['radius'] ?? args['scale']) as unknown;
+                        const rOuter = typeof sizeRef === 'number' && sizeRef !== 0 ? sizeRef : 1;
                         const handleOffsetChange = (x: number, y: number) => {
                             const newArgs = { ...argsRef.current, [xKey]: x, [yKey]: y };
                             setArgs(newArgs);

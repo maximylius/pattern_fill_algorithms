@@ -21,16 +21,16 @@ from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts
 @apply_linear_cuts
 def create_circle_rays(
     n_rays: Annotated[int, Ge(1)] = 16,
-    r_outer: Annotated[float, Gt(0)] = 650,
-    r_levels: Annotated[Union[float, List[float]], Interval(ge=0, le=1)] = 0.1,
+    radius: Annotated[float, Gt(0)] = 650,
+    rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1)] = 0.1,
     width: Annotated[List[float], Ge(0)] = [30.0],
     regularity: Annotated[List[float], Interval(ge=0, le=1)] = [1.0],
-    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
-    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
-    vanishing_point_x: Annotated[float, "Ray-origin-only offset x (factor of r_outer) — moves where rays originate while the outer boundary/rings stay on the true circle; rays can undershoot the edge when this is far from 0"] = 0.,
-    vanishing_point_y: Annotated[float, "Ray-origin-only offset y (factor of r_outer)"] = 0.,
-    concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
-    concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of r_outer)"] = 0.,
+    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of radius)"] = 0.,
+    vanishing_point_x: Annotated[float, "Ray-origin-only offset x (factor of radius) — moves where rays originate while the outer boundary/rings stay on the true circle; rays can undershoot the edge when this is far from 0"] = 0.,
+    vanishing_point_y: Annotated[float, "Ray-origin-only offset y (factor of radius)"] = 0.,
+    concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of radius) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
+    concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of radius)"] = 0.,
     wiggle_args: list = [],
     avoid_touch: bool = True,
     n_segements: Annotated[int, Ge(3)] = 360,
@@ -50,26 +50,26 @@ def create_circle_rays(
     width_arr = np.array(cycle_list(width, n=n_rays))
 
     # 3. Center Logic & Outer Boundary — three independent, always-active offsets (each a
-    # factor of r_outer): anchor rigidly translates everything (ray origin + every ring);
+    # factor of radius): anchor rigidly translates everything (ray origin + every ring);
     # vanishing_point only moves where the rays originate, leaving the outer boundary/rings on
     # the true circle; concentric_offset funnels inner rings toward its point while the outer ring
     # always stays on the true circle. All three combine.
-    sx, sy = anchor_x * r_outer, anchor_y * r_outer
-    apx, apy = vanishing_point_x * r_outer + sx, vanishing_point_y * r_outer + sy
-    dx, dy = concentric_offset_x * r_outer, concentric_offset_y * r_outer
+    sx, sy = anchor_x * radius, anchor_y * radius
+    apx, apy = vanishing_point_x * radius + sx, vanishing_point_y * radius + sy
+    dx, dy = concentric_offset_x * radius, concentric_offset_y * radius
     seg_angles = np.linspace(0, 2 * pi, n_segements, endpoint=False)
     sin_seg, cos_seg = np.sin(seg_angles), np.cos(seg_angles)
 
     def _ring_poly(s):
         """Ring boundary at normalized radius s (0=center, 1=outer edge). Funnels toward the
         concentric offset as s shrinks, then rigidly translated by anchor."""
-        x, y = s * r_outer * sin_seg + (1 - s) * dx + sx, s * r_outer * cos_seg + (1 - s) * dy + sy
+        x, y = s * radius * sin_seg + (1 - s) * dx + sx, s * radius * cos_seg + (1 - s) * dy + sy
         return Polygon(np.column_stack([x, y]))
 
     crcl_outer = _ring_poly(1.0)
 
     # 4. Raw Ray Corners — rays always originate at the apex point (apx, apy)
-    ext = 2 * r_outer # Extension beyond outer for clipping
+    ext = 2 * radius # Extension beyond outer for clipping
     abs_steps_arr = np.array(absolute_steps[:n_rays])
     sin_a, cos_a = np.sin(abs_steps_arr), np.cos(abs_steps_arr)
     sin_off, cos_off = cos_a, -sin_a
@@ -133,7 +133,7 @@ def create_circle_rays(
         rays = [Polygon([il, ir, or_, ol]) for il, ir, or_, ol in raw_corners]
 
     # 6. Radial Levels (Centered Slicing)
-    lvls = sorted([r_levels] if isinstance(r_levels, (int, float)) else r_levels, reverse=True)
+    lvls = sorted([rings] if isinstance(rings, (int, float)) else rings, reverse=True)
     pts = [1.0] + lvls
     if pts[-1] > 0: pts.append(0.0)
 

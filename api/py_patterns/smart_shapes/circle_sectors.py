@@ -18,23 +18,23 @@ from annotated_types import Gt, Ge, Interval, Len
 # @validate_input
 def create_circle_sectors(
     n_sectors: Annotated[int, Ge(1), "Total number of sectors to generate"] = 16,
-    r_outer: Annotated[float, Gt(0), "Absolute external radius"] = 650,
-    r_levels: Annotated[Union[Annotated[float, Interval(ge=0, le=1)], 
+    radius: Annotated[float, Gt(0), "Absolute external radius"] = 650,
+    rings: Annotated[Union[Annotated[float, Interval(ge=0, le=1)], 
                               List[Annotated[float, Interval(ge=0, le=1)]]], 
-                        "Radial steps. Alternates between solid and gap from r_outer downwards"] = 0.1,
+                        "Radial steps. Alternates between solid and gap from radius downwards"] = 0.1,
     every_nth: Annotated[List[Annotated[int, Ge(1)]], "Step size for filtering sectors"] = [2],
     keep_nth: Annotated[bool, "If True, keeps only selected sectors"] = False,
     regularity: Annotated[List[Annotated[float, Interval(ge=0, le=1)]], "Distribution regularity"] = [1.0],
-    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,
-    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
-    vanishing_point_x: Annotated[float, "Sector-apex-only offset x (factor of r_outer) — moves where the sectors originate while rings stay on the true outer circle; sectors can undershoot the edge when this is far from 0, kept as a deliberate look"] = 0.,
-    vanishing_point_y: Annotated[float, "Sector-apex-only offset y (factor of r_outer)"] = 0.,
-    concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer ring always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
-    concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of r_outer)"] = 0.,
+    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of radius)"] = 0.,
+    vanishing_point_x: Annotated[float, "Sector-apex-only offset x (factor of radius) — moves where the sectors originate while rings stay on the true outer circle; sectors can undershoot the edge when this is far from 0, kept as a deliberate look"] = 0.,
+    vanishing_point_y: Annotated[float, "Sector-apex-only offset y (factor of radius)"] = 0.,
+    concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of radius) — the outer ring always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
+    concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of radius)"] = 0.,
     wiggle_args: Annotated[list, "Parameters for organic edge distortion"] = [],
     avoid_touch: Annotated[bool, "Prevents overlapping during wiggle/taming"] = True,
     n_segements: Annotated[int, Ge(3), "Resolution of arcs"] = 360,
-    center_segment: Annotated[bool, "Centers geometry on angular steps"] = True,
+    center_sector: Annotated[bool, "Centers geometry on angular steps"] = True,
     meld: Annotated[bool, "Whether to merge geometries"] = True,
     seed: Annotated[int, "Set seed to always realize the same geometry"] = None,
     plot: Annotated[bool, "Show preview plot"] = False,
@@ -45,7 +45,7 @@ def create_circle_sectors(
     # 1. Angles and Filtering (Vectorized)
     reg_arr = np.array(cycle_list(regularity, n=n_sectors))
     steps = np.concatenate([[0], np.cumsum(reg_arr) / np.sum(reg_arr) * 2 * pi])
-    if center_segment: steps -= (steps[1] / 2)
+    if center_sector: steps -= (steps[1] / 2)
     
     indices = np.arange(n_sectors)
     mask = np.any([ (indices % nth) == 0 for nth in every_nth ], axis=0) if every_nth else np.ones(n_sectors, bool)
@@ -53,23 +53,23 @@ def create_circle_sectors(
     active_steps = np.column_stack([steps[:-1][mask], steps[1:][mask]])
 
     # 2. Radial Levels Logic
-    lvls = sorted([r_levels] if isinstance(r_levels, (int, float)) else r_levels, reverse=True)
+    lvls = sorted([rings] if isinstance(rings, (int, float)) else rings, reverse=True)
     pts = [1.0] + lvls
     if pts[-1] > 0: pts.append(0.0)
     
     # We use the innermost r_level (the last "solid" one) for the inner hole clipping
     # This maintains your original avoid_touch logic
-    r_inner_actual = pts[1] * r_outer if len(pts) > 1 else 0.0
-    # Three independent, always-active offsets (each a factor of r_outer): anchor rigidly
+    r_inner_actual = pts[1] * radius if len(pts) > 1 else 0.0
+    # Three independent, always-active offsets (each a factor of radius): anchor rigidly
     # translates everything (apex + every ring); vanishing_point only moves where the sectors
     # originate, leaving rings on the true circle; concentric_offset funnels inner rings toward its
     # point while the outer ring always stays on the true circle. All three combine, so e.g.
     # vanishing_point and concentric_offset can be used together to shape both the origin and the
     # inner rings independently.
-    sx, sy = anchor_x * r_outer, anchor_y * r_outer
-    apx, apy = vanishing_point_x * r_outer + sx, vanishing_point_y * r_outer + sy
-    dx, dy = concentric_offset_x * r_outer, concentric_offset_y * r_outer
-    ext = 2 * r_outer
+    sx, sy = anchor_x * radius, anchor_y * radius
+    apx, apy = vanishing_point_x * radius + sx, vanishing_point_y * radius + sy
+    dx, dy = concentric_offset_x * radius, concentric_offset_y * radius
+    ext = 2 * radius
 
     # 3. Geometry Generation (Wiggle & Taming)
     if len(wiggle_args) > 0:
@@ -110,7 +110,7 @@ def create_circle_sectors(
         """Ring boundary at normalized radius s (0=center, 1=outer edge). Funnels toward the
         concentric offset as s shrinks (0 at s=1, full concentric offset at s=0), then rigidly
         translated by anchor."""
-        x, y = s * r_outer * sin_b + (1 - s) * dx + sx, s * r_outer * cos_b + (1 - s) * dy + sy
+        x, y = s * radius * sin_b + (1 - s) * dx + sx, s * radius * cos_b + (1 - s) * dy + sy
         return Polygon(np.column_stack([x, y]))
 
     outer_boundary = _ring_poly(1.0)
