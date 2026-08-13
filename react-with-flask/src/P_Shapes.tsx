@@ -374,6 +374,7 @@ function P_Shapes() {
         loadFromImageEl: uniLoadFromImageEl,
         applyFilter: uniApplyFilter,
         exportLayer: uniExportLayer,
+        exportCombinedLayers: uniExportCombinedLayers,
         undo: imgUndo, redo: imgRedo, pushAction: imgPushAction,
     } = useUnifiedLayers();
 
@@ -4840,6 +4841,7 @@ function P_Shapes() {
                                 setViewBoxCenter({ x: layer.svgX + layer.svgW / 2, y: layer.svgY + layer.svgH / 2 });
                             }}
                             onExportLayer={uniExportLayer}
+                            onExportCombinedLayers={uniExportCombinedLayers}
                             onMoveLayer={(id, dir) => {
                                 setUniLayers(ls => {
                                     const idx = ls.findIndex(l => l.id === id);

@@ -256,6 +256,62 @@ export function useUnifiedLayers() {
     a.click();
   }, []);
 
+  // Roadmap 1.5: combine every visible image layer — in their current order (back to front,
+  // matching SvgImageLayers' render order) and opacity — into one exported image. The output
+  // canvas is sized to the envelope (union bounding box) of all included layers; regions no
+  // layer covers stay empty (transparent for PNG; JPEG has no alpha, so those areas come out
+  // white there — the one place format changes the result).
+  const exportCombinedLayers = useCallback(async (format: 'png' | 'jpg') => {
+    const imageLayers = layersRef.current.filter(
+      (l): l is ImageLayerEntry => l.kind === 'image' && l.visible && !!l.dataUrl
+    );
+    if (imageLayers.length === 0) return;
+
+    const minX = Math.min(...imageLayers.map(l => l.svgX));
+    const minY = Math.min(...imageLayers.map(l => l.svgY));
+    const maxX = Math.max(...imageLayers.map(l => l.svgX + l.svgW));
+    const maxY = Math.max(...imageLayers.map(l => l.svgY + l.svgH));
+    const envelopeW = maxX - minX, envelopeH = maxY - minY;
+    if (envelopeW <= 0 || envelopeH <= 0) return;
+
+    // Highest pixel-density layer sets the output scale, so no layer loses detail.
+    const scale = Math.max(...imageLayers.map(l =>
+      l.pixels ? Math.max(l.pixels.width / l.svgW, l.pixels.height / l.svgH) : 1
+    ));
+
+    const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+    const loaded = await Promise.all(imageLayers.map(l => loadImage(l.dataUrl!)));
+
+    const c = document.createElement('canvas');
+    c.width = Math.round(envelopeW * scale);
+    c.height = Math.round(envelopeH * scale);
+    const ctx = c.getContext('2d')!;
+    if (format === 'jpg') {
+      // No transparency in JPEG — fill uncovered space white instead of leaving it black.
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, c.width, c.height);
+    }
+    imageLayers.forEach((layer, i) => {
+      ctx.globalAlpha = layer.opacity;
+      ctx.drawImage(
+        loaded[i],
+        (layer.svgX - minX) * scale, (layer.svgY - minY) * scale,
+        layer.svgW * scale, layer.svgH * scale
+      );
+    });
+    ctx.globalAlpha = 1;
+
+    const a = document.createElement('a');
+    a.href = c.toDataURL(format === 'jpg' ? 'image/jpeg' : 'image/png', 0.95);
+    a.download = `combined_layers.${format}`;
+    a.click();
+  }, []);
+
   const activeImageLayer = isImageMode ? (activeLayer as ImageLayerEntry) : null;
 
   return {
@@ -278,6 +334,7 @@ export function useUnifiedLayers() {
     loadFromImageEl,
     applyFilter,
     exportLayer,
+    exportCombinedLayers,
     undo,
     redo,
     pushAction,

@@ -28,6 +28,8 @@ interface Props {
   onToggleAllVisibility: () => void;
   onUpdateLayerProps: (id: string, props: Partial<UnifiedLayer>) => void;
   onExportLayer: (layer: UnifiedLayer, format: 'png' | 'jpg') => void;
+  /** Combines every visible image layer (order + opacity) into one exported image. */
+  onExportCombinedLayers?: (format: 'png' | 'jpg') => void;
   onMoveLayer: (id: string, dir: 'up' | 'down') => void;
   /** Sets the viewbox so this image layer fills the canvas. */
   onFitToLayer?: (id: string) => void;
@@ -37,12 +39,14 @@ export default function UnifiedLayersPanel({
   layers, activeId, allHidden,
   onSetActive, onAddShapesLayer, onAddImageLayer,
   onRemoveLayer, onDuplicateLayer, onToggleAllVisibility,
-  onUpdateLayerProps, onExportLayer, onMoveLayer, onFitToLayer,
+  onUpdateLayerProps, onExportLayer, onExportCombinedLayers, onMoveLayer, onFitToLayer,
 }: Props) {
   const [editingId, setEditingId]     = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addBtnRef = useRef<HTMLDivElement>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportBtnRef = useRef<HTMLDivElement>(null);
   // Remembers the last non-null color per layer so the swatch toggle can restore it
   const lastColorRef = useRef<Record<string, string>>({});
 
@@ -97,6 +101,36 @@ export default function UnifiedLayersPanel({
               : <><FaEyeSlash size={10} /><span style={{ fontSize: '0.65rem', marginLeft: 2 }}>All</span></>
             }
           </Button>
+
+          {/* Export combined layers dropdown */}
+          {onExportCombinedLayers && (
+            <div ref={exportBtnRef} style={{ position: 'relative' }}>
+              <Button size="sm" variant="outline-secondary"
+                style={{ padding: '1px 6px', lineHeight: 1, fontSize: '0.72rem' }}
+                title="Export every visible image layer combined into one image"
+                onClick={() => setExportMenuOpen(v => !v)}>
+                Export ▾
+              </Button>
+              {exportMenuOpen && (
+                <div style={{
+                  position: 'absolute', right: 0, top: '100%', zIndex: 1050,
+                  background: 'white', border: '1px solid #ccc', borderRadius: '4px',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.15)', minWidth: '130px', padding: '4px 0',
+                }}>
+                  <button
+                    style={{ display: 'block', width: '100%', padding: '5px 12px', border: 'none', background: 'none', cursor: 'pointer', fontSize: '0.8rem', textAlign: 'left' }}
+                    onClick={() => { onExportCombinedLayers('png'); setExportMenuOpen(false); }}>
+                    Combined PNG
+                  </button>
+                  <button
+                    style={{ display: 'block', width: '100%', padding: '5px 12px', border: 'none', background: 'none', cursor: 'pointer', fontSize: '0.8rem', textAlign: 'left' }}
+                    onClick={() => { onExportCombinedLayers('jpg'); setExportMenuOpen(false); }}>
+                    Combined JPG
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
