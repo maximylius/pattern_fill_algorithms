@@ -202,7 +202,7 @@ export default function ShapeToolbar({
                     </Tooltip>
                 }>
                     <Button variant="link" onClick={() => setShapeType(selectionTool)}
-                        onContextMenu={e => { e.preventDefault(); setSelectionMenuOpen(v => !v); }} style={{
+                        onContextMenu={e => { e.preventDefault(); setSelectionMenuOpen(v => !v); }} data-testid="tool-select" style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',

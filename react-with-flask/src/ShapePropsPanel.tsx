@@ -1,8 +1,10 @@
-import { useState, memo } from 'react';
+import { useState, useEffect, memo } from 'react';
 import { Button, Form, InputGroup } from 'react-bootstrap';
 import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams } from './SmartShapeForm';
+import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
+import type { Point } from './types';
 
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
@@ -31,6 +33,8 @@ interface ShapePropsPanelProps {
   onStartPickCenter: () => void;
   onDeselect: () => void;
   selectedSmartOrigin?: { shapeName: string; args: Record<string, unknown> };
+  selectedLineOrigin?: { lineParams: Record<string, unknown>; skeleton?: { path: Point[]; timestamps: number[] } };
+  onUpdateLineParams?: (params: LinePenOptions) => void;
   onReroll?: () => void;
   isTextShape?: boolean;
   onEditText?: () => void;
@@ -65,6 +69,8 @@ function ShapePropsPanel({
   onStartPickCenter,
   onDeselect,
   selectedSmartOrigin,
+  selectedLineOrigin,
+  onUpdateLineParams,
   onReroll,
   isTextShape,
   onEditText,
@@ -76,6 +82,12 @@ function ShapePropsPanel({
 }: ShapePropsPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [editSmartExpanded, setEditSmartExpanded] = useState(false);
+  const [editLineExpanded, setEditLineExpanded] = useState(false);
+  const [lineDraft, setLineDraft] = useState<LinePenOptions | null>(null);
+  useEffect(() => {
+    setLineDraft(selectedLineOrigin ? (selectedLineOrigin.lineParams as unknown as LinePenOptions) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLineOrigin?.skeleton]);
   const [rotateAngle, setRotateAngle] = useState(45);
   const [scaleX, setScaleX] = useState(1);
   const [scaleY, setScaleY] = useState(1);
@@ -440,6 +452,52 @@ function ShapePropsPanel({
                 preloadedRandomizersData={preloadedRandomizersData}
                 preloadedWiggleDefaults={preloadedWiggleDefaults}
               />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Edit Line — collapsible, only when a single draw-line shape is selected */}
+      {selectedLineOrigin && lineDraft && (
+        <div className="border-top mt-2 pt-1">
+          <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
+            onClick={() => setEditLineExpanded(x => !x)}>
+            <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Edit Line</span>
+            <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{editLineExpanded ? '−' : '+'}</span>
+          </div>
+          {editLineExpanded && (
+            <div className="mt-1 d-flex flex-column gap-2">
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Width (px)</label>
+                <input type="range" min="1" max="200" value={lineDraft.penScaleX}
+                  onChange={e => setLineDraft({ ...lineDraft, penScaleX: Number(e.target.value) })}
+                  style={{ width: '100%' }} />
+                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{lineDraft.penScaleX}px</div>
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Y Scale: {Math.round(lineDraft.penScaleYPercent)}% of width</label>
+                <input type="range" min="10" max="300" step="1" value={Math.round(lineDraft.penScaleYPercent)}
+                  onChange={e => setLineDraft({ ...lineDraft, penScaleYPercent: Number(e.target.value) })}
+                  style={{ width: '100%' }} />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Tip Shape</label>
+                <select value={lineDraft.tipShape !== 'custom' ? lineDraft.tipShape : 'circle'}
+                  onChange={e => setLineDraft({ ...lineDraft, tipShape: e.target.value as LinePenOptions['tipShape'], tipShapePoints: undefined, tipShapeLabel: undefined })}
+                  style={{ fontSize: '0.75rem', width: '100%', padding: '2px 4px', border: '1px solid #ced4da', borderRadius: '3px' }}>
+                  <option value="circle">● Circle</option>
+                  <option value="square">■ Square</option>
+                  <option value="star">★ Star</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Rotation</label>
+                <input type="range" min="0" max="360" value={lineDraft.tipRotation}
+                  onChange={e => setLineDraft({ ...lineDraft, tipRotation: Number(e.target.value) })}
+                  style={{ width: '100%' }} />
+                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{lineDraft.tipRotation}°</div>
+              </div>
+              {applyBtn(() => onUpdateLineParams?.(lineDraft))}
             </div>
           )}
         </div>

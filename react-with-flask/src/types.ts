@@ -135,7 +135,11 @@ export type TextShapeParams = {
 export type ShapeOriginData =
   | { type: 'smart'; shapeName: string; args: Record<string, unknown> }
   | { type: 'module'; module: ShapeModuleData; chainNode: ChainNodeData }
-  | { type: 'text'; textParams: TextShapeParams };
+  | { type: 'text'; textParams: TextShapeParams }
+  // lineParams is really LinePenOptions (components/P_Shapes/utils/line-polygon.ts) — kept as
+  // Record<string, unknown> here to avoid a circular import (that module imports Point/ShapeRings
+  // from this file); cast at the point of use instead.
+  | { type: 'line'; lineParams: Record<string, unknown> };
 
 export type DumbShapeKind = 'rectangle' | 'circle' | 'ellipse' | 'square' | 'triangle-eq' | 'triangle-right';
 export type SelectionMode = 'touched' | 'contained' | 'majority';

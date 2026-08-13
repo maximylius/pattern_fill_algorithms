@@ -1732,7 +1732,7 @@ function P_Shapes() {
                 node.setAttribute('fill', (opts as any).color || '#555');
                 node.setAttribute('fill-rule', 'nonzero');
                 node.classList.add('dumb-shape');
-                createShapes(e, [{ shapeInstance: svgShape, shapeClass: 'dumb-shape', id: '', labelBase: 'Line', skeleton: { path: pts, timestamps: ts } }]);
+                createShapes(e, [{ shapeInstance: svgShape, shapeClass: 'dumb-shape', id: '', labelBase: 'Line', skeleton: { path: pts, timestamps: ts }, origin: { type: 'line', lineParams: { ...opts } } }]);
             }
         };
 
@@ -4569,6 +4569,47 @@ function P_Shapes() {
         setGhostPolygons(null);
     };
 
+    /** Re-render the selected draw-line shape's polygon from its stored skeleton (raw drag path +
+     *  timestamps) using new pen params — an in-place geometry update, not a new shape/id, since
+     *  the underlying stroke topology is unchanged. Undo-tracked like the bbox rotate/skew handles. */
+    const handleUpdateLineParams = useCallback((newParams: LinePenOptions) => {
+        if (selectedShapeIds.length !== 1) return;
+        const id = selectedShapeIds[0][0];
+        const shape = shapesRef.current[id];
+        if (!shape || !shape.skeleton || shape.origin?.type !== 'line') return;
+
+        const oldRings = cloneRings(shape.shapeInstance.rings);
+        const oldOrigin = shape.origin;
+        const polyPts = drawStyledLine(shape.skeleton.path, shape.skeleton.timestamps, newParams, tipCacheRef);
+        const newRings: ShapeRings = polyPts.map(pts => ({ exterior: pts, holes: [] as Point[][] }));
+        shape.shapeInstance.plot(newRings);
+        const newOrigin: ShapeOriginData = { type: 'line', lineParams: { ...newParams } };
+
+        cleanRedoStack();
+        setShapes(prev => {
+            if (!(id in prev)) return prev;
+            return { ...prev, [id]: { ...prev[id], origin: newOrigin } };
+        });
+        pushUndoableAction({
+            label: 'UPDATE_LINE_PARAMS',
+            undo: () => {
+                setShapes(prev => {
+                    if (!(id in prev)) return prev;
+                    prev[id].shapeInstance.plot(oldRings);
+                    return { ...prev, [id]: { ...prev[id], origin: oldOrigin } };
+                });
+            },
+            redo: () => {
+                setShapes(prev => {
+                    if (!(id in prev)) return prev;
+                    prev[id].shapeInstance.plot(newRings);
+                    return { ...prev, [id]: { ...prev[id], origin: newOrigin } };
+                });
+            },
+        });
+        sendSvgToBackend([{ shapeInstance: shape.shapeInstance, shapeClass: shape.shapeClass, id, label: shape.label }]);
+    }, [selectedShapeIds]);
+
     /** Replace the currently selected shape module with newly computed polygons. */
     const updateModuleShape = (polygons: number[][][][], _label: string, dumb = false, module?: ShapeModuleData, chainNode?: ChainNodeData) => {
         if (selectedShapeIds.length !== 1 || !drawInstance.current || polygons.length === 0) return;
@@ -5155,13 +5196,22 @@ function P_Shapes() {
                                                 hasSmartInSelection={selectedShapeIds.some(([id]) => shapes[id]?.shapeClass === 'smart-shape')}
                                                 onConvertToDumb={convertToDumb}
                                                 onCopyAsDumb={copyAsDumb}
-                                                selectedSmartOrigin={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin : undefined}
+                                                selectedSmartOrigin={(() => {
+                                                    const o = selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin : undefined;
+                                                    return o?.type === 'smart' ? o : undefined;
+                                                })()}
                                                 onReroll={rerollSmartShape}
                                                 onUpdateSmartShape={updateSmartShape}
                                                 onPreviewSmartUpdate={setGhostPolygons}
                                                 preloadedShapesData={preloadedShapesData}
                                                 preloadedRandomizersData={preloadedRandomizersData}
                                                 preloadedWiggleDefaults={preloadedWiggleDefaults}
+                                                selectedLineOrigin={(() => {
+                                                    if (selectedShapeIds.length !== 1) return undefined;
+                                                    const rec = shapes[selectedShapeIds[0][0]];
+                                                    return rec?.origin?.type === 'line' ? { lineParams: rec.origin.lineParams, skeleton: rec.skeleton } : undefined;
+                                                })()}
+                                                onUpdateLineParams={handleUpdateLineParams}
                                                 isTextShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'text'}
                                                 onEditText={() => {
                                                     if (selectedShapeIds.length !== 1) return;
