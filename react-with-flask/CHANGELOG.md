@@ -188,6 +188,94 @@ Eraser/Add/Substract tool grouping was raised as an open question in the source,
 deferred rather than guessed at (a toolbar reorganization with no concrete spec is high blast-radius
 for low certainty of being what's wanted).
 
+- **Offset system rename + extension.** `shift`→`anchor` renamed everywhere (circle_sectors,
+  circle_rays). Extended to circle_segments (renamed its existing `c_rel_x/y`→
+  `concentric_offset_x/y`, same behavior; added a new `anchor_x/y` rigid shift) and ngon (renamed
+  `c_rel_x/y`→`concentric_offset_x/y` likewise; no separate anchor since ngon's existing `center`
+  tuple param already does that job). Neither got a `vanishing_point` — that's specifically about a
+  wedge/ray-origin point that doesn't exist for continuous rings (circle_segments) or a single
+  polygon (ngon). Found and removed a genuine naming collision this created along the way: an old,
+  dead "anchor" widget in the frontend (matched only `pixel_transformer.py`, never an actual
+  reachable smart shape) — folded into the same unified offset-triple UI instead.
+- **Bounding-box handles** (roadmap 3.1/3.4, 3.3, 3.5, 2.31, plus a new buffer handle). `BoundingBoxOverlay`
+  now shows for single-shape selections too (corner handles resize, same math already used for
+  multi-select — found and fixed a real bug this surfaced: the per-vertex edit-point handles could
+  sit exactly on top of a bbox corner handle and silently swallow its clicks, since SVG has no
+  z-index; fixed by forcing the bbox overlay to always paint last). Added 3 drag handles along the
+  top edge, each a stick + symbol: buffer (◎), rotate (↻, PowerPoint-style — drag to rotate around
+  the shape's own centroid), skew (◫, horizontal drag = shear angle). Rotate/skew live-preview as
+  you drag and are undo-tracked; buffer has no live preview (it's a real Shapely backend call) and
+  applies once on release. Scope so far: dumb shapes only (module/lattice not yet wired to the same
+  handles).
+- **Lattice shapes were selectable, and subtract left a persisting outline near them.** Selection
+  tool (click, drag-select, Ctrl+A) now excludes anything with the `lattice-shape` CSS class. The
+  "subtract leaves an outline" bug was exactly as diagnosed: subtract mode had no lattice exclusion
+  at all, so a subtract drag near the lattice cut a real hole into it (huge relative to normal
+  shapes, so the hole boundary read as a persisting outline). Both subtract and the eraser (Remove
+  Shapes/Remove Vertices) now exempt lattice shapes unless already selected via the Shapes List
+  first.
+- **Cuts implementation.** Built as a generic decorator (`apply_linear_cuts` in
+  `smart_shape_helpers.py`) rather than copy-pasted per shape, reusing circle_segments' exact
+  half-plane rotate+intersect math. Infers the cut radius from the shape's own bounding box rather
+  than reading an explicit radius kwarg, since the decorator has to stay generic across shapes that
+  don't all name their radius param the same way. Ported `cuts`/`cut_angles` to circle_sectors and
+  circle_rays via the shared decorator (skipped ngon — it already has its own, more capable native
+  cuts with wedge support); `slice_angle` wasn't ported separately since `apply_geom_transforms`'s
+  existing `rotation` param already does the same job for every smart shape.
+- **Selection rectangle got stuck following the mouse after release.** The freehand/rectangle-
+  selection drag handlers registered `mouseup` on the canvas element instead of `window`, unlike
+  every other drag handler in the file. If the button was released after the cursor had already
+  left the canvas, that `mouseup` never fired, so the in-progress selection was never finalized or
+  cleaned up — any later mousemove back over the canvas kept dragging it around indefinitely.
+- **Bbox handle geometry pass:** buffer handle now sits exactly on the bbox top edge (no stick,
+  unlike rotate/skew — it has no live preview so there's no "raised" position to imply); its
+  drag-up=positive/drag-down=negative buffer-distance mapping was already correct. Rotate/skew
+  sticks halved (sit closer to the shape). All bbox/transform handle circles, the bbox rect's
+  stroke, and the stick/hit-circle strokes tripled in size.
+- **Rotate/skew handles stayed frozen at their pre-drag position while dragging** — they live-
+  preview by mutating the shape's SVG path directly (`.plot()`), bypassing React state entirely
+  (deliberate, for drag smoothness), so the overlay's own bbox `useMemo` never re-ran mid-drag.
+  Fixed by repositioning the overlay's DOM elements imperatively each frame too (same zero-React-
+  render approach), via a new `updateBboxOverlayDom()` helper. A first attempt using React state
+  instead forced a full re-render of the whole page on every mousemove during a drag — slow enough
+  to make the browser stop responding to further input — reverted in favor of the imperative fix.
+- **Rotate handle ignored `rotCenterMode`,** always spinning each shape around its own centroid
+  regardless of the PROPS panel's Rotate-around setting (shape/group/origin/custom/corners). Now
+  resolves the same pivot logic `handleRotateSelected` uses, so the on-canvas handle and the PROPS
+  button stay consistent.
+- **Skew handle moved to the bottom edge** (was top, 75% width — now bottom, 50%, mirroring
+  rotate's position on the opposite edge). Both rotate and skew now show a dashed line + draggable
+  marker from the handle to wherever they pivot around — rotate's marker reuses
+  `customRotCenter`/`rotCenterMode` (dragging it sets mode to 'custom'), skew gets its own
+  independent pivot (new `skewPivot` state, since skew has no mode dropdown to reuse); skew's
+  transform now actually shears the whole selection around this one shared pivot instead of each
+  shape's own center. Surfaced two more bugs while building this: the "draw simple shapes" tool's
+  mousedown handler had a literal placeholder comment where a target-based guard should have been —
+  clicking anywhere on the bbox/transform-handle overlay while a dumb-shape tool was active started
+  a phantom shape draw underneath it (the freehand/selection tool had the same gap in a narrower
+  form); and the pivot marker's `cursor: move` CSS made Playwright/CDP's synthetic mouse-move hang
+  indefinitely mid-drag (a native browser drag-gesture interaction) — switched to `cursor: pointer`.
+- **Calc-expression crash** ("2*2" for a numeric smart-shape param crashed with `unsupported
+  operand type(s) for //: 'dict' and 'int'`). `CalcPicker.tsx` sends calc values as
+  `{__calculation__, tokens, expr}` dicts; `apply_classes()` (the same function that already turns
+  `{__reactive__}`/`{__type__}` dicts into real `ReactiveInput`/`Randomizer` instances) had no case
+  for this shape, so the raw dict fell through unconverted and got passed straight into the shape
+  function as-is. `SmartShape.build()`'s resolver already had a correct `isinstance(v, Calculation)`
+  branch — it just never got reached. Fixed at the conversion point.
+- **Renamed `r_outer`→`radius`, `r_levels`→`rings`** across circle_rays/circle_sectors/
+  circle_segments/ngon (all internal usages, not just the signatures), and circle_sectors'
+  `center_segment`→`center_sector`. Also fixed a real bug this surfaced: ngon's
+  `concentric_offset_x/y` docstrings claimed "factor of r_outer" but ngon has no such param (uses
+  `scale`) — and the frontend's anchor/vanishing-point/concentric-offset "pick point on canvas"
+  button read `args['r_outer']` to normalize a clicked point, silently falling back to treating the
+  offset as absolute whenever that param didn't exist (always true for ngon). Now checks `radius`
+  first, then `scale`.
+- **Eraser's "Remove Shapes" mode only ever removed dumb shapes** — `shapeClass !== 'dumb-shape'`
+  skipped every smart-shape and module-shape record, so dragging the eraser over one silently did
+  nothing. Whole-shape erase doesn't need to inspect a shape's own geometry the way Remove Vertices
+  does, so there's no reason for the restriction; removed it (Remove Vertices itself stays
+  dumb-shape-only, matching vertex-editing being a dumb-shape concept elsewhere in the file).
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers

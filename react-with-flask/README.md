@@ -13,96 +13,14 @@ each theme, low-priority and Done items pushed toward the bottom.
 - somehow the pattern is not generating, whats the problem
 - lets think about a way of referencing the background lattice elements. I think it would be nice to not have to have manually click insert center element. But rather have a way to in module select bind to cell but then select the lattice and then have a double dropdown with one for the row and another one for the column. And when hovering over the option it should highlight the selected row or column. So this would probably mean that we either need to setup a datastructure that track the individual components of the lattice (do we have anything in place here? maybe we do, which is the explode function?) Or to somehow store the indices for row and column on the DOM svg objects for each lattice cell and then copy the highlighting logic we follow for our general shapes when they are hovered over (it selects the correct lattice in case there a multiple and highlight the row and columns and especially highlights the cell). and to make it easier for the user is shall automatically preselect the cell in which the module centroid lies.
 
-**Investigated 2.46's seed-reuse part — found it's not just missing, the existing code's own claim
-about it is false.** `PatternModule.build()` (`pattern_module.py:444-455`) already has code + a
-comment claiming cell 0 "uses the element's natural seed (matches SVG preview)" when no seed is
-set. Traced it end to end and neither half holds:
-1. `/api/create-pattern` rebuilds every face element fresh from serialized JSON on each request
-   (`api.py` ~1292/1305, via `_shape_module_data_to_py`/`SmartShape(...)`) — no per-element seed is
-   sent from the frontend, so each rebuilt `ShapeModule`/`SmartShape` draws a brand-new random seed
-   at construction (`shape_module.py:59-62`, `smart_shape.py:126-129`). The seed used for "cell 0"
-   is uncorrelated with whatever the live SVG preview last showed.
-2. Cell index 0 isn't even the lattice's geometric center — `create_pattern()` just takes
-   `list(lattice_geom.geoms)` in whatever order Shapely returns (`api.py:1267`), no center
-   selection. The actual "center cell" concept the rest of the app uses (e.g. "Insert Center
-   Element") comes from a *different* route (`/api/load-interface/lattice-elements/generate`),
-   which explicitly computes a `centered_index` via row/col/el matching (`api.py:560-601) — that
-   index is generally not 0, and `PatternModule` never uses it.
-
-A real fix needs: (a) the frontend to send the live-preview face element's actual current seed
-through to `/api/create-pattern`, and (b) `PatternModule` to identify the true center cell using
-the same logic `centered_index` already uses, not `n==0`. Given this touches the request/response
-contract between frontend and backend plus ties into the still-undiscussed 0.8 (hierarchical
-randomness) design question, I stopped here to report rather than build a fix blind — is this
-still worth doing now, and does the fix direction above look right?
-
-**Done — offset system rename + extension:** `shift`→`anchor` renamed everywhere (circle_sectors,
-circle_rays). Extended to circle_segments (renamed its existing `c_rel_x/y`→`concentric_offset_x/y`,
-same behavior; added a new `anchor_x/y` rigid shift) and ngon (renamed `c_rel_x/y`→
-`concentric_offset_x/y` likewise; didn't add a separate anchor since ngon's existing `center`
-tuple param already does that job). Neither got a `vanishing_point` — that's specifically about a
-wedge/ray-origin point that doesn't exist for continuous rings (circle_segments) or a single
-polygon (ngon); a fake mapping would've been guessing. Along the way, found and removed a genuine
-naming collision this created: an old, dead "anchor" widget in the frontend (matched only
-`pixel_transformer.py`, never an actual reachable smart shape) — folded into the same unified
-offset-triple UI instead. All 4 shapes verified building correctly in Python; frontend typechecks
-clean. **Still needs a Flask restart to see live** — the dev server's reloader hasn't picked up any
-`py_patterns` changes from this whole session.
-
-**Done — bounding-box handles (3.1/3.4, 3.3, 3.5, 2.31, and the buffer-handle addition):**
-`BoundingBoxOverlay` now shows for single-shape selections too (corner handles resize, same math
-already used for multi-select — found and fixed a real bug this surfaced along the way: the
-per-vertex edit-point handles could sit exactly on top of a bbox corner handle and silently
-swallow its clicks, since SVG has no z-index; fixed by forcing the bbox overlay to always paint
-last). Added 3 new drag handles along the top edge, each a stick + symbol: buffer (◎) at 25%,
-rotate (↻) at 50°, PowerPoint-style — drag to rotate around the shape's own centroid — skew (◫) at
-75% — horizontal drag = shear angle. Rotate/skew live-preview as you drag and are undo-tracked;
-buffer has no live preview (it's a real Shapely backend call) and applies once on release via the
-existing buffer handler. Verified via Playwright: all three handles render, rotate and skew each
-visibly change the shape and undo reverts exactly.
-
-**Done, both from your own diagnosis:** selection tool no longer selects lattice background/center
-shapes (click, drag-select, and Ctrl+A all now exclude anything with the `lattice-shape` CSS
-class); the "subtract leaves an outline" bug was exactly what you guessed — subtract mode had no
-lattice exclusion at all, so a subtract drag near the lattice cut a real hole into it (huge
-relative to normal shapes, so the hole boundary read as a persisting outline). Both subtract and
-the eraser (Remove Shapes/Remove Vertices) now exempt lattice shapes *unless* already selected via
-the Shapes List first, matching what you asked for.
-
-**Answered:** cuts implementation — built as a generic decorator (`apply_linear_cuts` in
-`smart_shape_helpers.py`) rather than copy-pasted per shape, reusing circle_segments' exact
-half-plane rotate+intersect math. Not hacky, but it infers the cut radius from the shape's own
-bounding box rather than reading an explicit `r_outer` kwarg, since the decorator has to stay
-generic across shapes that don't all name their radius param the same way.
-
-**Removed per your note** ("I don't understand that item, let's remove it"): 2.25 (insert
-dumb-shape/subtract mid-freehand-draw).
-
-**Postponed per your note:** the dumb-shape-tracks-its-smart-shape-origin idea.
-
-Done: ported `cuts`/`cut_angles` to circle_sectors and circle_rays via a shared
-`apply_linear_cuts` decorator (skipped ngon — it already has its own, more capable native cuts
-with wedge support); `slice_angle` wasn't ported separately since `apply_geom_transforms`'s
-existing `rotation` param already does the same job for every smart shape. Outline/Line tools
-were already ungrouped with a Drag/Click toggle in an earlier commit this session — done.
-
-- Answer this for me: is circle_segments still worth keeping now that circle_sectors has cuts too?
-  My read: not fully redundant — circle_segments computes true continuous concentric rings with no
-  angular discretization at all, while circle_sectors always partitions into `n_sectors` wedges even
-  at `every_nth=[1]` (no gaps), so for smooth ring-only shapes circle_segments will look rounder
-  at a given `n_segments` and has no analog to circle_sectors' per-sector gap pattern getting in the
-  way. circle_segments also still only has the one concentric-offset-style param (no shift/
-  vanishing_point). If you don't actually use the "smooth rings, no sector partitioning" look,
-  it may be redundant for your purposes — but I didn't want to delete a shape kind without you
-  confirming, since existing saved shapes could reference it.
-
 Where I need a decision from you before I can act, the **What I need from you** column has a
 question — reply inline after "Answer:" (or just tell me in chat) and I'll pick it back up.
 
 | # | Item | What I need from you |
 |---|---|---|
 | **Smart shapes** | | |
-| new | ~~Give each smart shape's 3 center-offset concepts (anchor / vanishing_point / concentric_offset) their own independently-set x/y coordinate pair~~ — **Done**, see notes above. All 4 circle-family shapes now expose whichever of the 3 they meaningfully support. | — |
+| new | ~~Give each smart shape's 3 center-offset concepts (anchor / vanishing_point / concentric_offset) their own independently-set x/y coordinate pair~~ — **Done**, see CHANGELOG. All 4 circle-family shapes now expose whichever of the 3 they meaningfully support. | — |
+| new | Is circle_segments still worth keeping now that circle_sectors has cuts too? | My read: not fully redundant — circle_segments computes true continuous concentric rings with no angular discretization at all, while circle_sectors always partitions into `n_sectors` wedges even at `every_nth=[1]` (no gaps), so for smooth ring-only shapes circle_segments will look rounder at a given `n_segments` and has no analog to circle_sectors' per-sector gap pattern. circle_segments also still only has the one concentric-offset-style param (no anchor/vanishing_point). If you don't use the "smooth rings, no sector partitioning" look, it may be redundant — didn't want to delete a shape kind without confirming, since existing saved shapes could reference it. |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. | — |
 | 0.4 | Replace selected vertices with a SmartShape (auto-infers, selects, adjusts); its children (circles, circle segments, rectangles) become clickable/editable in place. | Answer: what should "children become clickable" mean concretely — click opens that child's own editor panel, like a nested SmartShapeForm? |
 | 2.1 | Improve UI for Polygon N-side input. | Answer: what's currently wrong with it — a specific pain point, or just "make it nicer"? |
@@ -110,14 +28,14 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | **Chain modules & shape operations** | | |
 | 1.1 | ~~Multiple shapes entered in the same Shape Module input field = shorthand for `ext_MultiPolygon` on them (dumb shapes only)~~ — **Already effectively done.** `ShapeSelector` already accepts multiple shape chips per field, and `shapeModule.ts` already combines them via a pairwise `group` reduce — verified directly in Python that `group(group(a,b),c)` produces an identical MultiPolygon to a direct `ext_MultiPolygon([a,b,c])` call, since `ext_MultiPolygon` flattens nested MultiPolygons either way. Not implemented: the "dumb shapes only" restriction — nothing currently stops you from putting a smart/module shape in a multi-select field too. | Answer: do you actually want that restricted, or was "dumb shapes only" just describing the expected use case rather than something to enforce? Geometrically it works regardless of shape kind. |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
-| 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. | Answer received: do both, seed-reuse first, and fold it into the 0.8 (hierarchical randomness) discussion rather than treating it as separate — *(seed-reuse part not yet started)*. |
+| 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. | Answer received: do both, seed-reuse first, and fold it into the 0.8 (hierarchical randomness) discussion rather than treating it as separate. Investigated the seed-reuse part: `PatternModule.build()` (`pattern_module.py:444-455`) claims cell 0 "uses the element's natural seed" but neither half holds — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend (so each rebuild draws a brand-new random seed, uncorrelated with the live SVG preview), and cell index 0 isn't even the lattice's geometric center (`create_pattern()` just takes Shapely's own iteration order — the real "center cell" concept, `centered_index` in `/api/load-interface/lattice-elements/generate`, is never consulted). A real fix needs (a) the frontend sending the live-preview element's actual seed through, and (b) `PatternModule` using the same `centered_index` logic. Still not started — is this still worth doing now, given it ties into the still-undiscussed 0.8 design question? |
 | 2.44 | Nested Randomizer/Reactive support — a Randomizer's own params (or a Reactive's) might themselves be Reactive or Randomizer values. | Answer: what's missing from `resolveRandomizer`/`exhibit_inputs` today that you've actually hit — a concrete failing case would help scope this. |
 | **Randomizer / Reactive / Calc inputs** | | |
 | 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, with a per-instance-vs-per-cell distinction for wiggle seeds. | Answer: this is a real architecture question (variables at each hierarchy level) — worth a dedicated design conversation rather than a quick answer here. |
 | 1.12 | Think through where randomness scaling should apply. | Answer: same as 0.8 — needs a scoped discussion, not implementable as written. |
 | 2.23 | Let users write custom Randomizer/Reactive functions from browser-typed code, prepopulated with `np.random`/`math` helpers. | Answer: this means the server executes user-supplied code — even single-user-local, that's a real tradeoff. Confirm you want that before I build it. |
 | **Drawing tools & canvas interaction** | | |
-| new | ~~Add on-canvas control UI handles, starting with the bounding box~~ — **Done**, see notes above. Scope so far: dumb shapes only (module/lattice not yet wired to the same handles). | — |
+| new | ~~Add on-canvas control UI handles, starting with the bounding box~~ — **Done**, see CHANGELOG. Scope so far: dumb shapes only (module/lattice not yet wired to the same handles). | — |
 | new | ~~Ungroup "Draw Outline" and "Draw Line" into separate tools, add a drag/click toggle~~ — **Done**, see CHANGELOG (this session). | — |
 | 2.48 | ~~After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line.~~ — **Done.** Drawn lines now store their pen params + raw skeleton in `origin` (new `{type:'line', lineParams}` variant); selecting one shows an "Edit Line" section in PROPS (Width/Y-Scale/Tip Shape/Rotation, Apply button) that regenerates the same shape's rings from its stored skeleton via `drawStyledLine`, undo/redo-tracked, matching the "Edit Smart Shape" pattern. | — |
 | new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer received: represent as a true Python line (e.g. Shapely `LineString`), not a polygon. Not yet implemented — this is a real data-model addition (new shape kind alongside dumb/smart/module, new SVG rendering, new backend serialization) — flagging before starting since it touches a lot of surface area. |
@@ -139,9 +57,9 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
 | 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | Answer: the given formula mixes an x-subscript with a y-subscript (`pt(x1,y2)` uses `y0/y1/y2` in the x half) — please confirm/correct it. Also: for an already-deformed lattice, how do already-adjusted in-between points get updated on later iterations, and how is "the initial vertex" tracked? |
-| 3.1 / 3.4 | ~~Bounding-box scale, on-canvas~~ — **Done for dumb shapes**, see notes above. Not yet extended to smart/module/lattice shapes. | — |
-| 3.3 | ~~Skew, on-canvas~~ — **Done for dumb shapes**, see notes above. Not yet extended to smart/module/lattice shapes. | — |
-| 3.5 | ~~Rotate, on-canvas~~ — **Done for dumb shapes**, PowerPoint-style handle exactly as specified. Not yet extended to smart/module/lattice shapes. Rotation-around-other-points noted for later, not done. | — |
+| 3.1 / 3.4 | ~~Bounding-box scale, on-canvas~~ — **Done for dumb shapes**, see CHANGELOG. Not yet extended to smart/module/lattice shapes. | — |
+| 3.3 | ~~Skew, on-canvas~~ — **Done for dumb shapes**, see CHANGELOG — now includes a bottom-edge handle + draggable pivot marker (own independent pivot, shears the whole selection as one rigid group). Not yet extended to smart/module/lattice shapes. | — |
+| 3.5 | ~~Rotate, on-canvas~~ — **Done for dumb shapes**, see CHANGELOG — now also respects `rotCenterMode` (group/origin/custom/corners), same pivot logic the PROPS Rotate button uses, plus a draggable pivot marker reusing `customRotCenter`. Not yet extended to smart/module/lattice shapes. | — |
 | 3.2 | ~~Centroid move (lattice offset_x/y)~~ — **Already fine**, exists on Quadrilateral lattice; not yet on the other 5 lattice types. | Answer: is offset_x/y needed on every lattice type, or was Quadrilateral always the only one meant? No we need that for all all. And it shall be called anchor the same input style as in smart shapes.|
 | 3.6 | ~~Curvature (lattice)~~ — **Already fine**, exists on every lattice type. | yes but i want to have a visual draggable handle for that. |
 | **Style & visuals** | | |
@@ -162,7 +80,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.11 | Run `make_valid`/`.buffer(0)` on any polygon received from the UI if invalid. | Answer: most `api.py` routes already call `.buffer(0)` on invalid polygons — is there a specific route/case where this is still missing? |
 | **Low priority / misc** | | |
 | 2.18 | Tool to deform the unit cell. | Answer: "deform" isn't specified — what should the interaction/parameters be? |
-| 2.31 | ~~"Bounding box"~~ — confirmed same ask as the handles item above — **Done**, see notes above. | — |
+| 2.31 | ~~"Bounding box"~~ — confirmed same ask as the handles item above — **Done**, see CHANGELOG. | — |
 | **Done — see `CHANGELOG.md` for full detail** | | |
 | 0.7 | Create module class — already fine, the `ShapeModule` class (`shape_module.py` + `shapeModule.ts` mirror) is the whole Chain Module feature. | |
 | 0.10 | Cmd+A selects all shapes. | |
