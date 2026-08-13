@@ -102,6 +102,8 @@ def create_octa_sq_lattice(
     shading_repeat_v: Annotated[float, Gt(0)] = 1.0,
     shading_mode: Literal['add', 'mul', 'max', 'min', 'mean'] = 'add', # Art der Wellen-Mischung
     shading_radial: bool = False,
+    anchor_x: Annotated[float, "Rigid whole-lattice offset x, applied after curvature/rotation"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-lattice offset y, applied after curvature/rotation"] = 0.,
     seed: int = None,
     return_type: Literal['list', 'array', 'MultiPolygon'] = 'MultiPolygon',
     plot:bool=False,
@@ -138,6 +140,7 @@ def create_octa_sq_lattice(
 
     # 4. ZELLEN-GENERIERUNG
     polys = []
+    anchor_offset = np.array([anchor_x, anchor_y])
 
     for r in range(nrows):
         for c in range(ncols):
@@ -165,7 +168,7 @@ def create_octa_sq_lattice(
                 f = center + (offsets * current_ratio * p_val)
                 if abs(rotation) > 1e-6:
                     f = rotate_points(f, np.radians(rotation), center)
-                f_final = warp_points(f, curvature)
+                f_final = warp_points(f, curvature) + anchor_offset
                 polys.append(Polygon(f_final))
 
     if plot:

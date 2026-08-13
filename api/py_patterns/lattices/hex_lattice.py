@@ -28,6 +28,8 @@ def create_hex_lattice(
     vertex_permute_iters: Annotated[int, Ge(0)] = 0,
     vertex_weight_range: Annotated[Tuple[float, float], "Jitter range"] = (0.25, 0.75),
     n_edge_pts: Annotated[int, Ge(0), "NOT IMPLEMENTED: Number of points in between each vertex"] = 0,
+    anchor_x: Annotated[float, "Rigid whole-lattice offset x, applied after curvature/rotation"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-lattice offset y, applied after curvature/rotation"] = 0.,
     seed: Annotated[Optional[int],"set the random seed"] = None,
     return_type: Annotated[Literal['list', 'array', 'multipolygon'], "Output format"] = 'list',
     plot: Annotated[bool, "Visualize results"] = False
@@ -127,6 +129,8 @@ def create_hex_lattice(
         theta = theta + curvature * r
         edge_pts = np.stack([r * np.cos(theta), r * np.sin(theta)], axis=-1)
 
+    if anchor_x != 0. or anchor_y != 0.:
+        edge_pts = edge_pts + np.array([anchor_x, anchor_y])
 
     # -------------------------------------------------
     # 7. POLYGON CREATION (UNAVOIDABLE PYTHON EDGE)

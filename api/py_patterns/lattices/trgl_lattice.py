@@ -2,6 +2,7 @@ import numpy as np
 from typing import Annotated, List, Tuple, Union, Literal
 from annotated_types import Gt, Ge, Interval
 from shapely.geometry import Polygon, MultiPolygon
+from shapely.affinity import translate
 from ..models.randomizer import resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
 from .lattice_projections import warp_points, rotate_points, transform_to_cell, get_shading_progress, permute_lattice_vertices
@@ -34,6 +35,8 @@ def create_trgl_lattice(
     vertex_permute_iters: Annotated[int, Ge(0), "Iterations of vertex displacement"] = 0,
     vertex_weight_range: Annotated[Tuple[float, float], "Weight range for vertex jitter"] = (0.25, 0.75),
     n_edge_pts: Annotated[float, Ge(0), "Number of intermediate points for smooth edge warping"] = 0,
+    anchor_x: Annotated[float, "Rigid whole-lattice offset x, applied after curvature/rotation"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-lattice offset y, applied after curvature/rotation"] = 0.,
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     return_type: Annotated[Literal['list', 'array', 'multipolygon'], "Output data format"] = 'list',
     plot: Annotated[bool, "Show plot after generation"] = False,
@@ -112,6 +115,9 @@ def create_trgl_lattice(
             for uv_pts in uv_samples:
                 world_pts = transform_to_triangle_cell_vec(uv_pts, cell_params)
                 polys.append(Polygon([] if len(world_pts) < 3 else world_pts))
+
+    if anchor_x != 0. or anchor_y != 0.:
+        polys = [translate(p, xoff=anchor_x, yoff=anchor_y) for p in polys]
 
     if plot:
         from geopandas import GeoSeries

@@ -1,5 +1,6 @@
 import numpy as np
 from shapely.geometry import Polygon
+from shapely.affinity import translate
 from geopandas import GeoSeries
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm
@@ -138,6 +139,8 @@ def create_spiral_lattice(
     angular_weights: list = [1.0],
     progress: list = [1.0],
     rotation: float = 0.0,
+    anchor_x: float = 0.0,
+    anchor_y: float = 0.0,
     n_edge_pts: int = 48,
     plot: bool = False,
     plot_cmap: str = 'viridis',
@@ -185,6 +188,9 @@ def create_spiral_lattice(
         # color by angular position within one 2π revolution
         v_mid = (v0 + v1) / 2
         colors.append((v_mid % (2 * np.pi)) / (2 * np.pi))
+
+    if anchor_x != 0. or anchor_y != 0.:
+        polys = [translate(p, xoff=anchor_x, yoff=anchor_y) if p is not None else None for p in polys]
 
     if plot:
         valid_polys  = [p for p in polys if p is not None]

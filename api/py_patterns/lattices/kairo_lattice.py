@@ -30,6 +30,8 @@ def create_kairo_lattice(
     progress: Annotated[List[float], Interval(ge=0, le=1), "Scaling factor for individual pentagons"] = [1.0],
     apex: Annotated[float, Ge(0), "Indentation depth of the pentagon tips (form factor)"] = 0.25, 
     rotation: Annotated[float, "Total rotation of the lattice in degrees"] = 0.0,
+    anchor_x: Annotated[float, "Rigid whole-lattice offset x, applied after curvature/rotation"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-lattice offset y, applied after curvature/rotation"] = 0.,
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     return_type: Annotated[Literal['list', 'array', 'multipolygon'], "Format of the returned data"] = 'list',
     plot: Annotated[bool, "Trigger visualization after generation"] = False,
@@ -79,6 +81,8 @@ def create_kairo_lattice(
         flat_pts = rotate_points(flat_pts, np.radians(rotation), center=np.mean(flat_pts, axis=0))
     if abs(curvature) > 1e-9:
         flat_pts = warp_points(flat_pts, curvature)
+    if anchor_x != 0. or anchor_y != 0.:
+        flat_pts = flat_pts + np.array([anchor_x, anchor_y])
 
     # 7. Daten-Strukturierung & Return
     polys_flat = flat_pts.reshape(-1, 5, 2)

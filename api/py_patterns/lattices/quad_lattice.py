@@ -95,8 +95,8 @@ def create_quad_lattice(
     scale: Annotated[float, Gt(0), "Overall scale of the lattice"] = 1500.0,
     aspect_ratio: Annotated[float, Gt(0), "Aspect ratio of the scaling"] = 1.0,
     rotation: Annotated[float, "Total rotation of the lattice in degrees"] = 0.0,
-    offset_x: Annotated[float, "X-offset of the endpoints"] = 0.,
-    offset_y: Annotated[float, "Y-offset of the endpoints"] = 0.,
+    anchor_x: Annotated[float, "Rigid whole-lattice offset x"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-lattice offset y"] = 0.,
     curvature: Annotated[float, "Curvature strength for projection"] = 0.0,
     auto_curvature: Annotated[bool, "Automatic curvature calculation"] = False,
     shading_repeat_h: Annotated[float, Ge(0), "Horizontal shading repetitions"] = 0.0,
@@ -175,7 +175,7 @@ def create_quad_lattice(
 
     polys = [None] * nrows * ncols
     current_uv = np.empty((4 * steps, 2))
-    scales, offsets = scale*np.array([aspect_ratio, 1]), np.array([offset_x, offset_y])
+    scales, offsets = scale*np.array([aspect_ratio, 1]), np.array([anchor_x, anchor_y])
     u_slots = np.array([0.0,1.0]); v_slots = np.array([0.0,1.0])
 
     # 4. BERECHNUNGS-SCHLEIFE
