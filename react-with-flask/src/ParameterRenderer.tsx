@@ -204,15 +204,23 @@ export function ModeSelect({ mode, onChange }: { mode: ParamMode; onChange: (m: 
 // ListEditor — chip list with optional constrained options + sequence support
 // ---------------------------------------------------------------------------
 
-export function ListEditor({ value, onChange, elementOptions, randomizersData, moduleName, paramName }: {
+export function ListEditor({ value, onChange, elementOptions, paramDefault, elementType, randomizersData, moduleName, paramName }: {
     value: unknown;
     onChange: (v: unknown) => void;
     elementOptions?: unknown[];
+    /** The list param's own default (e.g. widths: list[float] = [1]) — used to seed a sensible
+     *  Seq/Randomizer range (0.25x-1x of it) instead of a flat generic constant. */
+    paramDefault?: unknown;
+    elementType?: string;
     randomizersData?: RandomizersData;
     moduleName?: string;
     paramName?: string;
 }) {
     const items: unknown[] = Array.isArray(value) ? value : [];
+    const defaultArr = Array.isArray(paramDefault) ? paramDefault : undefined;
+    const elementDefault: number | null =
+        typeof paramDefault === 'number' ? paramDefault :
+        typeof defaultArr?.[0] === 'number' ? defaultArr[0] as number : null;
     const [open, setOpen] = useState(false);
     const [draft, setDraft] = useState('');
     const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -401,6 +409,8 @@ export function ListEditor({ value, onChange, elementOptions, randomizersData, m
                 randomizersData={randomizersData}
                 moduleName={moduleName}
                 paramName={paramName}
+                elementDefault={elementDefault}
+                elementIsInt={elementType === 'int'}
             />
         </div>
     );
@@ -602,7 +612,7 @@ function renderInputControl(
     moduleName?: string,
 ) {
     if (param.type === 'tuple') return <TupleEditor value={val} info={param} onChange={onChange} />;
-    if (param.type === 'list') return <ListEditor value={val} onChange={onChange} elementOptions={param.element_options} moduleName={moduleName} paramName={param.name} />;
+    if (param.type === 'list') return <ListEditor value={val} onChange={onChange} elementOptions={param.element_options} paramDefault={param.default} elementType={param.element_type} moduleName={moduleName} paramName={param.name} />;
     if (param.type === 'dict') return <DictEditor value={val} onChange={onChange} />;
     if (param.type === 'bool') {
         return <Form.Check type="switch" id={`param-${param.name}`} checked={!!val}

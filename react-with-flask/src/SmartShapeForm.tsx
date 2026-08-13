@@ -217,6 +217,15 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
         const params = randomizersData[typeName] ?? [];
         const init: RandomizerValue = { __type__: typeName };
         const defSize = computeDefaultSize(parentParamName ?? '', parentParamInfo);
+        // Seed a low/high-style randomizer's range from the parent field's own default value
+        // (0.25x-1x of it) instead of the randomizer function's generic low/high defaults, so a
+        // field with e.g. default=10 gets a sensible range like [2.5, 10] out of the box rather
+        // than always the same [0, 1]-ish constant regardless of what field it's attached to.
+        const parentNum = (parentParamType === 'int' || parentParamType === 'float') && typeof parentDefaultValue === 'number'
+            ? parentDefaultValue : null;
+        const hasLowHigh = params.some(pp => pp.name === 'low') && params.some(pp => pp.name === 'high');
+        const isIntParent = parentParamType === 'int';
+        const roundIfInt = (v: number) => isIntParent ? Math.round(v) : v;
         for (const p of params) {
             if ((p.name === 'n' || p.name === 'n_steps') && parentParamType === 'list' && Array.isArray(parentDefaultValue)) {
                 init[p.name] = (parentDefaultValue as unknown[]).length;
@@ -224,6 +233,10 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
                 init[p.name] = defSize;
             } else if (p.name === 'choices' && (parentParamInfo?.element_options?.length ?? 0) > 0) {
                 init[p.name] = parentParamInfo!.element_options;
+            } else if (p.name === 'low' && hasLowHigh && parentNum !== null) {
+                init[p.name] = roundIfInt(Math.min(parentNum * 0.25, parentNum));
+            } else if (p.name === 'high' && hasLowHigh && parentNum !== null) {
+                init[p.name] = roundIfInt(Math.max(parentNum * 0.25, parentNum));
             } else {
                 init[p.name] = p.default ?? null;
             }
@@ -363,7 +376,7 @@ function WiggleEditor({ value, onChange, wiggleDefaults, randomizersData }: {
                             {p.element_type && <Badge bg="secondary" style={bs}>{p.element_type}</Badge>}
                         </span>
                     )}
-                    <ListEditor value={getParamList(p)} onChange={v => handleParamChange(p.name, v as unknown[])} randomizersData={randomizersData} paramName={p.name} />
+                    <ListEditor value={getParamList(p)} onChange={v => handleParamChange(p.name, v as unknown[])} randomizersData={randomizersData} paramName={p.name} paramDefault={p.default} elementType={p.element_type} />
                 </div>
             ))}
         </div>
@@ -417,6 +430,7 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
                     onClick={() => setModalShow(true)}>
                     <span style={{ color: pillColor }}>{pillLabel}</span>
                     <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onModeChange('static'); }}
+                        onClick={e => e.stopPropagation()}
                         style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: '2px' }}>
                         ×
                     </button>
@@ -491,7 +505,7 @@ function renderInput(
         if (mode === 'random') return <RandomizerPicker value={val} onChange={onChange} randomizersData={randomizersData} parentParamType={info.type} parentDefaultValue={info.default} parentParamName={key} />;
         if (mode === 'reactive') return <div style={{ padding: '6px 8px', border: '1px solid #d1fae5', borderRadius: '4px', background: '#f0fdf4' }}><ReactivePicker value={val} onChange={onChange} /></div>;
         if (mode === 'calc') return <div style={{ padding: '6px 8px', border: '1px solid #fde68a', borderRadius: '4px', background: '#fffbeb' }}><CalcPicker value={val as CalculationValue} onChange={onChange} /></div>;
-        return <ListEditor value={val} onChange={onChange} randomizersData={randomizersData} moduleName={moduleName} paramName={key} />;
+        return <ListEditor value={val} onChange={onChange} randomizersData={randomizersData} moduleName={moduleName} paramName={key} paramDefault={info.default} elementType={info.element_type} />;
     }
 
     const cp = constraintsToInputProps(info.constraints);
