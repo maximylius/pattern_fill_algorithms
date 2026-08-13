@@ -83,18 +83,24 @@ const arrowBtnStyle: React.CSSProperties = {
     flexShrink: 0,
 };
 
-type DrawingTool = 'freehand' | 'click-poly' | 'draw-line' | 'click-line';
+type OutlineTool = 'freehand' | 'click-poly';
+type LineTool = 'draw-line' | 'click-line';
 type EraserMode = 'shapes' | 'vertices';
 
 interface ShapeToolbarProps {
     shapeType: string;
     setShapeType: (t: string) => void;
     currentShape: SvgPolygon | null;
-    drawingTool: DrawingTool;
-    setDrawingTool: (t: DrawingTool) => void;
+    outlineTool: OutlineTool;
+    setOutlineTool: (t: OutlineTool) => void;
+    lineTool: LineTool;
+    setLineTool: (t: LineTool) => void;
     drawingMenuOpen: boolean;
     setDrawingMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
     drawingMenuRef: React.RefObject<HTMLDivElement | null>;
+    lineMenuOpen: boolean;
+    setLineMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+    lineMenuRef: React.RefObject<HTMLDivElement | null>;
     dumbShapeType: DumbShapeKind;
     setDumbShapeType: (k: DumbShapeKind) => void;
     nSegmentsDump: number;
@@ -135,18 +141,27 @@ interface ShapeToolbarProps {
     shapes: ShapesDict;
 }
 
-const DRAWING_TOOLS: { kind: DrawingTool; label: string; icon: React.ReactNode }[] = [
-    { kind: 'freehand',   label: 'Draw Outline',  icon: <FaPen /> },
-    { kind: 'click-poly', label: 'Click Outline', icon: <RxDrawingPin /> },
-    { kind: 'draw-line',  label: 'Draw Line',     icon: <FaPaintBrush /> },
-    { kind: 'click-line', label: 'Click Line',    icon: <MdPolyline /> },
-];
+/** A two-option segmented control switching a tool between drag-drawing and click-drawing. */
+function DragClickToggle({ isClickMode, onChange }: { isClickMode: boolean; onChange: (clickMode: boolean) => void }) {
+    const optStyle = (active: boolean) => ({
+        flex: 1, textAlign: 'center' as const, padding: '3px 0', fontSize: '0.7rem', cursor: 'pointer' as const,
+        background: active ? '#0d6efd' : '#fff', color: active ? '#fff' : '#555', border: 'none',
+    });
+    return (
+        <div style={{ display: 'flex', border: '1px solid #dee2e6', borderRadius: '3px', overflow: 'hidden' }}>
+            <button onClick={() => onChange(false)} style={optStyle(!isClickMode)}>Drag</button>
+            <button onClick={() => onChange(true)} style={optStyle(isClickMode)}>Click</button>
+        </div>
+    );
+}
 
 export default function ShapeToolbar({
     shapeType, setShapeType,
     currentShape,
-    drawingTool, setDrawingTool, drawingMenuOpen, setDrawingMenuOpen, drawingMenuRef,
-    dumbShapeType, setDumbShapeType, 
+    outlineTool, setOutlineTool, lineTool, setLineTool,
+    drawingMenuOpen, setDrawingMenuOpen, drawingMenuRef,
+    lineMenuOpen, setLineMenuOpen, lineMenuRef,
+    dumbShapeType, setDumbShapeType,
     nSegmentsDump, setnSegmentsDump,
     rotationDumb, setRotationDumb,
     dumbShapeMenuOpen, setDumbShapeMenuOpen, dumbShapeMenuRef,
@@ -167,8 +182,10 @@ export default function ShapeToolbar({
     const [vertexSubmenuOpen, setVertexSubmenuOpen] = React.useState(false);
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
     const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection' || shapeType === 'click-only-selection';
-    const drawingActive = shapeType === 'freehand' || shapeType === 'click-poly' || shapeType === 'draw-line' || shapeType === 'click-line';
-    const endingClickPoly = (shapeType === 'click-poly' || shapeType === 'click-line') && !!currentShape;
+    const outlineActive = shapeType === 'freehand' || shapeType === 'click-poly';
+    const lineActive = shapeType === 'draw-line' || shapeType === 'click-line';
+    const endingClickOutline = shapeType === 'click-poly' && !!currentShape;
+    const endingClickLine = shapeType === 'click-line' && !!currentShape;
 
     return (
         <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" style={{ width: '2.75rem', flexShrink: 0 }}>
@@ -225,45 +242,74 @@ export default function ShapeToolbar({
                 )}
             </div>
 
-            {/* Drawing tool split button (Freehand / Click Polygon / Draw Line / Click Line) */}
+            {/* Outline tool split button (Draw / Click, toggled via Drag/Click switch) */}
             <div ref={drawingMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={
-                    <Tooltip>{endingClickPoly ? (shapeType === 'click-line' ? 'End Line' : 'End Polygon') : DRAWING_TOOLS.find(t => t.kind === drawingTool)?.label}</Tooltip>
+                    <Tooltip>{endingClickOutline ? 'End Polygon' : (outlineTool === 'click-poly' ? 'Click Outline' : 'Draw Outline')}</Tooltip>
                 }>
                     <Button variant="link"
-                        onClick={endingClickPoly ? onEndClickPolygon : () => setShapeType(drawingTool)}
+                        onClick={endingClickOutline ? onEndClickPolygon : () => setShapeType(outlineTool)}
                         onContextMenu={e => { e.preventDefault(); setDrawingMenuOpen(v => !v); }}
                         data-testid="tool-drawing"
                         style={{
                             flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                            color: drawingActive ? '#0d6efd' : '#555',
-                            background: drawingActive ? 'rgba(13,110,253,0.12)' : 'transparent',
+                            color: outlineActive ? '#0d6efd' : '#555',
+                            background: outlineActive ? 'rgba(13,110,253,0.12)' : 'transparent',
                         }}>
-                        {endingClickPoly ? <RxDrawingPinFilled /> : DRAWING_TOOLS.find(t => t.kind === drawingTool)?.icon}
+                        {endingClickOutline ? <RxDrawingPinFilled /> : (outlineTool === 'click-poly' ? <RxDrawingPin /> : <FaPen />)}
                     </Button>
                 </OverlayTrigger>
                 <button onClick={() => setDrawingMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
                 {drawingMenuOpen && (
-                    <div style={{ ...dropdownStyle, minWidth: '140px', display: 'flex' }}>
-                        <div>
-                            {DRAWING_TOOLS.map(({ kind, label, icon }) => {
-                                const isLineTool = kind === 'draw-line' || kind === 'click-line';
-                                return (
-                                    <button key={kind}
-                                        onClick={() => { setDrawingTool(kind); setShapeType(kind); if (!isLineTool) setDrawingMenuOpen(false); }}
-                                        data-testid={`drawing-tool-${kind}`}
-                                        style={menuItemStyle(drawingTool === kind)}>
-                                        <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
-                                        {label}
-                                        {isLineTool && <span style={{ marginLeft: 'auto', fontSize: '0.7rem' }}>▶</span>}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        {(drawingTool === 'draw-line' || drawingTool === 'click-line') && (
-                            <div style={{ borderLeft: '1px solid #ddd', minWidth: '160px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
+                    <div style={{ ...dropdownStyle, minWidth: '140px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Outline</span>
+                        <DragClickToggle
+                            isClickMode={outlineTool === 'click-poly'}
+                            onChange={clickMode => {
+                                const next = clickMode ? 'click-poly' : 'freehand';
+                                setOutlineTool(next);
+                                setShapeType(next);
+                            }}
+                        />
+                    </div>
+                )}
+            </div>
+
+            {/* Line tool split button (Draw / Click, toggled via Drag/Click switch) */}
+            <div ref={lineMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
+                <OverlayTrigger placement="right" overlay={
+                    <Tooltip>{endingClickLine ? 'End Line' : (lineTool === 'click-line' ? 'Click Line' : 'Draw Line')}</Tooltip>
+                }>
+                    <Button variant="link"
+                        onClick={endingClickLine ? onEndClickPolygon : () => setShapeType(lineTool)}
+                        onContextMenu={e => { e.preventDefault(); setLineMenuOpen(v => !v); }}
+                        data-testid="tool-line"
+                        style={{
+                            flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                            color: lineActive ? '#0d6efd' : '#555',
+                            background: lineActive ? 'rgba(13,110,253,0.12)' : 'transparent',
+                        }}>
+                        {endingClickLine ? <RxDrawingPinFilled /> : (lineTool === 'click-line' ? <MdPolyline /> : <FaPaintBrush />)}
+                    </Button>
+                </OverlayTrigger>
+                <button onClick={() => setLineMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                {lineMenuOpen && (
+                    <div style={{ ...dropdownStyle, minWidth: '160px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Line</span>
+                        <DragClickToggle
+                            isClickMode={lineTool === 'click-line'}
+                            onChange={clickMode => {
+                                const next = clickMode ? 'click-line' : 'draw-line';
+                                setLineTool(next);
+                                setShapeType(next);
+                            }}
+                        />
+                        <hr style={{ margin: '2px 0', opacity: 0.2 }} />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Width (px)</label>
                                 <input type="range" min="1" max="200" value={linePenOptions.penScaleX}
                                     onChange={e => setLinePenOptions({ ...linePenOptions, penScaleX: Number(e.target.value) })}
@@ -446,7 +492,6 @@ export default function ShapeToolbar({
                                     </div>
                                 </details>
                             </div>
-                        )}
                     </div>
                 )}
             </div>

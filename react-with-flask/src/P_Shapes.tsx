@@ -356,9 +356,12 @@ function P_Shapes() {
     const [undoStack, setUndoStack] = useState<UndoableAction[]>([]);
     const [redoStack, setRedoStack] = useState<UndoableAction[]>([]);
     const [shapeType, setShapeType] = useState<string>("freehand");
-    const [drawingTool, setDrawingTool] = useState<'freehand' | 'click-poly' | 'draw-line' | 'click-line'>('freehand');
+    const [outlineTool, setOutlineTool] = useState<'freehand' | 'click-poly'>('freehand');
+    const [lineTool, setLineTool] = useState<'draw-line' | 'click-line'>('draw-line');
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
     const drawingMenuRef = useRef<HTMLDivElement>(null);
+    const [lineMenuOpen, setLineMenuOpen] = useState(false);
+    const lineMenuRef = useRef<HTMLDivElement>(null);
     const [dumbShapeType, setDumbShapeType] = useState<DumbShapeKind>('circle');
     const [nSegmentsDump, setnSegmentsDump] = useState<number>(64);
     const [rotationDumb, setRotationDumb] = useState<number>(0);
@@ -2835,6 +2838,16 @@ function P_Shapes() {
         return () => document.removeEventListener('mousedown', handler);
     }, [drawingMenuOpen]);
 
+    // Close line-tool dropdown on outside click
+    useEffect(() => {
+        if (!lineMenuOpen) return;
+        const handler = (e: MouseEvent) => {
+            if (!lineMenuRef.current?.contains(e.target as Node)) setLineMenuOpen(false);
+        };
+        document.addEventListener('mousedown', handler);
+        return () => document.removeEventListener('mousedown', handler);
+    }, [lineMenuOpen]);
+
     // Close dumb-shape dropdown on outside click
     useEffect(() => {
         if (!dumbShapeMenuOpen) return;
@@ -4612,9 +4625,12 @@ function P_Shapes() {
             <ShapeToolbar
                 shapeType={shapeType} setShapeType={setShapeType}
                 currentShape={currentShape}
-                drawingTool={drawingTool} setDrawingTool={setDrawingTool}
+                outlineTool={outlineTool} setOutlineTool={setOutlineTool}
+                lineTool={lineTool} setLineTool={setLineTool}
                 drawingMenuOpen={drawingMenuOpen} setDrawingMenuOpen={setDrawingMenuOpen}
                 drawingMenuRef={drawingMenuRef}
+                lineMenuOpen={lineMenuOpen} setLineMenuOpen={setLineMenuOpen}
+                lineMenuRef={lineMenuRef}
                 dumbShapeType={dumbShapeType} setDumbShapeType={setDumbShapeType}
                 nSegmentsDump={nSegmentsDump} setnSegmentsDump={setnSegmentsDump}
                 rotationDumb={rotationDumb} setRotationDumb={setRotationDumb}
