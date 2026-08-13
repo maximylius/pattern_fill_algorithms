@@ -8,7 +8,18 @@ each theme, low-priority and Done items pushed toward the bottom.
 ## new untracked to-dos (dont delete this heading)
 - extend vanishing_point/concentric_offset/shift to circle_segments and ngon (in progress); rename `shift` to `anchor` for all smart shapes (in progress)
 - 2.46: do both grouping and seed-reuse, seed-reuse first, tie it to the hierarchical-randomness (0.8) discussion
-- bounding-box handles: extend `BoundingBoxOverlay` (currently multi-select only) to single-shape selection too — corner points resize, dragging any other edge point moves (in progress)
+
+**Done — bounding-box handles (3.1/3.4, 3.3, 3.5, 2.31, and the buffer-handle addition):**
+`BoundingBoxOverlay` now shows for single-shape selections too (corner handles resize, same math
+already used for multi-select — found and fixed a real bug this surfaced along the way: the
+per-vertex edit-point handles could sit exactly on top of a bbox corner handle and silently
+swallow its clicks, since SVG has no z-index; fixed by forcing the bbox overlay to always paint
+last). Added 3 new drag handles along the top edge, each a stick + symbol: buffer (◎) at 25%,
+rotate (↻) at 50°, PowerPoint-style — drag to rotate around the shape's own centroid — skew (◫) at
+75% — horizontal drag = shear angle. Rotate/skew live-preview as you drag and are undo-tracked;
+buffer has no live preview (it's a real Shapely backend call) and applies once on release via the
+existing buffer handler. Verified via Playwright: all three handles render, rotate and skew each
+visibly change the shape and undo reverts exactly.
 
 **Done, both from your own diagnosis:** selection tool no longer selects lattice background/center
 shapes (click, drag-select, and Ctrl+A all now exclude anything with the `lattice-shape` CSS
@@ -66,7 +77,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 1.12 | Think through where randomness scaling should apply. | Answer: same as 0.8 — needs a scoped discussion, not implementable as written. |
 | 2.23 | Let users write custom Randomizer/Reactive functions from browser-typed code, prepopulated with `np.random`/`math` helpers. | Answer: this means the server executes user-supplied code — even single-user-local, that's a real tradeoff. Confirm you want that before I build it. |
 | **Drawing tools & canvas interaction** | | |
-| new | Add on-canvas control UI handles, starting with the bounding box, extending the existing `BoundingBoxOverlay` (currently multi-select only) to work on a single selected shape too — corner points resize, dragging any other edge point moves. | *(In progress.)* |
+| new | ~~Add on-canvas control UI handles, starting with the bounding box~~ — **Done**, see notes above. Scope so far: dumb shapes only (module/lattice not yet wired to the same handles). | — |
 | new | ~~Ungroup "Draw Outline" and "Draw Line" into separate tools, add a drag/click toggle~~ — **Done**, see CHANGELOG (this session). | — |
 | 2.48 | After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line. | You floated: maybe this should be its own smart-shape type, with the line panel on the right side when a draw-line is selected, only affecting the selected line(s). Confirm that's the direction before I build it, or keep discussing here. ANSWER: yes that the way i want it to be. |
 | new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer received: represent as a true Python line (e.g. Shapely `LineString`), not a polygon. Not yet implemented — this is a real data-model addition (new shape kind alongside dumb/smart/module, new SVG rendering, new backend serialization) — flagging before starting since it touches a lot of surface area. |
@@ -88,9 +99,9 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
 | 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | Answer: the given formula mixes an x-subscript with a y-subscript (`pt(x1,y2)` uses `y0/y1/y2` in the x half) — please confirm/correct it. Also: for an already-deformed lattice, how do already-adjusted in-between points get updated on later iterations, and how is "the initial vertex" tracked? |
-| 3.1 / 3.4 | Bounding-box scale, on-canvas, for dumb/smart/module/lattice shapes. (3.4 is a literal duplicate of 3.1.) | — |
-| 3.3 | Skew, on-canvas, for dumb/smart/module/lattice shapes. | — |
-| 3.5 | Rotate, on-canvas, for dumb/smart/module/lattice shapes. | it should look like the standard rotation feature in power point: a line with a point at the end going up from the center point top point of the bounding box with a rotation symbol on it, it can then be dragged and relative to the shape centroid the shape is rotated around centroid. we can put an note for later to also allow rotation around o |
+| 3.1 / 3.4 | ~~Bounding-box scale, on-canvas~~ — **Done for dumb shapes**, see notes above. Not yet extended to smart/module/lattice shapes. | — |
+| 3.3 | ~~Skew, on-canvas~~ — **Done for dumb shapes**, see notes above. Not yet extended to smart/module/lattice shapes. | — |
+| 3.5 | ~~Rotate, on-canvas~~ — **Done for dumb shapes**, PowerPoint-style handle exactly as specified. Not yet extended to smart/module/lattice shapes. Rotation-around-other-points noted for later, not done. | — |
 | 3.2 | ~~Centroid move (lattice offset_x/y)~~ — **Already fine**, exists on Quadrilateral lattice; not yet on the other 5 lattice types. | Answer: is offset_x/y needed on every lattice type, or was Quadrilateral always the only one meant? |
 | 3.6 | ~~Curvature (lattice)~~ — **Already fine**, exists on every lattice type. | — |
 | **Style & visuals** | | |
@@ -111,7 +122,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.11 | Run `make_valid`/`.buffer(0)` on any polygon received from the UI if invalid. | Answer: most `api.py` routes already call `.buffer(0)` on invalid polygons — is there a specific route/case where this is still missing? |
 | **Low priority / misc** | | |
 | 2.18 | Tool to deform the unit cell. | Answer: "deform" isn't specified — what should the interaction/parameters be? |
-| 2.31 | "Bounding box" (no further detail in the source). | Answer: what specifically about bounding boxes is being asked for here? Its the handles we discussed earlier when selecting a shape their handles shall appear to move and rescale them|
+| 2.31 | ~~"Bounding box"~~ — confirmed same ask as the handles item above — **Done**, see notes above. | — |
 | **Done — see `CHANGELOG.md` for full detail** | | |
 | 0.7 | Create module class — already fine, the `ShapeModule` class (`shape_module.py` + `shapeModule.ts` mirror) is the whole Chain Module feature. | |
 | 0.10 | Cmd+A selects all shapes. | |
