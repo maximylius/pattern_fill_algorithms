@@ -4,10 +4,12 @@ import {
     type SeqItem,
     type RandomizerValue,
     type RandomizersData,
+    type ParamInfo,
     isSeqItem,
     isRandomizerValue,
     flattenListItems,
     renderSimpleInput,
+    pickBestRandomizer,
 } from './ParameterRenderer';
 import { ReactivePicker, isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './ReactivePicker';
 import { ConfigStoreContext, generateConfigLabel } from './RandomizerConfigStore';
@@ -40,6 +42,10 @@ export type ListItemEditorModalProps = {
      *  used to seed Seq/Randomizer defaults at 0.25x-1x of it instead of a flat generic constant. */
     elementDefault?: number | null;
     elementIsInt?: boolean;
+    /** The list's element type (e.g. 'float', 'int', 'bool') — used to smart-pick which
+     *  randomizer type opens by default (see pickBestRandomizer), instead of always the first
+     *  entry in randomizersData. */
+    elementType?: string;
 };
 
 // ---------------------------------------------------------------------------
@@ -94,9 +100,14 @@ export default function ListItemEditorModal({
     shapeLayers = [],
     elementDefault = null,
     elementIsInt = false,
+    elementType,
 }: ListItemEditorModalProps) {
     const randTypes = Object.keys(randomizersData);
     const hasRandomizers = randTypes.length > 0;
+    // Element-as-param stand-in so pickBestRandomizer can smart-match the list's element type
+    // (e.g. list[float] -> RandomizerUniform) instead of always defaulting to randTypes[0].
+    const elementParamInfo: ParamInfo = { name: paramName ?? '', type: elementType ?? (elementIsInt ? 'int' : 'float'), default: elementDefault };
+    const bestRandType = () => pickBestRandomizer(elementParamInfo, randTypes);
 
     const configStore = useContext(ConfigStoreContext);
     const layersCtx = useContext(ReactiveLayersContext);
@@ -117,7 +128,7 @@ export default function ListItemEditorModal({
         (initialValue && isRandomizerValue(initialValue))
             ? { ...initialValue as RandomizerValue }
             : (initialTab === 'rand' && randTypes.length > 0)
-                ? initRandForType(randTypes[0], randomizersData, elementDefault, elementIsInt)
+                ? initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt)
                 : null
     );
 
@@ -150,7 +161,7 @@ export default function ListItemEditorModal({
             setTab(defaultTab);
             setSeqStart(defaultSeqStart); setSeqStop(defaultSeqStop); setSeqNum(3);
             if (defaultTab === 'rand' && randTypes.length > 0) {
-                setRandValue(initRandForType(randTypes[0], randomizersData, elementDefault, elementIsInt));
+                setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt));
             }
             if (defaultTab === 'reactive') {
                 setReactiveValue(defaultReactiveValue(Object.keys(REACTIVE_REL_LABELS)[0]));
@@ -162,7 +173,7 @@ export default function ListItemEditorModal({
     // Auto-init randValue when switching to rand tab with nothing set
     useEffect(() => {
         if (tab === 'rand' && !randValue && randTypes.length > 0) {
-            setRandValue(initRandForType(randTypes[0], randomizersData, elementDefault, elementIsInt));
+            setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt));
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tab]);

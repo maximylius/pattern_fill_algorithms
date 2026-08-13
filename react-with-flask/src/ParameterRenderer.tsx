@@ -411,6 +411,7 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
                 paramName={paramName}
                 elementDefault={elementDefault}
                 elementIsInt={elementType === 'int'}
+                elementType={elementType}
             />
         </div>
     );
