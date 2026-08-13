@@ -81,9 +81,9 @@ where I'm starting:
    list, but the formula itself has a likely typo (`pt(x1,y2)` mixes an x-subscript with a
    y-subscript) and the "know what the initial vertex was" / last-iteration-only adjustment for
    already-deformed lattices is a real modeling question I'd be guessing at, not just implementing.
-4. **2.17** (polygon cutter tool) — clear concept (draw/click a line, snap to vertices, cut the
-   polygon(s) it crosses), but vertex-snap-radius behavior and multi-polygon interaction have enough
-   edge cases that I'm not fully confident without building and testing it.
+4. ~~**2.17** (polygon cutter tool)~~ — **Done.** The actual cutting mechanism turned out to already
+   exist and ship (the eraser's "Split by Line" mode) — added the two things actually missing: scope
+   (selected vs all-visible polygons) and vertex-snapping. See CHANGELOG.md.
 5. **1.5** (combine layers: order/opacity/export) — order + opacity already substantially exist on
    the live layer system; the export-to-png/jpg-with-envelope half touches a `pixel_to_np_array`
    pipeline I haven't looked at this session.
@@ -119,7 +119,9 @@ either genuinely someone-else's-call or open questions, not implementation tasks
   more is wanted).
 - **3.4** — literal duplicate of 3.1, no separate work needed once 3.1 exists.
 
-#1 and #2 done (see above). Next up: #3 (2.33).
+#1, #2, and #4 done (see above). #3 (2.33) intentionally skipped for now — flagged above as a formula
+I'd be guessing at, not implementing, which doesn't fit "start with those where you know what to do."
+Next up: #5 (1.5, combine layers).
 
 ## Overview
 
@@ -165,7 +167,7 @@ either genuinely someone-else's-call or open questions, not implementation tasks
 | 2.14 | Empty-canvas click deselects (unless Ctrl) | Needs decision |
 | 2.15 | Lattice pre-sets dropdown | Done |
 | 2.16 | Mirror polygon along axis/point | Done |
-| 2.17 | Polygon cutter tool | Large |
+| 2.17 | Polygon cutter tool | Done |
 | 2.18 | Unit cell deform tool | Large |
 | 2.19 | Multipolygon path grouping | Already fine |
 | 2.20 | Style section (cmap/color/opacity) | Large |
@@ -267,8 +269,6 @@ if not polygon.is_valid:
 2.12. choose a sensible scaling factor between py and svg objects.
 
 2.14. When clicking in an empty space of the canvas - if no drawing is made and no shape is clicked the current selection shall be removed (unless ctrl is hold)
-
-2.17. Propably the easiest would be a Polygon cutter tool: Allows to draw or click lines that can snap to vertices (default True for selected Polygons, snap radius defaul = x px, default False: all visible Polygons)
 
 2.18. Also there should be a tool to deform the unit cell
 
