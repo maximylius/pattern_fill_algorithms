@@ -172,6 +172,15 @@ def apply_classes(param):
             kwargs = {k: apply_classes(v) for k, v in param.items()
                       if not k.startswith('_') and k in valid_params and v is not None}
             param = ReactiveInput(**kwargs)
+        # Instantiate Calculation from {"__calculation__": true, "tokens": [...]} dicts
+        # (CalcPicker.tsx's CalculationValue). Left unconverted before this fix, the raw dict
+        # fell through to the generic recursion branch below and was passed straight into the
+        # shape function as-is — e.g. n_rays ending up as a dict, crashing inside cycle_list's
+        # `n // len(l)` the moment any numeric param used a calc expression.
+        elif param.get('__calculation__'):
+            from api.py_patterns.models.inputs import Calculation
+            tokens = [apply_classes(t) for t in param.get('tokens', [])]
+            param = Calculation(tokens)
         # Instantiate Randomizer from {"__type__": "RandomizerUniform", ...} dicts
         elif '__type__' in param:
             import api.py_patterns.models.randomizer as randomizer
