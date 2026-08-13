@@ -6,11 +6,17 @@ table or off to `CHANGELOG.md`. One table, sorted thematically; open/actionable 
 each theme, low-priority and Done items pushed toward the bottom.
 
 ## new untracked to-dos (dont delete this heading)
-- the select tool should not select the Lattice Center either
-- still the substract tool leaves behind its own outline
 - extend vanishing_point/concentric_offset/shift to circle_segments and ngon (in progress); rename `shift` to `anchor` for all smart shapes (in progress)
 - 2.46: do both grouping and seed-reuse, seed-reuse first, tie it to the hierarchical-randomness (0.8) discussion
 - bounding-box handles: extend `BoundingBoxOverlay` (currently multi-select only) to single-shape selection too — corner points resize, dragging any other edge point moves (in progress)
+
+**Done, both from your own diagnosis:** selection tool no longer selects lattice background/center
+shapes (click, drag-select, and Ctrl+A all now exclude anything with the `lattice-shape` CSS
+class); the "subtract leaves an outline" bug was exactly what you guessed — subtract mode had no
+lattice exclusion at all, so a subtract drag near the lattice cut a real hole into it (huge
+relative to normal shapes, so the hole boundary read as a persisting outline). Both subtract and
+the eraser (Remove Shapes/Remove Vertices) now exempt lattice shapes *unless* already selected via
+the Shapes List first, matching what you asked for.
 
 **Answered:** cuts implementation — built as a generic decorator (`apply_linear_cuts` in
 `smart_shape_helpers.py`) rather than copy-pasted per shape, reusing circle_segments' exact
@@ -62,7 +68,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | **Drawing tools & canvas interaction** | | |
 | new | Add on-canvas control UI handles, starting with the bounding box, extending the existing `BoundingBoxOverlay` (currently multi-select only) to work on a single selected shape too — corner points resize, dragging any other edge point moves. | *(In progress.)* |
 | new | ~~Ungroup "Draw Outline" and "Draw Line" into separate tools, add a drag/click toggle~~ — **Done**, see CHANGELOG (this session). | — |
-| 2.48 | After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line. | You floated: maybe this should be its own smart-shape type, with the line panel on the right side when a draw-line is selected, only affecting the selected line(s). Confirm that's the direction before I build it, or keep discussing here. |
+| 2.48 | After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line. | You floated: maybe this should be its own smart-shape type, with the line panel on the right side when a draw-line is selected, only affecting the selected line(s). Confirm that's the direction before I build it, or keep discussing here. ANSWER: yes that the way i want it to be. |
 | new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer received: represent as a true Python line (e.g. Shapely `LineString`), not a polygon. Not yet implemented — this is a real data-model addition (new shape kind alongside dumb/smart/module, new SVG rendering, new backend serialization) — flagging before starting since it touches a lot of surface area. |
 | — | Idea: track dumb shapes back to the smart-shape params that generated them. | **Postponed** per your note. |
 | 3.7 | Lattice: click a width/height line to modify the `nth % len` input; angle placement at the topmost-visible or leftmost element. | Answer: needs a concrete UX spec for the click-to-modify interaction — which input, what does the click do exactly? |
@@ -84,7 +90,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | Answer: the given formula mixes an x-subscript with a y-subscript (`pt(x1,y2)` uses `y0/y1/y2` in the x half) — please confirm/correct it. Also: for an already-deformed lattice, how do already-adjusted in-between points get updated on later iterations, and how is "the initial vertex" tracked? |
 | 3.1 / 3.4 | Bounding-box scale, on-canvas, for dumb/smart/module/lattice shapes. (3.4 is a literal duplicate of 3.1.) | — |
 | 3.3 | Skew, on-canvas, for dumb/smart/module/lattice shapes. | — |
-| 3.5 | Rotate, on-canvas, for dumb/smart/module/lattice shapes. | — |
+| 3.5 | Rotate, on-canvas, for dumb/smart/module/lattice shapes. | it should look like the standard rotation feature in power point: a line with a point at the end going up from the center point top point of the bounding box with a rotation symbol on it, it can then be dragged and relative to the shape centroid the shape is rotated around centroid. we can put an note for later to also allow rotation around o |
 | 3.2 | ~~Centroid move (lattice offset_x/y)~~ — **Already fine**, exists on Quadrilateral lattice; not yet on the other 5 lattice types. | Answer: is offset_x/y needed on every lattice type, or was Quadrilateral always the only one meant? |
 | 3.6 | ~~Curvature (lattice)~~ — **Already fine**, exists on every lattice type. | — |
 | **Style & visuals** | | |
@@ -102,11 +108,10 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |
 | 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. | *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* |
-| 2.4 | Performance question — would it help to skip processing non-active-layer elements? | Answer: the source note is cut off mid-sentence — what were you asking here? |
 | 2.11 | Run `make_valid`/`.buffer(0)` on any polygon received from the UI if invalid. | Answer: most `api.py` routes already call `.buffer(0)` on invalid polygons — is there a specific route/case where this is still missing? |
 | **Low priority / misc** | | |
 | 2.18 | Tool to deform the unit cell. | Answer: "deform" isn't specified — what should the interaction/parameters be? |
-| 2.31 | "Bounding box" (no further detail in the source). | Answer: what specifically about bounding boxes is being asked for here? |
+| 2.31 | "Bounding box" (no further detail in the source). | Answer: what specifically about bounding boxes is being asked for here? Its the handles we discussed earlier when selecting a shape their handles shall appear to move and rescale them|
 | **Done — see `CHANGELOG.md` for full detail** | | |
 | 0.7 | Create module class — already fine, the `ShapeModule` class (`shape_module.py` + `shapeModule.ts` mirror) is the whole Chain Module feature. | |
 | 0.10 | Cmd+A selects all shapes. | |
