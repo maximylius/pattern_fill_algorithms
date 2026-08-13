@@ -26,6 +26,18 @@ const SHAPE_DISPLAY_NAMES: Record<string, string> = {
 };
 const shapeLabel = (fn: string) => SHAPE_DISPLAY_NAMES[fn] ?? fn;
 
+/** Label base for a new shape instance — same as shapeLabel() except N-Sided Polygon, where the
+ *  generic "N-Sided" is replaced with the actual side count (e.g. "7-sided Polygon"), since
+ *  "N-Sided" is a category placeholder, not a real instance name. `selectedShape` holds the
+ *  backend's display name directly (e.g. "N-Sided Polygon"), not the Python function name —
+ *  the map above never matches on the latter. */
+const instanceLabelBase = (shapeName: string, args: Record<string, unknown>): string => {
+    if (shapeName === 'N-Sided Polygon' && typeof args['n'] === 'number' && Number.isFinite(args['n'])) {
+        return `${args['n']}-sided Polygon`;
+    }
+    return shapeLabel(shapeName);
+};
+
 type Preset = {
     id: string;
     name: string;
@@ -647,11 +659,13 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         localStorage.setItem(SSF_KEY, JSON.stringify({ selectedShape, args, modes, scale, scaleMode }));
     }, [mode, selectedShape, args, modes, scale, scaleMode]);
 
-    // Auto-update instance name when shape selection changes
+    // Auto-update instance name when shape selection changes (and, for create_ngon, when the
+    // side count changes — "n" defines what shape this fundamentally is, so re-suggesting the
+    // name here follows the same rule as reselecting a different shape entirely).
     useEffect(() => {
-        if (selectedShape) setInstanceName(nextShapeLabel(shapeLabel(selectedShape), existingLabels));
+        if (selectedShape) setInstanceName(nextShapeLabel(instanceLabelBase(selectedShape, args), existingLabels));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedShape]);
+    }, [selectedShape, args['n']]);
 
     // Load shapes + randomizers — use preloaded data if available, otherwise fetch
     useEffect(() => {
