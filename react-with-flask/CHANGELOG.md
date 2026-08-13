@@ -22,6 +22,8 @@ or listed as done here.
 
 2.8. Verified already fully implemented and working — `ChainModulesPanel.tsx`'s debounced preview effect (guards on `chainIsValid`, caches, dedupes in-flight requests) feeds `onPreviewUpdate` → `setGhostPolygons`, rendered as a live preview overlay on the canvas. No changes needed.
 
+2.9. Added "Convert to Dumb" / "Copy as Dumb" buttons to ShapePropsPanel, shown whenever the selection includes at least one smart shape. Convert replaces each selected smart shape in place with a plain dumb shape of identical geometry (new `CONVERT_TO_DUMB` undo-action type, same hide-old/show-new pattern as `MERGE_SHAPES`/`UNION_SHAPES`); Copy adds a dumb-shape copy alongside the untouched original (reuses the existing `CREATE_SHAPES` action). Both move the selection to the new dumb shape(s). Verified end-to-end: convert flips the shape's class with selection preserved and undo/redo both correct; copy takes shape count 1→2 with the original unaffected and undo removing just the copy. Scoped to the actionable half of the item only — "disallow modification of smart shapes outside chain modules?" is phrased as an open question in the source, not a spec (see README.md's Notes).
+
 2.10. Verified already fully implemented — `smooth_geom` is both registered in the backend's `SHAPE_OPERATIONS` dispatch and selectable as "Smooth" in ChainModulesPanel's operation list. No changes needed.
 
 2.13. "More" renamed to "Show More" / "Show Less" (toggles based on expanded state).
@@ -41,6 +43,8 @@ or listed as done here.
 2.35. Reactive Input pill label changed from "Rx" to "React" in both places it appears (ChainModulesPanel.tsx, SmartShapeForm.tsx).
 
 2.36. Rectangle-selection was genuinely broken, not just a stale note as first assumed — it shared the freehand-lasso mouse handler with `freehand-selection` with no rectangle-specific code path, so dragging it actually drew a freeform lasso. Fixed: mousemove now replaces the polygon's points with the 4-corner rectangle from drag-anchor to current point (same math the dumb-shape rectangle tool uses) instead of accumulating freehand points. Verified by inspecting the live polygon mid-drag — exactly 4 points, axis-aligned.
+
+2.38. Investigation found the entire dash/dotted line-style system already fully built and wired: `DashElement` (length/round_start/round_end/space_after — the exact params asked for), the solid/dashed/dashed-dotted/custom style dropdown, Pattern Scale (`totalPatternLength`), a full custom-element editor, and `getDashSegments()`/`getCap()` correctly rendering round=0 as a flat perpendicular cut vs round=1 as a full arc, exactly as specified (verified the dash-segmenting math directly: a 350-unit path with a 100/50 dash/gap pattern produces 3 correctly-spaced segments of length 100/100/45). The one missing piece — "the y height [should be] % of the width by default" — is fixed: the Y Scale slider now operates in percent-of-width terms (10-300%) instead of an absolute 1-1000 value unrelated to line width.
 
 2.39. Subtract mode was only really wired for the freehand and line-drawing tools. The simple-shape tool (rectangle/circle/ellipse/square/triangle) applied the `substract-shape` CSS class and faded the drawn shape out, but never called the backend hole-subtraction; click-poly had no subtract handling at all. Both now mirror freehand's bounding-box-intersect + `performHoleSubtraction` call. Root-caused and fixed a related bug along the way: click-poly could only ever place its first point in a browser session — see "Non-roadmap cleanup" below.
 

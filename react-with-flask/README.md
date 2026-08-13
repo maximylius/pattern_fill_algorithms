@@ -60,6 +60,9 @@ Ports 5173/5000 were never touched (nothing was listening on them for this whole
 server wasn't running). All e2e tests pass; the ad-hoc probe specs used to verify things along the
 way were deleted before finishing.
 
+*Follow-up, same session:* you then asked me to move Done items out of this file and start on the
+`Large` items I'm most confident about — see the next section for the ranking and progress on that.
+
 ## Large items — confidence ranking
 
 Per your request: audited every `Large` item first. Five turned out to already exist (moved to
@@ -67,15 +70,13 @@ Per your request: audited every `Large` item first. Five turned out to already e
 what's left, ranked by how sure I am of the concrete steps — highest confidence first, since that's
 where I'm starting:
 
-1. **2.38** (line dash/dotted custom styles) — fully specified params and behavior (`length`,
-   `round_start/end`, `space_after`, `Total length` for non-solid, round=0 vs round=1 behavior
-   spelled out), and it's a self-contained extension of the line-drawing subsystem I already know
-   (`drawStyledLine`, `linePenOptions`).
-2. **2.9** (convert smart shape → dumb, undo-aware) — the actionable half ("button to convert or
-   copy as dumb, undo-aware, updates selection") is concrete and sits in code I've worked in deeply
-   this session (undo/redo, shape-class conversion). The other half ("disallow modification of smart
-   shapes outside chain modules?") is phrased as a question, not an ask — treating that as a separate,
-   undecided design question and only building the button.
+1. ~~**2.38** (line dash/dotted custom styles)~~ — **Done.** Turned out to already be fully built
+   (dash-segmenting math, style dropdown, custom-element editor); fixed the one real gap (Y height as
+   % of width). See CHANGELOG.md.
+2. ~~**2.9** (convert smart shape → dumb, undo-aware)~~ — **Done** (the actionable half). Added
+   Convert to Dumb / Copy as Dumb buttons to ShapePropsPanel, undo-aware, verified end-to-end. The
+   "disallow modification?" half is an open question, tracked separately in Notes below. See
+   CHANGELOG.md.
 3. **2.33** (iterative lattice deformation) — an exact formula is given, which is unusual for this
    list, but the formula itself has a likely typo (`pt(x1,y2)` mixes an x-subscript with a
    y-subscript) and the "know what the initial vertex was" / last-iteration-only adjustment for
@@ -118,7 +119,7 @@ either genuinely someone-else's-call or open questions, not implementation tasks
   more is wanted).
 - **3.4** — literal duplicate of 3.1, no separate work needed once 3.1 exists.
 
-Starting with #1 (2.38) now.
+#1 and #2 done (see above). Next up: #3 (2.33).
 
 ## Overview
 
@@ -156,7 +157,7 @@ Starting with #1 (2.38) now.
 | 2.6 | Invalid-input-until-blur + red border | Done |
 | 2.7 | list[T] type display + default Seq range | Done |
 | 2.8 | Chain Module live preview | Already fine |
-| 2.9 | Convert smart shape to dumb (undo-aware) | Large |
+| 2.9 | Convert smart shape to dumb (undo-aware) | Done |
 | 2.10 | Shape smoothing algorithms in UI | Already fine |
 | 2.11 | make_valid on received polygons (truncated) | Unclear |
 | 2.12 | Sensible py/svg scaling factor | Large |
@@ -185,7 +186,7 @@ Starting with #1 (2.38) now.
 | 2.35 | "Rx" → "React" abbreviation | Done |
 | 2.36 | Rectangle-selection tool "lost" | Done |
 | 2.37 | Left side panel redesign (bookmarks) | Large |
-| 2.38 | Line dash/dotted custom styles | Large |
+| 2.38 | Line dash/dotted custom styles | Done |
 | 2.39 | Simple shapes/lines usable in "subtract" mode | Done |
 | 2.40 | Module selected → open Shapes Properties panel | Done |
 | 2.41 | Deactivate all svg element effects | Already fine |
@@ -257,8 +258,6 @@ Starting with #1 (2.38) now.
 
 2.8. Chain Module shall show a preview when the inputs are changed and valid.
 
-2.9. Disallow shape modification of smart shapes outside of the chain module process? There should be a button: convert smart shapes to dumb or copy smart shapes as dumb. When clicked the selected smart shapes shall be replaced or copied as dumb. Potentially add warning message when converting to dumb that allows to click "undo" and "insert copy instead". The old smart shapes shall then removed from selected shapes and the new shapes shall be added to selection.
-
 2.10. Add shape smoothing algorithms to ui.
 
 2.11. run make_valid on any polygon that is received from ui shall be
@@ -316,18 +315,6 @@ This is easy with static lattice but become complicated with deformed lattice as
 2.34. Pixel Image, Shape Layer and self itself shall have a by default collapsed section at the end. That Section allows to add (nested) operations just as in the ShapeModule. But this time Reactive Inputs are not allowed.
 
 2.37. Redesign the left side panel: at the top it should have bookmarks with the open section ShapePropsPanels named "Dumb", "Smart", "Module", "Text" "Lattice", "Pattern". They dont need minmize buttons only x button within the bookmarks. Above the layers there is the shapes section which can be collapsed.
-
-2.38. For lines: allow dashed dotted style. custom: allows an input of at leas one element. Each element has these params:
-    + length:float=100
-    + round_start:float[0-1]=0
-    + round_end:float[0-1]=0
-    + space_after:float=50
-
-For all non solid options: add number input Total length:float=10 that defines the total length of the dash pattern until it repeats.
-Non solid, non custom options shall have the parameters length, round_start, round_end,space_after
-At round=0 its just cut perpendicular to the line. If 1 it should round to half circle. If the the length is too short for the half circles to fit it shall be ensured that full width is reached in the middle.
-- its better to the y height as % of the width by default than as we have it currently
-- eventually the whole line ui needs an overhaul
 
 2.41. There should be an option to deactivate all svg element effects making them non clickable or hoverable
 
@@ -436,7 +423,9 @@ different visibility models — layer visibility hides every shape in a whole la
 per-layer `<g class="hidden">`, while the Shapes List's own "hide all" only affects individual
 shapes within the *active* layer via a `hiddenShapeIds` set; "syncing" them requires deciding what
 that should mean across layers, not just wiring two existing toggle functions together — investigated,
-intentionally not guessed at)
+intentionally not guessed at), 2.9's first half ("Disallow shape modification of smart shapes outside
+of the chain module process?" — phrased as a question in the source, not a spec; the actionable half,
+the Convert/Copy as Dumb buttons, is done — see CHANGELOG.md)
 
 **Already fine, no action needed (continued):** 0.11 — re-tested directly: `create_circle_sectors(r_outer=650)`
 vs `r_outer=1300` produces bounds and area that scale exactly proportionally (4x area for 2x radius),
