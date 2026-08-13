@@ -3,11 +3,36 @@
 Items are numbered `section.item` (e.g. "implement 1.2, 1.3 and 2.4") so they're easy to refer to.
 Numbering never changes, even when an item is finished and moves to `CHANGELOG.md`.
 
+## new untracked to dos:
+
+Most of the previous batch is done — see `CHANGELOG.md` for detail (Y-scale-as-%-of-width, dumb-shape
+rotation parameter, shape-naming double-increment, selection-tool-does-subtract + rectangle-selection
+coverage bugs, split-by-line eraser removal, `c_rel_x` comma-decimal handling, Rndm pill ×-button race
++ randomizer/Seq defaults, calc-field UX). Remaining, grouped by topic:
+
+**Smart shapes**
+- Improve the smart shapes center mode: each smart shape already exposes anchor x/y in the UI with a
+  "pick on canvas" button (done). Still missing: all 3 offset concepts — anchor xy (now called
+  "shift"), `apex_shift`, and `distort` — as 3x2 separately-editable input fields (currently only
+  shift is exposed), with clearer names suggested for `apex_shift`/`distort`, and the same
+  smaller-paired-inputs layout already used for "scale".
+
+**Drawing tools**
+- Add on-canvas control UI handles, starting with the bounding box — designed to be flexible/shared
+  across shape types (a common subset of handles, each shape type hooking in its own handler
+  functions). Ask before guessing at the interaction design here.
+- Ungroup the "Draw Outline" and "Draw Line" tools (currently one split-button), and add a
+  drag-drawing vs click-drawing toggle at the bottom.
+
+**Process / infra**
+- The app sometimes gets slow/unresponsive — investigate lightweight performance tracking to find
+  where the bottlenecks are (some re-render optimization already done).
+- Discuss true one-way lines (as opposed to closed polygons) for laser-cutting use cases — every path
+  including draw-line currently produces a polygon. Needs a design discussion: how to represent/store
+  a true line, and a distinct visual style in the UI (e.g. dashed, red).
+
 ## Overnight autonomous pass — morning report
 
-You asked me to work through everything I could reasonably fix overnight and report back here.
-This covers the whole session, including a few real bugs you found live while I was working (not
-roadmap items, listed separately at the end) and then the roadmap sweep itself.
 
 **Bugs you reported live, fixed and verified:**
 - "Pick shape from canvas" (module picker) silently failed for any multi-ring shape (circle_segments,
@@ -214,23 +239,21 @@ of those without that groundwork.
 
 ## 0. General
 
-0.1. Add page: Create Module. Allows you to create or load and modify a module. A module is an arrangement of shapes that creates an interface to accept input values that it uses to modify the shape arrangement. a single module would be, for example a hexagon scaled at 100% and then a hexagone scaled at 1%. The module page should exhibit slider inputs for the module.
-
-0.2. Circle: Center, Radius. Maybe Drag to increase radius.
+0.1. Add page: Create Module. Allows you to create or load and modify a module. A module is an arrangement of shapes that creates an interface to accept input values that it uses to modify the shape arrangement. a single module would be, for example a hexagon scaled at 100% and then a hexagone scaled at 1%. The module page should exhibit slider inputs for the module. Comment: i am not quite sure what i meant here
 
 0.3. CircleSegment: Drag to change the arc keeping its two vertices fixed.
 
-0.4. Function: Replace selected vertices with SmartShape (open editor, auto-infers, selects and adjusts). When smart shape is selected, then its children shall become visible / clickable: circles, circleSegments, rectangles. When children are modified their editor shall pop open.
+0.4. Function: Replace selected vertices with SmartShape (open editor, auto-infers, selects and adjusts). When smart shape is selected, then its children shall become visible / clickable: circles, circleSegments, rectangles. When children are modified their editor shall pop open. Comment not quite sure what i meant here.
 
-0.5. "Conformal Mask" e^z, esher grid, doubly periodic or eliptic functions. I have a polygon within a lattice cell how do i transform its coordinates to be u,v taking only values from 0.0 to 1.0?
+0.5. "Conformal Mask" e^z, esher grid, doubly periodic or eliptic functions. I have a polygon within a lattice cell how do i transform its coordinates to be u,v taking only values from 0.0 to 1.0? Comment: low priority move to back.
 
-0.6. rework data structure of shapes in js
+0.6. rework data structure of shapes in js. Comment: shall be tackled together with the backend data structure overhaul.
 
-0.7. create class for modules
+0.7. create class for modules. Comment: dont we have that already?
 
-0.8. think through sensible propagation of random seeds
+0.8. think through sensible propagation of random seeds. Comment this means: we can set random seeds at multiple levels: at pattern level, at module level and within module inputs, at smart shape level and within its inputs. It should propagate from top down: say pattern level has a random seed, than with this random seed each face element shall receive a random seed that it uses if the face element has no random seet defined, then each element shall pass its main random seed if it has one to its random inputs if they dont have a predifined random seed. One thing is a dilemma here: maybe we want each wiggle of a smart shape to have the same random seed across this instance of the smart shape but the faceelement in another lattice cell shall have a different unique seed for all its wiggles. How can we propagate that? We somehow would need to be able to define variables at each hierarchy level no?
 
-0.9. create pattern repetion. alternate checkbox, drodown by rows (default) or columns.
+0.9. create pattern repetion. alternate checkbox, drodown by rows (default) or columns. Comment: is there anything unclear here?
 
 ## 1. High priority
 
@@ -316,18 +339,19 @@ This is easy with static lattice but become complicated with deformed lattice as
 
 2.34. Pixel Image, Shape Layer and self itself shall have a by default collapsed section at the end. That Section allows to add (nested) operations just as in the ShapeModule. But this time Reactive Inputs are not allowed.
 
-2.37. Redesign the left side panel: at the top it should have bookmarks with the open section ShapePropsPanels named "Dumb", "Smart", "Module", "Text" "Lattice", "Pattern". They dont need minmize buttons only x button within the bookmarks. Above the layers there is the shapes section which can be collapsed.
+2.37. Redesign the left side panel: at the top it should have bookmarks with the open section ShapePropsPanels named "Dumb", "Smart", "Module", "Text" "Lattice", "Pattern". They dont need minmize buttons only x button within the bookmarks. Above the layers there is the shapes section which can be collapsed. Comment not really sure what i meant here: i think i rather meant the right side panel but still not sure.
 
 2.41. There should be an option to deactivate all svg element effects making them non clickable or hoverable
 
 2.42. it should not try to create a preview for shape module when shapes input is empty.
 
-2.44. Also make sure create an adjusted version to exhibit_inputs and resolveRandomizer accounting for the fact that in the future it should be able to nested - parameters of randomizer might be reactiveInputs and or randomizer. Also reactiveInputs might be more reactiveInputs or randomizer. If their is nested reactiveInput.
+2.44. Also make sure create an adjusted version to exhibit_inputs and resolveRandomizer accounting for the fact that in the future it should be able to nested - parameters of randomizer might be reactiveInputs and or randomizer. Also reactiveInputs might be more reactiveInputs or randomizer. If their is nested reactiveInput. Comment: what info are you missing from me here?
 
 2.46. Allow nested groups for shapes.
 When returning a pattern there should be one wrapper group with id=pattern_id. Then each shapemodule within should have its own group. When exploding a group it shall only explode the group by one level. If unary_union return multipolygon then these shall be not a single path but still a group of paths.
 The shapemodule ids shall be created aswell in the pattern Module.
 The face element in the center cell shall use the same seeds as the current version in the svg (if it fulfills those conditions of seed = none and has realization)
+Comment: what do you need from me here?
 
 2.48. after having drawn a line via draw-line it should keep all the draw info in mind, until a new line is drawn: it should allow to adjust the parameters with which the line is drawn after its finished - the line shall then be updated accordingly.
 
@@ -456,3 +480,57 @@ handled already), 2.31 ("bounding box" — no further detail given)
 
 See `CHANGELOG.md` for finished items, non-roadmap cleanup done along the way, testing
 infrastructure status, and the temporary dev-only hexagon auto-insert.
+
+## Data structures
+
+The current (not-yet-rewritten — see 0.6/2.26) shape data model, split across frontend and backend.
+Frontend types live in `src/types.ts`; backend in `api/py_patterns/models/`.
+
+**Frontend — one shape as drawn on the canvas:**
+- `ShapeRecord` (`types.ts`) — `{ id, shapeClass, shapeInstance, label?, layerId?, origin?, skeleton? }`.
+  `shapeInstance` is always an `SvgPathShape` (`svg_shape.ts`) wrapping a single
+  `<path fill-rule="evenodd">` — `rings: ShapeRings` holds the actual geometry.
+- `ShapeRings = PolygonRings[]`, `PolygonRings = { exterior: Point[]; holes: Point[][] }` —
+  multi-element for multipolygon shapes, single-element for simple ones. `Point = [number, number]`.
+- `origin?: ShapeOriginData` — the generation recipe, letting a shape be re-edited later:
+  `{ type: 'smart', shapeName, args }` | `{ type: 'module', module: ShapeModuleData, chainNode }` |
+  `{ type: 'text', textParams }`. Dumb/freehand shapes have no `origin` — geometry is the only source
+  of truth for those.
+- `ShapesDict = Record<ShapeId, ShapeRecord>` — one dict per shapes layer (`shapesPerLayer` in
+  `P_Shapes.tsx`); the `shapes` a component sees is always just the active layer's dict.
+
+**Frontend — undo/redo:** `UndoableAction = { label, undo(), redo(), discard?() }` — a self-contained
+closure pair built at the point each action happens (see "Undo/redo" note in this file's git history
+around the closure-based refactor), not a `{type, data}` record replayed by a central dispatcher.
+
+**Frontend — chain modules / smart-shape recipes:** `ShapeModuleData` mirrors the backend
+`ShapeModule` class 1:1 — `{ shape: ShapeModuleData | string, operation: string | null, args, kwargs,
+skeleton, shapeClass: 'ShapeModule' | 'dumb-shape' | 'smart-shape', shapeInstance? }`. `shape` nests
+recursively (a chain of operations), `args`/`kwargs` can themselves contain nested `ShapeModuleData`
+for binary ops (e.g. `union(a, b)`), and `shapeInstance` (the built geometry) is only populated at the
+outermost level after a successful build.
+
+**Backend — `ShapeModule` (`api/py_patterns/models/shape_module.py`):** the Python counterpart to
+`ShapeModuleData`. Key attributes: `shape` (nested `ShapeModule` or a base-shape reference),
+`operation`/`args`/`kwargs` (what to do to it), `skeleton`, `id`/`label`/`path` (position in the
+overall recursive tree), `cell` (lattice cell this instance belongs to, if any), `seed`
+(auto-generated unless explicitly set — `_seed_user_set` tracks which), and `inputs` (any
+`ReactiveInput`s found in args/kwargs, driving `inputs_resolved`/`is_dependent`/`is_random`). Building
+resolves the tree bottom-up into a Shapely `Polygon`/`MultiPolygon`, cached per-instance in
+`_build_cache`.
+
+**Backend — smart shapes:** plain Python functions in `api/py_patterns/smart_shapes/*.py`, one file
+per shape kind (e.g. `ngon.py`, `circle_sectors.py`), each returning ring/point data. Their type
+signatures (including `Annotated[...]` constraint metadata) are introspected via
+`get_detailed_params` to auto-generate the frontend's parameter forms — there's no separate schema to
+keep in sync.
+
+**Backend — shape operations:** `api/py_patterns/shape_operations.py` holds `ext_*` functions
+(`ext_scale`, `ext_rotate`, `ext_translate`, `ext_mirror`, ...) registered in `SHAPE_OPERATIONS`, the
+dispatch table chain modules pick from.
+
+**Randomizer / Reactive / Calculation values** — not shapes, but travel through the same `args`/
+`kwargs` slots wherever a param accepts one: `RandomizerValue = { __type__, ...paramsForThatType }`
+(backend classes in `api/py_patterns/models/randomizer.py`, e.g. `RandomizerUniform(low, high, seed,
+size)`); `ReactiveValue`/`CalculationValue` (frontend-only so far, `ReactivePicker.tsx`/
+`CalcPicker.tsx`) resolve against other shapes' outputs or a small expression tree respectively.

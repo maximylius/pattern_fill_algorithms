@@ -133,6 +133,61 @@ function's docstring; `n_segments` moved up in the UI param order. `ngon.py` por
 circle_segments' wedge-cut capability (independently-angled cut boundaries per stripe) so it's a
 capability superset of circle_segments.
 
+## README to-do batch (post-refactor session)
+
+A batch of bugs/small features reported live and tracked as an ad-hoc "new untracked to dos" list
+in `README.md` rather than numbered roadmap items — logged here since they don't have a roadmap
+number:
+
+- **Line-tool Y Scale tied to absolute width.** `LinePenOptions.penScaleY` stored an absolute value
+  derived once from `penScaleX`, so moving the Width slider silently changed the tip's Y
+  proportions. Renamed to `penScaleYPercent` (a true relative percentage, 100 = same as width),
+  derived to an absolute value only where actually needed (tip geometry, cache key, backend payload).
+- **Selection tool performed subtract when Substract mode was left on.** The shared freehand/
+  selection mousedown/mouseup handler excluded plain drawing tools from the substract-mode branch
+  but not selection tools, so a forgotten-on Substract toggle would make a selection drag actually
+  cut a hole — plausibly what was being seen as "subtract outlines persisting" on unrelated shapes.
+  Selection tools now always behave like plain Add mode.
+- **Rectangle-selection dropping shapes.** Two compounding bugs: (1) `poly.draw('done')`/`draw('stop')`
+  reconciled against svg.draw.js's own internal point-tracking, which this tool never updates (it
+  drives its own points via manual `.plot()`), silently dropping the polygon's last point — a
+  rectangle selection became a 3-point triangle missing a whole corner; (2) the "was this just a
+  click" heuristic used point count as a proxy for drag distance, which is meaningless for
+  rectangle-selection since it always plots exactly 4 points regardless of drag size — so any
+  reasonably fast real drag got discarded as an accidental click. Fixed both; a selection drag over
+  3 shapes now correctly reports all 3 selected (was 0).
+- **Shape auto-naming double-increment** ("7-Sided Polygon 1" → "7-Sided Polygon 1 1" instead of "…
+  2"). `SmartShapeForm`'s suggested name only re-derives on shape-type/`n` changes, not after every
+  insert, so it could already carry a trailing " N" by the time it's reused as a fresh naming base.
+  Strip a trailing " N" before treating a colliding label as a base to increment from, and
+  proactively refresh the suggestion right after a successful Insert/Insert Dumb.
+- **Dumb-shape rotation parameter.** Added a 0–360° Rotation slider (above n Segments) for
+  rectangle/square/circle/ellipse/triangle-eq/triangle-right — rotates the generated points around
+  the shape's bounding-box center in both the live drag preview and the finalized shape.
+- **`c_rel_x` (and other smart-shape numeric params) mishandling comma decimals.** `SmartShapeForm`
+  had its own int/float rendering path using a native `<input type="number">`, separate from the
+  shared `NumericInput` component (with its explicit "accept `.` or `,`" normalization) used
+  everywhere else. Switched it over — exported `NumericInput` from `ParameterRenderer.tsx`.
+- **Split-by-line eraser mode removed** (per explicit ask — "buggy, use Substract + Explode
+  instead") — its menu entry, options panel, state, and the `SPLIT_SHAPES` undo/redo handler.
+- **Rndm pill's × sometimes reopened the modal instead of closing.** Its `onMouseDown` stopped
+  propagation, but the pill's re-open handler is on `onClick` — a separate event untouched by that,
+  so a slow re-render could let the click still bubble up. Added `stopPropagation` on `onClick` too.
+- **Randomizer/Sequence defaults were generic, not field-specific.** Every param got the same
+  low/high (or Seq 0.25/0.75) defaults from the randomizer function's own signature. Low/high-style
+  randomizers (Uniform, Randint, IntStep) and the Seq tab now seed their range from the field's own
+  default value at 0.25x–1x of it (rounded for int fields), falling back to the old flat range when
+  no representative default exists.
+- **"Add Reactive"/"Add Calc" opened the Randomizer tab.** `ParamEditorModal`'s fresh-open logic
+  always defaulted to 'rand' (or 'reactive' if no randomizers exist) since it only infers the tab
+  from the current value, which hasn't changed yet on first open — it couldn't tell which button was
+  actually clicked. Added an explicit `initialTab` prop, threaded from both call sites. Also added
+  hover tooltips to the calc field's S/R/Rx mode dropdown and its single-letter token-type badge.
+
+Eraser/Add/Substract tool grouping was raised as an open question in the source, not a firm ask —
+deferred rather than guessed at (a toolbar reorganization with no concrete spec is high blast-radius
+for low certainty of being what's wanted).
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers
