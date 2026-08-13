@@ -273,8 +273,10 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 <Form.Group className="mb-3">
                     <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Parameters</Form.Label>
                     {(() => {
-                        // Filter out plot parameter and reorder: auto_curvature before curvature
-                        const filtered = selectedParams.filter(p => p.name !== 'plot');
+                        // Filter out plot and the anchor pair (rendered separately below, in the
+                        // same paired-x/y-with-reset style SmartShapeForm's offset triples use)
+                        // and reorder: auto_curvature before curvature
+                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'anchor_x' && p.name !== 'anchor_y');
                         const reordered = [...filtered];
                         const autoCurvIdx = reordered.findIndex(p => p.name === 'auto_curvature');
                         const curvIdx = reordered.findIndex(p => p.name === 'curvature');
@@ -304,6 +306,43 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 </Form.Group>
             )}
 
+            {/* Anchor — rigid whole-lattice offset, same paired-x/y-with-reset style as the
+                smart-shape offset triples (anchor/vanishing_point/concentric_offset). */}
+            {selectedParams.some(p => p.name === 'anchor_x') && selectedParams.some(p => p.name === 'anchor_y') && (() => {
+                const ax = (args['anchor_x'] as number) ?? 0;
+                const ay = (args['anchor_y'] as number) ?? 0;
+                const isDefault = ax === 0 && ay === 0;
+                const setAnchor = (x: number, y: number) => setArgs(prev => ({ ...prev, anchor_x: x, anchor_y: y }));
+                return (
+                    <Form.Group className="mb-3 d-flex align-items-start gap-2">
+                        <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                            <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>anchor</span>
+                            <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
+                        </div>
+                        <div className="flex-grow-1 d-flex gap-1 align-items-center flex-wrap">
+                            <Form.Control size="sm" type="number" step="any"
+                                value={ax}
+                                onChange={e => setAnchor(parseFloat(e.target.value) || 0, ay)}
+                                style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                placeholder="x"
+                            />
+                            <Form.Control size="sm" type="number" step="any"
+                                value={ay}
+                                onChange={e => setAnchor(ax, parseFloat(e.target.value) || 0)}
+                                style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                placeholder="y"
+                            />
+                            {!isDefault && (
+                                <button onClick={() => setAnchor(0, 0)}
+                                    style={{ fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6', borderRadius: '3px', cursor: 'pointer', background: 'white', lineHeight: 1.4, color: '#888' }}
+                                    title="Reset">
+                                    ↺
+                                </button>
+                            )}
+                        </div>
+                    </Form.Group>
+                );
+            })()}
 
             {/* Row/Col Selection */}
             <Form.Group className="mb-3">
