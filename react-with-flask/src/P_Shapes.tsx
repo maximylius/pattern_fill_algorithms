@@ -553,6 +553,8 @@ function P_Shapes() {
         const mode = selectionModeRef.current;
         const matched: SelectedShapeEntry[] = [];
         for (const [id, record] of Object.entries(shapesRef.current)) {
+            // Lattice background/center elements are decorative, not selectable shapes.
+            if ((record.shapeInstance.node as Element).classList.contains('lattice-shape')) continue;
             const hit = selectionHitTest(selPoly, record.shapeInstance.rings[0]?.exterior ?? [], mode);
             if (!hit) continue;
             if (selectVerticesRef.current && record.shapeClass === 'dumb-shape') {
@@ -790,6 +792,8 @@ function P_Shapes() {
         });
         shape.on('mouseleave', () => setHoveredShapeId(-1));
         shape.on('click', (e: Event) => {
+            // Lattice background/center elements are decorative, not selectable shapes.
+            if ((shape.node as Element).classList.contains('lattice-shape')) return;
             const currentId = elementToShapeIdRef.current.get(shape.node) ?? id;
             selectShapes(e as MouseEvent, [[currentId, [], []]]);
         });
@@ -4522,7 +4526,9 @@ function P_Shapes() {
             setSelectedShapeIds([]);
         } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA') {
             e.preventDefault();
-            setSelectedShapeIds(Object.keys(shapes).map(id => [id, [], []] as SelectedShapeEntry));
+            setSelectedShapeIds(Object.entries(shapes)
+                .filter(([, rec]) => !(rec.shapeInstance.node as Element).classList.contains('lattice-shape'))
+                .map(([id]) => [id, [], []] as SelectedShapeEntry));
         } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
             e.preventDefault();
             undoLast(e);
