@@ -30,6 +30,13 @@ interface BoundingBoxOverlayProps {
      *  drag (managed entirely by the caller, separate from the resize drag above). */
     onHandleDragStart?: (kind: TransformHandleKind, e: React.MouseEvent) => void;
     activeHandle?: TransformHandleKind | null;
+    /** Where rotate/skew currently pivot around, in SVG coords — null when there's no single
+     *  shared pivot to show (e.g. rotCenterMode 'shape' with multiple shapes selected, each
+     *  spinning around its own center). When present, a line + draggable marker are drawn from
+     *  the handle to this point; dragging the marker relocates the pivot. */
+    rotatePivot?: [number, number] | null;
+    skewPivot?: [number, number] | null;
+    onPivotDragStart?: (kind: 'rotate' | 'skew', e: React.MouseEvent) => void;
 }
 
 /** Compute bounding box from selected shapes */
@@ -61,6 +68,9 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     dragPreview,
     onHandleDragStart,
     activeHandle,
+    rotatePivot,
+    skewPivot,
+    onPivotDragStart,
 }) => {
     const ids = useMemo(
         () => selectedShapeIds.map(([id]) => id).filter(id => id in shapes),
@@ -121,26 +131,29 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
 
     const displayBbox = dragPreview || bbox;
 
-    // Rotate/skew handles — a stick rising from the top edge with a symbol at the end,
-    // positioned at 50% (rotate), 75% (skew) along the bbox width. Stick length scales with
-    // the bbox so it stays proportionate at any shape size. The buffer handle instead sits
-    // directly on the top edge itself (no stick) at 25% — dragging it up/down maps straight
-    // to a positive/negative buffer distance, so there's no "raised" position to imply.
+    // Rotate/skew handles — a stick rising (rotate, top edge) or dropping (skew, bottom edge)
+    // from the bbox, both at 50% width, with a symbol at the end. Stick length scales with the
+    // bbox so it stays proportionate at any shape size. The buffer handle instead sits directly
+    // on the top edge itself (no stick) at 25% — dragging it up/down maps straight to a
+    // positive/negative buffer distance, so there's no "raised" position to imply.
     const topY = displayBbox.minY;
+    const bottomY = displayBbox.maxY;
     const bboxWidth = displayBbox.maxX - displayBbox.minX;
     const bboxHeight = displayBbox.maxY - displayBbox.minY;
     const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 0.5;
     const handleTopY = topY - stickLen;
+    const handleBottomY = bottomY + stickLen;
 
-    const make_transform_handle = (kind: TransformHandleKind, xFraction: number, symbol: string) => {
+    const make_transform_handle = (kind: TransformHandleKind, xFraction: number, symbol: string, pivot?: [number, number] | null) => {
         if (!onHandleDragStart) return null;
         const hx = displayBbox.minX + bboxWidth * xFraction;
         const active = activeHandle === kind;
         const onEdge = kind === 'buffer';
-        const hy = onEdge ? topY : handleTopY;
+        const edgeY = kind === 'skew' ? bottomY : topY;
+        const hy = onEdge ? edgeY : (kind === 'skew' ? handleBottomY : handleTopY);
         return (
             <g key={kind} className={'transform-handle ' + kind + (active ? ' active' : '')}>
-                {!onEdge && <line x1={hx} y1={topY} x2={hx} y2={hy} className="transform-handle-stick" />}
+                {!onEdge && <line x1={hx} y1={edgeY} x2={hx} y2={hy} className="transform-handle-stick" />}
                 <circle
                     cx={hx}
                     cy={hy}
@@ -159,6 +172,22 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
                 >
                     {symbol}
                 </text>
+                {/* Pivot line + draggable marker — only for rotate/skew, only when there's a
+                    single shared pivot point to show. The handle circle above stays put when
+                    this marker is dragged; only the pivot itself moves. */}
+                {pivot && onPivotDragStart && (kind === 'rotate' || kind === 'skew') && (
+                    <>
+                        <line x1={hx} y1={hy} x2={pivot[0]} y2={pivot[1]} className={'pivot-line ' + kind} />
+                        <circle
+                            cx={pivot[0]}
+                            cy={pivot[1]}
+                            r="calc(60px / var(--zoom, 1))"
+                            className={'pivot-marker ' + kind}
+                            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onPivotDragStart(kind, e); }}
+                            style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+                        />
+                    </>
+                )}
             </g>
         );
     };
@@ -197,10 +226,10 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
             {make_bbox_handle('s', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.maxY)}
             {make_bbox_handle('e', displayBbox.maxX, (displayBbox.minY + displayBbox.maxY) / 2)}
             {make_bbox_handle('w', displayBbox.minX, (displayBbox.minY + displayBbox.maxY) / 2)}
-            {/* Rotate/skew/buffer handles (top edge, 50%/75%/25%) */}
+            {/* Buffer (top edge, 25%), rotate (top edge, 50%), skew (bottom edge, 50%) */}
             {!dragPreview && make_transform_handle('buffer', 0.25, '◎')}
-            {!dragPreview && make_transform_handle('rotate', 0.5, '↻')}
-            {!dragPreview && make_transform_handle('skew', 0.75, '◫')}
+            {!dragPreview && make_transform_handle('rotate', 0.5, '↻', rotatePivot)}
+            {!dragPreview && make_transform_handle('skew', 0.5, '◫', skewPivot)}
         </g>,
         svgRef
     );

@@ -124,26 +124,33 @@ function updateBboxOverlayDom(svgEl: SVGSVGElement, minX: number, maxX: number, 
     setHandle('e', maxX, (minY + maxY) / 2); setHandle('w', minX, (minY + maxY) / 2);
 
     const topY = minY;
+    const bottomY = maxY;
     const bboxWidth = maxX - minX;
     const bboxHeight = maxY - minY;
     const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 0.5;
     const handleTopY = topY - stickLen;
-    (['buffer', 'rotate', 'skew'] as const).forEach((kind, i) => {
-        const xFraction = [0.25, 0.5, 0.75][i];
+    const handleBottomY = bottomY + stickLen;
+    (['buffer', 'rotate', 'skew'] as const).forEach((kind) => {
+        const xFraction = kind === 'buffer' ? 0.25 : 0.5;
         const handleGroup = group.querySelector(`.transform-handle.${kind}`);
         if (!handleGroup) return;
         const onEdge = kind === 'buffer';
+        const edgeY = kind === 'skew' ? bottomY : topY;
         const hx = minX + bboxWidth * xFraction;
-        const hy = onEdge ? topY : handleTopY;
+        const hy = onEdge ? edgeY : (kind === 'skew' ? handleBottomY : handleTopY);
         const stick = handleGroup.querySelector('.transform-handle-stick');
         if (stick) {
-            stick.setAttribute('x1', String(hx)); stick.setAttribute('y1', String(topY));
+            stick.setAttribute('x1', String(hx)); stick.setAttribute('y1', String(edgeY));
             stick.setAttribute('x2', String(hx)); stick.setAttribute('y2', String(hy));
         }
         const hit = handleGroup.querySelector('.transform-handle-hit');
         if (hit) { hit.setAttribute('cx', String(hx)); hit.setAttribute('cy', String(hy)); }
         const text = handleGroup.querySelector('.transform-handle-symbol');
         if (text) { text.setAttribute('x', String(hx)); text.setAttribute('y', String(hy)); }
+        // The pivot line's handle-end follows the handle; its far end (the pivot itself) only
+        // moves when the user drags the pivot marker directly, so it's left untouched here.
+        const pivotLine = handleGroup.querySelector('.pivot-line');
+        if (pivotLine) { pivotLine.setAttribute('x1', String(hx)); pivotLine.setAttribute('y1', String(hy)); }
     });
 }
 
@@ -522,6 +529,8 @@ function P_Shapes() {
     const transformOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
     const transformRafIdRef = useRef<number | null>(null);
     const transformLastMouseEventRef = useRef<MouseEvent | null>(null);
+    const pivotRafIdRef = useRef<number | null>(null);
+    const pivotLastMouseEventRef = useRef<MouseEvent | null>(null);
     const [activeTransformHandle, setActiveTransformHandle] = useState<'rotate' | 'skew' | 'buffer' | null>(null);
     // handleBufferSelected is defined later (useCallback, depends on selectedShapeIds/shapes) —
     // the bbox-drag effect below is registered once and doesn't re-run on every selection
@@ -574,6 +583,15 @@ function P_Shapes() {
     // dependency array), so it reads through refs to avoid closing over stale values.
     const rotCenterModeRef = useRef<RotCenterMode>('shape');
     const customRotCenterRef = useRef<[number, number]>([0, 0]);
+    // Skew has no equivalent to rotCenterMode's dropdown — the on-canvas skew handle always
+    // pivots around one shared point for the whole selection: skewPivot if the user has dragged
+    // it, otherwise the selection's own combined centroid (see resolvedSkewPivot below).
+    const [skewPivot, setSkewPivot] = useState<[number, number] | null>(null);
+    const resolvedSkewPivotRef = useRef<[number, number] | null>(null);
+    // Which pivot marker (if any) is currently being dragged — separate from transformDragRef,
+    // which drives the rotate/skew angle itself.
+    const pivotDragRef = useRef<{ kind: 'rotate' | 'skew' } | null>(null);
+    const pivotDragLastPosRef = useRef<[number, number] | null>(null);
     const [pickingRotCenter, setPickingRotCenter] = useState(false);
     const [pickingAnchor, setPickingAnchor] = useState(false);
     const anchorPickCallbackRef = useRef<((x: number, y: number) => void) | null>(null);
@@ -1410,7 +1428,11 @@ function P_Shapes() {
             const handleMouseDown = (e: MouseEvent) => {
                 if (isPanning || draggingBodyRef.current || e.button !== 0) return;
                 if (e.target instanceof Element && e.target.tagName === 'circle' && e.target.parentElement?.classList.contains('shape-points')) return;
-                if (e.target instanceof Element && e.target.classList.contains('bbox-handle')) return; // Skip if clicking bbox handle
+                // Skip the whole bbox/transform-handle overlay (corner handles, rotate/skew/
+                // buffer handles, pivot markers) — narrower than this before (only checked
+                // .bbox-handle), which let clicks on the newer transform/pivot handles fall
+                // through and start a phantom selection-rectangle drag underneath them.
+                if (e.target instanceof Element && e.target.closest('.selected-shapes-bbox')) return;
                 // Let body-drag take over when clicking on a selected shape
                 if (e.target instanceof SVGPathElement && selectedShapeIdsRef.current.some(([id]) => (shapesRef.current[id]?.shapeInstance?.node as unknown as Element) === e.target)) return;
                 e.preventDefault();
@@ -1548,10 +1570,14 @@ function P_Shapes() {
 
         const handleMouseDown = (e: MouseEvent) => {
             if (isPanning || draggingBodyRef.current || e.button !== 0) return;
+            // Never had a target-based guard here (unlike the freehand/selection tool's own
+            // handleMouseDown) — clicking anywhere on the bbox/transform-handle overlay (corner
+            // handles, rotate/skew/buffer handles, pivot markers) while a dumb-shape tool is
+            // active fell through to here and started a phantom shape draw at that point,
+            // discovered while debugging the rotate/skew pivot-marker drag misbehaving.
+            if (e.target instanceof Element && e.target.closest('.selected-shapes-bbox')) return;
             drawingArea.style.setProperty('pointer-events', 'none');
 
-            // ... deine Guards ...
-            
             const [x, y] = getCoords(e);
             anchor_x = x;
             anchor_y = y;
@@ -1954,15 +1980,18 @@ function P_Shapes() {
                     shape.shapeInstance.plot(newRings);
                 }
             } else if (drag.kind === 'skew') {
-                // Horizontal drag distance -> skew angle (deg), clamped to a sane range.
+                // Horizontal drag distance -> skew angle (deg), clamped to a sane range. Shears
+                // around one shared pivot Y for the whole selection (resolvedSkewPivot — the
+                // draggable marker's position, defaulting to the selection's combined centroid),
+                // not each shape's own center, so multi-select skews as a single rigid group.
                 const dx = cur.x - start.x;
                 const skewDeg = Math.max(-80, Math.min(80, dx * 0.15));
                 const tanX = Math.tan((skewDeg * Math.PI) / 180);
+                const cy = resolvedSkewPivotRef.current ? resolvedSkewPivotRef.current[1] : drag.centerY;
                 for (const [shapeId] of selectedShapeIds) {
                     const original = transformOriginalRingsRef.current[shapeId];
                     const shape = shapesRef.current[shapeId];
                     if (!original || !shape) continue;
-                    const [, cy] = ringsCentroid(original);
                     const skewPts = (pts: Point[]) => pts.map(([x, y]) => [x + tanX * (y - cy), y] as Point);
                     const newRings: ShapeRings = original.map(r => ({
                         exterior: skewPts(r.exterior),
@@ -1988,6 +2017,30 @@ function P_Shapes() {
                 }
             }
             if (pMinX !== Infinity) updateBboxOverlayDom(svgEl, pMinX, pMaxX, pMinY, pMaxY);
+        };
+
+        /** Drags the rotate/skew pivot marker itself — repositions where that handle's transform
+         *  is centered around, distinct from transformDragRef (which drives the rotate/skew
+         *  amount via the main handle). Updates the marker + its line's far endpoint directly via
+         *  setAttribute, same zero-React-render approach as the other live-preview drags; the
+         *  final position is only committed to real state (customRotCenter/skewPivot) on mouseup. */
+        const processPivotDrag = (e: MouseEvent) => {
+            const drag = pivotDragRef.current;
+            if (!drag) return;
+            const svgEl = drawInstance.current?.node as SVGSVGElement;
+            if (!svgEl) return;
+            const ctm = svgEl.getScreenCTM();
+            if (!ctm) return;
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX; pt.y = e.clientY;
+            const svgP = pt.matrixTransform(ctm.inverse());
+            const group = svgEl.querySelector('.selected-shapes-bbox');
+            const handleGroup = group?.querySelector(`.transform-handle.${drag.kind}`);
+            const marker = handleGroup?.querySelector('.pivot-marker');
+            const line = handleGroup?.querySelector('.pivot-line');
+            if (marker) { marker.setAttribute('cx', String(svgP.x)); marker.setAttribute('cy', String(svgP.y)); }
+            if (line) { line.setAttribute('x2', String(svgP.x)); line.setAttribute('y2', String(svgP.y)); }
+            pivotDragLastPosRef.current = [svgP.x, svgP.y];
         };
 
         const processBboxDrag = (e: MouseEvent) => {
@@ -2139,6 +2192,17 @@ function P_Shapes() {
         };
 
         const handleMouseMove = (e: MouseEvent) => {
+            if (pivotDragRef.current) {
+                pivotLastMouseEventRef.current = e;
+                if (pivotRafIdRef.current === null) {
+                    pivotRafIdRef.current = requestAnimationFrame(() => {
+                        pivotRafIdRef.current = null;
+                        const savedE = pivotLastMouseEventRef.current;
+                        if (savedE) processPivotDrag(savedE);
+                    });
+                }
+                return;
+            }
             // Handle bounding box corner/edge dragging for scaling/flipping
             if (bboxDragRef.current) {
                 bboxLastMouseEventRef.current = e;
@@ -2197,6 +2261,24 @@ function P_Shapes() {
         };
 
         const handleMouseUp = (_e: MouseEvent) => {
+            // Finalize a pivot-marker drag: commit the last imperatively-tracked position into
+            // real state. Only now (not per-frame) since this doesn't need to be undo-tracked —
+            // it's a tool setting, not a shape edit — so a plain setState is cheap here.
+            if (pivotDragRef.current) {
+                const { kind } = pivotDragRef.current;
+                const pos = pivotDragLastPosRef.current;
+                if (pos) {
+                    if (kind === 'rotate') {
+                        setRotCenterMode('custom');
+                        setCustomRotCenter(pos);
+                    } else {
+                        setSkewPivot(pos);
+                    }
+                }
+                pivotDragRef.current = null;
+                pivotDragLastPosRef.current = null;
+                return;
+            }
             // Finalize rotate/skew/buffer handle drag
             if (transformDragRef.current) {
                 const { kind } = transformDragRef.current;
@@ -3934,6 +4016,44 @@ function P_Shapes() {
         );
     }, [selectedShapeIds, shapes]);
 
+    /** Where the on-canvas rotate handle currently pivots around — drawn as a dashed line +
+     *  draggable marker in BoundingBoxOverlay. null when rotCenterMode is 'shape' (the default)
+     *  with more than one shape selected, since each shape then spins around its own separate
+     *  centroid and there's no single point to show. */
+    const resolvedRotatePivot = useMemo<[number, number] | null>(() => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        if (ids.length === 0) return null;
+        if (rotCenterMode === 'custom') return customRotCenter;
+        if (rotCenterMode === 'origin') return [0, 0];
+        const allPts = ids.flatMap(id => allExteriorPoints(shapes[id].shapeInstance.rings));
+        if (allPts.length === 0) return null;
+        if (rotCenterMode === 'bottom-left' || rotCenterMode === 'bottom-right' || rotCenterMode === 'top-left' || rotCenterMode === 'top-right') {
+            return getOriginForPoints(allPts, rotCenterMode);
+        }
+        if (rotCenterMode === 'group' || ids.length === 1) {
+            return [
+                allPts.reduce((s, [x]) => s + x, 0) / allPts.length,
+                allPts.reduce((s, [, y]) => s + y, 0) / allPts.length,
+            ];
+        }
+        return null; // 'shape' mode, multiple shapes: no single shared pivot
+    }, [selectedShapeIds, shapes, rotCenterMode, customRotCenter]);
+
+    /** Skew's pivot — always a single shared point for the whole selection (no per-shape mode
+     *  like rotate has). Defaults to the selection's own combined centroid until dragged. */
+    const resolvedSkewPivot = useMemo<[number, number] | null>(() => {
+        if (skewPivot) return skewPivot;
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        if (ids.length === 0) return null;
+        const allPts = ids.flatMap(id => allExteriorPoints(shapes[id].shapeInstance.rings));
+        if (allPts.length === 0) return null;
+        return [
+            allPts.reduce((s, [x]) => s + x, 0) / allPts.length,
+            allPts.reduce((s, [, y]) => s + y, 0) / allPts.length,
+        ];
+    }, [skewPivot, selectedShapeIds, shapes]);
+    useEffect(() => { resolvedSkewPivotRef.current = resolvedSkewPivot; }, [resolvedSkewPivot]);
+
     /** {id, label} pairs for CreatePatternPanel dropdowns */
     const shapeEntries = useMemo(
         () => Object.values(shapes).map(s => ({ id: s.id, label: s.label ?? s.id })),
@@ -5214,6 +5334,13 @@ function P_Shapes() {
                                     centerY: (minY + maxY) / 2,
                                 };
                                 setActiveTransformHandle(kind);
+                            }}
+                            rotatePivot={resolvedRotatePivot}
+                            skewPivot={resolvedSkewPivot}
+                            onPivotDragStart={(kind) => {
+                                pivotDragRef.current = { kind };
+                                const start = kind === 'rotate' ? resolvedRotatePivot : resolvedSkewPivot;
+                                pivotDragLastPosRef.current = start ?? null;
                             }}
                         />
                     )}
