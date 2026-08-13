@@ -24,9 +24,12 @@ def create_circle_rays(
     r_levels: Annotated[Union[float, List[float]], Interval(ge=0, le=1)] = 0.1,
     width: Annotated[List[float], Ge(0)] = [30.0],
     regularity: Annotated[List[float], Interval(ge=0, le=1)] = [1.0],
-    c_rel_x: float = 0.,
-    c_rel_y: float = 0.,
-    center_mode: Annotated[Literal['shift', 'apex_shift', 'distort'], "How c_rel_x/c_rel_y affects the outer boundary and radial levels: 'shift' (default) rigidly translates the ray origin and outer circle together, always reaching the true edge; 'apex_shift' moves only the ray origin while the outer circle/rings stay on the true, unshifted circle — rays can undershoot the edge when the center is far off, same look circle_sectors defaults to; 'distort' keeps the outer ring on the true circle but funnels inner rings toward the offset center, same interpolation circle_segments uses"] = 'shift',
+    shift_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
+    shift_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
+    apex_shift_x: Annotated[float, "Ray-origin-only offset x (factor of r_outer) — moves where rays originate while the outer boundary/rings stay on the true circle; rays can undershoot the edge when this is far from 0"] = 0.,
+    apex_shift_y: Annotated[float, "Ray-origin-only offset y (factor of r_outer)"] = 0.,
+    distort_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
+    distort_y: Annotated[float, "Inner-ring funnel offset y (factor of r_outer)"] = 0.,
     wiggle_args: list = [],
     avoid_touch: bool = True,
     n_segements: Annotated[int, Ge(3)] = 360,
@@ -45,36 +48,36 @@ def create_circle_rays(
     # 2. Width Vectorization
     width_arr = np.array(cycle_list(width, n=n_rays))
 
-    # 3. Center Logic & Outer Boundary (Now synced to relative center)
-    cx, cy = c_rel_x * r_outer, c_rel_y * r_outer
+    # 3. Center Logic & Outer Boundary — three independent, always-active offsets (each a
+    # factor of r_outer): shift rigidly translates everything (ray origin + every ring);
+    # apex_shift only moves where the rays originate, leaving the outer boundary/rings on the
+    # true circle; distort funnels inner rings toward its point while the outer ring always
+    # stays on the true circle. All three combine.
+    sx, sy = shift_x * r_outer, shift_y * r_outer
+    apx, apy = apex_shift_x * r_outer + sx, apex_shift_y * r_outer + sy
+    dx, dy = distort_x * r_outer, distort_y * r_outer
     seg_angles = np.linspace(0, 2 * pi, n_segements, endpoint=False)
     sin_seg, cos_seg = np.sin(seg_angles), np.cos(seg_angles)
 
     def _ring_poly(s):
-        """Ring boundary at normalized radius s (0=center, 1=outer edge), per center_mode.
-        Rays themselves always originate at (cx, cy) regardless of mode — only the outer
-        boundary / radial levels vary."""
-        if center_mode == 'apex_shift':
-            x, y = s * r_outer * sin_seg, s * r_outer * cos_seg
-        elif center_mode == 'distort':
-            x, y = s * r_outer * sin_seg + (1 - s) * cx, s * r_outer * cos_seg + (1 - s) * cy
-        else:  # 'shift' (default) — outer boundary/rings rigidly follow the ray origin
-            x, y = cx + s * r_outer * sin_seg, cy + s * r_outer * cos_seg
+        """Ring boundary at normalized radius s (0=center, 1=outer edge). Funnels toward the
+        distort point as s shrinks, then rigidly translated by shift."""
+        x, y = s * r_outer * sin_seg + (1 - s) * dx + sx, s * r_outer * cos_seg + (1 - s) * dy + sy
         return Polygon(np.column_stack([x, y]))
 
     crcl_outer = _ring_poly(1.0)
 
-    # 4. Raw Ray Corners
+    # 4. Raw Ray Corners — rays always originate at the apex point (apx, apy)
     ext = 2 * r_outer # Extension beyond outer for clipping
     abs_steps_arr = np.array(absolute_steps[:n_rays])
     sin_a, cos_a = np.sin(abs_steps_arr), np.cos(abs_steps_arr)
     sin_off, cos_off = cos_a, -sin_a
-    
+
     half_w = width_arr * 0.5
-    il_x, il_y = cx - half_w * sin_off, cy - half_w * cos_off
-    ir_x, ir_y = cx + half_w * sin_off, cy + half_w * cos_off
-    or_x, or_y = cx + ext * sin_a + half_w * sin_off, cy + ext * cos_a + half_w * cos_off
-    ol_x, ol_y = cx + ext * sin_a - half_w * sin_off, cy + ext * cos_a - half_w * cos_off
+    il_x, il_y = apx - half_w * sin_off, apy - half_w * cos_off
+    ir_x, ir_y = apx + half_w * sin_off, apy + half_w * cos_off
+    or_x, or_y = apx + ext * sin_a + half_w * sin_off, apy + ext * cos_a + half_w * cos_off
+    ol_x, ol_y = apx + ext * sin_a - half_w * sin_off, apy + ext * cos_a - half_w * cos_off
     raw_corners = list(zip(zip(il_x, il_y), zip(ir_x, ir_y), zip(or_x, or_y), zip(ol_x, ol_y)))
 
     def build_ray_from_edges(left_line, right_line):
@@ -104,10 +107,10 @@ def create_circle_rays(
         if avoid_touch:
             angular_gaps = np.diff(absolute_steps)
             r_min = np.max((width_arr / 2 + np.roll(width_arr, -1) / 2) / (angular_gaps + 1e-9)) * 1.01
-            # Inner check circle must also be centered at cx, cy
+            # Inner check circle must also be centered at the ray-origin apex point
             crcl_inner_check = Polygon(np.column_stack([
-                cx + r_min * np.sin(seg_angles), 
-                cy + r_min * np.cos(seg_angles)
+                apx + r_min * np.sin(seg_angles),
+                apy + r_min * np.cos(seg_angles)
             ]))
             
             for it in range(20):
@@ -133,7 +136,7 @@ def create_circle_rays(
     pts = [1.0] + lvls
     if pts[-1] > 0: pts.append(0.0)
 
-    # Pre-calculate rings, positioned per center_mode (see _ring_poly above)
+    # Pre-calculate rings (see _ring_poly above)
     rings = []
     for i in range(len(pts) - 1):
         if i % 2 == 0: # Alternating solid/gap logic preserved

@@ -611,6 +611,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [error, setError] = useState<string | null>(null);
 
     const [anchorPickPending, setAnchorPickPending] = useState(false);
+    const [offsetPickPending, setOffsetPickPending] = useState<string | null>(null);
 
     const containerRef = useRef<HTMLDivElement>(null);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -920,7 +921,14 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const shapeParams = selectedShape ? (shapesData[selectedShape] ?? []) : [];
     const visibleParams = shapeParams.filter(p => !isFuncRepr(p.default) && p.name !== 'plot');
     const hasAnchorParams = visibleParams.some(p => p.name === 'anchor_x');
-    const renderableParams = visibleParams.filter(p => p.name !== 'anchor_x' && p.name !== 'anchor_y');
+    const OFFSET_TRIPLES = [
+        { key: 'shift', label: 'Shift', hint: 'Rigid whole-shape offset — moves everything together, always reaching the true outer edge.' },
+        { key: 'apex_shift', label: 'Apex Shift', hint: "Moves only the shape's origin/apex point; the outer boundary stays on the true circle." },
+        { key: 'distort', label: 'Distort', hint: 'Funnels inner rings toward this point; the outer ring always stays on the true circle.' },
+    ] as const;
+    const presentOffsetTriples = OFFSET_TRIPLES.filter(t => visibleParams.some(p => p.name === `${t.key}_x`) && visibleParams.some(p => p.name === `${t.key}_y`));
+    const offsetTripleParamNames = new Set(presentOffsetTriples.flatMap(t => [`${t.key}_x`, `${t.key}_y`]));
+    const renderableParams = visibleParams.filter(p => p.name !== 'anchor_x' && p.name !== 'anchor_y' && !offsetTripleParamNames.has(p.name));
     const hasRandomParams = Object.values(modes).some(m => m === 'random');
     const invalidParams = computeInvalidParams(visibleParams, args, modes);
     const isFormValid = invalidParams.size === 0;
@@ -1116,6 +1124,79 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             </Form.Group>
                         );
                     })()}
+
+                    {/* Center-offset widgets — shift / apex_shift / distort, each its own x,y pair
+                        (replaces the old single-pair + center_mode-dropdown design) */}
+                    {presentOffsetTriples.map((triple, ti) => {
+                        const rowBg = (renderableParams.length + ti) % 2 === 0 ? '#f4f4f4' : 'transparent';
+                        const xKey = `${triple.key}_x`, yKey = `${triple.key}_y`;
+                        const ox = (args[xKey] as number) ?? 0;
+                        const oy = (args[yKey] as number) ?? 0;
+                        const isDefault = ox === 0 && oy === 0;
+                        const rOuter = typeof args['r_outer'] === 'number' && (args['r_outer'] as number) !== 0 ? args['r_outer'] as number : 1;
+                        const handleOffsetChange = (x: number, y: number) => {
+                            const newArgs = { ...argsRef.current, [xKey]: x, [yKey]: y };
+                            setArgs(newArgs);
+                            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+                            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs, scaleRef.current);
+                        };
+                        const smallBtn = {
+                            fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6' as string,
+                            borderRadius: '3px', cursor: 'pointer' as const, background: 'white',
+                            lineHeight: '1.4', whiteSpace: 'nowrap' as const,
+                        };
+                        const picking = offsetPickPending === triple.key;
+                        return (
+                            <Form.Group key={triple.key} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
+                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                                    <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>{triple.hint}</Tooltip>}>
+                                        <span className="text-truncate d-block" style={{ fontSize: '0.75rem', cursor: 'help', textDecorationLine: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '2px' }}>{triple.label.toLowerCase()}</span>
+                                    </OverlayTrigger>
+                                    <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
+                                </div>
+                                <div className="flex-grow-1">
+                                    <div className="d-flex gap-1 align-items-center flex-wrap">
+                                        <Form.Control size="sm" type="number" step="any"
+                                            value={ox}
+                                            onChange={e => handleOffsetChange(parseFloat(e.target.value) || 0, oy)}
+                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                            placeholder="x"
+                                        />
+                                        <Form.Control size="sm" type="number" step="any"
+                                            value={oy}
+                                            onChange={e => handleOffsetChange(ox, parseFloat(e.target.value) || 0)}
+                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                            placeholder="y"
+                                        />
+                                        {!isDefault && (
+                                            <button onClick={() => handleOffsetChange(0, 0)} style={{ ...smallBtn, color: '#888' }} title="Reset">
+                                                ↺
+                                            </button>
+                                        )}
+                                        {onStartAnchorPick && (
+                                            <button
+                                                onClick={() => {
+                                                    setOffsetPickPending(triple.key);
+                                                    onStartAnchorPick((x, y) => {
+                                                        setOffsetPickPending(null);
+                                                        handleOffsetChange(x / rOuter, y / rOuter);
+                                                    });
+                                                }}
+                                                style={{
+                                                    ...smallBtn,
+                                                    background: picking ? '#dbeafe' : 'white',
+                                                    borderColor: picking ? '#3b82f6' : '#dee2e6',
+                                                    color: picking ? '#1d4ed8' : '#555',
+                                                }}
+                                                title="Click on the canvas to set this offset">
+                                                {picking ? '⊕ picking…' : '⊕ Pick'}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </Form.Group>
+                        );
+                    })}
 
                     {/* Scale Parameter */}
                     <Form.Group className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: visibleParams.length % 2 === 0 ? '#f4f4f4' : 'transparent', borderRadius: '3px' }}>

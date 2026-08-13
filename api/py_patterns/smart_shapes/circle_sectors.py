@@ -9,7 +9,7 @@ import shapely
 from shapely.geometry import Polygon, MultiPolygon, LineString
 from shapely.ops import unary_union
 from shapely.validation import make_valid
-from typing import Annotated, List, Tuple, Union, Literal
+from typing import Annotated, List, Tuple, Union
 from annotated_types import Gt, Ge, Interval, Len
 
 @apply_on_params(resolveRandomizer)
@@ -24,9 +24,12 @@ def create_circle_sectors(
     every_nth: Annotated[List[Annotated[int, Ge(1)]], "Step size for filtering sectors"] = [2],
     keep_nth: Annotated[bool, "If True, keeps only selected sectors"] = False,
     regularity: Annotated[List[Annotated[float, Interval(ge=0, le=1)]], "Distribution regularity"] = [1.0],
-    c_rel_x: Annotated[float, "Relative center offset x"] = 0.,
-    c_rel_y: Annotated[float, "Relative center offset y"] = 0.,
-    center_mode: Annotated[Literal['apex_shift', 'shift', 'distort'], "How c_rel_x/c_rel_y affects the radial rings: 'apex_shift' (default) moves only the sector apex while rings stay on the true outer circle — sectors can undershoot the edge when the center is far off, kept as-is since it's a deliberate look; 'shift' rigidly translates the apex and rings together, always reaching the true edge; 'distort' keeps the outer ring on the true circle but funnels inner rings toward the offset center, same interpolation circle_segments uses"] = 'apex_shift',
+    shift_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,
+    shift_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
+    apex_shift_x: Annotated[float, "Sector-apex-only offset x (factor of r_outer) — moves where the sectors originate while rings stay on the true outer circle; sectors can undershoot the edge when this is far from 0, kept as a deliberate look"] = 0.,
+    apex_shift_y: Annotated[float, "Sector-apex-only offset y (factor of r_outer)"] = 0.,
+    distort_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer ring always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
+    distort_y: Annotated[float, "Inner-ring funnel offset y (factor of r_outer)"] = 0.,
     wiggle_args: Annotated[list, "Parameters for organic edge distortion"] = [],
     avoid_touch: Annotated[bool, "Prevents overlapping during wiggle/taming"] = True,
     n_segements: Annotated[int, Ge(3), "Resolution of arcs"] = 360,
@@ -56,7 +59,15 @@ def create_circle_sectors(
     # We use the innermost r_level (the last "solid" one) for the inner hole clipping
     # This maintains your original avoid_touch logic
     r_inner_actual = pts[1] * r_outer if len(pts) > 1 else 0.0
-    cx, cy = c_rel_x * r_outer, c_rel_y * r_outer
+    # Three independent, always-active offsets (each a factor of r_outer): shift rigidly
+    # translates everything (apex + every ring); apex_shift only moves where the sectors
+    # originate, leaving rings on the true circle; distort funnels inner rings toward its
+    # point while the outer ring always stays on the true circle. All three combine, so e.g.
+    # apex_shift and distort can be used together to shape both the origin and the inner rings
+    # independently.
+    sx, sy = shift_x * r_outer, shift_y * r_outer
+    apx, apy = apex_shift_x * r_outer + sx, apex_shift_y * r_outer + sy
+    dx, dy = distort_x * r_outer, distort_y * r_outer
     ext = 2 * r_outer
 
     # 3. Geometry Generation (Wiggle & Taming)
@@ -64,15 +75,15 @@ def create_circle_sectors(
         def build_seg(left_line, right_line, ngl_start, ngl_stop):
             n_arc = max(3, ceil(abs(ngl_stop - ngl_start) / (2 * pi) * n_segements))
             arc_angles = np.linspace(ngl_start, ngl_stop, n_arc + 1)
-            outer_arc = np.column_stack([cx + ext * np.sin(arc_angles), cy + ext * np.cos(arc_angles)])
+            outer_arc = np.column_stack([apx + ext * np.sin(arc_angles), apy + ext * np.cos(arc_angles)])
             return make_valid(Polygon(np.concatenate([left_line, outer_arc, right_line[::-1]])))
 
         w_params = make_wiggly_param_variants(**wiggle_args)(2 * len(active_steps))
         edges, segments = [], []
-        
+
         for i, (s, e) in enumerate(active_steps):
-            l_e = make_wiggly([(cx, cy), (cx + ext * np.sin(s), cy + ext * np.cos(s))], *w_params[2*i])
-            r_e = make_wiggly([(cx, cy), (cx + ext * np.sin(e), cy + ext * np.cos(e))], *w_params[2*i+1])
+            l_e = make_wiggly([(apx, apy), (apx + ext * np.sin(s), apy + ext * np.cos(s))], *w_params[2*i])
+            r_e = make_wiggly([(apx, apy), (apx + ext * np.sin(e), apy + ext * np.cos(e))], *w_params[2*i+1])
             edges.append([l_e, r_e, s, e])
             segments.append(build_seg(l_e, r_e, s, e))
 
@@ -86,7 +97,7 @@ def create_circle_sectors(
                 segments[idx] = build_seg(*edges[idx][:4])
         geoms = segments
     else:
-        geoms = [Polygon([(cx, cy), (cx+ext*np.sin(s), cy+ext*np.cos(s)), (cx+ext*np.sin(e), cy+ext*np.cos(e))]) for s, e in active_steps]
+        geoms = [Polygon([(apx, apy), (apx+ext*np.sin(s), apy+ext*np.cos(s)), (apx+ext*np.sin(e), apy+ext*np.cos(e))]) for s, e in active_steps]
 
     # 4. Final Clipping (The "Ring-Shredder" logic)
     # This replaces the simple sector with the actual radial levels
@@ -95,13 +106,10 @@ def create_circle_sectors(
     sin_b, cos_b = np.sin(boundary_angles), np.cos(boundary_angles)
 
     def _ring_poly(s):
-        """Ring boundary at normalized radius s (0=center, 1=outer edge), per center_mode."""
-        if center_mode == 'shift':
-            x, y = cx + s * r_outer * sin_b, cy + s * r_outer * cos_b
-        elif center_mode == 'distort':
-            x, y = s * r_outer * sin_b + (1 - s) * cx, s * r_outer * cos_b + (1 - s) * cy
-        else:  # 'apex_shift' (default) — rings stay on the true, unshifted circle
-            x, y = s * r_outer * sin_b, s * r_outer * cos_b
+        """Ring boundary at normalized radius s (0=center, 1=outer edge). Funnels toward the
+        distort point as s shrinks (0 at s=1, full distort offset at s=0), then rigidly
+        translated by shift."""
+        x, y = s * r_outer * sin_b + (1 - s) * dx + sx, s * r_outer * cos_b + (1 - s) * dy + sy
         return Polygon(np.column_stack([x, y]))
 
     outer_boundary = _ring_poly(1.0)
