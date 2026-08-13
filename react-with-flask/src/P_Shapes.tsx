@@ -1433,12 +1433,18 @@ function P_Shapes() {
 
             drawingArea.addEventListener('mousedown', handleMouseDown);
             drawingArea.addEventListener('mousemove', handleMouseMove);
-            drawingArea.addEventListener('mouseup', handleMouseUp);
+            // mouseup must be caught on window, not drawingArea: if the button is released
+            // after the cursor has left the canvas (e.g. a fast drag past its edge), an element-
+            // scoped listener never fires, so `poly`/`points` never reset — the in-progress
+            // selection rectangle is then abandoned mid-drag and any later mousemove over the
+            // canvas (even with the button up, since handleMouseMove never checks e.buttons)
+            // keeps dragging it around forever with no way to finalize or clean it up.
+            window.addEventListener('mouseup', handleMouseUp);
 
             return () => {
                 drawingArea.removeEventListener('mousedown', handleMouseDown);
                 drawingArea.removeEventListener('mousemove', handleMouseMove);
-                drawingArea.removeEventListener('mouseup', handleMouseUp);
+                window.removeEventListener('mouseup', handleMouseUp);
             };
         }
     }, [shapeType, drawInstance, substractMode, shapesInteractable]);
