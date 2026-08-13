@@ -418,6 +418,18 @@ for low certainty of being what's wanted).
     in an unprompted cleanup pass).
   - Verified with `npx tsc --noEmit` (P_Shapes.tsx: 0 errors) and a throwaway Playwright smoke test
     exercising draw, select-all, copy, paste, undo, and corner-handle resize — all unchanged.
+- **`shapes` reference-instability fix** (found while investigating whether bbox handles already
+  work on smart shapes — see README). `shapes` was computed every render as
+  `shapesPerLayer[uniActiveId] ?? {}`; that `?? {}` produced a brand-new object reference on every
+  render whenever the active layer had no entry yet in `shapesPerLayer`, which is exactly the
+  situation eslint's `react-hooks/exhaustive-deps` had been flagging across ~15 different hooks in
+  this file ("the 'shapes' logical expression could make the dependencies... change on every
+  render"). Fixed by reusing one module-level `EMPTY_SHAPES: ShapesDict = {}` constant for the
+  fallback instead of a fresh literal — `shapesPerLayer[uniActiveId]` itself was already stable
+  (plain state-object indexing), only the fallback path wasn't. Resolved all 15 of those warnings
+  (43 → 24 remaining `P_Shapes.tsx` warnings). Confirmed via Playwright that this did **not** fully
+  resolve the separate "Maximum update depth exceeded" loop found on smart-shape resize (still 4/4
+  reproducible after this fix) — that one's still open, see README.
 
 ## Testing infrastructure
 

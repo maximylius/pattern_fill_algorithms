@@ -57,6 +57,14 @@ function getZoomFromDOM(): number {
     return parseFloat(zoomStr) || 1;
 }
 
+/** Stable fallback for `shapesPerLayer[uniActiveId] ?? {}` — a fresh `{}` literal there would get
+ *  a new reference every render whenever the active layer has no shapes yet, making every
+ *  `useEffect`/`useMemo`/`useCallback` depending on `shapes` re-run on every render (the
+ *  `react-hooks/exhaustive-deps` "could make deps change every render" warning this triggered
+ *  across ~15 hooks in this file), and in at least one case a real, reproducible "Maximum update
+ *  depth exceeded" loop when resizing a just-inserted smart shape via the bbox handle. */
+const EMPTY_SHAPES: ShapesDict = {};
+
 /** Map toolbar lattice types to API lattice names */
 const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
     'Square': 'Quadrilateral Lattice',
@@ -431,7 +439,7 @@ function P_Shapes() {
     uniActiveIdRef.current = uniActiveId;
 
     // Per-layer shapes view — only the active layer's shapes are exposed as `shapes`
-    const shapes: ShapesDict = shapesPerLayer[uniActiveId] ?? {};
+    const shapes: ShapesDict = shapesPerLayer[uniActiveId] ?? EMPTY_SHAPES;
     const setShapes = useCallback(
         (fn: ShapesDict | ((prev: ShapesDict) => ShapesDict)) => {
             const id = uniActiveIdRef.current;
