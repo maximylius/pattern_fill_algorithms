@@ -93,6 +93,60 @@ function rotatePointsAround(points: Point[], angleDeg: number, cx: number, cy: n
     ]);
 }
 
+/**
+ * Repositions the BoundingBoxOverlay's already-rendered SVG elements to match a new bbox,
+ * via direct setAttribute calls instead of a React re-render — used during rotate/skew handle
+ * drags, which already mutate shape geometry the same imperative way via .plot() each frame.
+ * Going through setState/props here instead was tried first: it forced a full re-render of the
+ * whole (huge) P_Shapes tree on every mousemove during the drag, slow enough that the browser
+ * stopped responding to further input mid-drag. The math (handle positions/fractions/stick
+ * length) must stay in sync with BoundingBoxOverlay.tsx's own render logic — this only updates
+ * existing elements' attributes, it never adds/removes DOM nodes, so it's safe to call even if
+ * some elements aren't present (e.g. no selection).
+ */
+function updateBboxOverlayDom(svgEl: SVGSVGElement, minX: number, maxX: number, minY: number, maxY: number) {
+    const group = svgEl.querySelector('.selected-shapes-bbox');
+    if (!group) return;
+    const rect = group.querySelector('.bbox-rect:not(.bbox-rect-old)');
+    if (rect) {
+        rect.setAttribute('x', String(minX));
+        rect.setAttribute('y', String(minY));
+        rect.setAttribute('width', String(maxX - minX));
+        rect.setAttribute('height', String(maxY - minY));
+    }
+    const setHandle = (pos: string, cx: number, cy: number) => {
+        const el = group.querySelector(`.bbox-handle.${pos}`);
+        if (el) { el.setAttribute('cx', String(cx)); el.setAttribute('cy', String(cy)); }
+    };
+    setHandle('nw', minX, minY); setHandle('ne', maxX, minY);
+    setHandle('sw', minX, maxY); setHandle('se', maxX, maxY);
+    setHandle('n', (minX + maxX) / 2, minY); setHandle('s', (minX + maxX) / 2, maxY);
+    setHandle('e', maxX, (minY + maxY) / 2); setHandle('w', minX, (minY + maxY) / 2);
+
+    const topY = minY;
+    const bboxWidth = maxX - minX;
+    const bboxHeight = maxY - minY;
+    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 0.5;
+    const handleTopY = topY - stickLen;
+    (['buffer', 'rotate', 'skew'] as const).forEach((kind, i) => {
+        const xFraction = [0.25, 0.5, 0.75][i];
+        const handleGroup = group.querySelector(`.transform-handle.${kind}`);
+        if (!handleGroup) return;
+        const onEdge = kind === 'buffer';
+        const hx = minX + bboxWidth * xFraction;
+        const hy = onEdge ? topY : handleTopY;
+        const stick = handleGroup.querySelector('.transform-handle-stick');
+        if (stick) {
+            stick.setAttribute('x1', String(hx)); stick.setAttribute('y1', String(topY));
+            stick.setAttribute('x2', String(hx)); stick.setAttribute('y2', String(hy));
+        }
+        const hit = handleGroup.querySelector('.transform-handle-hit');
+        if (hit) { hit.setAttribute('cx', String(hx)); hit.setAttribute('cy', String(hy)); }
+        const text = handleGroup.querySelector('.transform-handle-symbol');
+        if (text) { text.setAttribute('x', String(hx)); text.setAttribute('y', String(hy)); }
+    });
+}
+
 function rotatePointsAroundCentroid(points: Point[], angleDeg: number): Point[] {
     if (points.length === 0) return points;
     const cx = points.reduce((s, [x]) => s + x, 0) / points.length;
@@ -1883,6 +1937,23 @@ function P_Shapes() {
                     shape.shapeInstance.plot(newRings);
                 }
             }
+
+            // Recompute the bbox from the just-applied live-preview geometry and push it straight
+            // into the overlay's SVG attributes (bypassing setState/React entirely, same as the
+            // shape's own .plot() calls above) so the handles follow the shape instead of staying
+            // frozen. A React re-render per animation frame here was tried first and made the
+            // whole (huge, ~5000-line) P_Shapes tree re-render on every mousemove during a drag,
+            // which was slow enough to make the browser stop responding to further input mid-drag.
+            let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity;
+            for (const [shapeId] of selectedShapeIds) {
+                const shape = shapesRef.current[shapeId];
+                if (!shape) continue;
+                for (const [x, y] of allExteriorPoints(shape.shapeInstance.rings)) {
+                    pMinX = Math.min(pMinX, x); pMaxX = Math.max(pMaxX, x);
+                    pMinY = Math.min(pMinY, y); pMaxY = Math.max(pMaxY, y);
+                }
+            }
+            if (pMinX !== Infinity) updateBboxOverlayDom(svgEl, pMinX, pMaxX, pMinY, pMaxY);
         };
 
         const processBboxDrag = (e: MouseEvent) => {
