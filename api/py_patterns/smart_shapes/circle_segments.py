@@ -8,7 +8,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Polygon, MultiPolygon, LineString
 from shapely.ops import unary_union
-from shapely.affinity import rotate
+from shapely.affinity import rotate, translate
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval, Len
 
@@ -24,8 +24,10 @@ def create_circle_segments(
     cuts: Annotated[Union[float, List[float]], "Linear cut positions (0.0 to 1.0)"] = [],
     cut_angles: Annotated[Union[float, List[float]], "Rotation angle for each linear cut"] = 0.0,
     slice_angle: Annotated[float, "Global rotation around the calculated center"] = 0.0,
-    c_rel_x: Annotated[float, "Relative center offset x (factor of r_outer)"] = 0.5,
-    c_rel_y: Annotated[float, "Relative center offset y (factor of r_outer)"] = 0.5,
+    concentric_offset_x: Annotated[float, "Funnel offset x (factor of r_outer) — inner rings interpolate toward this point; the outer ring always stays on the true circle"] = 0.5,
+    concentric_offset_y: Annotated[float, "Funnel offset y (factor of r_outer)"] = 0.5,
+    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer), applied on top of everything else"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
     meld: Annotated[bool, "Whether to merge overlapping geometries into one"] = True,
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     plot: Annotated[bool, "If True, renders a preview plot immediately"] = False,
@@ -44,7 +46,7 @@ def create_circle_segments(
         np.random.seed(int(seed))
 
     # Calculate absolute center offsets based on r_outer
-    cx, cy = c_rel_x * r_outer, c_rel_y * r_outer
+    cx, cy = concentric_offset_x * r_outer, concentric_offset_y * r_outer
     angles = np.linspace(0, 2 * pi, n_segments, endpoint=False)
     
     # --- 1. RADIAL RINGS (Interpolation Logic) ---
@@ -115,6 +117,9 @@ def create_circle_segments(
     # Rotate the entire result around the shifted center (cx, cy)
     if abs(slice_angle) > 1e-6:
         result_geom = rotate(result_geom, slice_angle, origin=(cx, cy))
+
+    if anchor_x != 0. or anchor_y != 0.:
+        result_geom = translate(result_geom, xoff=anchor_x * r_outer, yoff=anchor_y * r_outer)
 
     if plot:
         GeoSeries([result_geom]).plot(cmap='viridis', edgecolor='white', lw=0.5)

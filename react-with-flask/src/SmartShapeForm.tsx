@@ -610,7 +610,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const [anchorPickPending, setAnchorPickPending] = useState(false);
     const [offsetPickPending, setOffsetPickPending] = useState<string | null>(null);
 
     const containerRef = useRef<HTMLDivElement>(null);
@@ -826,7 +825,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         setSelectedShape(name);
         setSearch('');
         setDropdownOpen(false);
-        setAnchorPickPending(false);
+        setOffsetPickPending(null);
         const defaults: Record<string, unknown> = {};
         for (const p of data[name] ?? [])
             defaults[p.name] = p.default ?? '';
@@ -920,15 +919,14 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [instanceName, setInstanceName] = useState('');
     const shapeParams = selectedShape ? (shapesData[selectedShape] ?? []) : [];
     const visibleParams = shapeParams.filter(p => !isFuncRepr(p.default) && p.name !== 'plot');
-    const hasAnchorParams = visibleParams.some(p => p.name === 'anchor_x');
     const OFFSET_TRIPLES = [
-        { key: 'shift', label: 'Shift', hint: 'Rigid whole-shape offset — moves everything together, always reaching the true outer edge.' },
+        { key: 'anchor', label: 'Anchor', hint: 'Rigid whole-shape offset — moves everything together, always reaching the true outer edge.' },
         { key: 'vanishing_point', label: 'Vanishing Point', hint: "Moves only the shape's origin/apex point; the outer boundary stays on the true circle." },
         { key: 'concentric_offset', label: 'Concentric Offset', hint: 'Funnels inner rings toward this point; the outer ring always stays on the true circle.' },
     ] as const;
     const presentOffsetTriples = OFFSET_TRIPLES.filter(t => visibleParams.some(p => p.name === `${t.key}_x`) && visibleParams.some(p => p.name === `${t.key}_y`));
     const offsetTripleParamNames = new Set(presentOffsetTriples.flatMap(t => [`${t.key}_x`, `${t.key}_y`]));
-    const renderableParams = visibleParams.filter(p => p.name !== 'anchor_x' && p.name !== 'anchor_y' && !offsetTripleParamNames.has(p.name));
+    const renderableParams = visibleParams.filter(p => !offsetTripleParamNames.has(p.name));
     const hasRandomParams = Object.values(modes).some(m => m === 'random');
     const invalidParams = computeInvalidParams(visibleParams, args, modes);
     const isFormValid = invalidParams.size === 0;
@@ -1058,75 +1056,10 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         );
                     })}
 
-                    {/* Anchor widget — replaces separate anchor_x / anchor_y rows */}
-                    {hasAnchorParams && (() => {
-                        const rowBg = renderableParams.length % 2 === 0 ? '#f4f4f4' : 'transparent';
-                        const ax = (args.anchor_x as number) ?? 0;
-                        const ay = (args.anchor_y as number) ?? 0;
-                        const isDefault = ax === 0 && ay === 0;
-                        const handleAnchorChange = (x: number, y: number) => {
-                            const newArgs = { ...argsRef.current, anchor_x: x, anchor_y: y };
-                            setArgs(newArgs);
-                            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
-                            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs, scaleRef.current);
-                        };
-                        const smallBtn = {
-                            fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6' as string,
-                            borderRadius: '3px', cursor: 'pointer' as const, background: 'white',
-                            lineHeight: '1.4', whiteSpace: 'nowrap' as const,
-                        };
-                        return (
-                            <Form.Group className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
-                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
-                                    <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>anchor</span>
-                                    <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
-                                </div>
-                                <div className="flex-grow-1">
-                                    <div className="d-flex gap-1 align-items-center flex-wrap">
-                                        <Form.Control size="sm" type="number" step="any"
-                                            value={ax}
-                                            onChange={e => handleAnchorChange(parseFloat(e.target.value) || 0, ay)}
-                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
-                                            placeholder="x"
-                                        />
-                                        <Form.Control size="sm" type="number" step="any"
-                                            value={ay}
-                                            onChange={e => handleAnchorChange(ax, parseFloat(e.target.value) || 0)}
-                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
-                                            placeholder="y"
-                                        />
-                                        {!isDefault && (
-                                            <button onClick={() => handleAnchorChange(0, 0)} style={{ ...smallBtn, color: '#888' }} title="Reset to center">
-                                                ↺
-                                            </button>
-                                        )}
-                                        {onStartAnchorPick && (
-                                            <button
-                                                onClick={() => {
-                                                    setAnchorPickPending(true);
-                                                    onStartAnchorPick((x, y) => {
-                                                        setAnchorPickPending(false);
-                                                        handleAnchorChange(x, y);
-                                                    });
-                                                }}
-                                                style={{
-                                                    ...smallBtn,
-                                                    background: anchorPickPending ? '#dbeafe' : 'white',
-                                                    borderColor: anchorPickPending ? '#3b82f6' : '#dee2e6',
-                                                    color: anchorPickPending ? '#1d4ed8' : '#555',
-                                                }}
-                                                title="Click on the canvas to set anchor">
-                                                {anchorPickPending ? '⊕ picking…' : '⊕ Pick'}
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            </Form.Group>
-                        );
-                    })()}
-
-                    {/* Center-offset widgets — shift / apex_shift / distort, each its own x,y pair
-                        (replaces the old single-pair + center_mode-dropdown design) */}
+                    {/* Center-offset widgets — anchor / vanishing_point / concentric_offset, each
+                        its own x,y pair (replaces the old single-pair + center_mode-dropdown
+                        design, and subsumes the old dedicated "anchor" widget — anchor_x/anchor_y
+                        is just this triple system's own 'anchor' entry now). */}
                     {presentOffsetTriples.map((triple, ti) => {
                         const rowBg = (renderableParams.length + ti) % 2 === 0 ? '#f4f4f4' : 'transparent';
                         const xKey = `${triple.key}_x`, yKey = `${triple.key}_y`;

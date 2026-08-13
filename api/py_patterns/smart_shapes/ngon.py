@@ -32,8 +32,8 @@ def create_ngon(
     # Geometry variations
     wiggle_args: Annotated[list, "Parameters for organic distortion"] = [],
     avoid_touch: Annotated[bool, "Prevent edge self-intersection"] = True,
-    c_rel_x: Annotated[float, "Relative center offset x (factor of r_outer)"] = 0.,
-    c_rel_y: Annotated[float, "Relative center offset y (factor of r_outer)"] = 0.,
+    concentric_offset_x: Annotated[float, "Relative center offset x (factor of r_outer)"] = 0.,
+    concentric_offset_y: Annotated[float, "Relative center offset y (factor of r_outer)"] = 0.,
     center: Annotated[Tuple[float, float], Len(2), "Initial vertex start point"] = (0.0, 0.0),
     scale_x: float = 1.0,
     scale_y: float = 1.0,
@@ -125,8 +125,8 @@ def create_ngon(
     else:
         (xmin, ymin), (xmax, ymax) = pts.min(axis=0), pts.max(axis=0)
         # Fokuspunkt startet in der Mitte und wird durch c_rel verschoben
-        cpx = center[0] + (xmax - xmin) * c_rel_x
-        cpy = center[1] + (ymax - ymin) * c_rel_y
+        cpx = center[0] + (xmax - xmin) * concentric_offset_x
+        cpy = center[1] + (ymax - ymin) * concentric_offset_y
         
         ring_geoms = []
         for i in range(len(r_points) - 1):

@@ -25,8 +25,8 @@ def create_circle_sectors(
     every_nth: Annotated[List[Annotated[int, Ge(1)]], "Step size for filtering sectors"] = [2],
     keep_nth: Annotated[bool, "If True, keeps only selected sectors"] = False,
     regularity: Annotated[List[Annotated[float, Interval(ge=0, le=1)]], "Distribution regularity"] = [1.0],
-    shift_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,
-    shift_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
+    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
     vanishing_point_x: Annotated[float, "Sector-apex-only offset x (factor of r_outer) — moves where the sectors originate while rings stay on the true outer circle; sectors can undershoot the edge when this is far from 0, kept as a deliberate look"] = 0.,
     vanishing_point_y: Annotated[float, "Sector-apex-only offset y (factor of r_outer)"] = 0.,
     concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer ring always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
@@ -60,13 +60,13 @@ def create_circle_sectors(
     # We use the innermost r_level (the last "solid" one) for the inner hole clipping
     # This maintains your original avoid_touch logic
     r_inner_actual = pts[1] * r_outer if len(pts) > 1 else 0.0
-    # Three independent, always-active offsets (each a factor of r_outer): shift rigidly
+    # Three independent, always-active offsets (each a factor of r_outer): anchor rigidly
     # translates everything (apex + every ring); vanishing_point only moves where the sectors
     # originate, leaving rings on the true circle; concentric_offset funnels inner rings toward its
     # point while the outer ring always stays on the true circle. All three combine, so e.g.
     # vanishing_point and concentric_offset can be used together to shape both the origin and the
     # inner rings independently.
-    sx, sy = shift_x * r_outer, shift_y * r_outer
+    sx, sy = anchor_x * r_outer, anchor_y * r_outer
     apx, apy = vanishing_point_x * r_outer + sx, vanishing_point_y * r_outer + sy
     dx, dy = concentric_offset_x * r_outer, concentric_offset_y * r_outer
     ext = 2 * r_outer
@@ -109,7 +109,7 @@ def create_circle_sectors(
     def _ring_poly(s):
         """Ring boundary at normalized radius s (0=center, 1=outer edge). Funnels toward the
         concentric offset as s shrinks (0 at s=1, full concentric offset at s=0), then rigidly
-        translated by shift."""
+        translated by anchor."""
         x, y = s * r_outer * sin_b + (1 - s) * dx + sx, s * r_outer * cos_b + (1 - s) * dy + sy
         return Polygon(np.column_stack([x, y]))
 

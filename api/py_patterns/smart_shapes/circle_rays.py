@@ -25,8 +25,8 @@ def create_circle_rays(
     r_levels: Annotated[Union[float, List[float]], Interval(ge=0, le=1)] = 0.1,
     width: Annotated[List[float], Ge(0)] = [30.0],
     regularity: Annotated[List[float], Interval(ge=0, le=1)] = [1.0],
-    shift_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
-    shift_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
+    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
     vanishing_point_x: Annotated[float, "Ray-origin-only offset x (factor of r_outer) — moves where rays originate while the outer boundary/rings stay on the true circle; rays can undershoot the edge when this is far from 0"] = 0.,
     vanishing_point_y: Annotated[float, "Ray-origin-only offset y (factor of r_outer)"] = 0.,
     concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
@@ -50,11 +50,11 @@ def create_circle_rays(
     width_arr = np.array(cycle_list(width, n=n_rays))
 
     # 3. Center Logic & Outer Boundary — three independent, always-active offsets (each a
-    # factor of r_outer): shift rigidly translates everything (ray origin + every ring);
+    # factor of r_outer): anchor rigidly translates everything (ray origin + every ring);
     # vanishing_point only moves where the rays originate, leaving the outer boundary/rings on
     # the true circle; concentric_offset funnels inner rings toward its point while the outer ring
     # always stays on the true circle. All three combine.
-    sx, sy = shift_x * r_outer, shift_y * r_outer
+    sx, sy = anchor_x * r_outer, anchor_y * r_outer
     apx, apy = vanishing_point_x * r_outer + sx, vanishing_point_y * r_outer + sy
     dx, dy = concentric_offset_x * r_outer, concentric_offset_y * r_outer
     seg_angles = np.linspace(0, 2 * pi, n_segements, endpoint=False)
@@ -62,7 +62,7 @@ def create_circle_rays(
 
     def _ring_poly(s):
         """Ring boundary at normalized radius s (0=center, 1=outer edge). Funnels toward the
-        concentric offset as s shrinks, then rigidly translated by shift."""
+        concentric offset as s shrinks, then rigidly translated by anchor."""
         x, y = s * r_outer * sin_seg + (1 - s) * dx + sx, s * r_outer * cos_seg + (1 - s) * dy + sy
         return Polygon(np.column_stack([x, y]))
 
