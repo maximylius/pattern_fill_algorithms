@@ -5,6 +5,25 @@ they're easy to refer to in conversation — numbering never changes, even as it
 table or off to `CHANGELOG.md`. One table, sorted thematically; open/actionable items first within
 each theme, low-priority and Done items pushed toward the bottom.
 
+## new untracked to-dos (dont delete this heading)
+
+Done: renamed `apex_shift`→`vanishing_point`, `distort`→`concentric_offset` (circle_sectors,
+circle_rays); ported `cuts`/`cut_angles` to circle_sectors and circle_rays via a shared
+`apply_linear_cuts` decorator (skipped ngon — it already has its own, more capable native cuts
+with wedge support); `slice_angle` wasn't ported separately since `apply_geom_transforms`'s
+existing `rotation` param already does the same job for every smart shape; removed `easing_mode`
+from circle_segments entirely.
+
+- Answer this for me: is circle_segments still worth keeping now that circle_sectors has cuts too?
+  My read: not fully redundant — circle_segments computes true continuous concentric rings with no
+  angular discretization at all, while circle_sectors always partitions into `n_sectors` wedges even
+  at `every_nth=[1]` (no gaps), so for smooth ring-only shapes circle_segments will look rounder
+  at a given `n_segments` and has no analog to circle_sectors' per-sector gap pattern getting in the
+  way. circle_segments also still only has the one concentric-offset-style param (no shift/
+  vanishing_point). If you don't actually use the "smooth rings, no sector partitioning" look,
+  it may be redundant for your purposes — but I didn't want to delete a shape kind without you
+  confirming, since existing saved shapes could reference it.
+
 Where I need a decision from you before I can act, the **What I need from you** column has a
 question — reply inline after "Answer:" (or just tell me in chat) and I'll pick it back up.
 
@@ -12,12 +31,10 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 |---|---|---|
 | **Smart shapes** | | |
 | new | Give each smart shape's 3 center-offset concepts (shift / apex_shift / distort) their own independently-set x/y coordinate pair instead of one shared pair behind a mode selector, with a compact 3x2 layout like "scale" and per-pair pick-on-canvas. Backend done for `circle_sectors`/`circle_rays` (all 3 now combine simultaneously); frontend UI in progress. | — |
-| 0.2 | Circle: drag to resize. | — |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. | — |
 | 0.4 | Replace selected vertices with a SmartShape (auto-infers, selects, adjusts); its children (circles, circle segments, rectangles) become clickable/editable in place. | Answer: what should "children become clickable" mean concretely — click opens that child's own editor panel, like a nested SmartShapeForm? |
 | 2.1 | Improve UI for Polygon N-side input. | Answer: what's currently wrong with it — a specific pain point, or just "make it nicer"? |
-| 3.8 | `r_levels` for smart shapes. | Answer: `r_levels` already exists and works on every circle-family shape + ngon — what more is being asked for here? |
-| 1.3 / 2.29 | ~~Auto-pre-select Randomizer type + size by param type~~ — **Already done.** `pickBestRandomizer()`/`computeDefaultSize()` already implement this, including the `inner_cntrd_rel` special case. | — |
+| 1.3 / 2.29 | ~~Auto-pre-select Randomizer type + size by param type~~ — **Already done.** `pickBestRandomizer()`/`computeDefaultSize()` already implement this, including the `inner_cntrd_rel` special case. | NO! it does not seem to be implemented yet, e.g. when i click on CircleSectors->r_levels->add Randomizer it opens the Randomizer Modal with the default of a bool randomizer eventhough in this case a uniform randmizer makes more sense as bool is the wrong data type.|
 | **Chain modules & shape operations** | | |
 | 1.1 | Multiple shapes entered in the same Shape Module input field = shorthand for `ext_MultiPolygon` on them (dumb shapes only). | — |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
