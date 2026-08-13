@@ -1290,6 +1290,7 @@ function P_Shapes() {
                             const pathBounds = getPathBoundingBox(points);
                             const affectedShapeIds: ShapeId[] = [];
                             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                                if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
                                 const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
                                 if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
                                     affectedShapeIds.push(shapeId as ShapeId);
@@ -1395,6 +1396,7 @@ function P_Shapes() {
                         const pathBounds = getPathBoundingBox(points);
 
                         for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                            if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
                             const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
                             if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
                                 affectedShapeIds.push(shapeId as ShapeId);
@@ -1544,6 +1546,7 @@ function P_Shapes() {
                     const pathBounds = getPathBoundingBox(finalPoints as Point[]);
                     const affectedShapeIds: ShapeId[] = [];
                     for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                        if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
                         const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
                         if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
                             affectedShapeIds.push(shapeId as ShapeId);
@@ -2532,8 +2535,10 @@ function P_Shapes() {
                 if (affectedShapeIds.has(shapeId as ShapeId)) continue; // Already marked for deletion
                 if (shapeRecord.shapeClass !== 'dumb-shape') continue;
 
-                // Skip background lattice elements
-                if (shapeRecord.label?.includes('Lattice')) continue;
+                // Skip lattice background/center elements unless explicitly selected first —
+                // matching label text ("Lattice") missed the center element, whose label has
+                // "Lattice" stripped out (e.g. "Quadrilateral Center").
+                if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
 
                 if (isPointInShape(lastPoint, shapeRecord.shapeInstance.rings)) {
                     affectedShapeIds.add(shapeId as ShapeId);
@@ -2553,6 +2558,7 @@ function P_Shapes() {
             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
                 if (shapeRecord.shapeClass !== 'dumb-shape') continue;
                 if (deletedShapeIds.includes(shapeId as ShapeId)) continue;
+                if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
 
                 const oldRings = JSON.parse(JSON.stringify(shapeRecord.shapeInstance.rings));
                 const newRings = removeVerticesNearPoint(shapeRecord.shapeInstance.rings, lastPoint, tolerance);
@@ -2723,6 +2729,14 @@ function P_Shapes() {
             setLatticePanelCollapsed(true);
         }
     }, [showSmartShapeForm, showShapeModule, selectedShapeIds.length]);
+
+    // Lattice background/center elements shouldn't be affected by subtract/erase by default —
+    // they're decorative and typically much larger than the shapes a user actually means to hit
+    // — unless the user has explicitly selected that lattice shape via the Shapes List first.
+    const isLatticeShapeExemptFromSubtractErase = (shapeId: ShapeId, shapeRecord: ShapeRecord): boolean => {
+        if (!(shapeRecord.shapeInstance.node as Element).classList.contains('lattice-shape')) return false;
+        return !selectedShapeIdsRef.current.some(([id]) => id === shapeId);
+    };
 
     // Helper function to get bounding box of a shape
     const getShapeBoundingBox = (shape: SvgShape): { minX: number; maxX: number; minY: number; maxY: number } => {
