@@ -142,20 +142,21 @@ export type SelectionMode = 'touched' | 'contained' | 'majority';
 
 export type OriginType = 'action' | 'undo' | 'redo';
 
-export type UndoRedoAction =
-  | { type: 'CREATE_SHAPES'; data: { shapeObjArr: ShapeObjItem[] } }
-  | { type: 'DELETE_SHAPES'; data: { shapeRecords: ShapeRecord[] } }
-  | { type: 'UPDATE_SHAPES'; data: { shapeUpdateArr: ShapeObjItem[]; oldShapeArr: ShapeRecord[] } }
-  | { type: 'ROTATE_ALL'; data: { angle: number } }
-  | { type: 'CLEAR_ALL'; data: { shapes: ShapesDict } }
-  | { type: 'MERGE_SHAPES'; data: { merged: ShapeRecord; sources: ShapeRecord[] } }
-  | { type: 'UNGROUP_SHAPE'; data: { source: ShapeRecord; created: ShapeRecord[]; originalRings: ShapeRings } }
-  | { type: 'UNION_SHAPES'; data: { result: ShapeRecord; sources: ShapeRecord[] } }
-  | { type: 'MOVE_VERTICES'; data: { moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> } }
-  | { type: 'MOVE_SHAPES'; data: { moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> } }
-  | { type: 'BBOX_DRAG_SHAPES'; data: { bboxDragData: Array<{ id: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; shapeUpdateArr: ShapeObjItem[] } }
-  | { type: 'SPLIT_SHAPES'; data: { splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> } }
-  | { type: 'CONVERT_TO_DUMB'; data: { conversions: Array<{ oldRecord: ShapeRecord; newRecord: ShapeRecord }> } }
-  | { type: 'ERASE_HOLES'; data: { modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; deletedRecords: ShapeRecord[] } }
-  | { type: 'ERASE_SHAPES'; data: { shapeRecords: ShapeRecord[] } }
-  | { type: 'ERASE_VERTICES'; data: { modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; deletedRecords: ShapeRecord[] } };
+/**
+ * A single undo-stack entry: a self-contained pair of closures built at the point the action
+ * happened, instead of a `{type, data}` record replayed later by a central dispatcher. This
+ * makes "every action has both directions" true by construction — there's no separate
+ * undoLast/redoLast switch statement that can drift out of sync with what gets pushed (that
+ * drift is exactly how ERASE_HOLES/ERASE_SHAPES/ERASE_VERTICES silently no-op'd on undo before
+ * this refactor).
+ */
+export type UndoableAction = {
+  label: string;   // action type name, kept for debugging/dev-tools only
+  undo: () => void;
+  redo: () => void;
+  /** Optional: called when this action is discarded from the redo stack without being redone
+   *  (i.e. a new action is pushed while it's still sitting in the redo stack). Only needed by
+   *  actions that hold on to resources (e.g. hidden-but-not-deleted shape instances) that would
+   *  otherwise leak once nothing can ever reach them again. */
+  discard?: () => void;
+};

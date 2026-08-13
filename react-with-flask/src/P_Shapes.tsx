@@ -40,7 +40,7 @@ import type {
     ShapesDict,
     ShapeObjItem,
     OriginType,
-    UndoRedoAction,
+    UndoableAction,
     DumbShapeKind,
     SelectionMode,
     ShapeOriginData,
@@ -311,15 +311,6 @@ function toDefaultLabel(toolType: string): string {
     }
 }
 
-/** Compile-time exhaustiveness check: TS only lets `x` be `never` here if every branch of a
- *  preceding if/else-if chain narrowed it away. Add `else { assertUndoActionHandled(x); }` after
- *  the last branch of an UndoRedoAction dispatch so forgetting a handler for a new action type
- *  is a build error instead of a silent no-op at runtime — which is exactly how ERASE_HOLES/
- *  ERASE_SHAPES/ERASE_VERTICES went unhandled for so long (pushUndoAction took `any`). */
-function assertUndoActionHandled(x: never): never {
-    throw new Error(`Unhandled undo/redo action type: ${JSON.stringify(x)}`);
-}
-
 const get_discrete_zoom_class = (zoom:number)=>{
     if (zoom > 7) return 'zoom-1000';
     if (zoom > 5) return 'zoom-500';
@@ -345,8 +336,8 @@ function P_Shapes() {
     const shapeLayerGroupsRef = useRef<Map<string, any>>(new Map());
     const [currentShape, setCurrentShape] = useState<SvgPolygon | null>(null);
     const [shapesPerLayer, setShapesPerLayer] = useState<Record<string, ShapesDict>>({});
-    const [undoStack, setUndoStack] = useState<UndoRedoAction[]>([]);
-    const [redoStack, setRedoStack] = useState<UndoRedoAction[]>([]);
+    const [undoStack, setUndoStack] = useState<UndoableAction[]>([]);
+    const [redoStack, setRedoStack] = useState<UndoableAction[]>([]);
     const [shapeType, setShapeType] = useState<string>("freehand");
     const [drawingTool, setDrawingTool] = useState<'freehand' | 'click-poly' | 'draw-line' | 'click-line'>('freehand');
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
@@ -753,21 +744,26 @@ function P_Shapes() {
     const viewBoxCenterRef = useRef(viewBoxCenter);
     useEffect(() => { viewBoxCenterRef.current = viewBoxCenter; }, [viewBoxCenter]);
 
-    const pushAction = (action: UndoRedoAction) => {
+    const pushUndoableAction = (action: UndoableAction) => {
         setUndoStack(prev => [...prev, action]);
         setRedoStack([]);
     };
 
+    /** Discard-cleanup shared by every CREATE_SHAPES-style closure (createShapes itself, and the
+     *  one-off copyAsDumb push): removes the just-created (but since-undone) SVG instances from
+     *  the DOM/backend so they don't leak once the redo stack that was holding onto them is wiped. */
+    const discardCreatedShapes = (createdShapeObjArr: Array<{ shapeInstance: { remove(): void }; id: ShapeId }>) => {
+        const idsToDelete: ShapeId[] = [];
+        for (const { shapeInstance, id } of createdShapeObjArr) {
+            shapeInstance.remove();
+            idsToDelete.push(id);
+        }
+        deleteSvgsFromBackend(idsToDelete);
+    };
+
     const cleanRedoStack = () => {
         for (const action of redoStack) {
-            if (action.type === "CREATE_SHAPES") {
-                const idsToDelete: ShapeId[] = [];
-                for (const { shapeInstance, id } of action.data.shapeObjArr) {
-                    shapeInstance.remove();
-                    idsToDelete.push(id);
-                }
-                deleteSvgsFromBackend(idsToDelete);
-            }
+            action.discard?.();
         }
         setRedoStack([]);
     };
@@ -849,7 +845,16 @@ function P_Shapes() {
                 const finalizedShapeObjArr: ShapeObjItem[] = preparedShapes.map(({ finalInstance, shapeClass, id, label, origin, skeleton }) => ({
                     shapeInstance: finalInstance, shapeClass, id, label, origin, skeleton,
                 }));
-                pushAction({ type: "CREATE_SHAPES", data: { shapeObjArr: finalizedShapeObjArr } });
+                pushUndoableAction({
+                    label: 'CREATE_SHAPES',
+                    undo: () => deleteShapes(finalizedShapeObjArr.map(s => s.id), 'undo'),
+                    // `e` is createShapes' own parameter, already in scope here — redoLast used to
+                    // thread its own click/keyboard event through for this, but createShapes never
+                    // actually reads `e` on this (non-selection) code path, so reusing the
+                    // original triggering event is behaviorally identical.
+                    redo: () => createShapes(e, finalizedShapeObjArr, 'redo'),
+                    discard: () => discardCreatedShapes(finalizedShapeObjArr),
+                });
             }
             setCurrentShape(null);
         } else {
@@ -2057,7 +2062,11 @@ function P_Shapes() {
 
                 // Add to undo stack
                 cleanRedoStack();
-                pushAction({ type: "UPDATE_SHAPES", data: { shapeUpdateArr, oldShapeArr } });
+                pushUndoableAction({
+                    label: 'UPDATE_SHAPES',
+                    undo: () => updateShapes(oldShapeArr, 'undo'),
+                    redo: () => updateShapes(shapeUpdateArr, 'redo'),
+                });
 
                 // Clear drag state and stored original rings
                 bboxDragRef.current = null;
@@ -2099,7 +2108,33 @@ function P_Shapes() {
                         sendSvgToBackend(toSend.map(({ id }) => updated[id]));
                         return updated;
                     });
-                    pushAction({ type: 'MOVE_SHAPES', data: { moves } });
+                    pushUndoableAction({
+                        label: 'MOVE_SHAPES',
+                        undo: () => {
+                            setShapes(prev => {
+                                const next = { ...prev };
+                                for (const { shapeId, oldRings } of moves) {
+                                    if (shapeId in next) {
+                                        next[shapeId].shapeInstance.plot(oldRings);
+                                        next[shapeId] = { ...next[shapeId] };
+                                    }
+                                }
+                                return next;
+                            });
+                        },
+                        redo: () => {
+                            setShapes(prev => {
+                                const next = { ...prev };
+                                for (const { shapeId, newRings } of moves) {
+                                    if (shapeId in next) {
+                                        next[shapeId].shapeInstance.plot(newRings);
+                                        next[shapeId] = { ...next[shapeId] };
+                                    }
+                                }
+                                return next;
+                            });
+                        },
+                    });
                 }
                 return;
             }
@@ -2134,7 +2169,33 @@ function P_Shapes() {
                         sendSvgToBackend(toSend.map(({ id }) => updated[id]));
                         return updated;
                     });
-                    pushAction({ type: 'MOVE_VERTICES', data: { moves } });
+                    pushUndoableAction({
+                        label: 'MOVE_VERTICES',
+                        undo: () => {
+                            setShapes(prev => {
+                                const next = { ...prev };
+                                for (const { shapeId, oldRings } of moves) {
+                                    if (shapeId in next) {
+                                        next[shapeId].shapeInstance.plot(oldRings);
+                                        next[shapeId] = { ...next[shapeId] };
+                                    }
+                                }
+                                return next;
+                            });
+                        },
+                        redo: () => {
+                            setShapes(prev => {
+                                const next = { ...prev };
+                                for (const { shapeId, newRings } of moves) {
+                                    if (shapeId in next) {
+                                        next[shapeId].shapeInstance.plot(newRings);
+                                        next[shapeId] = { ...next[shapeId] };
+                                    }
+                                }
+                                return next;
+                            });
+                        },
+                    });
                 }
             }
         };
@@ -2330,9 +2391,40 @@ function P_Shapes() {
                     for (const rec of deletedRecords) delete next[rec.id];
                     return next;
                 });
-                pushUndoAction({
-                    type: 'ERASE_HOLES',
-                    data: { modifications, deletedRecords }
+                pushUndoableAction({
+                    label: 'ERASE_HOLES',
+                    undo: () => {
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            for (const { shapeId, oldRings } of modifications) {
+                                if (shapeId in next) {
+                                    next[shapeId].shapeInstance.plot(oldRings);
+                                    next[shapeId] = { ...next[shapeId] };
+                                }
+                            }
+                            for (const rec of deletedRecords) {
+                                next[rec.id] = rec;
+                                rec.shapeInstance.show();
+                            }
+                            return next;
+                        });
+                    },
+                    redo: () => {
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            for (const { shapeId, newRings } of modifications) {
+                                if (shapeId in next) {
+                                    next[shapeId].shapeInstance.plot(newRings);
+                                    next[shapeId] = { ...next[shapeId] };
+                                }
+                            }
+                            for (const rec of deletedRecords) {
+                                rec.shapeInstance.hide();
+                                delete next[rec.id];
+                            }
+                            return next;
+                        });
+                    },
                 });
             }
         } catch (error) {
@@ -2454,27 +2546,84 @@ function P_Shapes() {
             e.stopPropagation();
 
             if (eraserMode === 'shapes' && deletedRecords.length > 0) {
+                // Snapshot into fresh consts — `deletedRecords` itself is a mutable `let` shared
+                // across strokes (reset to [] on the next mousedown), so a closure referencing it
+                // by name would see a LATER stroke's data by the time undo/redo actually runs.
+                const erasedRecords = deletedRecords;
                 setShapes(prev => {
                     const next = { ...prev };
-                    for (const rec of deletedRecords) delete next[rec.id];
+                    for (const rec of erasedRecords) delete next[rec.id];
                     return next;
                 });
-                pushUndoAction({
-                    type: 'ERASE_SHAPES',
-                    data: { shapeRecords: deletedRecords }
+                pushUndoableAction({
+                    label: 'ERASE_SHAPES',
+                    undo: () => {
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            for (const rec of erasedRecords) {
+                                next[rec.id] = rec;
+                                rec.shapeInstance.show();
+                            }
+                            return next;
+                        });
+                    },
+                    redo: () => {
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            for (const rec of erasedRecords) {
+                                rec.shapeInstance.hide();
+                                delete next[rec.id];
+                            }
+                            return next;
+                        });
+                    },
                 });
             } else if (eraserMode === 'vertices' && (modifications.length > 0 || deletedRecords.length > 0)) {
+                // Same snapshotting concern as above — both are mutable `let`s shared across strokes.
+                const erasedModifications = modifications;
+                const erasedRecords = deletedRecords;
                 setShapes(prev => {
                     const next = { ...prev };
-                    for (const { shapeId } of modifications) {
+                    for (const { shapeId } of erasedModifications) {
                         if (shapeId in next) next[shapeId] = { ...next[shapeId] };
                     }
-                    for (const rec of deletedRecords) delete next[rec.id];
+                    for (const rec of erasedRecords) delete next[rec.id];
                     return next;
                 });
-                pushUndoAction({
-                    type: 'ERASE_VERTICES',
-                    data: { modifications, deletedRecords }
+                pushUndoableAction({
+                    label: 'ERASE_VERTICES',
+                    undo: () => {
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            for (const { shapeId, oldRings } of erasedModifications) {
+                                if (shapeId in next) {
+                                    next[shapeId].shapeInstance.plot(oldRings);
+                                    next[shapeId] = { ...next[shapeId] };
+                                }
+                            }
+                            for (const rec of erasedRecords) {
+                                next[rec.id] = rec;
+                                rec.shapeInstance.show();
+                            }
+                            return next;
+                        });
+                    },
+                    redo: () => {
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            for (const { shapeId, newRings } of erasedModifications) {
+                                if (shapeId in next) {
+                                    next[shapeId].shapeInstance.plot(newRings);
+                                    next[shapeId] = { ...next[shapeId] };
+                                }
+                            }
+                            for (const rec of erasedRecords) {
+                                rec.shapeInstance.hide();
+                                delete next[rec.id];
+                            }
+                            return next;
+                        });
+                    },
                 });
             } else if (eraserMode === 'line-split' && eraserPath.length >= 2) {
                 // Roadmap 2.17: only cut polygons in scope (selected, by default, or all visible),
@@ -2541,9 +2690,43 @@ function P_Shapes() {
                         return next;
                     });
 
-                    pushUndoAction({
-                        type: 'SPLIT_SHAPES',
-                        data: { splitResults }
+                    pushUndoableAction({
+                        label: 'SPLIT_SHAPES',
+                        undo: () => {
+                            for (const { original, created: [rec1, rec2] } of splitResults) {
+                                rec1.shapeInstance.hide();
+                                rec2.shapeInstance.hide();
+                                elementToShapeIdRef.current.set(original.shapeInstance.node, original.id);
+                                original.shapeInstance.show();
+                            }
+                            setShapes(prev => {
+                                const next = { ...prev };
+                                for (const { original, created: [rec1, rec2] } of splitResults) {
+                                    delete next[rec1.id];
+                                    delete next[rec2.id];
+                                    next[original.id] = original;
+                                }
+                                return next;
+                            });
+                        },
+                        redo: () => {
+                            for (const { original, created: [rec1, rec2] } of splitResults) {
+                                original.shapeInstance.hide();
+                                elementToShapeIdRef.current.set(rec1.shapeInstance.node, rec1.id);
+                                elementToShapeIdRef.current.set(rec2.shapeInstance.node, rec2.id);
+                                rec1.shapeInstance.show();
+                                rec2.shapeInstance.show();
+                            }
+                            setShapes(prev => {
+                                const next = { ...prev };
+                                for (const { original, created: [rec1, rec2] } of splitResults) {
+                                    delete next[original.id];
+                                    next[rec1.id] = rec1;
+                                    next[rec2.id] = rec2;
+                                }
+                                return next;
+                            });
+                        },
                     });
                 }
             }
@@ -2707,12 +2890,6 @@ function P_Shapes() {
     // Helper function to check if rings are equal
     const ringsAreEqual = (a: ShapeRings, b: ShapeRings): boolean => {
         return JSON.stringify(a) === JSON.stringify(b);
-    };
-
-    // Helper function to push undo action
-    const pushUndoAction = (action: UndoRedoAction) => {
-        setUndoStack(prev => [...prev, action]);
-        setRedoStack([]);
     };
 
     // Sync zoom display string when zoom changes externally (slider/scroll/fit)
@@ -2985,7 +3162,21 @@ function P_Shapes() {
                 return newShapes;
             });
             if (originType === 'action') {
-                pushAction({ type: "DELETE_SHAPES", data: { shapeRecords: ids.map(id => shapes[id]) } });
+                const shapeRecords = ids.map(id => shapes[id]);
+                pushUndoableAction({
+                    label: 'DELETE_SHAPES',
+                    undo: () => {
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            for (const rec of shapeRecords) {
+                                next[rec.id] = rec;
+                                rec.shapeInstance.show();
+                            }
+                            return next;
+                        });
+                    },
+                    redo: () => deleteShapes(shapeRecords.map(r => r.id), 'redo'),
+                });
             }
         }
     };
@@ -3019,7 +3210,11 @@ function P_Shapes() {
             return newShapes;
         });
         if (originType === 'action') {
-            pushAction({ type: "UPDATE_SHAPES", data: { shapeUpdateArr, oldShapeArr } });
+            pushUndoableAction({
+                label: 'UPDATE_SHAPES',
+                undo: () => updateShapes(oldShapeArr, 'undo'),
+                redo: () => updateShapes(shapeUpdateArr, 'redo'),
+            });
         }
     };
 
@@ -3046,10 +3241,28 @@ function P_Shapes() {
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => newShapes[id]));
             if (originType === 'action') {
                 if (shapeUpdateArr.length > 0) {
-                    pushAction({ type: "UPDATE_SHAPES", data: { shapeUpdateArr, oldShapeArr } });
+                    pushUndoableAction({
+                        label: 'UPDATE_SHAPES',
+                        undo: () => updateShapes(oldShapeArr, 'undo'),
+                        redo: () => updateShapes(shapeUpdateArr, 'redo'),
+                    });
                 }
                 if (ids_to_delete.length > 0) {
-                    pushAction({ type: "DELETE_SHAPES", data: { shapeRecords: ids_to_delete.map(id => oldShapes[id]) } });
+                    const deletedRecords = ids_to_delete.map(id => oldShapes[id]);
+                    pushUndoableAction({
+                        label: 'DELETE_SHAPES',
+                        undo: () => {
+                            setShapes(prev => {
+                                const next = { ...prev };
+                                for (const rec of deletedRecords) {
+                                    next[rec.id] = rec;
+                                    rec.shapeInstance.show();
+                                }
+                                return next;
+                            });
+                        },
+                        redo: () => deleteShapes(deletedRecords.map(r => r.id), 'redo'),
+                    });
                 }
             }
             setSelectedShapeIds([]);
@@ -3063,13 +3276,25 @@ function P_Shapes() {
             shape.shapeInstance.animate(300).transform({ rotate: r });
         });
         if (originType === 'action') {
-            pushAction({ type: "ROTATE_ALL", data: { angle } });
+            pushUndoableAction({
+                label: 'ROTATE_ALL',
+                undo: () => rotateAll(-angle, 'undo'),
+                redo: () => rotateAll(angle, 'redo'),
+            });
         }
     };
 
     const clearAll = (originType: OriginType = 'action') => {
         if (originType === 'action') {
-            pushAction({ type: "CLEAR_ALL", data: { shapes: { ...shapes } } });
+            const clearedShapes: ShapesDict = { ...shapes };
+            pushUndoableAction({
+                label: 'CLEAR_ALL',
+                undo: () => {
+                    setShapes(clearedShapes);
+                    Object.values(clearedShapes).forEach(shape => shape.shapeInstance.show());
+                },
+                redo: () => clearAll('redo'),
+            });
         }
         setHoveredShapeId(-1);
         Object.entries(shapes).forEach(([_shapeId, shape]) => {
@@ -3106,7 +3331,32 @@ function P_Shapes() {
             label: primary.label,
         };
 
-        pushAction({ type: 'MERGE_SHAPES', data: { merged: mergedRecord, sources: records } });
+        pushUndoableAction({
+            label: 'MERGE_SHAPES',
+            undo: () => {
+                mergedRecord.shapeInstance.hide();
+                records.forEach(source => {
+                    elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
+                    source.shapeInstance.show();
+                });
+                setShapes(prev => {
+                    const next = { ...prev };
+                    delete next[mergedRecord.id];
+                    for (const source of records) next[source.id] = source;
+                    return next;
+                });
+            },
+            redo: () => {
+                records.forEach(source => source.shapeInstance.hide());
+                mergedRecord.shapeInstance.show();
+                elementToShapeIdRef.current.set(mergedRecord.shapeInstance.node, mergedRecord.id);
+                setShapes(prev => {
+                    const next = { ...prev, [mergedRecord.id]: mergedRecord };
+                    for (const id of records.slice(1).map(s => s.id)) delete next[id];
+                    return next;
+                });
+            },
+        });
         setShapes(prev => {
             const next = { ...prev, [primary.id]: mergedRecord };
             for (const id of allIds.slice(1)) delete next[id];
@@ -3138,7 +3388,12 @@ function P_Shapes() {
             return { id: newId, shapeClass: 'dumb-shape', shapeInstance: instance, label, layerId: src.layerId };
         });
 
-        pushAction({ type: 'CREATE_SHAPES', data: { shapeObjArr: newRecords } });
+        pushUndoableAction({
+            label: 'CREATE_SHAPES',
+            undo: () => deleteShapes(newRecords.map(r => r.id), 'undo'),
+            redo: () => createShapes(new MouseEvent('click'), newRecords, 'redo'),
+            discard: () => discardCreatedShapes(newRecords),
+        });
         setShapes(prev => {
             const next = { ...prev };
             for (const rec of newRecords) next[rec.id] = rec;
@@ -3165,7 +3420,33 @@ function P_Shapes() {
             return { oldRecord, newRecord };
         });
 
-        pushAction({ type: 'CONVERT_TO_DUMB', data: { conversions } });
+        pushUndoableAction({
+            label: 'CONVERT_TO_DUMB',
+            undo: () => {
+                for (const { oldRecord, newRecord } of conversions) {
+                    newRecord.shapeInstance.hide();
+                    elementToShapeIdRef.current.set(oldRecord.shapeInstance.node, oldRecord.id);
+                    oldRecord.shapeInstance.show();
+                }
+                setShapes(prev => {
+                    const next = { ...prev };
+                    for (const { oldRecord } of conversions) next[oldRecord.id] = oldRecord;
+                    return next;
+                });
+            },
+            redo: () => {
+                for (const { oldRecord, newRecord } of conversions) {
+                    oldRecord.shapeInstance.hide();
+                    elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
+                    newRecord.shapeInstance.show();
+                }
+                setShapes(prev => {
+                    const next = { ...prev };
+                    for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
+                    return next;
+                });
+            },
+        });
         setShapes(prev => {
             const next = { ...prev };
             for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
@@ -3202,7 +3483,33 @@ function P_Shapes() {
                 };
             });
             record.shapeInstance.remove();
-            pushAction({ type: 'UNGROUP_SHAPE', data: { source: record, created: newRecords, originalRings: record.shapeInstance.rings } });
+            const originalRings = record.shapeInstance.rings;
+            pushUndoableAction({
+                label: 'UNGROUP_SHAPE',
+                undo: () => {
+                    record.shapeInstance.plot(originalRings);
+                    newRecords.forEach(rec => rec.shapeInstance.hide());
+                    elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
+                    setShapes(prev => {
+                        const next = { ...prev, [record.id]: record };
+                        for (const rec of newRecords) delete next[rec.id];
+                        return next;
+                    });
+                },
+                redo: () => {
+                    record.shapeInstance.plot([originalRings[0]]);
+                    elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
+                    for (const rec of newRecords) {
+                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
+                        rec.shapeInstance.show();
+                    }
+                    setShapes(prev => {
+                        const next = { ...prev, [record.id]: { ...record } };
+                        for (const rec of newRecords) next[rec.id] = rec;
+                        return next;
+                    });
+                },
+            });
             setShapes(prev => {
                 const next = { ...prev };
                 delete next[id];
@@ -3238,7 +3545,32 @@ function P_Shapes() {
             label: record.label ? `${record.label}_1` : record.label,
         };
 
-        pushAction({ type: 'UNGROUP_SHAPE', data: { source: record, created: newRecords, originalRings: rings } });
+        pushUndoableAction({
+            label: 'UNGROUP_SHAPE',
+            undo: () => {
+                record.shapeInstance.plot(rings);
+                newRecords.forEach(rec => rec.shapeInstance.hide());
+                elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
+                setShapes(prev => {
+                    const next = { ...prev, [record.id]: record };
+                    for (const rec of newRecords) delete next[rec.id];
+                    return next;
+                });
+            },
+            redo: () => {
+                record.shapeInstance.plot([rings[0]]);
+                elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
+                for (const rec of newRecords) {
+                    elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
+                    rec.shapeInstance.show();
+                }
+                setShapes(prev => {
+                    const next = { ...prev, [record.id]: { ...record } };
+                    for (const rec of newRecords) next[rec.id] = rec;
+                    return next;
+                });
+            },
+        });
         setShapes(prev => {
             const next = { ...prev, [id]: updatedPrimary };
             for (const rec of newRecords) next[rec.id] = rec;
@@ -3284,7 +3616,32 @@ function P_Shapes() {
 
             cleanRedoStack();
             const sources = allIds.map(id => shapes[id]);
-            pushAction({ type: 'UNION_SHAPES', data: { result: resultRecord, sources } });
+            pushUndoableAction({
+                label: 'UNION_SHAPES',
+                undo: () => {
+                    resultRecord.shapeInstance.hide();
+                    sources.forEach(source => {
+                        elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
+                        source.shapeInstance.show();
+                    });
+                    setShapes(prev => {
+                        const next = { ...prev };
+                        delete next[resultRecord.id];
+                        for (const source of sources) next[source.id] = source;
+                        return next;
+                    });
+                },
+                redo: () => {
+                    sources.forEach(source => source.shapeInstance.hide());
+                    resultRecord.shapeInstance.show();
+                    elementToShapeIdRef.current.set(resultRecord.shapeInstance.node, resultRecord.id);
+                    setShapes(prev => {
+                        const next = { ...prev, [resultRecord.id]: resultRecord };
+                        for (const source of sources) delete next[source.id];
+                        return next;
+                    });
+                },
+            });
             for (const id of allIds) shapes[id].shapeInstance.hide();
             setShapes(prev => {
                 const next = { ...prev, [newId]: resultRecord };
@@ -3411,313 +3768,18 @@ function P_Shapes() {
 
     function undoLast(_e: KeyboardEvent | React.MouseEvent) {
         if (undoStack.length === 0) return;
-        const lastAction = undoStack[undoStack.length - 1];
-        if (lastAction.type === "CREATE_SHAPES") {
-            deleteShapes(lastAction.data.shapeObjArr.map(s => s.id), 'undo');
-        } else if (lastAction.type === "UPDATE_SHAPES") {
-            updateShapes(lastAction.data.oldShapeArr, 'undo');
-        } else if (lastAction.type === "DELETE_SHAPES") {
-            const { shapeRecords } = lastAction.data;
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const rec of shapeRecords) {
-                    next[rec.id] = rec;
-                    rec.shapeInstance.show();
-                }
-                return next;
-            });
-        } else if (lastAction.type === "ROTATE_ALL") {
-            rotateAll(-lastAction.data.angle, 'undo');
-        } else if (lastAction.type === "CLEAR_ALL") {
-            console.log("Restoring shapes:", lastAction.data.shapes);
-            setShapes(lastAction.data.shapes);
-            Object.entries(lastAction.data.shapes).forEach(([_shapeId, shape]) => {
-                (shape as ShapeRecord).shapeInstance.show();
-            });
-        } else if (lastAction.type === 'MERGE_SHAPES') {
-            const { merged, sources } = lastAction.data;
-            merged.shapeInstance.hide();
-            sources.forEach((source: ShapeRecord) => {
-                elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
-                source.shapeInstance.show();
-            });
-            setShapes(prev => {
-                const next = { ...prev };
-                delete next[merged.id];
-                for (const source of sources) next[source.id] = source;
-                return next;
-            });
-        } else if (lastAction.type === 'UNGROUP_SHAPE') {
-            const { source, created, originalRings } = lastAction.data;
-            // Restore combined rings on the primary instance, hide split-off instances
-            source.shapeInstance.plot(originalRings);
-            created.forEach((rec: ShapeRecord) => rec.shapeInstance.hide());
-            elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
-            setShapes(prev => {
-                const next = { ...prev, [source.id]: source };
-                for (const rec of created) delete next[rec.id];
-                return next;
-            });
-        } else if (lastAction.type === 'UNION_SHAPES') {
-            const { result, sources } = lastAction.data;
-            result.shapeInstance.hide();
-            sources.forEach((source: ShapeRecord) => {
-                elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
-                source.shapeInstance.show();
-            });
-            setShapes(prev => {
-                const next = { ...prev };
-                delete next[result.id];
-                for (const source of sources) next[source.id] = source;
-                return next;
-            });
-        } else if (lastAction.type === 'MOVE_VERTICES' || lastAction.type === 'MOVE_SHAPES') {
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { shapeId, oldRings } of lastAction.data.moves) {
-                    if (shapeId in next) {
-                        next[shapeId].shapeInstance.plot(oldRings);
-                        next[shapeId] = { ...next[shapeId] };
-                    }
-                }
-                return next;
-            });
-        } else if (lastAction.type === 'BBOX_DRAG_SHAPES') {
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { id, oldRings } of lastAction.data.bboxDragData) {
-                    if (id in next) {
-                        next[id].shapeInstance.plot(oldRings);
-                        next[id] = { ...next[id] };
-                    }
-                }
-                return next;
-            });
-        } else if (lastAction.type === 'SPLIT_SHAPES') {
-            const { splitResults } = lastAction.data;
-            for (const { original, created: [rec1, rec2] } of splitResults) {
-                rec1.shapeInstance.hide();
-                rec2.shapeInstance.hide();
-                elementToShapeIdRef.current.set(original.shapeInstance.node, original.id);
-                original.shapeInstance.show();
-            }
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { original, created: [rec1, rec2] } of splitResults) {
-                    delete next[rec1.id];
-                    delete next[rec2.id];
-                    next[original.id] = original;
-                }
-                return next;
-            });
-        } else if (lastAction.type === 'CONVERT_TO_DUMB') {
-            const { conversions } = lastAction.data;
-            for (const { oldRecord, newRecord } of conversions) {
-                newRecord.shapeInstance.hide();
-                elementToShapeIdRef.current.set(oldRecord.shapeInstance.node, oldRecord.id);
-                oldRecord.shapeInstance.show();
-            }
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { oldRecord } of conversions) next[oldRecord.id] = oldRecord;
-                return next;
-            });
-        } else if (lastAction.type === 'ERASE_HOLES') {
-            const { modifications, deletedRecords } = lastAction.data;
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { shapeId, oldRings } of modifications) {
-                    if (shapeId in next) {
-                        next[shapeId].shapeInstance.plot(oldRings);
-                        next[shapeId] = { ...next[shapeId] };
-                    }
-                }
-                for (const rec of deletedRecords) {
-                    next[rec.id] = rec;
-                    rec.shapeInstance.show();
-                }
-                return next;
-            });
-        } else if (lastAction.type === 'ERASE_SHAPES') {
-            const { shapeRecords } = lastAction.data;
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const rec of shapeRecords) {
-                    next[rec.id] = rec;
-                    rec.shapeInstance.show();
-                }
-                return next;
-            });
-        } else if (lastAction.type === 'ERASE_VERTICES') {
-            const { modifications, deletedRecords } = lastAction.data;
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { shapeId, oldRings } of modifications) {
-                    if (shapeId in next) {
-                        next[shapeId].shapeInstance.plot(oldRings);
-                        next[shapeId] = { ...next[shapeId] };
-                    }
-                }
-                for (const rec of deletedRecords) {
-                    next[rec.id] = rec;
-                    rec.shapeInstance.show();
-                }
-                return next;
-            });
-        } else {
-            assertUndoActionHandled(lastAction);
-        }
+        const action = undoStack[undoStack.length - 1];
+        action.undo();
         setUndoStack(prev => prev.slice(0, -1));
-        setRedoStack(prev => [lastAction, ...prev]);
+        setRedoStack(prev => [action, ...prev]);
     }
 
-    const redoLast = (e: KeyboardEvent | React.MouseEvent) => {
+    const redoLast = (_e: KeyboardEvent | React.MouseEvent) => {
         if (redoStack.length === 0) return;
-        const nextAction = redoStack[0];
-        const nativeE = 'nativeEvent' in e ? e.nativeEvent as MouseEvent : e as KeyboardEvent;
-        if (nextAction.type === "CREATE_SHAPES") {
-            createShapes(nativeE, nextAction.data.shapeObjArr, 'redo');
-        } else if (nextAction.type === "UPDATE_SHAPES") {
-            updateShapes(nextAction.data.shapeUpdateArr, 'redo');
-        } else if (nextAction.type === "DELETE_SHAPES") {
-            deleteShapes(nextAction.data.shapeRecords.map(r => r.id), 'redo');
-        } else if (nextAction.type === "ROTATE_ALL") {
-            rotateAll(nextAction.data.angle, 'redo');
-        } else if (nextAction.type === "CLEAR_ALL") {
-            clearAll('redo');
-        } else if (nextAction.type === 'MERGE_SHAPES') {
-            const { merged, sources } = nextAction.data;
-            sources.forEach((source: ShapeRecord) => source.shapeInstance.hide());
-            merged.shapeInstance.show();
-            elementToShapeIdRef.current.set(merged.shapeInstance.node, merged.id);
-            setShapes(prev => {
-                const next = { ...prev, [merged.id]: merged };
-                for (const id of sources.slice(1).map((s: ShapeRecord) => s.id)) delete next[id];
-                return next;
-            });
-        } else if (nextAction.type === 'UNGROUP_SHAPE') {
-            const { source, created, originalRings } = nextAction.data;
-            // Re-split: restore primary to first ring only, show created instances
-            source.shapeInstance.plot([originalRings[0]]);
-            elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
-            for (const rec of created) {
-                elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
-                rec.shapeInstance.show();
-            }
-            setShapes(prev => {
-                const next = { ...prev, [source.id]: { ...source } };
-                for (const rec of created) next[rec.id] = rec;
-                return next;
-            });
-        } else if (nextAction.type === 'UNION_SHAPES') {
-            const { result, sources } = nextAction.data;
-            sources.forEach((source: ShapeRecord) => source.shapeInstance.hide());
-            result.shapeInstance.show();
-            elementToShapeIdRef.current.set(result.shapeInstance.node, result.id);
-            setShapes(prev => {
-                const next = { ...prev, [result.id]: result };
-                for (const source of sources) delete next[source.id];
-                return next;
-            });
-        } else if (nextAction.type === 'MOVE_VERTICES' || nextAction.type === 'MOVE_SHAPES') {
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { shapeId, newRings } of nextAction.data.moves) {
-                    if (shapeId in next) {
-                        next[shapeId].shapeInstance.plot(newRings);
-                        next[shapeId] = { ...next[shapeId] };
-                    }
-                }
-                return next;
-            });
-        } else if (nextAction.type === 'BBOX_DRAG_SHAPES') {
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { id, newRings } of nextAction.data.bboxDragData) {
-                    if (id in next) {
-                        next[id].shapeInstance.plot(newRings);
-                        next[id] = { ...next[id] };
-                    }
-                }
-                return next;
-            });
-        } else if (nextAction.type === 'SPLIT_SHAPES') {
-            const { splitResults } = nextAction.data;
-            for (const { original, created: [rec1, rec2] } of splitResults) {
-                original.shapeInstance.hide();
-                elementToShapeIdRef.current.set(rec1.shapeInstance.node, rec1.id);
-                elementToShapeIdRef.current.set(rec2.shapeInstance.node, rec2.id);
-                rec1.shapeInstance.show();
-                rec2.shapeInstance.show();
-            }
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { original, created: [rec1, rec2] } of splitResults) {
-                    delete next[original.id];
-                    next[rec1.id] = rec1;
-                    next[rec2.id] = rec2;
-                }
-                return next;
-            });
-        } else if (nextAction.type === 'CONVERT_TO_DUMB') {
-            const { conversions } = nextAction.data;
-            for (const { oldRecord, newRecord } of conversions) {
-                oldRecord.shapeInstance.hide();
-                elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
-                newRecord.shapeInstance.show();
-            }
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
-                return next;
-            });
-        } else if (nextAction.type === 'ERASE_HOLES') {
-            const { modifications, deletedRecords } = nextAction.data;
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { shapeId, newRings } of modifications) {
-                    if (shapeId in next) {
-                        next[shapeId].shapeInstance.plot(newRings);
-                        next[shapeId] = { ...next[shapeId] };
-                    }
-                }
-                for (const rec of deletedRecords) {
-                    rec.shapeInstance.hide();
-                    delete next[rec.id];
-                }
-                return next;
-            });
-        } else if (nextAction.type === 'ERASE_SHAPES') {
-            const { shapeRecords } = nextAction.data;
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const rec of shapeRecords) {
-                    rec.shapeInstance.hide();
-                    delete next[rec.id];
-                }
-                return next;
-            });
-        } else if (nextAction.type === 'ERASE_VERTICES') {
-            const { modifications, deletedRecords } = nextAction.data;
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const { shapeId, newRings } of modifications) {
-                    if (shapeId in next) {
-                        next[shapeId].shapeInstance.plot(newRings);
-                        next[shapeId] = { ...next[shapeId] };
-                    }
-                }
-                for (const rec of deletedRecords) {
-                    rec.shapeInstance.hide();
-                    delete next[rec.id];
-                }
-                return next;
-            });
-        } else {
-            assertUndoActionHandled(nextAction);
-        }
+        const action = redoStack[0];
+        action.redo();
         setRedoStack(prev => prev.slice(1));
-        setUndoStack(prev => [...prev, nextAction]);
+        setUndoStack(prev => [...prev, action]);
     };
 
     // Render ghost polygons/path imperatively inside the main SVG (always on top by DOM order)
@@ -3977,7 +4039,11 @@ function P_Shapes() {
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
             return updated;
         });
-        pushAction({ type: "UPDATE_SHAPES", data: { shapeUpdateArr, oldShapeArr } });
+        pushUndoableAction({
+            label: 'UPDATE_SHAPES',
+            undo: () => updateShapes(oldShapeArr, 'undo'),
+            redo: () => updateShapes(shapeUpdateArr, 'redo'),
+        });
     }, [selectedShapeIds, shapes]);
 
     /** Apply a rings map (from API result) to shapes — label-preserving. */
@@ -3998,7 +4064,11 @@ function P_Shapes() {
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
             return updated;
         });
-        pushAction({ type: "UPDATE_SHAPES", data: { shapeUpdateArr, oldShapeArr } });
+        pushUndoableAction({
+            label: 'UPDATE_SHAPES',
+            undo: () => updateShapes(oldShapeArr, 'undo'),
+            redo: () => updateShapes(shapeUpdateArr, 'redo'),
+        });
     }, [shapes]);
 
     const handleCopySelected = useCallback(() => {
@@ -4129,7 +4199,22 @@ function P_Shapes() {
                 (resultInstance.node as SVGElement).classList.add(shapeClass);
                 addHoverListeners(resultInstance, newId);
                 const resultRecord: ShapeRecord = { id: newId, shapeClass, shapeInstance: resultInstance, label: skelLabel };
-                pushAction({ type: 'UNION_SHAPES', data: { result: resultRecord, sources: [] } });
+                pushUndoableAction({
+                    label: 'UNION_SHAPES',
+                    undo: () => {
+                        resultRecord.shapeInstance.hide();
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            delete next[resultRecord.id];
+                            return next;
+                        });
+                    },
+                    redo: () => {
+                        resultRecord.shapeInstance.show();
+                        elementToShapeIdRef.current.set(resultRecord.shapeInstance.node, resultRecord.id);
+                        setShapes(prev => ({ ...prev, [resultRecord.id]: resultRecord }));
+                    },
+                });
                 setShapes(prev => ({ ...prev, [newId]: resultRecord }));
             }
         } catch (err) {
@@ -4170,7 +4255,30 @@ function P_Shapes() {
                 label: shape.label,
                 origin: { type: 'smart', shapeName, args },
             };
-            pushAction({ type: 'UNION_SHAPES', data: { result: newRecord, sources: [shape] } });
+            pushUndoableAction({
+                label: 'UNION_SHAPES',
+                undo: () => {
+                    newRecord.shapeInstance.hide();
+                    elementToShapeIdRef.current.set(shape.shapeInstance.node, shape.id);
+                    shape.shapeInstance.show();
+                    setShapes(prev => {
+                        const next = { ...prev };
+                        delete next[newRecord.id];
+                        next[shape.id] = shape;
+                        return next;
+                    });
+                },
+                redo: () => {
+                    shape.shapeInstance.hide();
+                    newRecord.shapeInstance.show();
+                    elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
+                    setShapes(prev => {
+                        const next = { ...prev, [newRecord.id]: newRecord };
+                        delete next[shape.id];
+                        return next;
+                    });
+                },
+            });
             setShapes(prev => { const next = { ...prev, [newId]: newRecord }; delete next[id]; return next; });
             setSelectedShapeIds([[newId, [], []]]);
         } catch (e) {
@@ -4280,7 +4388,30 @@ function P_Shapes() {
             label: shape.label,
             origin,
         };
-        pushAction({ type: 'UNION_SHAPES', data: { result: newRecord, sources: [shape] } });
+        pushUndoableAction({
+            label: 'UNION_SHAPES',
+            undo: () => {
+                newRecord.shapeInstance.hide();
+                elementToShapeIdRef.current.set(shape.shapeInstance.node, shape.id);
+                shape.shapeInstance.show();
+                setShapes(prev => {
+                    const next = { ...prev };
+                    delete next[newRecord.id];
+                    next[shape.id] = shape;
+                    return next;
+                });
+            },
+            redo: () => {
+                shape.shapeInstance.hide();
+                newRecord.shapeInstance.show();
+                elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
+                setShapes(prev => {
+                    const next = { ...prev, [newRecord.id]: newRecord };
+                    delete next[shape.id];
+                    return next;
+                });
+            },
+        });
         setShapes(prev => { const next = { ...prev, [newId]: newRecord }; delete next[id]; return next; });
         setSelectedShapeIds([[newId, [], []]]);
         setGhostPolygons(null);
@@ -4307,7 +4438,30 @@ function P_Shapes() {
             label: shape.label,
             origin,
         };
-        pushAction({ type: 'UNION_SHAPES', data: { result: newRecord, sources: [shape] } });
+        pushUndoableAction({
+            label: 'UNION_SHAPES',
+            undo: () => {
+                newRecord.shapeInstance.hide();
+                elementToShapeIdRef.current.set(shape.shapeInstance.node, shape.id);
+                shape.shapeInstance.show();
+                setShapes(prev => {
+                    const next = { ...prev };
+                    delete next[newRecord.id];
+                    next[shape.id] = shape;
+                    return next;
+                });
+            },
+            redo: () => {
+                shape.shapeInstance.hide();
+                newRecord.shapeInstance.show();
+                elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
+                setShapes(prev => {
+                    const next = { ...prev, [newRecord.id]: newRecord };
+                    delete next[shape.id];
+                    return next;
+                });
+            },
+        });
         setShapes(prev => { const next = { ...prev, [newId]: newRecord }; delete next[id]; return next; });
         setSelectedShapeIds([[newId, [], []]]);
     };
@@ -4330,7 +4484,22 @@ function P_Shapes() {
             label: finalLabel,
             origin,
         };
-        pushAction({ type: 'UNION_SHAPES', data: { result: resultRecord, sources: [] } });
+        pushUndoableAction({
+            label: 'UNION_SHAPES',
+            undo: () => {
+                resultRecord.shapeInstance.hide();
+                setShapes(prev => {
+                    const next = { ...prev };
+                    delete next[resultRecord.id];
+                    return next;
+                });
+            },
+            redo: () => {
+                resultRecord.shapeInstance.show();
+                elementToShapeIdRef.current.set(resultRecord.shapeInstance.node, resultRecord.id);
+                setShapes(prev => ({ ...prev, [resultRecord.id]: resultRecord }));
+            },
+        });
         setShapes(prev => ({ ...prev, [newId]: resultRecord }));
         if (!dumb) setLastModuleId(newId);
     };
@@ -4679,7 +4848,36 @@ function P_Shapes() {
                                     });
 
                                     cleanRedoStack();
-                                    pushAction({ type: "BBOX_DRAG_SHAPES", data: { bboxDragData, shapeUpdateArr } });
+                                    // Only bboxDragData (oldRings/newRings) is captured for undo/redo —
+                                    // shapeUpdateArr was already sent to the backend above and isn't
+                                    // needed again here (the old dispatcher never read it either).
+                                    pushUndoableAction({
+                                        label: 'BBOX_DRAG_SHAPES',
+                                        undo: () => {
+                                            setShapes(prev => {
+                                                const next = { ...prev };
+                                                for (const { id, oldRings } of bboxDragData) {
+                                                    if (id in next) {
+                                                        next[id].shapeInstance.plot(oldRings);
+                                                        next[id] = { ...next[id] };
+                                                    }
+                                                }
+                                                return next;
+                                            });
+                                        },
+                                        redo: () => {
+                                            setShapes(prev => {
+                                                const next = { ...prev };
+                                                for (const { id, newRings } of bboxDragData) {
+                                                    if (id in next) {
+                                                        next[id].shapeInstance.plot(newRings);
+                                                        next[id] = { ...next[id] };
+                                                    }
+                                                }
+                                                return next;
+                                            });
+                                        },
+                                    });
 
                                     bboxDragRef.current = null;
                                     bboxOriginalRingsRef.current = {};
