@@ -195,8 +195,6 @@ way were deleted before finishing.
 
 2.5. in the shape layer: if another tools panel or side panel is opened close the chain module panel if it empty
 
-2.6. Input field value: They should allow to type invalid inputs. Validation shall only be applied once the focus leaves the input field. They should get red borders while the input is not valid.
-
 2.8. Chain Module shall show a preview when the inputs are changed and valid.
 
 2.9. Disallow shape modification of smart shapes outside of the chain module process? There should be a button: convert smart shapes to dumb or copy smart shapes as dumb. When clicked the selected smart shapes shall be replaced or copied as dumb. Potentially add warning message when converting to dumb that allows to click "undo" and "insert copy instead". The old smart shapes shall then removed from selected shapes and the new shapes shall be added to selection.
@@ -270,8 +268,6 @@ Non solid, non custom options shall have the parameters length, round_start, rou
 At round=0 its just cut perpendicular to the line. If 1 it should round to half circle. If the the length is too short for the half circles to fit it shall be ensured that full width is reached in the middle.
 - its better to the y height as % of the width by default than as we have it currently
 - eventually the whole line ui needs an overhaul
-
-2.39. Ensure that the simple shapes and lines can also be used in "substract" mode
 
 2.41. There should be an option to deactivate all svg element effects making them non clickable or hoverable
 

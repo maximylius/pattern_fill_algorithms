@@ -10,25 +10,13 @@ or listed as done here.
 
 1.2. Toolbar submenus (all 5 split-buttons) now correctly close when a different toolbar button is clicked — two of them (eraser, lattice) were missing the "close on outside click" effect the other three already had.
 
+1.6. Image layers can now be rotated (-180 to 180) via a slider in the layers panel, applied as an SVG `rotate()` transform around the layer's own center.
+
 1.9. "Fit to Size" button added for image layers — sets zoom/viewBoxCenter so the selected image layer fills the canvas.
 
-2.13. "More" renamed to "Show More" / "Show Less" (toggles based on expanded state).
+2.2. Startup auto-load of a default image into the first image layer (found already in-progress, uncommitted, before this pass) — finished off: hardened the backing `/api/image/local-file` endpoint to only serve files inside the project directory (it was an unauthenticated arbitrary-file-read otherwise), and gated the frontend auto-load behind `navigator.webdriver` so e2e runs aren't affected, matching the existing hexagon-auto-insert convention.
 
-2.16. Mirror polygon along axis or point — same `ext_mirror` function as 0.12.
-
-2.27. Shape auto-naming consolidated into one isolated function (`utils/shapeLabels.ts`): no more underscores ("Circular Sectors_1" → "Circular Sectors 1"), and the first shape of a kind is now numbered starting at 1 ("Freehand" → "Freehand 1") instead of staying bare. N-Sided Polygon's naming (reported still broken after the above landed) turned out to be a separate bug: the auto-name suggestion matched on the Python function name (`'create_ngon'`), but the shape picker's `selectedShape` state actually holds the backend's display name (`'N-Sided Polygon'`) — the two never matched, so it silently fell through to the raw display name every time. Fixed and confirmed live: selecting the shape now suggests "4-sided Polygon 1" (n's default of 4), and changing n before inserting updates the suggestion (e.g. to "7-sided Polygon 1").
-
-2.30. `bind_skeleton` is now selectable in ChainModulesPanel's operation list (registered in `_COMBINE_OPS` in `api.py`; it already dispatched correctly on the backend via the same method-dispatch `bind_to_cell` uses).
-
-2.35. Reactive Input pill label changed from "Rx" to "React" in both places it appears (ChainModulesPanel.tsx, SmartShapeForm.tsx).
-
-2.36. Rectangle-selection was genuinely broken, not just a stale note as first assumed — it shared the freehand-lasso mouse handler with `freehand-selection` with no rectangle-specific code path, so dragging it actually drew a freeform lasso. Fixed: mousemove now replaces the polygon's points with the 4-corner rectangle from drag-anchor to current point (same math the dumb-shape rectangle tool uses) instead of accumulating freehand points. Verified by inspecting the live polygon mid-drag — exactly 4 points, axis-aligned.
-
-2.40. Selecting a single Module shape now auto-opens the Shapes Properties panel.
-
-2.45. Backend `ext_select_by_index(default_shape, alternative_shapes, index)` added to `shape_operations.py` — picks one of `[default_shape, *alternative_shapes]` by index, wrapping via modulo for safety. Not yet exposed as a pickable operation in ChainModulesPanel's UI. The roadmap's "non-selected shapes don't need to be built" laziness optimization is not implemented — by the time this function runs, `ShapeModule.build()` has already built all args.
-
-2.47. Right-clicking a toolbar split-button now does the same thing as clicking its dropdown arrow (all 5), instead of showing the browser's context menu.
+2.6. `renderSimpleInput` (randomizer sub-form) and `TupleEditor` now route through the existing `NumericInput` component instead of a native `<Form.Control type="number">`, so every numeric input in the app consistently accepts `.`/`,` as the decimal separator and stays invalid-with-red-border until blur instead of silently reverting mid-typing.
 
 2.7. `get_detailed_params` (backend) now extracts an `element_type` for plain `list[Y]`/`List[Y]` annotations, not just the `Union[float, List[float]]` pattern it already covered — so the frontend type badge shows `list[float]` instead of a bare `list` for most list params (widths, heights, angles, shifts, ...). The Sequence tab's default start/stop/num changed from (0, 1, 5) to (0.25, 0.75, 3).
 
@@ -36,21 +24,33 @@ or listed as done here.
 
 2.10. Verified already fully implemented — `smooth_geom` is both registered in the backend's `SHAPE_OPERATIONS` dispatch and selectable as "Smooth" in ChainModulesPanel's operation list. No changes needed.
 
-2.6. `renderSimpleInput` (randomizer sub-form) and `TupleEditor` now route through the existing `NumericInput` component instead of a native `<Form.Control type="number">`, so every numeric input in the app consistently accepts `.`/`,` as the decimal separator and stays invalid-with-red-border until blur instead of silently reverting mid-typing.
-
-1.6. Image layers can now be rotated (-180 to 180) via a slider in the layers panel, applied as an SVG `rotate()` transform around the layer's own center.
-
-2.2. Startup auto-load of a default image into the first image layer (found already in-progress, uncommitted, before this pass) — finished off: hardened the backing `/api/image/local-file` endpoint to only serve files inside the project directory (it was an unauthenticated arbitrary-file-read otherwise), and gated the frontend auto-load behind `navigator.webdriver` so e2e runs aren't affected, matching the existing hexagon-auto-insert convention.
+2.13. "More" renamed to "Show More" / "Show Less" (toggles based on expanded state).
 
 2.15. Added a collapsed-by-default "Select pre-sets" dropdown under Lattice Type — Square Lattice and Rhombus Lattice presets for Quadrilateral Lattice, applied by merging preset args into the current form state. The preset registry is keyed by lattice name so more can be added for other lattice types later.
 
+2.16. Mirror polygon along axis or point — same `ext_mirror` function as 0.12.
+
 2.24. Axis ticks and the cursor-coordinate footer were already fully implemented and committed (`svg_grid.tsx`'s zoom-aware tick marks, `P_Shapes.tsx`'s ref-based cursor position readout) — verified both work correctly, no code changes needed.
+
+2.27. Shape auto-naming consolidated into one isolated function (`utils/shapeLabels.ts`): no more underscores ("Circular Sectors_1" → "Circular Sectors 1"), and the first shape of a kind is now numbered starting at 1 ("Freehand" → "Freehand 1") instead of staying bare. N-Sided Polygon's naming (reported still broken after the above landed) turned out to be a separate bug: the auto-name suggestion matched on the Python function name (`'create_ngon'`), but the shape picker's `selectedShape` state actually holds the backend's display name (`'N-Sided Polygon'`) — the two never matched, so it silently fell through to the raw display name every time. Fixed and confirmed live: selecting the shape now suggests "4-sided Polygon 1" (n's default of 4), and changing n before inserting updates the suggestion (e.g. to "7-sided Polygon 1").
 
 2.28. Bind-to-cell input changed from the generic multi-select `ShapeSelector` to a plain single-select dropdown, so only one cell shape can be bound at a time as asked. Default-to-last-created-center-element behavior was already correct.
 
-2.43. `ListItemEditorModal` and `ParamEditorModal` (the "add randomizer/sequence/reactive" modals) now show an explicit "New" button alongside Link/Copy, selected by default, positioned in the row below the type tabs — previously "New" was only an implicit state with no visible button, and the two modals placed the row inconsistently relative to each other.
+2.30. `bind_skeleton` is now selectable in ChainModulesPanel's operation list (registered in `_COMBINE_OPS` in `api.py`; it already dispatched correctly on the backend via the same method-dispatch `bind_to_cell` uses).
+
+2.35. Reactive Input pill label changed from "Rx" to "React" in both places it appears (ChainModulesPanel.tsx, SmartShapeForm.tsx).
+
+2.36. Rectangle-selection was genuinely broken, not just a stale note as first assumed — it shared the freehand-lasso mouse handler with `freehand-selection` with no rectangle-specific code path, so dragging it actually drew a freeform lasso. Fixed: mousemove now replaces the polygon's points with the 4-corner rectangle from drag-anchor to current point (same math the dumb-shape rectangle tool uses) instead of accumulating freehand points. Verified by inspecting the live polygon mid-drag — exactly 4 points, axis-aligned.
 
 2.39. Subtract mode was only really wired for the freehand and line-drawing tools. The simple-shape tool (rectangle/circle/ellipse/square/triangle) applied the `substract-shape` CSS class and faded the drawn shape out, but never called the backend hole-subtraction; click-poly had no subtract handling at all. Both now mirror freehand's bounding-box-intersect + `performHoleSubtraction` call. Root-caused and fixed a related bug along the way: click-poly could only ever place its first point in a browser session — see "Non-roadmap cleanup" below.
+
+2.40. Selecting a single Module shape now auto-opens the Shapes Properties panel.
+
+2.43. `ListItemEditorModal` and `ParamEditorModal` (the "add randomizer/sequence/reactive" modals) now show an explicit "New" button alongside Link/Copy, selected by default, positioned in the row below the type tabs — previously "New" was only an implicit state with no visible button, and the two modals placed the row inconsistently relative to each other.
+
+2.45. Backend `ext_select_by_index(default_shape, alternative_shapes, index)` added to `shape_operations.py` — picks one of `[default_shape, *alternative_shapes]` by index, wrapping via modulo for safety. Not yet exposed as a pickable operation in ChainModulesPanel's UI. The roadmap's "non-selected shapes don't need to be built" laziness optimization is not implemented — by the time this function runs, `ShapeModule.build()` has already built all args.
+
+2.47. Right-clicking a toolbar split-button now does the same thing as clicking its dropdown arrow (all 5), instead of showing the browser's context menu.
 
 ---
 
