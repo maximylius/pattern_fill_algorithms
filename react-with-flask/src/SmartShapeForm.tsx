@@ -1153,13 +1153,28 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         </Button>
                         <Button variant="primary" size="sm" className="flex-grow-1"
                             disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
-                            onClick={() => onInsert(currentPolygons, instanceName || selectedShape, false, selectedShape, args)}>
+                            onClick={() => {
+                                const label = instanceName || selectedShape;
+                                onInsert(currentPolygons, label, false, selectedShape, args);
+                                // Refresh the suggestion right away so a second Insert in a row (same
+                                // shape/args, nothing else changed) gets "...N 2", not a stale "...N 1"
+                                // that would otherwise collide and get double-numbered on the next click.
+                                if (mode === 'insert') {
+                                    setInstanceName(nextShapeLabel(instanceLabelBase(selectedShape, args), [...existingLabels, label]));
+                                }
+                            }}>
                             {mode === 'update' ? 'Update' : 'Insert'}
                         </Button>
                         <Button variant="outline-primary" size="sm" className="flex-grow-1"
                             disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
                             title={mode === 'update' ? 'Update as plain polygon, discarding smart connections' : 'Insert as plain polygon, discarding smart connections'}
-                            onClick={() => onInsert(currentPolygons, toDumbLabel(instanceName || selectedShape), true)}>
+                            onClick={() => {
+                                const label = instanceName || selectedShape;
+                                onInsert(currentPolygons, toDumbLabel(label), true);
+                                if (mode === 'insert') {
+                                    setInstanceName(nextShapeLabel(instanceLabelBase(selectedShape, args), [...existingLabels, label]));
+                                }
+                            }}>
                             {mode === 'update' ? 'Update Dumb' : 'Insert Dumb'}
                         </Button>
                     </div>

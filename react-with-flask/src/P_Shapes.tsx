@@ -3862,9 +3862,15 @@ function P_Shapes() {
             : createSvgShape(container, rings);
         (inst.node as SVGElement).classList.add(cls);
         const existingLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
+        // The suggested `label` can be stale (e.g. SmartShapeForm's instance-name field only
+        // re-suggests when the shape type or its "n" changes, not on every keystroke/insert), so
+        // it may already carry a trailing " N" from a previous suggestion. Strip that before
+        // treating it as a fresh base — otherwise a collision falls back to numbering the
+        // already-numbered string itself ("...Polygon 1" + " 1" -> "...Polygon 1 1") instead of
+        // incrementing ("...Polygon 1" -> "...Polygon 2").
         const uniqueLabel = treatLabelAsFinal && !existingLabels.includes(label)
             ? label
-            : nextShapeLabel(label, existingLabels);
+            : nextShapeLabel(label.replace(/ \d+$/, ''), existingLabels);
         createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label: uniqueLabel, origin }], 'action', targetLayerId ?? uniActiveIdRef.current);
         setGhostPolygons(null);
     };
