@@ -99,6 +99,8 @@ interface ShapeToolbarProps {
     setDumbShapeType: (k: DumbShapeKind) => void;
     nSegmentsDump: number;
     setnSegmentsDump: (n: number) => void;
+    rotationDumb: number;
+    setRotationDumb: (n: number) => void;
     dumbShapeMenuOpen: boolean;
     setDumbShapeMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
     dumbShapeMenuRef: React.RefObject<HTMLDivElement | null>;
@@ -151,7 +153,8 @@ export default function ShapeToolbar({
     currentShape,
     drawingTool, setDrawingTool, drawingMenuOpen, setDrawingMenuOpen, drawingMenuRef,
     dumbShapeType, setDumbShapeType, 
-    nSegmentsDump, setnSegmentsDump, 
+    nSegmentsDump, setnSegmentsDump,
+    rotationDumb, setRotationDumb,
     dumbShapeMenuOpen, setDumbShapeMenuOpen, dumbShapeMenuRef,
     selectionTool, setSelectionTool, selectionMode, setSelectionMode,
     selectionMenuOpen, setSelectionMenuOpen, selectionMenuRef,
@@ -481,6 +484,10 @@ export default function ShapeToolbar({
                                 {label}
                             </button>
                         ))}
+                        <label style={{ margin: 0, fontSize: '0.72rem' }}>Rotation: {rotationDumb}°</label>
+                        <input type="range" min="0" max="360" step="1" value={rotationDumb}
+                            onChange={e => setRotationDumb(Number(e.target.value))}
+                            style={{ width: '100%' }} />
                         <label style={{ margin: 0, fontSize: '0.72rem' }}>n Segments: {nSegmentsDump}</label>
                         <input type="range" min="3" max="200" step="1" value={nSegmentsDump}
                             onChange={e => setnSegmentsDump(Number(e.target.value))}
@@ -489,7 +496,7 @@ export default function ShapeToolbar({
                 )}
             </div>
 
-            
+
             {/* Add/Substract mode toggle button */}
             <OverlayTrigger placement="right" overlay={
                 <Tooltip>

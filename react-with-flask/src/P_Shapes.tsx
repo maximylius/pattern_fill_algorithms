@@ -137,7 +137,24 @@ function skewPointsAroundCentroid(points: Point[], xsDeg: number, ysDeg: number)
 
 
 /** Generate polygon points for a dumb shape from anchor to current cursor. */
-function dumbShapePoints(kind: DumbShapeKind, ax: number, ay: number, cx: number, cy: number, nSegements:number=64): Point[] {
+/** Rotate `points` by `angleDeg` around `center`. No-op for angleDeg === 0. */
+function rotatePoints(points: Point[], angleDeg: number, center: Point): Point[] {
+    if (!angleDeg) return points;
+    const rad = (angleDeg * Math.PI) / 180;
+    const cosA = Math.cos(rad), sinA = Math.sin(rad);
+    const [ccx, ccy] = center;
+    return points.map(([x, y]) => {
+        const dx = x - ccx, dy = y - ccy;
+        return [ccx + dx * cosA - dy * sinA, ccy + dx * sinA + dy * cosA] as Point;
+    });
+}
+
+function dumbShapePoints(kind: DumbShapeKind, ax: number, ay: number, cx: number, cy: number, nSegements:number=64, rotationDeg: number = 0): Point[] {
+    const points = dumbShapePointsUnrotated(kind, ax, ay, cx, cy, nSegements);
+    return rotatePoints(points, rotationDeg, [(ax + cx) / 2, (ay + cy) / 2]);
+}
+
+function dumbShapePointsUnrotated(kind: DumbShapeKind, ax: number, ay: number, cx: number, cy: number, nSegements:number=64): Point[] {
     if (kind === 'square') {
         const size = Math.min(Math.abs(cx - ax), Math.abs(cy - ay));
         const ex = ax + Math.sign(cx - ax) * size;
@@ -344,6 +361,7 @@ function P_Shapes() {
     const drawingMenuRef = useRef<HTMLDivElement>(null);
     const [dumbShapeType, setDumbShapeType] = useState<DumbShapeKind>('circle');
     const [nSegmentsDump, setnSegmentsDump] = useState<number>(64);
+    const [rotationDumb, setRotationDumb] = useState<number>(0);
     const [dumbShapeMenuOpen, setDumbShapeMenuOpen] = useState(false);
     const dumbShapeMenuRef = useRef<HTMLDivElement>(null);
     const [selectionTool, setSelectionTool] = useState<'freehand-selection' | 'rectangle-selection' | 'click-only-selection'>('rectangle-selection');
@@ -1425,9 +1443,9 @@ function P_Shapes() {
                     const radius = Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2)) / 2;
                     rx = radius; ry = radius;
                 }
-                return dumbShapePoints(kind, centerX - rx, centerY - ry, centerX + rx, centerY + ry, nSegmentsDump);
+                return dumbShapePoints(kind, centerX - rx, centerY - ry, centerX + rx, centerY + ry, nSegmentsDump, rotationDumb);
             }
-            return dumbShapePoints(kind, x1, y1, x2, y2, nSegmentsDump);
+            return dumbShapePoints(kind, x1, y1, x2, y2, nSegmentsDump, rotationDumb);
         };
 
         const handleMouseDown = (e: MouseEvent) => {
@@ -1471,7 +1489,7 @@ function P_Shapes() {
                 if (anchorLine) anchorLine.plot(anchor_x, anchor_y, cx, cy);
                 if (anchorVisual) anchorVisual.front(); // Immer im Vordergrund halten
             } else if (isDumb) {
-                poly.plot(dumbShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy));
+                poly.plot(dumbShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy, nSegmentsDump, rotationDumb));
             } else {
                 poly.plot([[anchor_x, anchor_y], [cx, anchor_y], [cx, cy], [anchor_x, cy]]);
             }
@@ -1491,7 +1509,7 @@ function P_Shapes() {
                 // 1. Punkte wie gewohnt generieren
                 let finalPoints = (shapeType === 'circle' || shapeType === 'ellipse' || shapeType == 'rectangle')
                     ? getBoundaryShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy)
-                    : (isDumb ? dumbShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy) 
+                    : (isDumb ? dumbShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy, nSegmentsDump, rotationDumb)
                             : [[anchor_x, anchor_y], [cx, anchor_y], [cx, cy], [anchor_x, cy]]);
                 
                 // 2. WORKAROUND: Den letzten Punkt kopieren und ganz vorne einfügen
@@ -1547,7 +1565,7 @@ function P_Shapes() {
             if (anchorVisual) anchorVisual.remove();
             if (anchorLine) anchorLine.remove();
         };
-    }, [shapeType, drawInstance, substractMode, nSegmentsDump]);
+    }, [shapeType, drawInstance, substractMode, nSegmentsDump, rotationDumb]);
 
     // Setup listeners to draw lines
     useEffect(() => {
@@ -4693,6 +4711,7 @@ function P_Shapes() {
                 drawingMenuRef={drawingMenuRef}
                 dumbShapeType={dumbShapeType} setDumbShapeType={setDumbShapeType}
                 nSegmentsDump={nSegmentsDump} setnSegmentsDump={setnSegmentsDump}
+                rotationDumb={rotationDumb} setRotationDumb={setRotationDumb}
                 dumbShapeMenuOpen={dumbShapeMenuOpen} setDumbShapeMenuOpen={setDumbShapeMenuOpen}
                 dumbShapeMenuRef={dumbShapeMenuRef}
                 selectionTool={selectionTool} setSelectionTool={setSelectionTool}
