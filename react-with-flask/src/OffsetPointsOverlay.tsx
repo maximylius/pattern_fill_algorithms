@@ -1,0 +1,168 @@
+import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { OffsetMarker } from './SmartShapeForm';
+
+interface OffsetPointsOverlayProps {
+    svgRef: SVGSVGElement;
+    /** Draggable anchor/vanishing_point/concentric_offset markers for the currently-open
+     *  SmartShapeForm, in declaration order (anchor first) — see SmartShapeForm.tsx. */
+    markers: OffsetMarker[] | null;
+}
+
+/** Screen-pixel radius within which a mousedown is considered to have hit a marker, and within
+ *  which multiple markers are considered "coincident" (same screen spot) and trigger the picker
+ *  popup instead of an unambiguous direct drag. */
+const HIT_TOLERANCE_PX = 14;
+/** Minimum ms between live onDrag calls during a drag — each one triggers a SmartShapeForm
+ *  re-render + a debounced preview fetch, so this is throttled well below animation-frame rate to
+ *  avoid hammering both on a fast mouse move (matches the lesson learned with the bbox handles:
+ *  per-frame React state updates during a drag can bog down a large tree). The marker's own
+ *  on-screen position still only updates at this same rate (a small compromise for simplicity —
+ *  acceptable since these markers move over a much smaller range than a whole shape). */
+const DRAG_THROTTLE_MS = 60;
+
+type PopupState = {
+    candidates: OffsetMarker[];
+    selectedIndex: number;
+    screenX: number;
+    screenY: number;
+};
+
+/** On-canvas draggable markers for a smart shape's anchor/vanishing_point/concentric_offset
+ *  params. When a mousedown lands where multiple markers coincide (common — they all default to
+ *  the same point), a small keyboard-navigable popup opens to pick which one to drag; dragging
+ *  without engaging the popup defaults to the first (topmost) candidate, which is always anchor
+ *  when anchor is one of the coincident points, matching declaration order. */
+export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOverlayProps) {
+    const groupRef = useRef<SVGGElement | null>(null);
+    const [popup, setPopup] = useState<PopupState | null>(null);
+    const dragRef = useRef<{ activeKey: string; candidates: OffsetMarker[]; lastCall: number } | null>(null);
+
+    if (!markers || markers.length === 0) return null;
+
+    const toScreenPoint = (svgX: number, svgY: number) => {
+        const ctm = svgRef.getScreenCTM();
+        if (!ctm) return { x: 0, y: 0 };
+        const pt = svgRef.createSVGPoint();
+        pt.x = svgX; pt.y = svgY;
+        const p = pt.matrixTransform(ctm);
+        return { x: p.x, y: p.y };
+    };
+
+    const toSvgPoint = (clientX: number, clientY: number) => {
+        const ctm = svgRef.getScreenCTM();
+        if (!ctm) return { x: 0, y: 0 };
+        const pt = svgRef.createSVGPoint();
+        pt.x = clientX; pt.y = clientY;
+        const p = pt.matrixTransform(ctm.inverse());
+        return { x: p.x, y: p.y };
+    };
+
+    // SVG hit-testing already determined which single marker's circle was clicked (this fires
+    // from that marker's own onMouseDown), so coincidence is checked marker-center-to-marker-
+    // center against the clicked one — not against the (less precise) raw click coordinates,
+    // which would make edge-of-circle clicks miss the very marker that was actually clicked.
+    const findCoincident = (clicked: OffsetMarker): OffsetMarker[] => {
+        const clickedScreen = toScreenPoint(clicked.x, clicked.y);
+        return markers!.filter(m => {
+            const s = toScreenPoint(m.x, m.y);
+            return Math.hypot(s.x - clickedScreen.x, s.y - clickedScreen.y) <= HIT_TOLERANCE_PX;
+        });
+    };
+
+    const startDrag = (clicked: OffsetMarker) => {
+        const nearby = findCoincident(clicked);
+        // Preserve declaration order (anchor first) rather than whatever order the hit-test found.
+        const ordered = markers!.filter(m => nearby.some(c => c.key === m.key));
+        const candidates = ordered.length > 0 ? ordered : [clicked];
+
+        dragRef.current = { activeKey: candidates[0].key, candidates, lastCall: 0 };
+        if (candidates.length > 1) {
+            const s = toScreenPoint(candidates[0].x, candidates[0].y);
+            setPopup({ candidates, selectedIndex: 0, screenX: s.x, screenY: s.y });
+        }
+
+        const handleMouseMove = (e: MouseEvent) => {
+            const drag = dragRef.current;
+            if (!drag) return;
+            const now = Date.now();
+            if (now - drag.lastCall < DRAG_THROTTLE_MS) return;
+            drag.lastCall = now;
+            const svgPt = toSvgPoint(e.clientX, e.clientY);
+            drag.candidates.find(m => m.key === drag.activeKey)?.onDrag(svgPt.x, svgPt.y);
+        };
+        const handleMouseUp = (e: MouseEvent) => {
+            const drag = dragRef.current;
+            if (drag) {
+                // Final, unthrottled commit so the release position is always exact.
+                const svgPt = toSvgPoint(e.clientX, e.clientY);
+                drag.candidates.find(m => m.key === drag.activeKey)?.onDrag(svgPt.x, svgPt.y);
+            }
+            dragRef.current = null;
+            setPopup(null);
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+        };
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', handleMouseUp);
+    };
+
+    const movePopupSelection = (delta: number) => {
+        setPopup(prev => {
+            if (!prev) return prev;
+            const newIndex = Math.max(0, Math.min(prev.candidates.length - 1, prev.selectedIndex + delta));
+            if (dragRef.current) dragRef.current.activeKey = prev.candidates[newIndex].key;
+            return { ...prev, selectedIndex: newIndex };
+        });
+    };
+
+    return (
+        <>
+            {createPortal(
+                <g className="offset-points-overlay" ref={groupRef}>
+                    {markers.map(m => (
+                        <circle
+                            key={m.key}
+                            className={'offset-marker offset-marker-' + m.key}
+                            cx={m.x}
+                            cy={m.y}
+                            r="calc(45px / var(--zoom, 1))"
+                            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); startDrag(m); }}
+                            style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+                        />
+                    ))}
+                </g>,
+                svgRef
+            )}
+            {popup && createPortal(
+                <div
+                    tabIndex={-1}
+                    ref={el => el?.focus()}
+                    onKeyDown={e => {
+                        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); movePopupSelection(-1); }
+                        else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); movePopupSelection(1); }
+                    }}
+                    onWheel={e => { e.preventDefault(); movePopupSelection(e.deltaY > 0 ? 1 : -1); }}
+                    style={{
+                        position: 'fixed', left: popup.screenX + 14, top: popup.screenY - 10,
+                        background: 'white', border: '1px solid #999', borderRadius: '4px',
+                        boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 2000, fontSize: '0.75rem',
+                        minWidth: '140px', overflow: 'hidden', outline: 'none',
+                    }}
+                >
+                    {popup.candidates.map((c, i) => (
+                        <div key={c.key} style={{
+                            padding: '4px 8px',
+                            background: i === popup.selectedIndex ? '#dbeafe' : 'white',
+                            fontWeight: i === popup.selectedIndex ? 600 : 400,
+                            color: i === popup.selectedIndex ? '#1d4ed8' : '#333',
+                        }}>
+                            {c.label}
+                        </div>
+                    ))}
+                </div>,
+                document.body
+            )}
+        </>
+    );
+}

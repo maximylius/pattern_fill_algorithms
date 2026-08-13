@@ -4,7 +4,7 @@ import { SVG } from '@svgdotjs/svg.js';
 import type { Svg } from '@svgdotjs/svg.js';
 import '@svgdotjs/svg.draw.js';
 import { Col } from 'react-bootstrap';
-import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams } from './SmartShapeForm';
+import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker } from './SmartShapeForm';
 import { prepareArgsForApi } from './ParameterRenderer';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
 import ShapeModulePanel from './ChainModulesPanel';
@@ -20,6 +20,7 @@ import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 import SvgGrid from './svg_grid';
 import SvgPoints from './svg_points';
 import BoundingBoxOverlay from './BoundingBoxOverlay';
+import OffsetPointsOverlay from './OffsetPointsOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
 import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
 import UnifiedLayersPanel from './components/UnifiedLayersPanel';
@@ -595,6 +596,10 @@ function P_Shapes() {
     const [pickingRotCenter, setPickingRotCenter] = useState(false);
     const [pickingAnchor, setPickingAnchor] = useState(false);
     const anchorPickCallbackRef = useRef<((x: number, y: number) => void) | null>(null);
+    // Draggable anchor/vanishing_point/concentric_offset markers for the currently-open
+    // SmartShapeForm (insert or update mode) — reported up via onOffsetMarkersChange, rendered
+    // by OffsetPointsOverlay. null when the form is closed or the shape has none of the triples.
+    const [offsetMarkers, setOffsetMarkers] = useState<OffsetMarker[] | null>(null);
     const [pickingForChain, setPickingForChain] = useState(false);
     const chainPickCallbackRef = useRef<((id: string | null) => void) | null>(null);
     const tipCacheRef = useRef({
@@ -5347,6 +5352,14 @@ function P_Shapes() {
                             }}
                         />
                     )}
+                    {/* Draggable anchor/vanishing_point/concentric_offset markers for the
+                        currently-open SmartShapeForm (insert or update mode) */}
+                    {svgIsReady && drawInstance.current && offsetMarkers && (
+                        <OffsetPointsOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            markers={offsetMarkers}
+                        />
+                    )}
                 </div>
                 {/* Footer */}
                 <ShapeFooter
@@ -5447,6 +5460,8 @@ function P_Shapes() {
                                                 preloadedShapesData={preloadedShapesData}
                                                 preloadedRandomizersData={preloadedRandomizersData}
                                                 preloadedWiggleDefaults={preloadedWiggleDefaults}
+                                                viewBoxCenter={viewBoxCenter}
+                                                onOffsetMarkersChange={setOffsetMarkers}
                                                 selectedLineOrigin={(() => {
                                                     if (selectedShapeIds.length !== 1) return undefined;
                                                     const rec = shapes[selectedShapeIds[0][0]];
@@ -5510,6 +5525,8 @@ function P_Shapes() {
                                     onStartAnchorPick={onStartAnchorPick}
                                     imageLayers={imageLayerOptions}
                                     shapeLayers={shapesLayerOptions}
+                                    viewBoxCenter={viewBoxCenter}
+                                    onOffsetMarkersChange={setOffsetMarkers}
                                 />
                             )}
 

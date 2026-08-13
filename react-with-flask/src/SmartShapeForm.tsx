@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useContext } from 'react';
+import { useState, useEffect, useRef, useCallback, useContext, useMemo } from 'react';
 import { cachedFetch } from './apiCache';
 import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { TbGeometry } from 'react-icons/tb';
@@ -592,9 +592,27 @@ type SmartShapeFormProps = {
     onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
     imageLayers?: LayerOption[];
     shapeLayers?: LayerOption[];
+    /** SVG-space origin the shape preview is centered on — needed to convert the offset triples'
+     *  stored factor-of-radius values into absolute canvas positions for the draggable markers. */
+    viewBoxCenter?: { x: number; y: number };
+    /** Called whenever the set of draggable anchor/vanishing_point/concentric_offset markers (or
+     *  their positions) changes, so the canvas-owning parent can render them. null when none of
+     *  the offset triples are present for the current shape. */
+    onOffsetMarkersChange?: (markers: OffsetMarker[] | null) => void;
 };
 
-export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [] }: SmartShapeFormProps) {
+/** One draggable on-canvas marker for a center-offset triple (anchor / vanishing_point /
+ *  concentric_offset). x/y are absolute SVG coordinates; onDrag takes the same and converts back
+ *  to the stored factor-of-radius value internally. */
+export type OffsetMarker = {
+    key: string;
+    label: string;
+    x: number;
+    y: number;
+    onDrag: (canvasX: number, canvasY: number) => void;
+};
+
+export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [], viewBoxCenter, onOffsetMarkersChange }: SmartShapeFormProps) {
     const [shapesData, setShapesData] = useState<SmartShapesData>({});
     const [randomizersData, setRandomizersData] = useState<RandomizersData>({});
     const [wiggleDefaults, setWiggleDefaults] = useState<ShapeParams>([]);
@@ -931,6 +949,55 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const invalidParams = computeInvalidParams(visibleParams, args, modes);
     const isFormValid = invalidParams.size === 0;
 
+    // Offsets are stored as a factor of whichever size param the shape uses as its outer-radius
+    // reference — 'radius' for the circle-family shapes, 'scale' for ngon (no radius param at
+    // all). Falls back to 1 (treat the offset as absolute) for any shape using neither.
+    const offsetSizeRef = (args['radius'] ?? args['scale']) as unknown;
+    const rOuter = typeof offsetSizeRef === 'number' && offsetSizeRef !== 0 ? offsetSizeRef : 1;
+
+    const updateOffsetFactor = (key: string, relX: number, relY: number) => {
+        const xKey = `${key}_x`, yKey = `${key}_y`;
+        const newArgs = { ...argsRef.current, [xKey]: relX, [yKey]: relY };
+        setArgs(newArgs);
+        const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+        if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs, scaleRef.current);
+    };
+
+    // Draggable on-canvas markers for the present offset triples — reported up to the canvas-
+    // owning parent via onOffsetMarkersChange. vanishing_point/concentric_offset are anchor-
+    // relative (same math as the "pick point on canvas" fix above); the anchor marker itself
+    // needs no such adjustment, it defines that origin.
+    const offsetMarkers = useMemo<OffsetMarker[] | null>(() => {
+        if (!viewBoxCenter || presentOffsetTriples.length === 0) return null;
+        const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
+        const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
+        const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+        return presentOffsetTriples.map(t => {
+            const isAnchor = t.key === 'anchor';
+            const ox = (args[`${t.key}_x`] as number) ?? 0;
+            const oy = (args[`${t.key}_y`] as number) ?? 0;
+            const baseX = isAnchor ? 0 : anchorAbsX;
+            const baseY = isAnchor ? 0 : anchorAbsY;
+            return {
+                key: t.key,
+                label: t.label,
+                x: viewBoxCenter.x + ox * rOuter + baseX,
+                y: viewBoxCenter.y + oy * rOuter + baseY,
+                onDrag: (canvasX: number, canvasY: number) => {
+                    const relX = (canvasX - viewBoxCenter.x - baseX) / rOuter;
+                    const relY = (canvasY - viewBoxCenter.y - baseY) / rOuter;
+                    updateOffsetFactor(t.key, relX, relY);
+                },
+            };
+        });
+    }, [presentOffsetTriples, args, rOuter, viewBoxCenter, updateOffsetFactor]);
+
+    useEffect(() => {
+        onOffsetMarkersChange?.(offsetMarkers);
+    }, [offsetMarkers, onOffsetMarkersChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => () => { onOffsetMarkersChange?.(null); }, []);
+
     return (
         <ReactiveLayersContext.Provider value={{ imageLayers, shapeLayers }}>
         <div className="bg-white border-bottom" style={{ fontSize: '0.8rem' }}>
@@ -1066,19 +1133,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         const ox = (args[xKey] as number) ?? 0;
                         const oy = (args[yKey] as number) ?? 0;
                         const isDefault = ox === 0 && oy === 0;
-                        // Offsets are stored as a factor of whichever size param the shape uses as
-                        // its outer-radius reference — 'radius' for the circle-family shapes
-                        // (renamed from r_outer), 'scale' for ngon (which has no radius param at
-                        // all). Falls back to 1 (i.e. treat the offset as an absolute value) for
-                        // any shape using neither.
-                        const sizeRef = (args['radius'] ?? args['scale']) as unknown;
-                        const rOuter = typeof sizeRef === 'number' && sizeRef !== 0 ? sizeRef : 1;
-                        const handleOffsetChange = (x: number, y: number) => {
-                            const newArgs = { ...argsRef.current, [xKey]: x, [yKey]: y };
-                            setArgs(newArgs);
-                            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
-                            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs, scaleRef.current);
-                        };
+                        const handleOffsetChange = (x: number, y: number) => updateOffsetFactor(triple.key, x, y);
                         const smallBtn = {
                             fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6' as string,
                             borderRadius: '3px', cursor: 'pointer' as const, background: 'white',
