@@ -1326,8 +1326,10 @@ function P_Shapes() {
                 anchor = getCoords(e);
                 points = [anchor];
                 poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
-                // Use different class for substract mode
-                const className = substractMode ? 'substract-shape' : toShapeClass(shapeType);
+                // Substract mode only applies to actual drawing tools — a selection tool
+                // (rectangle-selection/freehand-selection) shares this handler but must always
+                // behave like plain "Add" mode: drag to select, never subtract.
+                const className = (substractMode && !shapeType.includes('selection')) ? 'substract-shape' : toShapeClass(shapeType);
                 poly.node.classList.add(className);
                 timestamp.t0 = Date.now();
             };
@@ -1351,8 +1353,9 @@ function P_Shapes() {
                 if (Date.now() - timestamp.t0 < 300 && points.length < 10) {
                     (poly.node as unknown as Element).remove();
                 } else {
-                    // Handle substract mode (Substract Polygon)
-                    if (substractMode) {
+                    // Handle substract mode (Substract Polygon) — never for a selection tool,
+                    // see the matching guard in handleMouseDown above.
+                    if (substractMode && !shapeType.includes('selection')) {
                         const affectedShapeIds: ShapeId[] = [];
                         const pathBounds = getPathBoundingBox(points);
 
