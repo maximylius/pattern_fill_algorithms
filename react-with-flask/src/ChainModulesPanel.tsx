@@ -933,7 +933,7 @@ export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData
   }, [chain]);
 
   useEffect(() => {
-    cachedFetch('/api/load-interface/randomizers').then(setRandomizersData).catch(console.error);
+    cachedFetch<RandomizersData>('/api/load-interface/randomizers').then(setRandomizersData).catch(console.error);
   }, []);
 
   // Subscribe to linked config updates — propagate to any op.params with matching __config_id__
