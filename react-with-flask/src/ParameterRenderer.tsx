@@ -209,7 +209,7 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
     onChange: (v: unknown) => void;
     elementOptions?: unknown[];
     /** The list param's own default (e.g. widths: list[float] = [1]) — used to seed a sensible
-     *  Seq/Randomizer range (0.25x-1x of it) instead of a flat generic constant. */
+     *  Seq/Randomizer range (0.5x-1x of it) instead of a flat generic constant. */
     paramDefault?: unknown;
     elementType?: string;
     randomizersData?: RandomizersData;

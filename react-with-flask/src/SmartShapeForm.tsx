@@ -218,8 +218,8 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
         const init: RandomizerValue = { __type__: typeName };
         const defSize = computeDefaultSize(parentParamName ?? '', parentParamInfo);
         // Seed a low/high-style randomizer's range from the parent field's own default value
-        // (0.25x-1x of it) instead of the randomizer function's generic low/high defaults, so a
-        // field with e.g. default=10 gets a sensible range like [2.5, 10] out of the box rather
+        // (0.5x-1x of it) instead of the randomizer function's generic low/high defaults, so a
+        // field with e.g. default=10 gets a sensible range like [5, 10] out of the box rather
         // than always the same [0, 1]-ish constant regardless of what field it's attached to.
         const parentNum = (parentParamType === 'int' || parentParamType === 'float') && typeof parentDefaultValue === 'number'
             ? parentDefaultValue : null;
@@ -234,9 +234,9 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
             } else if (p.name === 'choices' && (parentParamInfo?.element_options?.length ?? 0) > 0) {
                 init[p.name] = parentParamInfo!.element_options;
             } else if (p.name === 'low' && hasLowHigh && parentNum !== null) {
-                init[p.name] = roundIfInt(Math.min(parentNum * 0.25, parentNum));
+                init[p.name] = roundIfInt(Math.min(parentNum * 0.5, parentNum));
             } else if (p.name === 'high' && hasLowHigh && parentNum !== null) {
-                init[p.name] = roundIfInt(Math.max(parentNum * 0.25, parentNum));
+                init[p.name] = roundIfInt(Math.max(parentNum * 0.5, parentNum));
             } else {
                 init[p.name] = p.default ?? null;
             }

@@ -39,7 +39,7 @@ export type ListItemEditorModalProps = {
     imageLayers?: LayerOption[];
     shapeLayers?: LayerOption[];
     /** Representative default for one list element (e.g. first item of widths: list[float] = [1]) —
-     *  used to seed Seq/Randomizer defaults at 0.25x-1x of it instead of a flat generic constant. */
+     *  used to seed Seq/Randomizer defaults at 0.5x-1x of it instead of a flat generic constant. */
     elementDefault?: number | null;
     elementIsInt?: boolean;
     /** The list's element type (e.g. 'float', 'int', 'bool') — used to smart-pick which
@@ -62,9 +62,9 @@ function initRandForType(typeName: string, randomizersData: RandomizersData, ele
     for (const p of params) {
         if (p.name === 'size') continue;
         if (p.name === 'low' && hasLowHigh && elementDefault != null) {
-            rv[p.name] = roundIfInt(Math.min(elementDefault * 0.25, elementDefault));
+            rv[p.name] = roundIfInt(Math.min(elementDefault * 0.5, elementDefault));
         } else if (p.name === 'high' && hasLowHigh && elementDefault != null) {
-            rv[p.name] = roundIfInt(Math.max(elementDefault * 0.25, elementDefault));
+            rv[p.name] = roundIfInt(Math.max(elementDefault * 0.5, elementDefault));
         } else {
             rv[p.name] = p.default ?? null;
         }
@@ -72,12 +72,12 @@ function initRandForType(typeName: string, randomizersData: RandomizersData, ele
     return rv;
 }
 
-/** 0.25x-1x of the element default, rounded if the element type is int; falls back to a flat
+/** 0.5x-1x of the element default, rounded if the element type is int; falls back to a flat
  *  [0.25, 0.75] range when no representative default is available. */
 function seqDefaultRange(elementDefault: number | null | undefined, elementIsInt?: boolean): [number, number] {
     if (elementDefault == null) return [0.25, 0.75];
     const round = (v: number) => elementIsInt ? Math.round(v) : v;
-    const lo = round(elementDefault * 0.25);
+    const lo = round(elementDefault * 0.5);
     const hi = round(elementDefault);
     return lo <= hi ? [lo, hi] : [hi, lo];
 }
