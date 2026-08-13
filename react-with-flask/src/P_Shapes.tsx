@@ -570,6 +570,10 @@ function P_Shapes() {
     type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
     const [rotCenterMode, setRotCenterMode] = useState<RotCenterMode>('shape');
     const [customRotCenter, setCustomRotCenter] = useState<[number, number]>([0, 0]);
+    // The rotate handle's drag effect (below) isn't re-registered when these change (not in its
+    // dependency array), so it reads through refs to avoid closing over stale values.
+    const rotCenterModeRef = useRef<RotCenterMode>('shape');
+    const customRotCenterRef = useRef<[number, number]>([0, 0]);
     const [pickingRotCenter, setPickingRotCenter] = useState(false);
     const [pickingAnchor, setPickingAnchor] = useState(false);
     const anchorPickCallbackRef = useRef<((x: number, y: number) => void) | null>(null);
@@ -704,6 +708,8 @@ function P_Shapes() {
     useEffect(() => { selectedShapeIdsRef.current = selectedShapeIds; }, [selectedShapeIds]);
     useEffect(() => { unlockedGroupIdsRef.current = unlockedGroupIds; }, [unlockedGroupIds]);
     useEffect(() => { selectVerticesRef.current = selectVertices; }, [selectVertices]);
+    useEffect(() => { rotCenterModeRef.current = rotCenterMode; }, [rotCenterMode]);
+    useEffect(() => { customRotCenterRef.current = customRotCenter; }, [customRotCenter]);
 
     // Load pre-generated lattice data when type is selected
     useEffect(() => {
@@ -1903,16 +1909,44 @@ function P_Shapes() {
             const cur = toSvg(e.clientX, e.clientY);
 
             if (drag.kind === 'rotate') {
-                // Angle delta measured from the shared bbox center (where the handle is drawn),
-                // then applied to each selected shape rotated around its own centroid.
+                // Angle delta measured from the shared bbox center (where the handle is drawn).
+                // The pivot each shape actually rotates AROUND respects rotCenterMode — same
+                // resolution the props-panel Rotate button uses (handleRotateSelected) — so the
+                // on-canvas handle and the PROPS rotate stay consistent. 'group' shares one pivot
+                // (the selection's combined centroid) across every shape; 'shape' (the default)
+                // and any unrecognized mode fall back to each shape's own centroid, unchanged
+                // from before this mode-awareness was added.
                 const startAngle = Math.atan2(start.y - drag.centerY, start.x - drag.centerX);
                 const curAngle = Math.atan2(cur.y - drag.centerY, cur.x - drag.centerX);
                 const deltaDeg = ((curAngle - startAngle) * 180) / Math.PI;
-                for (const [shapeId] of selectedShapeIds) {
+                const mode = rotCenterModeRef.current;
+                const ids = selectedShapeIds.map(([id]) => id).filter(id => transformOriginalRingsRef.current[id]);
+                let groupPivot: [number, number] | null = null;
+                if (mode === 'group' && ids.length > 1) {
+                    const allPts = ids.flatMap(id => allExteriorPoints(transformOriginalRingsRef.current[id]));
+                    if (allPts.length > 0) {
+                        groupPivot = [
+                            allPts.reduce((s, [x]) => s + x, 0) / allPts.length,
+                            allPts.reduce((s, [, y]) => s + y, 0) / allPts.length,
+                        ];
+                    }
+                }
+                for (const shapeId of ids) {
                     const original = transformOriginalRingsRef.current[shapeId];
                     const shape = shapesRef.current[shapeId];
                     if (!original || !shape) continue;
-                    const [cx, cy] = ringsCentroid(original);
+                    let cx: number, cy: number;
+                    if (groupPivot) {
+                        [cx, cy] = groupPivot;
+                    } else if (mode === 'origin') {
+                        [cx, cy] = [0, 0];
+                    } else if (mode === 'custom') {
+                        [cx, cy] = customRotCenterRef.current;
+                    } else if (mode === 'bottom-left' || mode === 'bottom-right' || mode === 'top-left' || mode === 'top-right') {
+                        [cx, cy] = getOriginForPoints(allExteriorPoints(original), mode);
+                    } else {
+                        [cx, cy] = ringsCentroid(original);
+                    }
                     const newRings: ShapeRings = original.map(r => ({
                         exterior: rotatePointsAround(r.exterior, deltaDeg, cx, cy),
                         holes: r.holes.map(h => rotatePointsAround(h, deltaDeg, cx, cy)),
