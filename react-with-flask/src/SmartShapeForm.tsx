@@ -923,8 +923,8 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const hasAnchorParams = visibleParams.some(p => p.name === 'anchor_x');
     const OFFSET_TRIPLES = [
         { key: 'shift', label: 'Shift', hint: 'Rigid whole-shape offset — moves everything together, always reaching the true outer edge.' },
-        { key: 'apex_shift', label: 'Apex Shift', hint: "Moves only the shape's origin/apex point; the outer boundary stays on the true circle." },
-        { key: 'distort', label: 'Distort', hint: 'Funnels inner rings toward this point; the outer ring always stays on the true circle.' },
+        { key: 'vanishing_point', label: 'Vanishing Point', hint: "Moves only the shape's origin/apex point; the outer boundary stays on the true circle." },
+        { key: 'concentric_offset', label: 'Concentric Offset', hint: 'Funnels inner rings toward this point; the outer ring always stays on the true circle.' },
     ] as const;
     const presentOffsetTriples = OFFSET_TRIPLES.filter(t => visibleParams.some(p => p.name === `${t.key}_x`) && visibleParams.some(p => p.name === `${t.key}_y`));
     const offsetTripleParamNames = new Set(presentOffsetTriples.flatMap(t => [`${t.key}_x`, `${t.key}_y`]));

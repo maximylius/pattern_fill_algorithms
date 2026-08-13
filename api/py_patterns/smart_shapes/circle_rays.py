@@ -14,10 +14,11 @@ from ..param_preparation import validate_input, apply_on_params, cycle_list, str
 from typing import Annotated, List, Tuple, Union, Literal
 from annotated_types import Gt, Ge, Interval, Len
 import shapely
-from .smart_shape_helpers import apply_geom_transforms
+from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts
 
 @apply_on_params(resolveRandomizer)
 @apply_geom_transforms
+@apply_linear_cuts
 def create_circle_rays(
     n_rays: Annotated[int, Ge(1)] = 16,
     r_outer: Annotated[float, Gt(0)] = 650,
@@ -26,10 +27,10 @@ def create_circle_rays(
     regularity: Annotated[List[float], Interval(ge=0, le=1)] = [1.0],
     shift_x: Annotated[float, "Rigid whole-shape offset x (factor of r_outer) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
     shift_y: Annotated[float, "Rigid whole-shape offset y (factor of r_outer)"] = 0.,
-    apex_shift_x: Annotated[float, "Ray-origin-only offset x (factor of r_outer) — moves where rays originate while the outer boundary/rings stay on the true circle; rays can undershoot the edge when this is far from 0"] = 0.,
-    apex_shift_y: Annotated[float, "Ray-origin-only offset y (factor of r_outer)"] = 0.,
-    distort_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
-    distort_y: Annotated[float, "Inner-ring funnel offset y (factor of r_outer)"] = 0.,
+    vanishing_point_x: Annotated[float, "Ray-origin-only offset x (factor of r_outer) — moves where rays originate while the outer boundary/rings stay on the true circle; rays can undershoot the edge when this is far from 0"] = 0.,
+    vanishing_point_y: Annotated[float, "Ray-origin-only offset y (factor of r_outer)"] = 0.,
+    concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of r_outer) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
+    concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of r_outer)"] = 0.,
     wiggle_args: list = [],
     avoid_touch: bool = True,
     n_segements: Annotated[int, Ge(3)] = 360,
@@ -50,18 +51,18 @@ def create_circle_rays(
 
     # 3. Center Logic & Outer Boundary — three independent, always-active offsets (each a
     # factor of r_outer): shift rigidly translates everything (ray origin + every ring);
-    # apex_shift only moves where the rays originate, leaving the outer boundary/rings on the
-    # true circle; distort funnels inner rings toward its point while the outer ring always
-    # stays on the true circle. All three combine.
+    # vanishing_point only moves where the rays originate, leaving the outer boundary/rings on
+    # the true circle; concentric_offset funnels inner rings toward its point while the outer ring
+    # always stays on the true circle. All three combine.
     sx, sy = shift_x * r_outer, shift_y * r_outer
-    apx, apy = apex_shift_x * r_outer + sx, apex_shift_y * r_outer + sy
-    dx, dy = distort_x * r_outer, distort_y * r_outer
+    apx, apy = vanishing_point_x * r_outer + sx, vanishing_point_y * r_outer + sy
+    dx, dy = concentric_offset_x * r_outer, concentric_offset_y * r_outer
     seg_angles = np.linspace(0, 2 * pi, n_segements, endpoint=False)
     sin_seg, cos_seg = np.sin(seg_angles), np.cos(seg_angles)
 
     def _ring_poly(s):
         """Ring boundary at normalized radius s (0=center, 1=outer edge). Funnels toward the
-        distort point as s shrinks, then rigidly translated by shift."""
+        concentric offset as s shrinks, then rigidly translated by shift."""
         x, y = s * r_outer * sin_seg + (1 - s) * dx + sx, s * r_outer * cos_seg + (1 - s) * dy + sy
         return Polygon(np.column_stack([x, y]))
 
