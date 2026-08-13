@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Form, Button, Badge, Spinner } from 'react-bootstrap';
 import { ParameterRenderer, prepareArgsForApi, type ParamInfo } from './ParameterRenderer';
 import { cachedFetch } from './apiCache';
@@ -13,6 +13,27 @@ type LatticeElementFormProps = {
     onInsertLattice?: (polygons: number[][][][], latticeName: string) => void;
     /** Pre-fetched data — skips network requests when provided */
     preloadedLatticesData?: LatticesData;
+    /** Called whenever the draggable curvature handle's position/value changes (or it stops
+     *  applying — no curvature param, or nothing built yet — with null), so the canvas-owning
+     *  parent can render it. */
+    onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;
+    /** Live ghost-preview of the whole built lattice, shown on canvas while editing — same
+     *  onPreviewUpdate/setGhostPolygons convention SmartShapeForm/ChainModulesPanel/
+     *  CreatePatternPanel already use. Also what gives the curvature handle's position (the
+     *  lattice's own bounding-box edge) something visible to sit next to. */
+    onPreviewUpdate?: (polygons: number[][][][] | null) => void;
+};
+
+/** A draggable on-canvas handle for a lattice's curvature param — horizontal drag distance
+ *  from the handle's own (fixed) position maps to a curvature delta, mirroring how the on-canvas
+ *  skew handle works. x/y are the handle's absolute SVG position (right-center edge of the last
+ *  built lattice's bounding box); value is the curvature at render time, snapshotted by the
+ *  dragging overlay at drag-start so it can compute new absolute values as the drag progresses. */
+export type CurvatureHandle = {
+    x: number;
+    y: number;
+    value: number;
+    onDrag: (newValue: number) => void;
 };
 
 /** Named parameter presets per lattice type, offered as a quick-apply shortcut.
@@ -29,7 +50,7 @@ function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
 }
 
-export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData }: LatticeElementFormProps) {
+export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onPreviewUpdate }: LatticeElementFormProps) {
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
     const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -164,9 +185,10 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
         })
             .then(r => r.json())
             .then((data: any) => {
-                if (data.error) { setError(`Failed to generate lattice: ${data.error}`); return; }
+                if (data.error) { setError(`Failed to generate lattice: ${data.error}`); onPreviewUpdate?.(null); return; }
                 setLastPolygons(data.polygons);
                 setCenteredIndex(data.centered_index);
+                onPreviewUpdate?.(data.polygons ?? null);
                 onUpdate({ name: selectedLattice, args, row_index: row ?? data.row_index ?? 0, col_index: col ?? data.col_index ?? 0, polygons: data.polygons, centered_index: data.centered_index });
             })
             .catch(e => { if ((e as any)?.name !== 'AbortError') setError(String(e)); })
@@ -176,6 +198,42 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     const filteredLattices = Object.keys(latticesData).filter(name =>
         name.toLowerCase().includes(search.toLowerCase())
     );
+
+    // Curvature handle: fixed at the right-center edge of the last-built lattice's bounding box,
+    // hidden whenever there's nothing to anchor it to, no curvature param on this lattice type, or
+    // auto_curvature is on (curvature would just get overwritten on the next build anyway).
+    const selectedParamsForHandle = latticesData[selectedLattice] ?? [];
+    const curvatureHandle = useMemo<CurvatureHandle | null>(() => {
+        if (!selectedParamsForHandle.some(p => p.name === 'curvature')) return null;
+        if (args['auto_curvature']) return null;
+        if (!lastPolygons || lastPolygons.length === 0) return null;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const poly of lastPolygons) {
+            for (const ring of poly) {
+                for (const [x, y] of ring) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (!isFinite(minX)) return null;
+        const value = typeof args['curvature'] === 'number' ? (args['curvature'] as number) : 0;
+        return {
+            x: maxX,
+            y: (minY + maxY) / 2,
+            value,
+            onDrag: (newValue: number) => setArgs(prev => ({ ...prev, curvature: newValue })),
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedParamsForHandle, args['auto_curvature'], args['curvature'], lastPolygons]);
+
+    useEffect(() => {
+        onCurvatureHandleChange?.(curvatureHandle);
+    }, [curvatureHandle, onCurvatureHandleChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => () => { onCurvatureHandleChange?.(null); onPreviewUpdate?.(null); }, []);
 
     if (isLoading) {
         return (
@@ -236,7 +294,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                     {selectedLattice && (
                         <Button variant="outline-danger" size="sm"
                             style={{ padding: '0 4px', lineHeight: 1.2, fontSize: '0.7rem' }}
-                            onClick={() => { setSelectedLattice(''); setArgs({}); setDropdownOpen(false); }}>
+                            onClick={() => { setSelectedLattice(''); setArgs({}); setDropdownOpen(false); setLastPolygons(null); onPreviewUpdate?.(null); onCurvatureHandleChange?.(null); }}>
                             ×
                         </Button>
                     )}

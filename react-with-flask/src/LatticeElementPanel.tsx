@@ -1,6 +1,6 @@
 import React, { forwardRef } from 'react';
 import { Button } from 'react-bootstrap';
-import LatticeElementForm, { type LatticesData } from './LatticeElementForm';
+import LatticeElementForm, { type LatticesData, type CurvatureHandle } from './LatticeElementForm';
 
 interface LatticeElementPanelProps {
     preloadedLatticesData?: LatticesData;
@@ -10,10 +10,12 @@ interface LatticeElementPanelProps {
     onUpdate?: (latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number }) => void;
     onInsertCenterElement?: (polygons: number[][][][], latticeName: string) => void;
     onInsertLattice?: (polygons: number[][][][], latticeName: string) => void;
+    onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;
+    onPreviewUpdate?: (polygons: number[][][][] | null) => void;
 }
 
 const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>(
-    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice }, ref) => {
+    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice, onCurvatureHandleChange, onPreviewUpdate }, ref) => {
 
         return (
             <div ref={ref} style={{ borderTop: '1px solid #dee2e6', paddingTop: '0.5rem', marginTop: '0.5rem' }}>
@@ -41,6 +43,8 @@ const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>
                             onClose?.();
                         }}
                         onClose={onClose}
+                        onCurvatureHandleChange={onCurvatureHandleChange}
+                        onPreviewUpdate={onPreviewUpdate}
                     />
                 </div>
             </div>

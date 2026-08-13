@@ -10,6 +10,8 @@ import CombinationPanel, { type CombinationOp } from './CombinationPanel';
 import ShapeModulePanel from './ChainModulesPanel';
 import ShapePropsPanel from './ShapePropsPanel';
 import LatticeElementPanel from './LatticeElementPanel';
+import type { CurvatureHandle } from './LatticeElementForm';
+import CurvatureHandleOverlay from './CurvatureHandleOverlay';
 import CreatePatternPanel, { type CreatePatternParams, type ShapeLayerOption, type ImageLayerOption } from './CreatePatternPanel';
 import ShapeToolbar from './ShapeToolbar';
 import TextToolPanel, { svgPathDToRings } from './TextToolPanel';
@@ -598,6 +600,10 @@ function P_Shapes() {
     // SmartShapeForm (insert or update mode) — reported up via onOffsetMarkersChange, rendered
     // by OffsetPointsOverlay. null when the form is closed or the shape has none of the triples.
     const [offsetMarkers, setOffsetMarkers] = useState<OffsetMarker[] | null>(null);
+    // Draggable curvature handle for the currently-open LatticeElementForm — reported up via
+    // onCurvatureHandleChange, rendered by CurvatureHandleOverlay. null when the form is closed,
+    // the lattice type has no curvature param, auto_curvature is on, or nothing's built yet.
+    const [curvatureHandle, setCurvatureHandle] = useState<CurvatureHandle | null>(null);
     const [pickingForChain, setPickingForChain] = useState(false);
     const chainPickCallbackRef = useRef<((id: string | null) => void) | null>(null);
     const tipCacheRef = useRef({
@@ -5346,6 +5352,13 @@ function P_Shapes() {
                             markers={offsetMarkers}
                         />
                     )}
+                    {/* Draggable curvature handle for the currently-open LatticeElementForm */}
+                    {svgIsReady && drawInstance.current && curvatureHandle && (
+                        <CurvatureHandleOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            handle={curvatureHandle}
+                        />
+                    )}
                 </div>
                 {/* Footer */}
                 <ShapeFooter
@@ -5546,6 +5559,8 @@ function P_Shapes() {
                                         onUpdate={handleLatticeUpdate}
                                         onInsertCenterElement={handleInsertCenterElementCb}
                                         onInsertLattice={handleInsertLatticeCb}
+                                        onCurvatureHandleChange={setCurvatureHandle}
+                                        onPreviewUpdate={setGhostPolygons}
                                     />
                             )}
 

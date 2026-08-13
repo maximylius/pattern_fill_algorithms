@@ -322,6 +322,19 @@ for low certainty of being what's wanted).
   state, correctly set inside `handleCreatePattern`'s try/catch/finally — but never passed them as
   `error`/`isRunning` props to `<CreatePatternPanel>`, even though the panel already fully
   implements displaying both. Both were missing-wiring bugs, not missing features.
+- **Lattice curvature (roadmap 3.6): visual draggable on-canvas handle.** New `CurvatureHandleOverlay`
+  component, same interaction shape as the bbox skew handle — horizontal drag distance maps to a
+  curvature delta (`dx * 0.0006`, clamped to ±3). `LatticeElementForm` computes the handle's fixed
+  position (right-center edge of the last-built lattice's bounding box) and reports it up via a new
+  `onCurvatureHandleChange` prop, mirroring `SmartShapeForm`'s existing `onOffsetMarkersChange`
+  convention; hidden whenever the lattice type has no `curvature` param, `auto_curvature` is on (it'd
+  just get overwritten on the next build), or nothing's built yet. Also wired up
+  `LatticeElementForm`'s `onPreviewUpdate` → `setGhostPolygons` — the lattice panel never rendered a
+  live preview on canvas at all before this, unlike the other three shape-editing panels, so the new
+  handle would otherwise sit in empty space with nothing to relate to. Verified end-to-end via
+  Playwright: with the panel's (very large, default `scale=1500`/`ncols=20`) lattice shrunk to fit
+  the default view, the handle renders on top of the now-visible ghost preview, and dragging it 150
+  screen-px moved `curvature` from 0 to ~0.38, matching the sensitivity formula.
 
 ## Testing infrastructure
 
