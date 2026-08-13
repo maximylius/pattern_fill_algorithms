@@ -60,6 +60,8 @@ or listed as done here.
 
 2.47. Right-clicking a toolbar split-button now does the same thing as clicking its dropdown arrow (all 5), instead of showing the browser's context menu.
 
+1.3 / 2.29. `ParamEditorModal` (scalar float/int params) already used `pickBestRandomizer()` to auto-pre-select randomizer type, but `ListItemEditorModal` (list params' "+ Add Randomizer") always defaulted to `randTypes[0]` — whatever happened to be first in the randomizer registry — ignoring the element type entirely. Fixed: threads the list's element type through and uses `pickBestRandomizer()` there too. Follow-up: the low/high (and Seq start/stop) default range seeded from a field's own default value changed from 25%-100% to 50%-100% of it, rounded for int fields.
+
 ---
 
 ## Non-roadmap cleanup
