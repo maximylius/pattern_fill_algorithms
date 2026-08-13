@@ -28,7 +28,7 @@ import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
 import UnifiedLayersPanel from './components/UnifiedLayersPanel';
 import { useUnifiedLayers, type ImageLayerEntry } from './hooks/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
-import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
+import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
 import type { PatternCell } from './svg_shape';
 import type { ShapeRings, SvgShape } from './types';
 import { getPreparedTip, drawStyledLine, computeLinePolygon, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
@@ -4176,12 +4176,16 @@ function P_Shapes() {
         g.classList.add('ghost-overlay');
 
         if (hasPolygons && ghostPolygons) {
-            for (const poly of ghostPolygons) {
-                const svgPoly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-                svgPoly.setAttribute('points',
-                    poly[0].map(([x, y]) => `${x},${y}`).join(' ')
-                );
-                g.appendChild(svgPoly);
+            // Each poly is [exterior, ...holes] (backend polygon format) — rendering only poly[0]
+            // as a plain <polygon> silently dropped every hole, so ring-shaped smart shapes (e.g.
+            // circle rings) previewed as solid fills with no gaps between rings. Build a proper
+            // evenodd <path> per part instead, same construction the real shape rendering uses.
+            for (const poly of backendPolygonsToRings(ghostPolygons)) {
+                if (poly.exterior.length < 2) continue;
+                const svgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                svgPath.setAttribute('d', ringsToPathD([poly]));
+                svgPath.setAttribute('fill-rule', 'evenodd');
+                g.appendChild(svgPath);
             }
         }
 

@@ -335,6 +335,16 @@ for low certainty of being what's wanted).
   Playwright: with the panel's (very large, default `scale=1500`/`ncols=20`) lattice shrunk to fit
   the default view, the handle renders on top of the now-visible ghost preview, and dragging it 150
   screen-px moved `curvature` from 0 to ~0.38, matching the sensitivity formula.
+- **Ghost-preview holes silently dropped for ring-shaped smart shapes.** `P_Shapes.tsx`'s ghost-
+  overlay renderer built one plain `<polygon>` per ghost polygon from `poly[0]` only (the exterior
+  ring), completely ignoring `poly[1..]` (holes) — so any shape whose backend representation uses
+  holes to punch gaps (e.g. `circle_segments`/`circle_sectors`'s concentric rings) previewed as a
+  solid fill with the "empty" space between rings filled in with the preview color, even though the
+  real inserted shape (built via `ringsToPathD`'s evenodd `<path>`, same as every other shape on
+  canvas) was already correct. Fixed the ghost renderer to go through the same
+  `backendPolygonsToRings` + `ringsToPathD` construction, one evenodd `<path>` per polygon part.
+  Verified directly: the ghost path for `circle_segments` now has 2 subpaths (exterior + a hole
+  ring) instead of 1.
 
 ## Testing infrastructure
 
