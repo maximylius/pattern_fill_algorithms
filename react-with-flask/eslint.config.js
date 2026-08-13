@@ -26,7 +26,15 @@ export default defineConfig([
     },
     rules: {
       'no-unused-vars': 'off',
-      '@typescript-eslint/no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      '@typescript-eslint/no-unused-vars': ['error', {
+        varsIgnorePattern: '^[A-Z_]',
+        // The codebase already prefixes intentionally-unused params/catch bindings with `_`
+        // (e.g. `_id`, `_shapeId`, `_e`) — varsIgnorePattern only covers var/let/const
+        // declarations, not function args or catch clauses, so that convention wasn't actually
+        // being recognized until now.
+        argsIgnorePattern: '^_',
+        caughtErrorsIgnorePattern: '^_',
+      }],
       '@typescript-eslint/no-explicit-any': 'warn',
     },
   },

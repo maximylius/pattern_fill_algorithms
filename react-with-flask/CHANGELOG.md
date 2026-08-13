@@ -382,6 +382,42 @@ for low certainty of being what's wanted).
     this session) and `npx tsc --noEmit` for the frontend half (net effect: 8 fewer pre-existing
     type errors in `ReactivePicker.tsx`, from tightening `ReactiveValue.easing_kwargs`'s type instead
     of leaving it as an untyped index-signature fallback).
+- **`P_Shapes.tsx` "Problems" cleanup: 89 → 43, all remaining are warnings.** Was 41 eslint errors +
+  2 `tsc` type errors + 46 eslint warnings.
+  - `eslint.config.js`: `@typescript-eslint/no-unused-vars` only ignored `^[A-Z_]`-prefixed
+    `var`/`let`/`const` declarations (`varsIgnorePattern`) — it had no `argsIgnorePattern`/
+    `caughtErrorsIgnorePattern`, so the codebase's own established convention of prefixing
+    intentionally-unused function params and catch bindings with `_` (`_id`, `_shapeId`, `_e`, ...)
+    wasn't actually being recognized, and every one of those was flagged as an error. Added both
+    patterns once in the shared config instead of touching every call site individually — fixed 8
+    errors immediately, project-wide.
+  - `tsc`: the two long-standing `ShapeOriginData` narrowing errors (`textParams`/`chainNode`
+    accessed without first checking `origin.type`) — fixed by actually narrowing on `type` before
+    reading the variant-specific field, instead of the unchecked optional-chain that used to paper
+    over it.
+  - Removed genuinely dead code: 3 unused module-level helper functions (`computeShapeTransform`,
+    `scalePointsAroundCentroid`, `skewPointsAroundCentroid` — superseded by the inline rotate/skew
+    math in `processTransformDrag`), an unused import, several unused refs/state pairs left over
+    from the tab-based panel system replacing an older show/hide-boolean one
+    (`showCreatePattern`/`setShowCreatePattern`, `showLatticeElement`/`setShowLatticeElement`,
+    `eraserActionsRef`, `uniActiveLayer`, plus partially-unused pairs like `zoomStr`/`showTextTool`
+    where only one half of the pair was dead), two no-op stub functions
+    (`startSelectionRect`/`startSelectionFreehand`), an unused destructure, an unused dead-code
+    hole-punching helper (`createHoleInShape`), a write-only `flipX`/`flipY` tracking pair that was
+    never read, and an empty `catch {}` (added a comment documenting the intentional silent-fail,
+    satisfying `no-empty` without changing behavior).
+  - Found and flagged (not silently fixed) two real functional gaps surfaced by this pass, logged
+    in README as separate items since fixing either is a bigger call than a lint cleanup: the
+    "Difference" shape-combination op (`substract_shapes`) is a `console.log`-only stub with no
+    backing `/api/shapes/difference` route at all; and a fully-built `handlePaste` implementation
+    was sitting completely unused next to a working, separate inline duplicate that's what Ctrl+V
+    actually calls (removed the dead duplicate, left the live one untouched).
+  - Left all 43 remaining warnings alone: `no-explicit-any` (needs a real type picked per call site)
+    and `react-hooks/exhaustive-deps` (this file has already produced real infinite-render bugs this
+    session from touching drag/mousedown effect dependencies without care — not a risk worth taking
+    in an unprompted cleanup pass).
+  - Verified with `npx tsc --noEmit` (P_Shapes.tsx: 0 errors) and a throwaway Playwright smoke test
+    exercising draw, select-all, copy, paste, undo, and corner-handle resize — all unchanged.
 
 ## Testing infrastructure
 

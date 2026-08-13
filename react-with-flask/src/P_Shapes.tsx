@@ -31,7 +31,7 @@ import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
 import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
 import type { PatternCell } from './svg_shape';
 import type { ShapeRings, SvgShape } from './types';
-import { getPreparedTip, drawStyledLine, computeLinePolygon, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
+import { getPreparedTip, drawStyledLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import { nextShapeLabel } from './utils/shapeLabels';
 import type {
@@ -71,21 +71,6 @@ const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
  *  Polygons arriving from the API are already scaled by SHAPE_SCALE — no further
  *  scaling is applied here; only a centering translation. */
 const SHAPE_SCALE = 1//000; // must match SHAPE_SCALE in api.py
-
-function computeShapeTransform(polygons: number[][][][], _zoom: number, viewBoxCenter: { x: number; y: number }) {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    polygons.forEach(part => part[0].forEach(([x, y]) => {
-        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-    }));
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-    return {
-        scale: 1,
-        tx: viewBoxCenter.x - cx,
-        ty: viewBoxCenter.y - cy,
-    };
-}
-
 
 function rotatePointsAround(points: Point[], angleDeg: number, cx: number, cy: number): Point[] {
     const rad = (angleDeg * Math.PI) / 180;
@@ -179,26 +164,6 @@ function getOriginForPoints(points: Point[], origin: string): [number, number] {
         default:             return [(minX + maxX) / 2, (minY + maxY) / 2]; // 'center'
     }
 }
-
-function scalePointsAroundCentroid(points: Point[], xfact: number, yfact: number): Point[] {
-    if (points.length === 0) return points;
-    const cx = points.reduce((s, [x]) => s + x, 0) / points.length;
-    const cy = points.reduce((s, [, y]) => s + y, 0) / points.length;
-    return points.map(([x, y]) => [cx + (x - cx) * xfact, cy + (y - cy) * yfact]);
-}
-
-function skewPointsAroundCentroid(points: Point[], xsDeg: number, ysDeg: number): Point[] {
-    if (points.length === 0) return points;
-    const cx = points.reduce((s, [x]) => s + x, 0) / points.length;
-    const cy = points.reduce((s, [, y]) => s + y, 0) / points.length;
-    const tanX = Math.tan((xsDeg * Math.PI) / 180);
-    const tanY = Math.tan((ysDeg * Math.PI) / 180);
-    return points.map(([x, y]) => [
-        x + tanX * (y - cy),
-        y + tanY * (x - cx),
-    ]);
-}
-
 
 /** Generate polygon points for a dumb shape from anchor to current cursor. */
 /** Rotate `points` by `angleDeg` around `center`. No-op for angleDeg === 0. */
@@ -439,12 +404,11 @@ function P_Shapes() {
     const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices'>('shapes');
     const [linePenOptions, setLinePenOptions] = useState<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
     const linePenOptionsRef = useRef<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
-    const eraserActionsRef = useRef<Array<{ type: string; data: any }>>([]);
     const isErasingRef = useRef(false);
     // ── Unified layers ────────────────────────────────────────────────────────
     const {
         layers: uniLayers, setLayers: setUniLayers,
-        activeId: uniActiveId, activeLayer: uniActiveLayer,
+        activeId: uniActiveId,
         activeImageLayer,
         isImageMode,
         allHidden: uniAllHidden,
@@ -492,17 +456,16 @@ function P_Shapes() {
     const [showGrid, setShowGrid] = useState<boolean>(true);
     const [showImageBackground, setShowImageBackground] = useState<boolean>(true);
     const [zoom, setZoom] = useState<number>(4);
-    const [zoomStr, setZoomStr] = useState('4');
+    const [, setZoomStr] = useState('4');
     const zoomInputActiveRef = useRef(false);
     const [viewBoxCenter, setViewBoxCenter] = useState<{x: number, y: number}>({x: 0, y: 0});
     const [isPanning, setIsPanning] = useState<boolean>(false);
     const panStartRef = useRef<{ x: number; y: number } | null>(null);
     const [svgIsReady, setSvgIsReady] = useState<boolean>(false);
-    const [showSmartShapeForm, setShowSmartShapeForm] = useState<boolean>(false);
-    const [showShapeModule, setShowShapeModule] = useState<boolean>(false);
-    const [showTextTool, setShowTextTool] = useState<boolean>(false);
+    const [showSmartShapeForm] = useState<boolean>(false);
+    const [showShapeModule] = useState<boolean>(false);
+    const [, setShowTextTool] = useState<boolean>(false);
     const [editTextShapeId, setEditTextShapeId] = useState<string | null>(null);
-    const [showCreatePattern, setShowCreatePattern] = useState<boolean>(false);
     const [createPatternRunning, setCreatePatternRunning] = useState<boolean>(false);
     const [createPatternError, setCreatePatternError] = useState<string | null>(null);
     const [lastLatticeId, setLastLatticeId] = useState<string | null>(null);
@@ -546,9 +509,8 @@ function P_Shapes() {
     useEffect(() => {
         setGhostPolygons(null);
         setGhostTextPathD(null);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+         
     }, [activeTab]);
-    const [showLatticeElement, setShowLatticeElement] = useState<boolean>(true);
     const [latticePanelCollapsed, setLatticePanelCollapsed] = useState<boolean>(false);
     const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Kairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
     const [latticeElementParams, setLatticeElementParams] = useState<Record<string, any>>({});
@@ -726,7 +688,7 @@ function P_Shapes() {
             });
             setPreGeneratedLattices(generated);
         }).catch(console.error);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
     }, []);
 
     // Keep refs in sync so drawing-handler closures can read current values without re-registering
@@ -1253,7 +1215,7 @@ function P_Shapes() {
                     } else {
                         shape.shapeInstance.node.classList.remove('hovered');
                     }
-                } catch (err) {
+                } catch (_err) {
                     console.warn("Konnte Stroke nicht anwenden für Shape:", shape.shapeInstance.node.classList);
                 }
             }
@@ -1309,7 +1271,7 @@ function P_Shapes() {
                     } else {
                         shape.shapeInstance.node.classList.remove('selected');
                     }
-                } catch (err) {
+                } catch (_err) {
                     console.warn("Konnte Stroke nicht anwenden für Shape:", shape.shapeInstance.node.classList);
                 }
             }
@@ -1562,7 +1524,7 @@ function P_Shapes() {
         let anchor_y: number | null = null;
         const timestamp = { t0: 0 };
 
-        const getBoundaryShapePoints = (kind: DumbShapeKind, x1: number, y1: number, x2: number, y2: number, nSegments:number=64): Point[] => {
+        const getBoundaryShapePoints = (kind: DumbShapeKind, x1: number, y1: number, x2: number, y2: number): Point[] => {
             if (kind === 'circle' || kind === 'ellipse') {
                 const centerX = (x1 + x2) / 2;
                 const centerY = (y1 + y2) / 2;
@@ -1815,7 +1777,9 @@ function P_Shapes() {
                             console.log("line-rings",rings)
                         }
                     }
-                } catch {}
+                } catch {
+                    // Smoothing fetch failed — fall back to the un-smoothed rings already computed above.
+                }
             }
 
             preview?.remove();
@@ -2069,45 +2033,43 @@ function P_Shapes() {
                 let newMaxX = startBbox.maxX;
                 let newMinY = startBbox.minY;
                 let newMaxY = startBbox.maxY;
-                let flipX = false;
-                let flipY = false;
 
                 // Corner dragging (all 4 corners)
                 if (corner === 'nw' || corner === 'sw') {
                     if (newX < startBbox.maxX) newMinX = newX;
-                    else { newMinX = startBbox.maxX; newMaxX = newX; flipX = true; }
+                    else { newMinX = startBbox.maxX; newMaxX = newX; }
                 }
                 if (corner === 'ne' || corner === 'se') {
                     if (newX > startBbox.minX) newMaxX = newX;
-                    else { newMaxX = startBbox.minX; newMinX = newX; flipX = true; }
+                    else { newMaxX = startBbox.minX; newMinX = newX; }
                 }
                 if (corner === 'nw' || corner === 'ne') {
                     if (newY < startBbox.maxY) newMinY = newY;
-                    else { newMinY = startBbox.maxY; newMaxY = newY; flipY = true; }
+                    else { newMinY = startBbox.maxY; newMaxY = newY; }
                 }
                 if (corner === 'sw' || corner === 'se') {
                     if (newY > startBbox.minY) newMaxY = newY;
-                    else { newMaxY = startBbox.minY; newMinY = newY; flipY = true; }
+                    else { newMaxY = startBbox.minY; newMinY = newY; }
                 }
 
                 // Edge midpoint dragging (vertical stretching only)
                 if (corner === 'n') {
                     if (newY < startBbox.maxY) newMinY = newY;
-                    else { newMinY = startBbox.maxY; newMaxY = newY; flipY = true; }
+                    else { newMinY = startBbox.maxY; newMaxY = newY; }
                 }
                 if (corner === 's') {
                     if (newY > startBbox.minY) newMaxY = newY;
-                    else { newMaxY = startBbox.minY; newMinY = newY; flipY = true; }
+                    else { newMaxY = startBbox.minY; newMinY = newY; }
                 }
 
                 // Edge midpoint dragging (horizontal stretching only)
                 if (corner === 'w') {
                     if (newX < startBbox.maxX) newMinX = newX;
-                    else { newMinX = startBbox.maxX; newMaxX = newX; flipX = true; }
+                    else { newMinX = startBbox.maxX; newMaxX = newX; }
                 }
                 if (corner === 'e') {
                     if (newX > startBbox.minX) newMaxX = newX;
-                    else { newMaxX = startBbox.minX; newMinX = newX; flipX = true; }
+                    else { newMaxX = startBbox.minX; newMinX = newX; }
                 }
 
                 // Update drag preview
@@ -2869,14 +2831,13 @@ function P_Shapes() {
 
         let isDrawing = false;
         let eraserPath: Point[] = [];
-        let affectedShapeIds: Set<ShapeId> = new Set();
+        const affectedShapeIds: Set<ShapeId> = new Set();
         let deletedShapeIds: ShapeId[] = [];
         // Full records for anything deleted this stroke — a bare id isn't enough to restore a
         // shape on undo, and by the time handleEraserMouseUp ran, shapesRef.current[id] had
         // already been deleted, so re-deriving records from there always came up empty.
         let deletedRecords: ShapeRecord[] = [];
         let modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
-        let eraserPathElement: any = null;
         let cursorCircle: any = null;
 
         const handleEraserMouseDown = (e: MouseEvent) => {
@@ -3173,7 +3134,6 @@ function P_Shapes() {
 
     // Helper function to check if a point is inside a shape using ray casting
     const isPointInShape = (point: Point, rings: ShapeRings): boolean => {
-        const [px, py] = point;
         for (const ring of rings) {
             if (isPointInRing(point, ring.exterior)) {
                 // Check if inside any hole
@@ -3213,18 +3173,6 @@ function P_Shapes() {
         const [x1, y1] = p1;
         const [x2, y2] = p2;
         return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2);
-    };
-
-    // Helper function to create a hole in a shape
-    const createHoleInShape = (rings: ShapeRings, path: Point[]): ShapeRings => {
-        // Simplified: add the path as a hole to the first ring
-        if (rings.length === 0 || path.length < 3) return rings;
-        const newRings = [...rings];
-        newRings[0] = {
-            ...newRings[0],
-            holes: [...newRings[0].holes, path]
-        };
-        return newRings;
     };
 
     // Helper function to check if rings are equal
@@ -3610,20 +3558,6 @@ function P_Shapes() {
         });
     };
 
-    const rotateAll = (angle: number, originType: OriginType = 'action') => {
-        Object.entries(shapes).forEach(([_shapeId, shape]) => {
-            const r = (shape.shapeInstance.transform().rotate || 0) + angle;
-            shape.shapeInstance.animate(300).transform({ rotate: r });
-        });
-        if (originType === 'action') {
-            pushUndoableAction({
-                label: 'ROTATE_ALL',
-                undo: () => rotateAll(-angle, 'undo'),
-                redo: () => rotateAll(angle, 'redo'),
-            });
-        }
-    };
-
     const clearAll = (originType: OriginType = 'action') => {
         if (originType === 'action') {
             const clearedShapes: ShapesDict = { ...shapes };
@@ -3643,9 +3577,6 @@ function P_Shapes() {
         setShapes({});
         setCurrentShape(null);
     };
-
-    const startSelectionRect = () => {};
-    const startSelectionFreehand = () => {};
 
     const merge_shapes = (triggerIds: ShapeId[]) => {
         const allIds = Array.from(new Set([...triggerIds, ...selectedShapeIds.map(([id]) => id)]))
@@ -3919,7 +3850,12 @@ function P_Shapes() {
         setSelectedShapeIds([[id, [], []], ...newRecords.map(r => [r.id, [], []] as SelectedShapeEntry)]);
     };
 
-    const substract_shapes = (pos_id: ShapeId, substract_ids: ShapeId[], keep_pos = true, keep_substract_ids = true) => {
+    // Stub only — logs and does nothing. Unlike union_shapes below, there's no backend endpoint
+    // for this (no /api/shapes/difference or similar route exists yet), so the "Difference"
+    // combination op is currently a complete no-op in the UI. Flagged in README as a found gap
+    // rather than guessed at here, since keep_pos/keep_substract_ids' intended semantics aren't
+    // obvious from this stub alone.
+    const substract_shapes = (pos_id: ShapeId, substract_ids: ShapeId[], _keep_pos = true, _keep_substract_ids = true) => {
         console.log("Substracting shapes:", substract_ids, "from", pos_id);
     };
 
@@ -4476,32 +4412,6 @@ function P_Shapes() {
         setSelectedShapeIds([]);
     }, [selectedShapeIds, shapes]);
 
-    const handlePaste = useCallback(() => {
-        if (!clipboard || clipboard.length === 0 || !drawInstance.current) return;
-        // Compute centroid of all clipboard exterior points combined
-        const allPts = clipboard.flatMap(c => c.rings.flatMap(r => r.exterior));
-        const cx = allPts.reduce((s, [x]) => s + x, 0) / allPts.length;
-        const cy = allPts.reduce((s, [, y]) => s + y, 0) / allPts.length;
-        const dx = viewBoxCenter.x - cx;
-        const dy = viewBoxCenter.y - cy;
-
-        const ts = Date.now();
-        const existingLabels = Object.values(shapes).map(s => s.label ?? '');
-        const shapeObjArr: ShapeObjItem[] = clipboard.map((c, idx) => {
-            const movedRings: ShapeRings = c.rings.map(({ exterior, holes }) => ({
-                exterior: exterior.map(([x, y]) => [x + dx, y + dy] as Point),
-                holes: holes.map(hole => hole.map(([x, y]) => [x + dx, y + dy] as Point)),
-            }));
-            const inst = createSvgShape(getActiveContainer(),movedRings);
-            (inst.node as SVGElement).classList.add(c.shapeClass);
-            const baseLabel = c.label ?? c.shapeClass;
-            const newLabel = nextShapeLabel(baseLabel, existingLabels);
-            existingLabels.push(newLabel);
-            return { shapeInstance: inst, shapeClass: c.shapeClass, id: (ts + idx).toString(), label: newLabel };
-        });
-        createShapes(new MouseEvent('click'), shapeObjArr);
-    }, [clipboard, viewBoxCenter, shapes, drawInstance]);
-
     const handleRotateSelected = useCallback((angleDeg: number) => {
         const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
         if (rotCenterMode === 'group' && ids.length > 1) {
@@ -4718,7 +4628,7 @@ function P_Shapes() {
                     // Build updated args: merge realizations so the module re-executes
                     // with the same concrete values (no double-randomize on next chain run)
                     const prevOrigin = shape.origin as { type: 'smart'; shapeName: string; args: Record<string, unknown> };
-                    let updatedArgs = { ...prevOrigin.args } as Record<string, unknown>;
+                    const updatedArgs = { ...prevOrigin.args } as Record<string, unknown>;
                     if (realizations) {
                         for (const [k, realized] of Object.entries(realizations)) {
                             const existing = updatedArgs[k];
@@ -5510,7 +5420,10 @@ function P_Shapes() {
                                     onClose={() => setActiveTab('props')}
                                     onPreviewUpdate={d => setGhostTextPathD(d)}
                                     onInsert={(params, pathD) => insertTextShape(params, pathD, editTextShapeId ?? undefined)}
-                                    initialParams={editTextShapeId ? shapes[editTextShapeId]?.origin?.textParams : undefined}
+                                    initialParams={(() => {
+                                        const origin = editTextShapeId ? shapes[editTextShapeId]?.origin : undefined;
+                                        return origin?.type === 'text' ? origin.textParams : undefined;
+                                    })()}
                                 />
                             )}
 
@@ -5544,7 +5457,11 @@ function P_Shapes() {
                                     defaultBindCellId={lastLatticeCenterId}
                                     onStartPicking={onStartChainPicking}
                                     onHoverShape={onChainHoverShape}
-                                    selectedModuleOrigin={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin?.chainNode : undefined}
+                                    selectedModuleOrigin={(() => {
+                                        if (selectedShapeIds.length !== 1) return undefined;
+                                        const origin = shapes[selectedShapeIds[0][0]]?.origin;
+                                        return origin?.type === 'module' ? origin.chainNode : undefined;
+                                    })()}
                                     onUpdateModule={updateModuleShape}
                                     onPreviewUpdate={setGhostPolygons}
                                     onRerollShapes={handleModuleReroll}
