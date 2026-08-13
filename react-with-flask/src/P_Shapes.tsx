@@ -1368,7 +1368,24 @@ function P_Shapes() {
                 console.log("Time elapsed:", Date.now() - timestamp.t0, "Points drawn:", points.length);
                 poly.draw('done');
                 poly.draw('stop');
-                if (Date.now() - timestamp.t0 < 300 && points.length < 10) {
+                // svg.draw.js's 'done'/'stop' finalize step reconciles the polygon against its
+                // own internal point-tracking, which was never updated by our manual poly.plot()
+                // calls above (we drive this tool's points ourselves, bypassing the plugin's
+                // normal add-point flow) — that mismatch silently drops the last plotted point
+                // (e.g. a rectangle selection ends up a 3-point triangle missing one corner,
+                // undercovering the intended selection area). Re-plot from our own `points` to
+                // guarantee the DOM stays in sync with what we actually drew.
+                poly.plot(points);
+                // "Was this just a click, not a real drag" heuristic: for freehand tracing,
+                // points.length grows with drag distance/duration, so a low count means a tap.
+                // rectangle-selection always plots exactly 4 corner points regardless of drag
+                // distance, so points.length is useless there — use the actual diagonal drag
+                // distance instead, otherwise a fast-but-real rectangle drag gets discarded as
+                // an accidental click and the selection silently does nothing.
+                const isTrivialClick = Date.now() - timestamp.t0 < 300 && (isRectSelection
+                    ? Math.hypot(points[2][0] - points[0][0], points[2][1] - points[0][1]) < 5
+                    : points.length < 10);
+                if (isTrivialClick) {
                     (poly.node as unknown as Element).remove();
                 } else {
                     // Handle substract mode (Substract Polygon) — never for a selection tool,
