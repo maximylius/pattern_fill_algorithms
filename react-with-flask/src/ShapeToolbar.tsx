@@ -181,7 +181,8 @@ export default function ShapeToolbar({
 }: ShapeToolbarProps) {
     const [vertexSubmenuOpen, setVertexSubmenuOpen] = React.useState(false);
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
-    const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection' || shapeType === 'click-only-selection';
+    const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection';
+    const clickOnlyActive = shapeType === 'click-only-selection';
     const outlineActive = shapeType === 'freehand' || shapeType === 'click-poly';
     const lineActive = shapeType === 'draw-line' || shapeType === 'click-line';
     const endingClickOutline = shapeType === 'click-poly' && !!currentShape;
@@ -194,11 +195,18 @@ export default function ShapeToolbar({
                 <MdPanTool />
             </ToolBtn>
 
-            {/* Selection split button (moved to 2nd position) */}
+            {/* Click-only selection — ungrouped from the selection split button into its own
+                tool, sitting between Pan and Selection (it has no sub-options of its own, so a
+                split button was never actually needed for it). */}
+            <ToolBtn tip="Select (Click)" active={clickOnlyActive} onClick={() => setShapeType('click-only-selection')} testId="tool-click-select">
+                <FaMousePointer />
+            </ToolBtn>
+
+            {/* Selection split button — Freehand / Rectangle only now */}
             <div ref={selectionMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={
                     <Tooltip>
-                        {selectionTool === 'freehand-selection' ? 'Select (Freehand)' : selectionTool === 'click-only-selection' ? 'Select (Click)' : 'Select (Rectangle)'} · {selectionMode}
+                        {selectionTool === 'freehand-selection' ? 'Select (Freehand)' : 'Select (Rectangle)'} · {selectionMode}
                     </Tooltip>
                 }>
                     <Button variant="link" onClick={() => setShapeType(selectionTool)}
@@ -209,7 +217,7 @@ export default function ShapeToolbar({
                         color: selActive ? '#0d6efd' : '#555',
                         background: selActive ? 'rgba(13,110,253,0.12)' : 'transparent',
                     }}>
-                        {selectionTool === 'freehand-selection' ? <GiLasso /> : selectionTool === 'click-only-selection' ? <FaMousePointer /> : <MdOutlineTabUnselected />}
+                        {selectionTool === 'freehand-selection' ? <GiLasso /> : <MdOutlineTabUnselected />}
                     </Button>
                 </OverlayTrigger>
                 <button onClick={() => setSelectionMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
@@ -218,7 +226,6 @@ export default function ShapeToolbar({
                         {([
                             { kind: 'rectangle-selection' as const,  label: 'Rectangle', icon: <MdOutlineTabUnselected /> },
                             { kind: 'freehand-selection' as const,   label: 'Freehand',  icon: <GiLasso /> },
-                            { kind: 'click-only-selection' as const, label: 'Click Only', icon: <FaMousePointer /> },
                         ]).map(({ kind, label, icon }) => (
                             <button key={kind}
                                 onClick={() => { setSelectionTool(kind); setShapeType(kind); setSelectionMenuOpen(false); }}
