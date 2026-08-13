@@ -28,7 +28,7 @@ import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
 import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
 import type { PatternCell } from './svg_shape';
 import type { ShapeRings, SvgShape } from './types';
-import { getPreparedTip, drawStyledLine, computeLinePolygon, splitShapeByLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
+import { getPreparedTip, drawStyledLine, computeLinePolygon, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import { nextShapeLabel } from './utils/shapeLabels';
 import type {
@@ -369,7 +369,7 @@ function P_Shapes() {
     const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
     const selectionMenuRef = useRef<HTMLDivElement>(null);
     const selectionModeRef = useRef<SelectionMode>('touched');
-    const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices' | 'line-split'>('shapes');
+    const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices'>('shapes');
     const [linePenOptions, setLinePenOptions] = useState<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
     const linePenOptionsRef = useRef<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
     const [eraserMenuOpen, setEraserMenuOpen] = useState(false);
@@ -419,13 +419,6 @@ function P_Shapes() {
         shapeLayerGroupsRef.current.get(uniActiveIdRef.current) ?? drawInstance.current!;
 
     const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
-    // Roadmap 2.17 (polygon cutter / "Split by Line" eraser mode): which polygons the cutting
-    // line can split, and whether its endpoints snap to their vertices. Selected-only + snap-on
-    // is the default (matches the roadmap's "default True for selected Polygons"); switching to
-    // all-visible defaults snap off ("default False: all visible Polygons") but stays user-toggleable.
-    const [lineSplitScope, setLineSplitScope] = useState<'selected' | 'all'>('selected');
-    const [lineSplitSnap, setLineSplitSnap] = useState(true);
-    const [lineSplitSnapRadius, setLineSplitSnapRadius] = useState(20);
     const [substractMode, setSubstractMode] = useState(false);
     const [latticeMenuOpen, setLatticeMenuOpen] = useState(false);
     const latticeMenuRef = useRef<HTMLDivElement>(null);
@@ -2663,110 +2656,6 @@ function P_Shapes() {
                         });
                     },
                 });
-            } else if (eraserMode === 'line-split' && eraserPath.length >= 2) {
-                // Roadmap 2.17: only cut polygons in scope (selected, by default, or all visible),
-                // and — when enabled — snap the cutting line's endpoints to the nearest vertex of
-                // any in-scope polygon within the snap radius.
-                const candidateEntries = Object.entries(shapesRef.current).filter(([shapeId, rec]) => {
-                    if (rec.shapeClass !== 'dumb-shape') return false;
-                    if (lineSplitScope === 'selected') {
-                        return selectedShapeIdsRef.current.some(([id]) => id === shapeId);
-                    }
-                    return true;
-                });
-                const snapToNearestVertex = (pt: Point): Point => {
-                    if (!lineSplitSnap) return pt;
-                    let best: Point | null = null;
-                    let bestDist = lineSplitSnapRadius;
-                    for (const [, rec] of candidateEntries) {
-                        for (const ring of rec.shapeInstance.rings) {
-                            for (const v of ring.exterior) {
-                                const d = Math.hypot(v[0] - pt[0], v[1] - pt[1]);
-                                if (d < bestDist) { bestDist = d; best = v; }
-                            }
-                        }
-                    }
-                    return best ?? pt;
-                };
-
-                const lineStart = snapToNearestVertex(eraserPath[0]);
-                const lineEnd = snapToNearestVertex(eraserPath[eraserPath.length - 1]);
-                const splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> = [];
-
-                for (const [shapeId, shapeRecord] of candidateEntries) {
-                    const result = splitShapeByLine(shapeRecord.shapeInstance.rings, lineStart, lineEnd);
-                    if (!result) continue;
-
-                    const [rings1, rings2] = result;
-                    const id1 = `${Date.now()}_split1_${shapeId}`;
-                    const id2 = `${Date.now()}_split2_${shapeId}`;
-
-                    const inst1 = createSvgShape(getActiveContainer(),rings1);
-                    const inst2 = createSvgShape(getActiveContainer(),rings2);
-                    (inst1.node as SVGElement).classList.add('dumb-shape');
-                    (inst2.node as SVGElement).classList.add('dumb-shape');
-                    addHoverListeners(inst1, id1);
-                    addHoverListeners(inst2, id2);
-
-                    const rec1: ShapeRecord = { id: id1, shapeClass: 'dumb-shape', shapeInstance: inst1, label: `${shapeRecord.label ?? 'Shape'} A` };
-                    const rec2: ShapeRecord = { id: id2, shapeClass: 'dumb-shape', shapeInstance: inst2, label: `${shapeRecord.label ?? 'Shape'} B` };
-
-                    shapeRecord.shapeInstance.remove();
-                    delete shapesRef.current[shapeId as ShapeId];
-
-                    splitResults.push({ original: shapeRecord, created: [rec1, rec2] });
-                }
-
-                if (splitResults.length > 0) {
-                    setShapes(prev => {
-                        const next = { ...prev };
-                        for (const { original, created: [rec1, rec2] } of splitResults) {
-                            delete next[original.id];
-                            next[rec1.id] = rec1;
-                            next[rec2.id] = rec2;
-                        }
-                        return next;
-                    });
-
-                    pushUndoableAction({
-                        label: 'SPLIT_SHAPES',
-                        undo: () => {
-                            for (const { original, created: [rec1, rec2] } of splitResults) {
-                                rec1.shapeInstance.hide();
-                                rec2.shapeInstance.hide();
-                                elementToShapeIdRef.current.set(original.shapeInstance.node, original.id);
-                                original.shapeInstance.show();
-                            }
-                            setShapes(prev => {
-                                const next = { ...prev };
-                                for (const { original, created: [rec1, rec2] } of splitResults) {
-                                    delete next[rec1.id];
-                                    delete next[rec2.id];
-                                    next[original.id] = original;
-                                }
-                                return next;
-                            });
-                        },
-                        redo: () => {
-                            for (const { original, created: [rec1, rec2] } of splitResults) {
-                                original.shapeInstance.hide();
-                                elementToShapeIdRef.current.set(rec1.shapeInstance.node, rec1.id);
-                                elementToShapeIdRef.current.set(rec2.shapeInstance.node, rec2.id);
-                                rec1.shapeInstance.show();
-                                rec2.shapeInstance.show();
-                            }
-                            setShapes(prev => {
-                                const next = { ...prev };
-                                for (const { original, created: [rec1, rec2] } of splitResults) {
-                                    delete next[original.id];
-                                    next[rec1.id] = rec1;
-                                    next[rec2.id] = rec2;
-                                }
-                                return next;
-                            });
-                        },
-                    });
-                }
             }
 
             eraserPath = [];
@@ -2819,7 +2708,7 @@ function P_Shapes() {
                 cursorCircle = null;
             }
         };
-    }, [shapeType, eraserMode, vertexRemovalRadius, lineSplitScope, lineSplitSnap, lineSplitSnapRadius]);
+    }, [shapeType, eraserMode, vertexRemovalRadius]);
 
     // Auto-collapse lattice panel when other panels open
     useEffect(() => {
@@ -4746,9 +4635,6 @@ function P_Shapes() {
                 eraserMenuOpen={eraserMenuOpen} setEraserMenuOpen={setEraserMenuOpen}
                 eraserMenuRef={eraserMenuRef}
                 vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
-                lineSplitScope={lineSplitScope} setLineSplitScope={setLineSplitScope}
-                lineSplitSnap={lineSplitSnap} setLineSplitSnap={setLineSplitSnap}
-                lineSplitSnapRadius={lineSplitSnapRadius} setLineSplitSnapRadius={setLineSplitSnapRadius}
                 substractMode={substractMode} setSubstractMode={setSubstractMode}
                 linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
                 shapes={shapes}
