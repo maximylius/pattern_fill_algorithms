@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect, memo } from 'react';
+import React, { useMemo, useEffect, useLayoutEffect, useRef, memo } from 'react';
 import { createPortal } from 'react-dom';
 import type { ShapesDict, SelectedShapeEntry } from './types';
 import { allExteriorPoints } from './svg_shape';
@@ -61,6 +61,19 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
 
     const bbox = useMemo(() => computeBoundingBox(shapes, ids), [shapes, ids]);
 
+    // SVG has no z-index — paint order is DOM order. The per-vertex edit-point handles
+    // (rendered elsewhere) can end up after us in the DOM and sit exactly on top of a bbox
+    // corner handle whenever a shape's vertex coincides with its own bbox corner (e.g. any
+    // rectangle), silently swallowing the resize-handle's clicks. Force this group to always be
+    // the last child of the SVG root so it always paints (and hit-tests) on top.
+    const groupRef = useRef<SVGGElement | null>(null);
+    useLayoutEffect(() => {
+        const g = groupRef.current;
+        if (g && g.parentNode && g.parentNode.lastElementChild !== g) {
+            g.parentNode.appendChild(g);
+        }
+    });
+
     // Set up global mouseup listener to end drag
     useEffect(() => {
         if (!dragPreview) return; // Only listen when actively dragging
@@ -73,7 +86,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
         return () => window.removeEventListener('mouseup', handleMouseUp);
     }, [dragPreview, onDragEnd]);
 
-    if (ids.length < 2 || !bbox) return null;
+    if (ids.length < 1 || !bbox) return null;
 
     const handleMouseDown = (corner: BboxDragState['corner']) => (e: React.MouseEvent) => {
         e.preventDefault();
@@ -101,7 +114,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     const displayBbox = dragPreview || bbox;
 
     return createPortal(
-        <g className='selected-shapes-bbox'>
+        <g className='selected-shapes-bbox' ref={groupRef}>
             {/* Old bounding box (greyed out during drag) */}
             {dragPreview && (
                 <rect

@@ -4765,8 +4765,8 @@ function P_Shapes() {
                             </svg>
                         );
                     })()}
-                    {/* Bounding box overlay for multiple selected shapes */}
-                    {svgIsReady && drawInstance.current && selectedShapeIds.length >= 2 && (
+                    {/* Bounding box overlay — resize handles, single shape or multi-select */}
+                    {svgIsReady && drawInstance.current && selectedShapeIds.length >= 1 && (
                         <BoundingBoxOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             selectedShapeIds={selectedShapeIds}
