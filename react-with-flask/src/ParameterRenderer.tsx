@@ -477,7 +477,7 @@ export function DictEditor({ value, onChange }: { value: unknown; onChange: (v: 
 // NumericInput — local string state, deferred validation, red border on invalid
 // ---------------------------------------------------------------------------
 
-function NumericInput({
+export function NumericInput({
     value,
     onChange,
     isFloat,

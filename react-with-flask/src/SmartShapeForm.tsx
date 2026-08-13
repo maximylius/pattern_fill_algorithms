@@ -4,7 +4,7 @@ import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-boo
 import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
-import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, parseToken, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
+import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, parseToken, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, NumericInput, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
 import { ReactivePicker, ReactiveLayersContext, type LayerOption } from './ReactivePicker';
 import ParamEditorModal from './ParamEditorModal';
 import { CalcPicker, isCalculationValue, type CalculationValue } from './CalcPicker';
@@ -502,18 +502,17 @@ function renderInput(
                 onChange={e => onChange(e.target.checked)} />;
         }
         const nullable = info.has_default === true && info.default === null;
+        const defaultNum = typeof info.default === 'number' ? info.default : null;
         if (info.type === 'int') {
-            return <Form.Control size="sm" type="number" step={cp.step ?? 1} min={cp.min} max={cp.max}
-                value={val == null ? '' : val as number}
-                placeholder={nullable ? 'None' : undefined}
-                onChange={e => onChange(e.target.value === '' ? (nullable ? null : '') : parseInt(e.target.value))} />;
+            return <NumericInput value={val} onChange={onChange} isFloat={false}
+                defaultValue={defaultNum} min={cp.min} max={cp.max}
+                step={cp.step ?? 1} allowNull={nullable} />;
         }
         if (info.type === 'float') {
             const step = key === 'apex' ? 0.01 : (cp.step ?? 'any');
-            return <Form.Control size="sm" type="number" step={step} min={cp.min} max={cp.max}
-                value={val == null ? '' : val as number}
-                placeholder={nullable ? 'None' : undefined}
-                onChange={e => onChange(e.target.value === '' ? (nullable ? null : '') : parseFloat(e.target.value))} />;
+            return <NumericInput value={val} onChange={onChange} isFloat={true}
+                defaultValue={defaultNum} min={cp.min} max={cp.max}
+                step={step} allowNull={nullable} />;
         }
         return <Form.Control size="sm" type="text" value={val as string ?? ''}
             onChange={e => onChange(e.target.value)} />;
