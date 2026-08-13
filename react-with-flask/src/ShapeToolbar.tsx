@@ -325,11 +325,11 @@ export default function ShapeToolbar({
                                         
                                         {/* --- ALTE OPTIONEN (Wiederhergestellt) --- */}
                                         <label style={{ margin: 0 }}>
-                                            Y Scale: {Math.round((linePenOptions.penScaleY / linePenOptions.penScaleX) * 100)}% of width
+                                            Y Scale: {Math.round(linePenOptions.penScaleYPercent)}% of width
                                         </label>
                                         <input type="range" min="10" max="300" step="1"
-                                            value={Math.round((linePenOptions.penScaleY / linePenOptions.penScaleX) * 100)}
-                                            onChange={e => setLinePenOptions({ ...linePenOptions, penScaleY: linePenOptions.penScaleX * (Number(e.target.value) / 100) })}
+                                            value={Math.round(linePenOptions.penScaleYPercent)}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, penScaleYPercent: Number(e.target.value) })}
                                             style={{ width: '100%' }} />
 
                                         <label style={{ margin: 0 }}>Pressure: {linePenOptions.pressureDynamics}</label>

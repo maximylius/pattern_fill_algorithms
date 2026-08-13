@@ -14,8 +14,10 @@ export type LineStyleOptions = {
 };
 
 export type LinePenOptions = {
-    penScaleX: number;          
-    penScaleY: number;          
+    penScaleX: number;
+    // Y scale relative to X (100 = same as width), NOT an absolute value — so changing the
+    // width alone never silently changes the tip's proportions; only touching this does.
+    penScaleYPercent: number;
     tipShape: 'circle' | 'square' | 'star' | 'custom';
     tipRotation: number;        
     pressureDynamics: number;
@@ -35,7 +37,7 @@ export type LinePenOptions = {
 
 export const DEFAULT_PEN_OPTIONS: LinePenOptions = {
     penScaleX: 100,
-    penScaleY: 100,
+    penScaleYPercent: 100,
     tipShape: 'circle',
     tipRotation: 0,
     pressureDynamics: 0.5,
@@ -115,7 +117,8 @@ function arcBetween(
 
 
 const getScaledAndRotatedTip = (opts: any): Point[] => {
-    const { tipShape, penScaleX, penScaleY, tipRotation } = opts;
+    const { tipShape, penScaleX, penScaleYPercent, tipRotation } = opts;
+    const penScaleY = penScaleX * (penScaleYPercent / 100);
     const rad = (tipRotation * Math.PI) / 180;
     let basePoints: Point[] = [];
     if (tipShape === 'star') {
@@ -153,9 +156,9 @@ const getScaledAndRotatedTip = (opts: any): Point[] => {
 export function getPreparedTip(opts: any, tipCacheRef: any): { tipPoints: Point[], lut: { leftIdx: number, rightIdx: number }[] } {
     const optsKey = JSON.stringify({ 
         shape: opts.tipShape, 
-        sx: opts.penScaleX, 
-        sy: opts.penScaleY, 
-        rot: opts.tipRotation 
+        sx: opts.penScaleX,
+        syPct: opts.penScaleYPercent,
+        rot: opts.tipRotation
     });
 
     // Cache-Check
