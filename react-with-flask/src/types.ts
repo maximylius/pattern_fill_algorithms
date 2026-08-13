@@ -154,4 +154,5 @@ export type UndoRedoAction =
   | { type: 'MOVE_VERTICES'; data: { moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> } }
   | { type: 'MOVE_SHAPES'; data: { moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> } }
   | { type: 'BBOX_DRAG_SHAPES'; data: { bboxDragData: Array<{ id: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }>; shapeUpdateArr: ShapeObjItem[] } }
-  | { type: 'SPLIT_SHAPES'; data: { splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> } };
+  | { type: 'SPLIT_SHAPES'; data: { splitResults: Array<{ original: ShapeRecord; created: [ShapeRecord, ShapeRecord] }> } }
+  | { type: 'CONVERT_TO_DUMB'; data: { conversions: Array<{ oldRecord: ShapeRecord; newRecord: ShapeRecord }> } };

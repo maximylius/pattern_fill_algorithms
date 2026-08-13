@@ -3044,6 +3044,65 @@ function P_Shapes() {
         setSelectedShapeIds([[primary.id, [], []]]);
     };
 
+    // Roadmap 2.9: convert/copy selected smart shapes to plain dumb shapes, undo-aware.
+    // Both discard the origin recipe (no longer re-editable via SmartShapeForm) but keep
+    // identical geometry. Convert replaces the smart shape in place; Copy leaves it untouched
+    // and adds a new dumb shape alongside it. Either way, selection moves to the new dumb shapes.
+    const selectedSmartShapeIds = () => selectedShapeIds.map(([id]) => id).filter(id => shapes[id]?.shapeClass === 'smart-shape');
+
+    const copyAsDumb = () => {
+        const smartIds = selectedSmartShapeIds();
+        if (smartIds.length === 0 || !drawInstance.current) return;
+        cleanRedoStack();
+
+        const usedLabels = Object.values(shapes).map(s => s.label ?? '');
+        const newRecords: ShapeRecord[] = smartIds.map(id => {
+            const src = shapes[id];
+            const instance = createSvgShape(getActiveContainer(), cloneRings(src.shapeInstance.rings));
+            (instance.node as SVGElement).classList.add('dumb-shape');
+            const newId = `${Date.now()}_${id}`;
+            const label = nextShapeLabel((src.label ?? 'Shape').replace(/ \d+$/, ''), usedLabels);
+            usedLabels.push(label);
+            addHoverListeners(instance, newId);
+            return { id: newId, shapeClass: 'dumb-shape', shapeInstance: instance, label, layerId: src.layerId };
+        });
+
+        pushAction({ type: 'CREATE_SHAPES', data: { shapeObjArr: newRecords } });
+        setShapes(prev => {
+            const next = { ...prev };
+            for (const rec of newRecords) next[rec.id] = rec;
+            return next;
+        });
+        setSelectedShapeIds(newRecords.map(rec => [rec.id, [], []]));
+    };
+
+    const convertToDumb = () => {
+        const smartIds = selectedSmartShapeIds();
+        if (smartIds.length === 0 || !drawInstance.current) return;
+        cleanRedoStack();
+
+        const usedLabels = Object.values(shapes).map(s => s.label ?? '');
+        const conversions = smartIds.map(id => {
+            const oldRecord = shapes[id];
+            const instance = createSvgShape(getActiveContainer(), cloneRings(oldRecord.shapeInstance.rings));
+            (instance.node as SVGElement).classList.add('dumb-shape');
+            const label = nextShapeLabel((oldRecord.label ?? 'Shape').replace(/ \d+$/, ''), usedLabels);
+            usedLabels.push(label);
+            const newRecord: ShapeRecord = { id, shapeClass: 'dumb-shape', shapeInstance: instance, label, layerId: oldRecord.layerId };
+            oldRecord.shapeInstance.hide();
+            addHoverListeners(instance, id);
+            return { oldRecord, newRecord };
+        });
+
+        pushAction({ type: 'CONVERT_TO_DUMB', data: { conversions } });
+        setShapes(prev => {
+            const next = { ...prev };
+            for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
+            return next;
+        });
+        setSelectedShapeIds(conversions.map(c => [c.newRecord.id, [], []]));
+    };
+
     const ungroupShape = (id: ShapeId) => {
         const record = shapes[id];
         if (!record) return;
@@ -3380,6 +3439,18 @@ function P_Shapes() {
                 }
                 return next;
             });
+        } else if (lastAction.type === 'CONVERT_TO_DUMB') {
+            const { conversions } = lastAction.data;
+            for (const { oldRecord, newRecord } of conversions) {
+                newRecord.shapeInstance.hide();
+                elementToShapeIdRef.current.set(oldRecord.shapeInstance.node, oldRecord.id);
+                oldRecord.shapeInstance.show();
+            }
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { oldRecord } of conversions) next[oldRecord.id] = oldRecord;
+                return next;
+            });
         }
         setUndoStack(prev => prev.slice(0, -1));
         setRedoStack(prev => [lastAction, ...prev]);
@@ -3471,6 +3542,18 @@ function P_Shapes() {
                     next[rec1.id] = rec1;
                     next[rec2.id] = rec2;
                 }
+                return next;
+            });
+        } else if (nextAction.type === 'CONVERT_TO_DUMB') {
+            const { conversions } = nextAction.data;
+            for (const { oldRecord, newRecord } of conversions) {
+                oldRecord.shapeInstance.hide();
+                elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
+                newRecord.shapeInstance.show();
+            }
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
                 return next;
             });
         }
@@ -4531,6 +4614,9 @@ function P_Shapes() {
                                                 onRemoveCollinear={handleRemoveCollinear}
                                                 onDensifyPolygon={handleDensifyPolygon}
                                                 onDensifySmart={handleDensifySmart}
+                                                hasSmartInSelection={selectedShapeIds.some(([id]) => shapes[id]?.shapeClass === 'smart-shape')}
+                                                onConvertToDumb={convertToDumb}
+                                                onCopyAsDumb={copyAsDumb}
                                                 selectedSmartOrigin={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin : undefined}
                                                 onReroll={rerollSmartShape}
                                                 onUpdateSmartShape={updateSmartShape}

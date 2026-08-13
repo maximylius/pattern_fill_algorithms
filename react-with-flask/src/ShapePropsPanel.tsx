@@ -20,6 +20,9 @@ interface ShapePropsPanelProps {
   onRemoveCollinear: (kwargs: { tolerance: number }) => void;
   onDensifyPolygon: (kwargs: { points_per_segment: number }) => void;
   onDensifySmart: (kwargs: { iterations: number; curvature_influence: number; sharp_corner_threshold: number }) => void;
+  hasSmartInSelection?: boolean;
+  onConvertToDumb?: () => void;
+  onCopyAsDumb?: () => void;
   rotCenterMode: RotCenterMode;
   setRotCenterMode: (mode: RotCenterMode) => void;
   customRotCenter: [number, number];
@@ -51,6 +54,9 @@ function ShapePropsPanel({
   onRemoveCollinear,
   onDensifyPolygon,
   onDensifySmart,
+  hasSmartInSelection,
+  onConvertToDumb,
+  onCopyAsDumb,
   rotCenterMode,
   setRotCenterMode,
   customRotCenter,
@@ -127,6 +133,25 @@ function ShapePropsPanel({
           </Button>
         </div>
       </div>
+
+      {!collapsed && hasSmartInSelection && (onConvertToDumb || onCopyAsDumb) && (
+        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
+          {onConvertToDumb && (
+            <Button size="sm" variant="outline-warning" onClick={onConvertToDumb}
+              title="Replace the selected smart shape(s) with plain dumb shapes (same geometry, no longer re-editable)"
+              style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
+              Convert to Dumb
+            </Button>
+          )}
+          {onCopyAsDumb && (
+            <Button size="sm" variant="outline-secondary" onClick={onCopyAsDumb}
+              title="Add a plain dumb-shape copy of the selected smart shape(s), keeping the originals"
+              style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
+              Copy as Dumb
+            </Button>
+          )}
+        </div>
+      )}
 
       {!collapsed && <>{selectedSmartOrigin && (
       <div className="d-flex align-items-center gap-1 mb-2 pb-2 border-bottom">
