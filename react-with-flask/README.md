@@ -7,13 +7,27 @@ each theme, low-priority and Done items pushed toward the bottom.
 
 ## new untracked to-dos (dont delete this heading)
 - the select tool should not select the Lattice Center either
+- still the substract tool leaves behind its own outline
+- extend vanishing_point/concentric_offset/shift to circle_segments and ngon (in progress); rename `shift` to `anchor` for all smart shapes (in progress)
+- 2.46: do both grouping and seed-reuse, seed-reuse first, tie it to the hierarchical-randomness (0.8) discussion
+- bounding-box handles: extend `BoundingBoxOverlay` (currently multi-select only) to single-shape selection too — corner points resize, dragging any other edge point moves (in progress)
 
-Done: renamed `apex_shift`→`vanishing_point`, `distort`→`concentric_offset` (circle_sectors,
-circle_rays); ported `cuts`/`cut_angles` to circle_sectors and circle_rays via a shared
+**Answered:** cuts implementation — built as a generic decorator (`apply_linear_cuts` in
+`smart_shape_helpers.py`) rather than copy-pasted per shape, reusing circle_segments' exact
+half-plane rotate+intersect math. Not hacky, but it infers the cut radius from the shape's own
+bounding box rather than reading an explicit `r_outer` kwarg, since the decorator has to stay
+generic across shapes that don't all name their radius param the same way.
+
+**Removed per your note** ("I don't understand that item, let's remove it"): 2.25 (insert
+dumb-shape/subtract mid-freehand-draw).
+
+**Postponed per your note:** the dumb-shape-tracks-its-smart-shape-origin idea.
+
+Done: ported `cuts`/`cut_angles` to circle_sectors and circle_rays via a shared
 `apply_linear_cuts` decorator (skipped ngon — it already has its own, more capable native cuts
 with wedge support); `slice_angle` wasn't ported separately since `apply_geom_transforms`'s
-existing `rotation` param already does the same job for every smart shape; removed `easing_mode`
-from circle_segments entirely.
+existing `rotation` param already does the same job for every smart shape. Outline/Line tools
+were already ungrouped with a Drag/Click toggle in an earlier commit this session — done.
 
 - Answer this for me: is circle_segments still worth keeping now that circle_sectors has cuts too?
   My read: not fully redundant — circle_segments computes true continuous concentric rings with no
@@ -39,19 +53,18 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | **Chain modules & shape operations** | | |
 | 1.1 | ~~Multiple shapes entered in the same Shape Module input field = shorthand for `ext_MultiPolygon` on them (dumb shapes only)~~ — **Already effectively done.** `ShapeSelector` already accepts multiple shape chips per field, and `shapeModule.ts` already combines them via a pairwise `group` reduce — verified directly in Python that `group(group(a,b),c)` produces an identical MultiPolygon to a direct `ext_MultiPolygon([a,b,c])` call, since `ext_MultiPolygon` flattens nested MultiPolygons either way. Not implemented: the "dumb shapes only" restriction — nothing currently stops you from putting a smart/module shape in a multi-select field too. | Answer: do you actually want that restricted, or was "dumb shapes only" just describing the expected use case rather than something to enforce? Geometrically it works regardless of shape kind. |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
-| 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. | Answer: this is several sub-asks bundled together — is grouping/explode-one-level the priority, or the seed-reuse part? Well do both, but you can first start with the seed-reuse part. And group that seed reuse part to our other ask to have hierachical randomness.  |
+| 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. | Answer received: do both, seed-reuse first, and fold it into the 0.8 (hierarchical randomness) discussion rather than treating it as separate — *(seed-reuse part not yet started)*. |
 | 2.44 | Nested Randomizer/Reactive support — a Randomizer's own params (or a Reactive's) might themselves be Reactive or Randomizer values. | Answer: what's missing from `resolveRandomizer`/`exhibit_inputs` today that you've actually hit — a concrete failing case would help scope this. |
 | **Randomizer / Reactive / Calc inputs** | | |
 | 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, with a per-instance-vs-per-cell distinction for wiggle seeds. | Answer: this is a real architecture question (variables at each hierarchy level) — worth a dedicated design conversation rather than a quick answer here. |
 | 1.12 | Think through where randomness scaling should apply. | Answer: same as 0.8 — needs a scoped discussion, not implementable as written. |
 | 2.23 | Let users write custom Randomizer/Reactive functions from browser-typed code, prepopulated with `np.random`/`math` helpers. | Answer: this means the server executes user-supplied code — even single-user-local, that's a real tradeoff. Confirm you want that before I build it. |
 | **Drawing tools & canvas interaction** | | |
-| new | Add on-canvas control UI handles, starting with the bounding box — flexible/shared design across shape types (common handle subset, each shape type hooks in its own handler). | Answer: what should dragging the bbox handles actually do first — resize only, or resize+move? And should this replace the existing `BoundingBoxOverlay` gizmo or extend it? it should extend it. I think currently we only have the BoundingBoxOverlay when selecting multiple shapes right? it should extend it to also work when single shape is clicked. When clicking one of the 8 points on the bounding box then it should trigger a resize. when click on the bounding box edge any where else then it should move.|
-| new | Ungroup "Draw Outline" and "Draw Line" (currently one split-button) into separate tools, and add a drag-drawing vs click-drawing toggle at the bottom. | Done already no? |
-| 2.25 | While freehand/click-poly drawing, allow inserting a dumb shape or "Substract Polygon" mid-draw. | I dont understand that item. lets remove it. |
-| 2.48 | After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line. | Questions here? this would maybe call to be another smart shape type. and when clicking on it we would have the line panel to be opened on the right side panel and there we would need access to all the line properties but adjusting them would only affect the select draw-line(s). |
-| new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer: how should a "true line" be represented in the data model — a degenerate zero-width polygon, or a genuinely new shape kind? it should be represented as a line - in python not as a polygon but as a line. |
-| new | Idea: track dumb shapes back to the smart-shape params that generated them, so a not-yet-modified (beyond rescale/translate/rotate/skew) dumb shape stays "upgradable" back into its smart-shape form later. | Answer: worth pursuing, or postpone as a nice-to-have? Postpone. |
+| new | Add on-canvas control UI handles, starting with the bounding box, extending the existing `BoundingBoxOverlay` (currently multi-select only) to work on a single selected shape too — corner points resize, dragging any other edge point moves. | *(In progress.)* |
+| new | ~~Ungroup "Draw Outline" and "Draw Line" into separate tools, add a drag/click toggle~~ — **Done**, see CHANGELOG (this session). | — |
+| 2.48 | After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line. | You floated: maybe this should be its own smart-shape type, with the line panel on the right side when a draw-line is selected, only affecting the selected line(s). Confirm that's the direction before I build it, or keep discussing here. |
+| new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer received: represent as a true Python line (e.g. Shapely `LineString`), not a polygon. Not yet implemented — this is a real data-model addition (new shape kind alongside dumb/smart/module, new SVG rendering, new backend serialization) — flagging before starting since it touches a lot of surface area. |
+| — | Idea: track dumb shapes back to the smart-shape params that generated them. | **Postponed** per your note. |
 | 3.7 | Lattice: click a width/height line to modify the `nth % len` input; angle placement at the topmost-visible or leftmost element. | Answer: needs a concrete UX spec for the click-to-modify interaction — which input, what does the click do exactly? |
 | 2.36 | ~~Rectangle-selection tool "lost"~~ — **Done**, see CHANGELOG. | — |
 | 2.39 | ~~Simple shapes/lines usable in "subtract" mode~~ — **Done**, see CHANGELOG. | — |
