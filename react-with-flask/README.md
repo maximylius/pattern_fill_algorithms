@@ -60,6 +60,66 @@ Ports 5173/5000 were never touched (nothing was listening on them for this whole
 server wasn't running). All e2e tests pass; the ad-hoc probe specs used to verify things along the
 way were deleted before finishing.
 
+## Large items — confidence ranking
+
+Per your request: audited every `Large` item first. Five turned out to already exist (moved to
+"Already fine" in the Overview table and explained in Notes below: 0.7, 1.3, 2.29, 3.2, 3.6). Of
+what's left, ranked by how sure I am of the concrete steps — highest confidence first, since that's
+where I'm starting:
+
+1. **2.38** (line dash/dotted custom styles) — fully specified params and behavior (`length`,
+   `round_start/end`, `space_after`, `Total length` for non-solid, round=0 vs round=1 behavior
+   spelled out), and it's a self-contained extension of the line-drawing subsystem I already know
+   (`drawStyledLine`, `linePenOptions`).
+2. **2.9** (convert smart shape → dumb, undo-aware) — the actionable half ("button to convert or
+   copy as dumb, undo-aware, updates selection") is concrete and sits in code I've worked in deeply
+   this session (undo/redo, shape-class conversion). The other half ("disallow modification of smart
+   shapes outside chain modules?") is phrased as a question, not an ask — treating that as a separate,
+   undecided design question and only building the button.
+3. **2.33** (iterative lattice deformation) — an exact formula is given, which is unusual for this
+   list, but the formula itself has a likely typo (`pt(x1,y2)` mixes an x-subscript with a
+   y-subscript) and the "know what the initial vertex was" / last-iteration-only adjustment for
+   already-deformed lattices is a real modeling question I'd be guessing at, not just implementing.
+4. **2.17** (polygon cutter tool) — clear concept (draw/click a line, snap to vertices, cut the
+   polygon(s) it crosses), but vertex-snap-radius behavior and multi-polygon interaction have enough
+   edge cases that I'm not fully confident without building and testing it.
+5. **1.5** (combine layers: order/opacity/export) — order + opacity already substantially exist on
+   the live layer system; the export-to-png/jpg-with-envelope half touches a `pixel_to_np_array`
+   pipeline I haven't looked at this session.
+6. **3.1 / 3.3 / 3.5** (bbox-scale / skew / rotate, direct on-canvas, for dumb/smart/module/lattice) —
+   the underlying operations (`ext_scale`/`ext_skew`/`ext_rotate`) exist and a bbox-resize gizmo
+   already exists (`BoundingBoxOverlay`) to extend for scale, but skew/rotate need new on-canvas
+   drag-handle UI built from scratch, and doing it consistently across all four shape kinds is a
+   real amount of new interaction code.
+7. **2.20** (Style section: cmap/color/opacity, apply-to-selected/future/kind checkboxes, CSS
+   override) — spec is detailed but the "apply to future shapes of a kind" + CSS-cascade-override
+   parts touch several systems (creation defaults, per-shape styling, the CSS variable scheme) I'd
+   want to map out fully before writing code.
+
+**Not attempting, with reasons** (unranked — these aren't "lower confidence on steps", they're
+either genuinely someone-else's-call or open questions, not implementation tasks):
+- **1.11** (custom .py script upload) and **2.23** (custom Randomizer/Reactive function editor from
+  browser-typed code) — both mean the server dynamically imports/executes code a user supplies
+  through the UI. Even for a local single-user tool that's a real code-execution surface; not
+  something to build without you explicitly asking for it with that tradeoff in mind.
+- **2.26** — the full Pydantic/SQLite data-model rewrite prompt; already flagged as out of scope,
+  it would replace the current data model wholesale.
+- **0.1, 0.4, 0.6, 2.37, 2.44, 2.46** — each needs a real design decision or architecture choice
+  before there's a "the steps" to be sure about (new page's data model; nested-shape click behavior;
+  what "rework" means concretely; a full side-panel IA redesign; recursive Randomizer/Reactive
+  resolution semantics; cross-cutting SVG-grouping + pattern-id + seed-reuse rules).
+- **0.5, 0.8, 1.12** — phrased as open questions/research prompts in the source text, not feature
+  asks ("how do I...", "think through...").
+- **2.12** — changing `SHAPE_SCALE` from its current hardcoded 1 is a global, hard-to-preview change;
+  "sensible" is a judgment call I don't have enough context to make unsupervised.
+- **2.18, 3.7, 3.8** — too little detail in the source to know what's actually being asked beyond
+  what already exists (unit-cell "deform" mechanism unspecified; lattice line-click interaction needs
+  a real UX spec; r_levels already exists and works on every circle-family shape + ngon, unclear what
+  more is wanted).
+- **3.4** — literal duplicate of 3.1, no separate work needed once 3.1 exists.
+
+Starting with #1 (2.38) now.
+
 ## Overview
 
 | # | Item | Status |
@@ -70,7 +130,7 @@ way were deleted before finishing.
 | 0.4 | Replace vertices with SmartShape (clickable children) | Large |
 | 0.5 | Conformal mask coordinate transform | Large |
 | 0.6 | Rework shape data structure (JS) | Large |
-| 0.7 | Create module class | Large |
+| 0.7 | Create module class | Already fine |
 | 0.8 | Random seed propagation strategy | Large |
 | 0.9 | Pattern repetition (alternate/rows/cols) | Medium |
 | 0.10 | Cmd+A selects all shapes | Done |
@@ -78,7 +138,7 @@ way were deleted before finishing.
 | 0.12 | Mirror function / locked-proportion scale default | Done |
 | 1.1 | Multi-shape input field = ext_MultiPolygon shorthand | Medium |
 | 1.2 | Toolbar submenu closes on other button click | Done |
-| 1.3 | Auto-pre-select Randomizer type by param type | Large |
+| 1.3 | Auto-pre-select Randomizer type by param type | Already fine |
 | 1.4 | api.py param defaults fallback | Already fine |
 | 1.5 | Combine layers (order/opacity/export) | Large |
 | 1.6 | Image layer rotation slider | Done |
@@ -116,7 +176,7 @@ way were deleted before finishing.
 | 2.26 | Data-model rewrite (German Pydantic/SQLite prompt) | Large |
 | 2.27 | Shape naming rework (underscores, n-gon special case) | Done |
 | 2.28 | Bind-to-cell single-select dropdown | Done |
-| 2.29 | Random input pre-select type (dup. of 1.3) | Large |
+| 2.29 | Random input pre-select type (dup. of 1.3) | Already fine |
 | 2.30 | bind_skeleton in ShapeModule operation list | Done |
 | 2.31 | "Bounding box" (no detail given) | Unclear |
 | 2.32 | Shapes selectable as lattice elements | Medium |
@@ -137,11 +197,11 @@ way were deleted before finishing.
 | 2.47 | Right-click toolbar = same as arrow click | Done |
 | 2.48 | Keep line-draw params live-adjustable after finishing | Medium |
 | 3.1 | Bound box to scale (dumb/smart/module/lattice) | Large |
-| 3.2 | Centroid move (lattice offset_x/y) | Large |
+| 3.2 | Centroid move (lattice offset_x/y) | Already fine |
 | 3.3 | Skew (dumb/smart/module/lattice) | Large |
 | 3.4 | Bound box to scale (duplicate of 3.1) | Large |
 | 3.5 | Rotate (dumb/smart/module/lattice) | Large |
-| 3.6 | Curvature (lattice) | Large |
+| 3.6 | Curvature (lattice) | Already fine |
 | 3.7 | Lattice line-click-to-modify + angle placement | Large |
 | 3.8 | r_levels (Smart shapes) | Large |
 
@@ -339,7 +399,20 @@ exposed, not new logic), 2.42 (verified — `chainIsValid()` explicitly guards o
 the other two `/api/chain/execute` call sites are explicit user-triggered Insert/Update actions, not
 implicit previews, so out of scope), 2.5 (referenced an older always-visible
 multi-panel UI, since replaced by the current tab system where only one side panel renders at a
-time by construction — nothing left to build)
+time by construction — nothing left to build), 0.7 (the Python `ShapeModule` class in
+`shape_module.py` plus its documented TS mirror, `shapeModule.ts` — "the frontend mirror of
+Python's ShapeModule class" per its own header comment — is the whole Chain Module feature this
+session's bug fixes have been working in), 1.3 / 2.29 (`pickBestRandomizer()` in
+`ParameterRenderer.tsx` already matches param type → Randomizer class, and `computeDefaultSize()`
+in `SmartShapeForm.tsx` already implements every size rule asked for, including the `inner_cntrd_rel`
+special case by name — both are wired into `ParamEditorModal`'s fresh-open flow), 3.2 (`offset_x`/
+`offset_y` already exist on `create_quad_lattice` and were re-verified directly to move the lattice's
+centroid by exactly the given amount — only covers the Quadrilateral lattice type, not the other five,
+which is a real gap if that was the intent but the item as written just says "lattice", not "every
+lattice type" the way 3.1/3.3/3.5 explicitly enumerate all four shape kinds), 3.6 (`curvature`/
+`auto_curvature` exist on every lattice type and were re-verified to produce a real geometric change —
+exposed automatically via the generic param-rendering system since `LatticeElementForm` renders every
+backend param)
 
 *Correction:* 2.36 was first marked "already fine" here on the assumption that rectangle-selection
 existing as the default `selectionTool` (with `.selection` applied) meant the ask was satisfied.
