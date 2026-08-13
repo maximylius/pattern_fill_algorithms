@@ -429,7 +429,33 @@ for low certainty of being what's wanted).
   (plain state-object indexing), only the fallback path wasn't. Resolved all 15 of those warnings
   (43 → 24 remaining `P_Shapes.tsx` warnings). Confirmed via Playwright that this did **not** fully
   resolve the separate "Maximum update depth exceeded" loop found on smart-shape resize (still 4/4
-  reproducible after this fix) — that one's still open, see README.
+  reproducible after this fix) — root-caused and fixed separately, see next entry.
+- **Root-caused and fixed the smart-shape resize "Maximum update depth exceeded" loop.** Captured
+  the actual JS stack at the moment of the warning by patching `console.error` before app code ran
+  (React doesn't attach a component stack to this particular warning in this build, and the
+  reported source line/column was consistently unhelpful/imprecise across edits — likely a
+  sourcemap artifact for code inside a `.map()` callback). The stack pointed into
+  `SmartShapeForm.tsx`. Root cause: a chain of unmemoized derived values feeding the `offsetMarkers`
+  `useMemo`'s dependency array —
+  - `OFFSET_TRIPLES` was a `const [...]` array literal declared *inside* the component body (a pure
+    constant with zero dependency on props/state) — hoisted to module scope.
+  - `visibleParams = shapeParams.filter(...)` and `presentOffsetTriples = OFFSET_TRIPLES.filter(...)`
+    were plain (non-memoized) `.filter()` calls — both wrapped in `useMemo` (`[shapeParams]` /
+    `[visibleParams]` respectively).
+  - `shapeParams`'s own `?? []` / `: []` fallback branches had the same fresh-literal-every-render
+    issue as the `P_Shapes.tsx` `shapes` fix above — fixed with a shared `EMPTY_PARAMS` constant.
+  - `updateOffsetFactor` (a plain, non-`useCallback` function) was also in the same dependency
+    array — removed it (safe: it only reads refs at call time, so its identity doesn't affect what
+    `offsetMarkers` computes, only which behaviorally-identical closure gets embedded). Removing
+    only this one didn't resolve the loop on its own — the array/filter chain above was the actual
+    sustaining cause.
+  With any of these unstable, `offsetMarkers` recomputed every render, which called
+  `onOffsetMarkersChange` every render, which set state in the parent (`P_Shapes.tsx`) every render,
+  which re-rendered the child, which recomputed again — self-sustaining until React's own
+  update-depth cap kicked in. Verified via the same captured-stack technique: 4/4 reproducible
+  before, 5/5 clean after, and a broader smoke test (insert smart shape → select → resize → rotate)
+  showed zero console errors across the full sequence, versus reliably erroring on resize alone
+  before the fix.
 
 ## Testing infrastructure
 

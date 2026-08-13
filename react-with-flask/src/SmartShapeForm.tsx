@@ -18,6 +18,21 @@ export type { RandomizersData };
 
 const PRESETS_KEY = 'smart-shape-presets';
 
+/** Stable fallback for shapeParams' `?? []` / `: []` branches — a fresh `[]` literal there gets a
+ *  new reference every render, which cascades through visibleParams/presentOffsetTriples/
+ *  offsetMarkers (see their own useMemo comments) — part of a real, confirmed infinite-render loop. */
+const EMPTY_PARAMS: ShapeParams = [];
+
+/** Hoisted out of the component body — this is a pure constant with no dependency on props/state,
+ *  but declaring it inline in the render body created a fresh array (and fresh objects inside it)
+ *  every render, which fed into presentOffsetTriples' dependency chain (see offsetMarkers' comment)
+ *  and contributed to a real, confirmed "Maximum update depth exceeded" loop. */
+const OFFSET_TRIPLES = [
+    { key: 'anchor', label: 'Anchor', hint: 'Rigid whole-shape offset — moves everything together, always reaching the true outer edge.' },
+    { key: 'vanishing_point', label: 'Vanishing Point', hint: "Moves only the shape's origin/apex point; the outer boundary stays on the true circle." },
+    { key: 'concentric_offset', label: 'Concentric Offset', hint: 'Funnels inner rings toward this point; the outer ring always stays on the true circle.' },
+] as const;
+
 const SHAPE_DISPLAY_NAMES: Record<string, string> = {
     create_circle_rays:    'Circular Rays',
     create_circle_sectors: 'Circular Sectors',
@@ -935,14 +950,20 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
 
     const [collapsed, setCollapsed] = useState(false);
     const [instanceName, setInstanceName] = useState('');
-    const shapeParams = selectedShape ? (shapesData[selectedShape] ?? []) : [];
-    const visibleParams = shapeParams.filter(p => !isFuncRepr(p.default) && p.name !== 'plot');
-    const OFFSET_TRIPLES = [
-        { key: 'anchor', label: 'Anchor', hint: 'Rigid whole-shape offset — moves everything together, always reaching the true outer edge.' },
-        { key: 'vanishing_point', label: 'Vanishing Point', hint: "Moves only the shape's origin/apex point; the outer boundary stays on the true circle." },
-        { key: 'concentric_offset', label: 'Concentric Offset', hint: 'Funnels inner rings toward this point; the outer ring always stays on the true circle.' },
-    ] as const;
-    const presentOffsetTriples = OFFSET_TRIPLES.filter(t => visibleParams.some(p => p.name === `${t.key}_x`) && visibleParams.some(p => p.name === `${t.key}_y`));
+    const shapeParams = selectedShape ? (shapesData[selectedShape] ?? EMPTY_PARAMS) : EMPTY_PARAMS;
+    // Memoized: an unmemoized .filter() here produced a fresh array every render, which fed
+    // presentOffsetTriples -> offsetMarkers' useMemo -> onOffsetMarkersChange every render ->
+    // parent setState every render -> re-render -> recompute again: a real, confirmed
+    // "Maximum update depth exceeded" loop (reproduced resizing a smart shape via the bbox handle
+    // while this form was still mounted).
+    const visibleParams = useMemo(
+        () => shapeParams.filter(p => !isFuncRepr(p.default) && p.name !== 'plot'),
+        [shapeParams]
+    );
+    const presentOffsetTriples = useMemo(
+        () => OFFSET_TRIPLES.filter(t => visibleParams.some(p => p.name === `${t.key}_x`) && visibleParams.some(p => p.name === `${t.key}_y`)),
+        [visibleParams]
+    );
     const offsetTripleParamNames = new Set(presentOffsetTriples.flatMap(t => [`${t.key}_x`, `${t.key}_y`]));
     const renderableParams = visibleParams.filter(p => !offsetTripleParamNames.has(p.name));
     const hasRandomParams = Object.values(modes).some(m => m === 'random');
@@ -990,7 +1011,19 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 },
             };
         });
-    }, [presentOffsetTriples, args, rOuter, viewBoxCenter, updateOffsetFactor]);
+        // updateOffsetFactor is intentionally omitted: it's a plain (non-useCallback) function
+        // redefined every render, so including it here made this useMemo recompute every render
+        // regardless of anything else — which made the reporting effect below call
+        // onOffsetMarkersChange every render, which (when the parent's setOffsetMarkers actually
+        // changes reference — it must, arrays aren't structurally compared) re-renders the parent,
+        // which re-renders this component, which recomputes offsetMarkers again: an infinite
+        // "Maximum update depth exceeded" loop, confirmed via Playwright (reproducible resizing a
+        // just-inserted smart shape via the bbox handle while this form was still mounted).
+        // Safe to omit: updateOffsetFactor only reads refs (argsRef/selectedShapeRef/scaleRef) at
+        // CALL time, so any render's closure behaves identically — its identity doesn't affect
+        // what offsetMarkers computes, only which (behaviorally-equivalent) closure gets embedded.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [presentOffsetTriples, args, rOuter, viewBoxCenter]);
 
     useEffect(() => {
         onOffsetMarkersChange?.(offsetMarkers);
