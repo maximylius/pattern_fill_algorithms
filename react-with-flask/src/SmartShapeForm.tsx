@@ -1118,7 +1118,19 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                                     setOffsetPickPending(triple.key);
                                                     onStartAnchorPick((x, y) => {
                                                         setOffsetPickPending(null);
-                                                        handleOffsetChange(x / rOuter, y / rOuter);
+                                                        // vanishing_point/concentric_offset are stored relative to the
+                                                        // shape's own anchor (backend: vp_absolute = vp*radius +
+                                                        // anchor_x*radius, and likewise for concentric_offset) — but a
+                                                        // clicked canvas point is absolute. Subtract the anchor's own
+                                                        // absolute position before normalizing, so picking still lands
+                                                        // exactly on the clicked point when anchor != (0,0). The anchor
+                                                        // triple itself needs no adjustment — it defines that origin.
+                                                        const anchorAbsX = (typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0) * rOuter;
+                                                        const anchorAbsY = (typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0) * rOuter;
+                                                        const [relX, relY] = triple.key === 'anchor'
+                                                            ? [x, y]
+                                                            : [x - anchorAbsX, y - anchorAbsY];
+                                                        handleOffsetChange(relX / rOuter, relY / rOuter);
                                                     });
                                                 }}
                                                 style={{
