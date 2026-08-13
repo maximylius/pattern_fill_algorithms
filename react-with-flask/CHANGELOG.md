@@ -16,7 +16,7 @@ or listed as done here.
 
 2.16. Mirror polygon along axis or point — same `ext_mirror` function as 0.12.
 
-2.27. *Partially done.* Shape auto-naming consolidated into one isolated function (`utils/shapeLabels.ts`): no more underscores ("Circular Sectors_1" → "Circular Sectors 1"), and the first shape of a kind is now numbered starting at 1 ("Freehand" → "Freehand 1") instead of staying bare. The n-gon "n-sided Polygon X" special-case naming is still outstanding — needs `ngon.py`'s param shape inspected first.
+2.27. Shape auto-naming consolidated into one isolated function (`utils/shapeLabels.ts`): no more underscores ("Circular Sectors_1" → "Circular Sectors 1"), and the first shape of a kind is now numbered starting at 1 ("Freehand" → "Freehand 1") instead of staying bare. N-Sided Polygon's naming (reported still broken after the above landed) turned out to be a separate bug: the auto-name suggestion matched on the Python function name (`'create_ngon'`), but the shape picker's `selectedShape` state actually holds the backend's display name (`'N-Sided Polygon'`) — the two never matched, so it silently fell through to the raw display name every time. Fixed and confirmed live: selecting the shape now suggests "4-sided Polygon 1" (n's default of 4), and changing n before inserting updates the suggestion (e.g. to "7-sided Polygon 1").
 
 2.30. `bind_skeleton` is now selectable in ChainModulesPanel's operation list (registered in `_COMBINE_OPS` in `api.py`; it already dispatched correctly on the backend via the same method-dispatch `bind_to_cell` uses).
 

@@ -22,6 +22,11 @@ roadmap items, listed separately at the end) and then the roadmap sweep itself.
   verifying it I found and fixed a real root-cause bug where click-poly could only ever place its
   first point (a `pointer-events` effect was missing `svgIsReady` from its dependency array and so
   never actually ran). Full detail in `CHANGELOG.md`.
+- N-Sided Polygon shapes kept getting named "N-Sided Polygon 1" verbatim instead of reflecting the
+  actual side count (roadmap 2.27's n-gon special case, previously believed still-outstanding but
+  actually a separate, silent bug: the naming code matched on the Python function name, but the
+  shape picker's state holds the backend's display name instead, so the check never matched at all).
+  Fixed and confirmed live — the suggested name now updates as you change `n` before inserting.
 
 **Roadmap items done this pass** (each individually verified — typecheck, and e2e or a direct
 Python check where relevant — and committed separately; full detail in `CHANGELOG.md`):
@@ -109,7 +114,7 @@ way were deleted before finishing.
 | 2.24 | Axis ticks + cursor coordinate footer | Done |
 | 2.25 | Insert dumb-shape/subtract mid-freehand-draw | Medium |
 | 2.26 | Data-model rewrite (German Pydantic/SQLite prompt) | Large |
-| 2.27 | Shape naming rework (underscores, n-gon special case) | Done (partial) |
+| 2.27 | Shape naming rework (underscores, n-gon special case) | Done |
 | 2.28 | Bind-to-cell single-select dropdown | Done |
 | 2.29 | Random input pre-select type (dup. of 1.3) | Large |
 | 2.30 | bind_skeleton in ShapeModule operation list | Done |
@@ -375,8 +380,7 @@ mid-thought in the source — not acted on.
 the Image Processing page, not the existing `showImageBackground` toggle which is a different,
 single-reference-photo feature on the drawing canvas — needs the layer-stacking model investigated
 before implementing), 1.8 (layer color picker/opacity may partially exist per the CSS layer-color
-vars already in `index.css`; centroid markers overlay is the more novel part), 2.27's
-n-gon special case (needs `ngon.py` param inspection)
+vars already in `index.css`; centroid markers overlay is the more novel part)
 
 **Large items with extra context:** 1.3/2.29 are duplicate asks (auto-pre-select Randomizer type by
 param type — needs a general type-inference system). 2.12: `SHAPE_SCALE` is currently hardcoded to 1
