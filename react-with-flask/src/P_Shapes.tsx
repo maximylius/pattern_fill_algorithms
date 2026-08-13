@@ -461,6 +461,19 @@ function P_Shapes() {
     const bboxRafIdRef = useRef<number | null>(null);
     const bboxLastMouseEventRef = useRef<MouseEvent | null>(null);
     const [bboxDragPreview, setBboxDragPreview] = useState<{minX: number, maxX: number, minY: number, maxY: number} | null>(null);
+    // Rotate/skew/buffer handles (top-edge, see BoundingBoxOverlay) — separate drag state from
+    // the corner-resize one above, since these apply a per-shape transform (angle/skew/distance)
+    // rather than a bbox-relative scale.
+    const transformDragRef = useRef<{ kind: 'rotate' | 'skew' | 'buffer'; startX: number; startY: number; centerX: number; centerY: number } | null>(null);
+    const transformOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
+    const transformRafIdRef = useRef<number | null>(null);
+    const transformLastMouseEventRef = useRef<MouseEvent | null>(null);
+    const [activeTransformHandle, setActiveTransformHandle] = useState<'rotate' | 'skew' | 'buffer' | null>(null);
+    // handleBufferSelected is defined later (useCallback, depends on selectedShapeIds/shapes) —
+    // the bbox-drag effect below is registered once and doesn't re-run on every selection
+    // change, so it must call through a ref kept in sync with the latest version rather than
+    // closing over a possibly-stale one directly.
+    const handleBufferSelectedRef = useRef<((distance: number) => void) | null>(null);
     const [activeTab, setActiveTab] = useState('lattice'); // 'props', 'text', 'smart', 'module', 'lattice', 'pattern'
     // Clear the shared ghost/preview state whenever the active tab changes — the panels that
     // populate it (SmartShapeForm, ChainModulesPanel, LatticeElementForm, CreatePatternPanel,
@@ -1804,6 +1817,68 @@ function P_Shapes() {
             }
         };
 
+        /** Per-shape centroid of a ShapeRings — used as the rotate/skew pivot. */
+        const ringsCentroid = (rings: ShapeRings): [number, number] => {
+            const pts = rings.flatMap(r => r.exterior);
+            if (pts.length === 0) return [0, 0];
+            const cx = pts.reduce((s, [x]) => s + x, 0) / pts.length;
+            const cy = pts.reduce((s, [, y]) => s + y, 0) / pts.length;
+            return [cx, cy];
+        };
+
+        const processTransformDrag = (e: MouseEvent) => {
+            const drag = transformDragRef.current;
+            if (!drag || drag.kind === 'buffer') return; // buffer applies once on mouseup only
+            const svgEl = drawInstance.current?.node as SVGSVGElement;
+            if (!svgEl) return;
+            const ctm = svgEl.getScreenCTM();
+            if (!ctm) return;
+            const inv = ctm.inverse();
+            const toSvg = (clientX: number, clientY: number) => {
+                const pt = svgEl.createSVGPoint();
+                pt.x = clientX; pt.y = clientY;
+                return pt.matrixTransform(inv);
+            };
+            const start = toSvg(drag.startX, drag.startY);
+            const cur = toSvg(e.clientX, e.clientY);
+
+            if (drag.kind === 'rotate') {
+                // Angle delta measured from the shared bbox center (where the handle is drawn),
+                // then applied to each selected shape rotated around its own centroid.
+                const startAngle = Math.atan2(start.y - drag.centerY, start.x - drag.centerX);
+                const curAngle = Math.atan2(cur.y - drag.centerY, cur.x - drag.centerX);
+                const deltaDeg = ((curAngle - startAngle) * 180) / Math.PI;
+                for (const [shapeId] of selectedShapeIds) {
+                    const original = transformOriginalRingsRef.current[shapeId];
+                    const shape = shapesRef.current[shapeId];
+                    if (!original || !shape) continue;
+                    const [cx, cy] = ringsCentroid(original);
+                    const newRings: ShapeRings = original.map(r => ({
+                        exterior: rotatePointsAround(r.exterior, deltaDeg, cx, cy),
+                        holes: r.holes.map(h => rotatePointsAround(h, deltaDeg, cx, cy)),
+                    }));
+                    shape.shapeInstance.plot(newRings);
+                }
+            } else if (drag.kind === 'skew') {
+                // Horizontal drag distance -> skew angle (deg), clamped to a sane range.
+                const dx = cur.x - start.x;
+                const skewDeg = Math.max(-80, Math.min(80, dx * 0.15));
+                const tanX = Math.tan((skewDeg * Math.PI) / 180);
+                for (const [shapeId] of selectedShapeIds) {
+                    const original = transformOriginalRingsRef.current[shapeId];
+                    const shape = shapesRef.current[shapeId];
+                    if (!original || !shape) continue;
+                    const [, cy] = ringsCentroid(original);
+                    const skewPts = (pts: Point[]) => pts.map(([x, y]) => [x + tanX * (y - cy), y] as Point);
+                    const newRings: ShapeRings = original.map(r => ({
+                        exterior: skewPts(r.exterior),
+                        holes: r.holes.map(skewPts),
+                    }));
+                    shape.shapeInstance.plot(newRings);
+                }
+            }
+        };
+
         const processBboxDrag = (e: MouseEvent) => {
             bboxRafIdRef.current = null;
             if (!bboxDragRef.current) return;
@@ -1964,6 +2039,19 @@ function P_Shapes() {
                 }
                 return;
             }
+            // Rotate/skew handles — live-preview via direct .plot(), buffer has no live preview
+            // (would need a backend round-trip per frame) and is only applied on mouseup.
+            if (transformDragRef.current) {
+                transformLastMouseEventRef.current = e;
+                if (transformRafIdRef.current === null) {
+                    transformRafIdRef.current = requestAnimationFrame(() => {
+                        transformRafIdRef.current = null;
+                        const savedE = transformLastMouseEventRef.current;
+                        if (savedE) processTransformDrag(savedE);
+                    });
+                }
+                return;
+            }
             if (draggingBodyRef.current && lastBodyCoordsRef.current) {
                 const [curX, curY] = getCoords(e);
                 const [lastX, lastY] = lastBodyCoordsRef.current;
@@ -1998,6 +2086,105 @@ function P_Shapes() {
         };
 
         const handleMouseUp = (_e: MouseEvent) => {
+            // Finalize rotate/skew/buffer handle drag
+            if (transformDragRef.current) {
+                const { kind } = transformDragRef.current;
+                const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapesRef.current);
+
+                if (kind === 'buffer') {
+                    // No live preview was applied — shapesRef.current still holds the untouched
+                    // geometry, so the existing async buffer helper (real backend call) is safe
+                    // to call directly; it reads current state itself and pushes its own undo.
+                    // Convert screen-space drag distance to SVG units via the same
+                    // getScreenCTM().inverse() mapping processTransformDrag uses, so it's
+                    // correct regardless of zoom/pan — dragging up = positive (outward) buffer.
+                    const svgEl = drawInstance.current?.node as SVGSVGElement;
+                    const ctm = svgEl?.getScreenCTM();
+                    let distance = 0;
+                    if (ctm && transformLastMouseEventRef.current) {
+                        const inv = ctm.inverse();
+                        const toSvgPt = (clientX: number, clientY: number) => {
+                            const pt = svgEl.createSVGPoint();
+                            pt.x = clientX; pt.y = clientY;
+                            return pt.matrixTransform(inv);
+                        };
+                        const start = toSvgPt(transformDragRef.current.startX, transformDragRef.current.startY);
+                        const end = toSvgPt(transformLastMouseEventRef.current.clientX, transformLastMouseEventRef.current.clientY);
+                        distance = start.y - end.y;
+                    }
+                    if (Math.abs(distance) > 0.5) handleBufferSelectedRef.current?.(distance);
+                } else {
+                    // Rotate/skew already live-previewed via direct .plot() against each shape's
+                    // ORIGINAL captured rings — commit by diffing original vs the now-current
+                    // (already-transformed) rings, exactly like the bbox-resize finalize below.
+                    // Must NOT call handleRotateSelected/handleSkewSelected here: they re-read
+                    // "current" state and would double-apply on top of the live preview.
+                    const oldShapeArr: ShapeRecord[] = [];
+                    const shapeUpdateArr: ShapeObjItem[] = [];
+                    for (const id of ids) {
+                        const original = transformOriginalRingsRef.current[id];
+                        if (!original) continue;
+                        oldShapeArr.push({ ...shapesRef.current[id], shapeInstance: shapesRef.current[id].shapeInstance });
+                        shapeUpdateArr.push({
+                            id,
+                            shapeInstance: shapesRef.current[id].shapeInstance,
+                            shapeClass: shapesRef.current[id].shapeClass,
+                            label: shapesRef.current[id].label,
+                        });
+                    }
+                    // Capture "old" rings BEFORE the live-preview mutation for undo — original
+                    // capture already serves that purpose via transformOriginalRingsRef.
+                    if (shapeUpdateArr.length > 0) {
+                        // Capture the final (already live-previewed) rings now, before anything
+                        // else can touch them — redo needs its own snapshot since undo overwrites
+                        // shapeInstance's rings in place back to the original.
+                        const newRingsSnapshot: Record<ShapeId, ShapeRings> = {};
+                        for (const id of ids) newRingsSnapshot[id] = cloneRings(shapesRef.current[id].shapeInstance.rings);
+                        const originalRingsSnapshot = { ...transformOriginalRingsRef.current };
+
+                        setShapes(prev => {
+                            const updated = { ...prev };
+                            for (const id of ids) if (id in updated) updated[id] = { ...updated[id] };
+                            return updated;
+                        });
+                        cleanRedoStack();
+                        pushUndoableAction({
+                            label: kind === 'rotate' ? 'ROTATE_SHAPES' : 'SKEW_SHAPES',
+                            undo: () => {
+                                setShapes(prev => {
+                                    const updated = { ...prev };
+                                    for (const id of ids) {
+                                        if (id in updated && originalRingsSnapshot[id]) {
+                                            updated[id].shapeInstance.plot(originalRingsSnapshot[id]);
+                                            updated[id] = { ...updated[id] };
+                                        }
+                                    }
+                                    return updated;
+                                });
+                            },
+                            redo: () => {
+                                setShapes(prev => {
+                                    const updated = { ...prev };
+                                    for (const id of ids) {
+                                        if (id in updated && newRingsSnapshot[id]) {
+                                            updated[id].shapeInstance.plot(newRingsSnapshot[id]);
+                                            updated[id] = { ...updated[id] };
+                                        }
+                                    }
+                                    return updated;
+                                });
+                            },
+                        });
+                        sendSvgToBackend(shapeUpdateArr);
+                    }
+                }
+
+                transformDragRef.current = null;
+                transformOriginalRingsRef.current = {};
+                setActiveTransformHandle(null);
+                return;
+            }
+
             // Finalize bounding box drag
             if (bboxDragRef.current && bboxDragPreview) {
                 const { startBbox, corner } = bboxDragRef.current;
@@ -2245,15 +2432,15 @@ function P_Shapes() {
         drawingArea.addEventListener('mousemove', handleMouseMove);
         drawingArea.addEventListener('mouseup', handleMouseUp);
 
-        // Add global listeners for bbox dragging (needs to work even outside drawing area)
+        // Add global listeners for bbox/transform-handle dragging (needs to work even outside drawing area)
         const globalMouseMove = (e: MouseEvent) => {
-            if (bboxDragRef.current) {
+            if (bboxDragRef.current || transformDragRef.current) {
                 handleMouseMove(e);
             }
         };
 
         const globalMouseUp = (e: MouseEvent) => {
-            if (bboxDragRef.current) {
+            if (bboxDragRef.current || transformDragRef.current) {
                 handleMouseUp(e);
             }
         };
@@ -4120,6 +4307,7 @@ function P_Shapes() {
             console.error('Buffer failed:', err);
         }
     }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
+    useEffect(() => { handleBufferSelectedRef.current = handleBufferSelected; }, [handleBufferSelected]);
 
     const handleSimplifySelected = useCallback(async (tolerance: number) => {
         const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
@@ -4852,6 +5040,29 @@ function P_Shapes() {
                                 }
                             }}
                             dragPreview={bboxDragPreview}
+                            activeHandle={activeTransformHandle}
+                            onHandleDragStart={(kind, e) => {
+                                const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+                                if (ids.length === 0) return;
+                                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                                transformOriginalRingsRef.current = {};
+                                for (const id of ids) {
+                                    const rings = shapes[id].shapeInstance.rings;
+                                    transformOriginalRingsRef.current[id] = cloneRings(rings);
+                                    for (const [x, y] of allExteriorPoints(rings)) {
+                                        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+                                        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+                                    }
+                                }
+                                transformDragRef.current = {
+                                    kind,
+                                    startX: e.clientX,
+                                    startY: e.clientY,
+                                    centerX: (minX + maxX) / 2,
+                                    centerY: (minY + maxY) / 2,
+                                };
+                                setActiveTransformHandle(kind);
+                            }}
                         />
                     )}
                 </div>

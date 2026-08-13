@@ -17,6 +17,8 @@ interface BboxDragState {
     startBbox: BoundingBox;
 }
 
+export type TransformHandleKind = 'rotate' | 'skew' | 'buffer';
+
 interface BoundingBoxOverlayProps {
     svgRef: SVGSVGElement;
     selectedShapeIds: SelectedShapeEntry[];
@@ -24,6 +26,10 @@ interface BoundingBoxOverlayProps {
     onDragStart: (dragState: BboxDragState) => void;
     onDragEnd?: () => void;  // Called when mouse is released
     dragPreview?: BoundingBox | null;  // Shows new bbox while dragging
+    /** Rotate/skew/buffer handles along the top edge — mousedown starts that transform's own
+     *  drag (managed entirely by the caller, separate from the resize drag above). */
+    onHandleDragStart?: (kind: TransformHandleKind, e: React.MouseEvent) => void;
+    activeHandle?: TransformHandleKind | null;
 }
 
 /** Compute bounding box from selected shapes */
@@ -53,6 +59,8 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     onDragStart,
     onDragEnd,
     dragPreview,
+    onHandleDragStart,
+    activeHandle,
 }) => {
     const ids = useMemo(
         () => selectedShapeIds.map(([id]) => id).filter(id => id in shapes),
@@ -113,6 +121,44 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
 
     const displayBbox = dragPreview || bbox;
 
+    // Rotate/skew/buffer handles — a stick rising from the top edge with a symbol at the end,
+    // positioned at 25% (buffer), 50% (rotate), 75% (skew) along the bbox width. Stick length
+    // scales with the bbox so it stays proportionate at any shape size.
+    const topY = displayBbox.minY;
+    const bboxWidth = displayBbox.maxX - displayBbox.minX;
+    const bboxHeight = displayBbox.maxY - displayBbox.minY;
+    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60);
+    const handleTopY = topY - stickLen;
+
+    const make_transform_handle = (kind: TransformHandleKind, xFraction: number, symbol: string) => {
+        if (!onHandleDragStart) return null;
+        const hx = displayBbox.minX + bboxWidth * xFraction;
+        const active = activeHandle === kind;
+        return (
+            <g key={kind} className={'transform-handle ' + kind + (active ? ' active' : '')}>
+                <line x1={hx} y1={topY} x2={hx} y2={handleTopY} className="transform-handle-stick" />
+                <circle
+                    cx={hx}
+                    cy={handleTopY}
+                    r="calc(50px / var(--zoom, 1))"
+                    className="transform-handle-hit"
+                    onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onHandleDragStart(kind, e); }}
+                    style={{ pointerEvents: 'auto', cursor: kind === 'rotate' ? 'grab' : 'pointer' }}
+                />
+                <text
+                    x={hx}
+                    y={handleTopY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    style={{ pointerEvents: 'none', fontSize: 'calc(70px / var(--zoom, 1))', userSelect: 'none' }}
+                    className="transform-handle-symbol"
+                >
+                    {symbol}
+                </text>
+            </g>
+        );
+    };
+
     return createPortal(
         <g className='selected-shapes-bbox' ref={groupRef}>
             {/* Old bounding box (greyed out during drag) */}
@@ -147,6 +193,10 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
             {make_bbox_handle('s', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.maxY)}
             {make_bbox_handle('e', displayBbox.maxX, (displayBbox.minY + displayBbox.maxY) / 2)}
             {make_bbox_handle('w', displayBbox.minX, (displayBbox.minY + displayBbox.maxY) / 2)}
+            {/* Rotate/skew/buffer handles (top edge, 50%/75%/25%) */}
+            {!dragPreview && make_transform_handle('buffer', 0.25, '◎')}
+            {!dragPreview && make_transform_handle('rotate', 0.5, '↻')}
+            {!dragPreview && make_transform_handle('skew', 0.75, '◫')}
         </g>,
         svgRef
     );

@@ -317,6 +317,30 @@ button:focus-visible {
     &.e,  &.w  { cursor: ew-resize; }
   }
 
+  & .transform-handle-stick {
+    stroke: #666;
+    stroke-width: calc(2px / var(--zoom, 1));
+    pointer-events: none;
+  }
+
+  & .transform-handle-hit {
+    fill: white;
+    stroke: #666;
+    stroke-width: calc(2px / var(--zoom, 1));
+
+    &:hover  { fill: #e0e7ff; stroke: #3b82f6; }
+    &:active { fill: #c7d2fe; }
+  }
+
+  & .transform-handle.active .transform-handle-hit {
+    fill: #c7d2fe;
+    stroke: #3b82f6;
+  }
+
+  & .transform-handle-symbol {
+    fill: #333;
+  }
+
   /* --- 7. ANCHORS & LATTICE ELEMENTS --- */
   & :is(line, circle).circle-anchor {
     stroke: black;
