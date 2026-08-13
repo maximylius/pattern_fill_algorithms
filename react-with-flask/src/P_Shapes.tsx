@@ -311,6 +311,15 @@ function toDefaultLabel(toolType: string): string {
     }
 }
 
+/** Compile-time exhaustiveness check: TS only lets `x` be `never` here if every branch of a
+ *  preceding if/else-if chain narrowed it away. Add `else { assertUndoActionHandled(x); }` after
+ *  the last branch of an UndoRedoAction dispatch so forgetting a handler for a new action type
+ *  is a build error instead of a silent no-op at runtime — which is exactly how ERASE_HOLES/
+ *  ERASE_SHAPES/ERASE_VERTICES went unhandled for so long (pushUndoAction took `any`). */
+function assertUndoActionHandled(x: never): never {
+    throw new Error(`Unhandled undo/redo action type: ${JSON.stringify(x)}`);
+}
+
 const get_discrete_zoom_class = (zoom:number)=>{
     if (zoom > 7) return 'zoom-1000';
     if (zoom > 5) return 'zoom-500';
@@ -3555,6 +3564,8 @@ function P_Shapes() {
                 }
                 return next;
             });
+        } else {
+            assertUndoActionHandled(lastAction);
         }
         setUndoStack(prev => prev.slice(0, -1));
         setRedoStack(prev => [lastAction, ...prev]);
@@ -3702,6 +3713,8 @@ function P_Shapes() {
                 }
                 return next;
             });
+        } else {
+            assertUndoActionHandled(nextAction);
         }
         setRedoStack(prev => prev.slice(1));
         setUndoStack(prev => [...prev, nextAction]);
