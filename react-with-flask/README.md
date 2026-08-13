@@ -59,7 +59,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 3.1 / 3.4 | ~~Bounding-box scale, on-canvas~~ — **Done for dumb shapes**, see CHANGELOG. Not yet extended to smart/module/lattice shapes. | — |
 | 3.3 | ~~Skew, on-canvas~~ — **Done for dumb shapes**, see CHANGELOG — now includes a bottom-edge handle + draggable pivot marker (own independent pivot, shears the whole selection as one rigid group). Not yet extended to smart/module/lattice shapes. | — |
 | 3.5 | ~~Rotate, on-canvas~~ — **Done for dumb shapes**, see CHANGELOG — now also respects `rotCenterMode` (group/origin/custom/corners), same pivot logic the PROPS Rotate button uses, plus a draggable pivot marker reusing `customRotCenter`. Not yet extended to smart/module/lattice shapes. | — |
-| 3.2 | ~~Centroid move (lattice offset_x/y)~~ — **Already fine**, exists on Quadrilateral lattice; not yet on the other 5 lattice types. | Answer: is offset_x/y needed on every lattice type, or was Quadrilateral always the only one meant? No we need that for all all. And it shall be called anchor the same input style as in smart shapes.|
+| 3.2 | ~~Centroid move (lattice offset_x/y)~~ — **Done**, see CHANGELOG. Renamed to anchor_x/anchor_y, added to all 6 lattice types, and given the same paired x/y + reset widget style as the smart-shape offset triples. | — |
 | 3.6 | ~~Curvature (lattice)~~ — **Already fine**, exists on every lattice type. | yes but i want to have a visual draggable handle for that. |
 | **Style & visuals** | | |
 | 2.20 | Expandable "Style" section (lattice element config + ShapePropsPanel): cmap/color/edgecolor/linewidth/linestyle/opacity, apply-to-selected vs. apply-to-more (current/future/dumb/smart/module checkboxes), CSS override so specified colors win over defaults. | Answer: this touches creation defaults, per-shape styling, and the CSS variable scheme — worth mapping out together before I start, rather than guessing the cascade rules. |
@@ -82,7 +82,6 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.31 | ~~"Bounding box"~~ — confirmed same ask as the handles item above — **Done**, see CHANGELOG. | — |
 | **Done — see `CHANGELOG.md` for full detail** | | |
 | 0.7 | Create module class — already fine, the `ShapeModule` class (`shape_module.py` + `shapeModule.ts` mirror) is the whole Chain Module feature. | |
-| 0.10 | Cmd+A selects all shapes. | |
 | 0.11 | Circular sectors outer-radius bug — already fine, re-verified directly. | |
 | 0.12 | Mirror function added (`ext_mirror`); locked-proportion scale default not addressed. | |
 | 1.2 | Toolbar submenu closes on other button click. | |

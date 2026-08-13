@@ -292,6 +292,15 @@ for low certainty of being what's wanted).
   throttled (60ms) rather than per animation frame, learned from the earlier bbox-handle work.
   Caught the same `cursor: move` CDP-hang issue found with the rotate/skew pivot markers before it
   bit here too (copy-pasted from that code) — switched to `cursor: pointer`.
+- **Lattice anchor (roadmap 3.2).** `quad_lattice.py`'s existing `offset_x/offset_y` renamed to
+  `anchor_x/anchor_y`; added to the other 5 lattice types (hex, kairo, octa_sq, trgl, spiral) too,
+  as a rigid whole-lattice translate applied after each one's own curvature/rotation. Verified by
+  building each type with anchor_x=50, anchor_y=30 and confirming the first polygon's centroid
+  shifts by exactly that amount. Frontend: `LatticeElementForm` now renders anchor_x/anchor_y as
+  their own paired x/y + reset widget, matching the smart-shape offset-triple style, instead of
+  two disconnected plain number inputs in the parameter list. Canvas drag/pick (like the new
+  `OffsetPointsOverlay` for smart shapes) not wired up for lattice anchor — flagged as a natural
+  follow-up, not part of this ask.
 
 ## Testing infrastructure
 
