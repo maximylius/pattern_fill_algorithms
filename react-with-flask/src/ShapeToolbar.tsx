@@ -129,9 +129,6 @@ interface ShapeToolbarProps {
     onEndClickPolygon: React.MouseEventHandler;
     eraserMode: EraserMode;
     setEraserMode: (m: EraserMode) => void;
-    eraserMenuOpen: boolean;
-    setEraserMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    eraserMenuRef: React.RefObject<HTMLDivElement | null>;
     vertexRemovalRadius: number;
     setVertexRemovalRadius: (r: number) => void;
     substractMode: boolean;
@@ -173,13 +170,12 @@ export default function ShapeToolbar({
     latticeMenuOpen, setLatticeMenuOpen, latticeMenuRef,
     setSelectedShapeIds,
     onEndClickPolygon,
-    eraserMode, setEraserMode, eraserMenuOpen, setEraserMenuOpen, eraserMenuRef,
+    eraserMode, setEraserMode,
     vertexRemovalRadius, setVertexRemovalRadius,
     substractMode, setSubstractMode,
     linePenOptions, setLinePenOptions,
     shapes,
 }: ShapeToolbarProps) {
-    const [vertexSubmenuOpen, setVertexSubmenuOpen] = React.useState(false);
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
     const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection';
     const clickOnlyActive = shapeType === 'click-only-selection';
@@ -542,81 +538,90 @@ export default function ShapeToolbar({
             </div>
 
 
-            {/* Add/Substract mode toggle button */}
-            <OverlayTrigger placement="right" overlay={
-                <Tooltip>
-                    {substractMode ? 'Mode: Substract' : 'Mode: Add'}
-                </Tooltip>
-            }>
-                <Button variant="link" onClick={() => setSubstractMode(!substractMode)} data-testid="tool-substract-toggle" style={{
-                    width: '2.25rem', height: '2.25rem',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                    color: substractMode ? '#dc3545' : '#28a745',
-                    background: substractMode ? 'rgba(220,53,69,0.12)' : 'rgba(40,167,69,0.12)',
-                    borderRadius: '4px',
-                }}>
-                    {substractMode ? <MdRemove /> : <MdAdd />}
-                </Button>
-            </OverlayTrigger>
-
-            {/* Eraser split button */}
-            <div ref={eraserMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
-                <OverlayTrigger placement="right" overlay={
-                    <Tooltip>
-                        Eraser ({eraserMode === 'shapes' ? 'Shapes' : 'Vertices'})
-                    </Tooltip>
-                }>
-                    <Button variant="link" onClick={() => setShapeType('eraser')}
-                        onContextMenu={e => { e.preventDefault(); setEraserMenuOpen(v => !v); }}
-                        data-testid="tool-eraser" style={{
-                        flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                        color: shapeType === 'eraser' ? '#0d6efd' : '#555',
-                        background: shapeType === 'eraser' ? 'rgba(13,110,253,0.12)' : 'transparent',
-                    }}>
-                        <MdOutlineAutoDelete />
-                    </Button>
-                </OverlayTrigger>
-                <button onClick={() => setEraserMenuOpen(v => !v)} data-testid="tool-eraser-arrow" style={arrowBtnStyle}>▾</button>
-                {eraserMenuOpen && (
-                    <div style={{ ...dropdownStyle, minWidth: '140px', display: 'flex' }}>
-                        <div>
+            {/* Add / Substract / Erase — a single grouped mode control (Erase used to be a fully
+                separate toolbar tool with its own split-button dropdown; grouped here since all
+                three describe what a draw/click gesture does to existing geometry, per your ask).
+                Add/Substract only ever toggle the substractMode flag that the active drawing tool
+                already checks; picking Erase actually switches shapeType to 'eraser'. Picking
+                Add/Substract while erasing also exits eraser mode back to a plain drawing tool
+                (freehand), since neither makes sense while erasing. */}
+            <div style={{ position: 'relative', width: '2.25rem' }}>
+                {/* Stacked vertically (not side-by-side) so the group stays within the same
+                    2.25rem width every other toolbar slot uses — 3 icons in a row would have
+                    overflowed the narrow toolbar column and overlapped the main content area. */}
+                <div style={{ display: 'flex', flexDirection: 'column', border: '1px solid #dee2e6', borderRadius: '4px', overflow: 'hidden' }}>
+                    <OverlayTrigger placement="right" overlay={<Tooltip>Add</Tooltip>}>
+                        <button data-testid="tool-mode-add"
+                            onClick={() => { setSubstractMode(false); if (shapeType === 'eraser') setShapeType('freehand'); }}
+                            style={{
+                                width: '100%', height: '1.1rem', border: 'none', padding: 0,
+                                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
+                                color: (!substractMode && shapeType !== 'eraser') ? '#28a745' : '#888',
+                                background: (!substractMode && shapeType !== 'eraser') ? 'rgba(40,167,69,0.12)' : 'transparent',
+                            }}>
+                            <MdAdd />
+                        </button>
+                    </OverlayTrigger>
+                    <OverlayTrigger placement="right" overlay={<Tooltip>Substract</Tooltip>}>
+                        <button data-testid="tool-mode-substract"
+                            onClick={() => { setSubstractMode(true); if (shapeType === 'eraser') setShapeType('freehand'); }}
+                            style={{
+                                width: '100%', height: '1.1rem', border: 'none', padding: 0, borderTop: '1px solid #dee2e6',
+                                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
+                                color: (substractMode && shapeType !== 'eraser') ? '#dc3545' : '#888',
+                                background: (substractMode && shapeType !== 'eraser') ? 'rgba(220,53,69,0.12)' : 'transparent',
+                            }}>
+                            <MdRemove />
+                        </button>
+                    </OverlayTrigger>
+                    <OverlayTrigger placement="right" overlay={<Tooltip>Erase ({eraserMode === 'shapes' ? 'Shapes' : 'Vertices'})</Tooltip>}>
+                        <button data-testid="tool-eraser"
+                            onClick={() => setShapeType('eraser')}
+                            style={{
+                                width: '100%', height: '1.1rem', border: 'none', padding: 0, borderTop: '1px solid #dee2e6',
+                                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
+                                color: shapeType === 'eraser' ? '#0d6efd' : '#888',
+                                background: shapeType === 'eraser' ? 'rgba(13,110,253,0.12)' : 'transparent',
+                            }}>
+                            <MdOutlineAutoDelete />
+                        </button>
+                    </OverlayTrigger>
+                </div>
+                {/* Erase sub-controls — a flyout to the right (same convention as the other
+                    split-button dropdowns), shown whenever Erase is active so the radius is
+                    always visible while it matters, not hidden behind a right-click menu. */}
+                {shapeType === 'eraser' && (
+                    <div style={{ ...dropdownStyle, minWidth: '140px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Erase</span>
+                        <div style={{ display: 'flex', border: '1px solid #dee2e6', borderRadius: '3px', overflow: 'hidden' }}>
                             {([
-                                { mode: 'shapes' as const, label: 'Remove Shapes', icon: '🗑️' },
-                                { mode: 'vertices' as const, label: 'Remove Vertices', icon: '✕' },
-                            ]).map(({ mode, label, icon }) => (
-                                <button key={mode}
-                                    onClick={() => {
-                                        setEraserMode(mode);
-                                        setShapeType('eraser');
-                                        if (mode === 'vertices') {
-                                            setVertexSubmenuOpen(true);
-                                        } else {
-                                            setEraserMenuOpen(false);
-                                            setVertexSubmenuOpen(false);
-                                        }
-                                    }}
-                                    style={menuItemStyle(eraserMode === mode)}>
-                                    <span style={{ fontSize: '0.9rem' }}>{icon}</span>
+                                { mode: 'shapes' as const, label: 'Shapes' },
+                                { mode: 'vertices' as const, label: 'Vertices' },
+                            ]).map(({ mode, label }) => (
+                                <button key={mode} data-testid={`tool-eraser-mode-${mode}`}
+                                    onClick={() => setEraserMode(mode)}
+                                    style={{
+                                        flex: 1, border: 'none', padding: '3px 0', fontSize: '0.72rem', cursor: 'pointer',
+                                        background: eraserMode === mode ? '#0d6efd' : '#fff',
+                                        color: eraserMode === mode ? '#fff' : '#555',
+                                    }}>
                                     {label}
-                                    {mode === 'vertices' && <span style={{ marginLeft: 'auto', fontSize: '0.7rem' }}>▶</span>}
                                 </button>
                             ))}
                         </div>
-                        {vertexSubmenuOpen && eraserMode === 'vertices' && (
-                            <div style={{ borderLeft: '1px solid #ddd', paddingLeft: '12px', paddingRight: '12px', minWidth: '120px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '8px' }}>
-                                <label style={{ fontSize: '0.75rem', fontWeight: 'bold', margin: 0 }}>Radius</label>
+                        {eraserMode === 'vertices' && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Radius</label>
                                 <input
                                     type="range"
                                     min="5"
                                     max="100"
                                     value={vertexRemovalRadius}
+                                    data-testid="tool-eraser-radius"
                                     onChange={(e) => setVertexRemovalRadius(Number(e.target.value))}
                                     style={{ width: '100%' }}
                                 />
-                                <div style={{ fontSize: '0.75rem', textAlign: 'center' }}>{vertexRemovalRadius}px</div>
+                                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{vertexRemovalRadius}px</div>
                             </div>
                         )}
                     </div>

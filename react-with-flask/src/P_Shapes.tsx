@@ -437,8 +437,6 @@ function P_Shapes() {
     const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices'>('shapes');
     const [linePenOptions, setLinePenOptions] = useState<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
     const linePenOptionsRef = useRef<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
-    const [eraserMenuOpen, setEraserMenuOpen] = useState(false);
-    const eraserMenuRef = useRef<HTMLDivElement>(null);
     const eraserActionsRef = useRef<Array<{ type: string; data: any }>>([]);
     const isErasingRef = useRef(false);
     // ── Unified layers ────────────────────────────────────────────────────────
@@ -3274,16 +3272,6 @@ function P_Shapes() {
         return () => document.removeEventListener('mousedown', handler);
     }, [selectionMenuOpen]);
 
-    // Close eraser-mode dropdown on outside click
-    useEffect(() => {
-        if (!eraserMenuOpen) return;
-        const handler = (e: MouseEvent) => {
-            if (!eraserMenuRef.current?.contains(e.target as Node)) setEraserMenuOpen(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, [eraserMenuOpen]);
-
     // Close lattice-element dropdown on outside click
     useEffect(() => {
         if (!latticeMenuOpen) return;
@@ -5136,8 +5124,6 @@ function P_Shapes() {
                 setSelectedShapeIds={setSelectedShapeIds}
                 onEndClickPolygon={endClickPolygon}
                 eraserMode={eraserMode} setEraserMode={setEraserMode}
-                eraserMenuOpen={eraserMenuOpen} setEraserMenuOpen={setEraserMenuOpen}
-                eraserMenuRef={eraserMenuRef}
                 vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
                 substractMode={substractMode} setSubstractMode={setSubstractMode}
                 linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
