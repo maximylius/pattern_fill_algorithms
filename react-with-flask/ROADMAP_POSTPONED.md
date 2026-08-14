@@ -16,6 +16,7 @@
 | **Data model & architecture** | | |
 | 0.5 | "Conformal Mask" coordinate transform (e^z, Escher grid, doubly-periodic/elliptic functions) — map a polygon inside a lattice cell to u,v ∈ [0,1]. | Shelved per your note — your own comment already flagged it low-priority. |
 | 1.11 | Let users upload a custom `.py` script (smart shapes / lattices / chain modules) with a function checklist UI, imported server-side. | Postponed per your note — means the server dynamically imports/executes uploaded code. |
+| 2.12 | Choose a sensible py/svg scaling factor (`SHAPE_SCALE` is currently hardcoded to 1, with a commented-out 1000) — is it a per-project setting or a fixed constant? | Postponed per your note — turned out to be a mix-up with the smart-shape `scale_x`/`scale_y` input group, which is a separate thing (per-shape proportions, not the global px↔unit constant). Confirmed not what you meant; parking the actual `SHAPE_SCALE` question until it matters. |
 | **Low priority / misc** | | |
 | 2.18 | Tool to deform the unit cell. | Postponed per your note. |
 | **From chat (not a numbered roadmap item)** | | |
