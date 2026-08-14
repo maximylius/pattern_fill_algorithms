@@ -53,6 +53,9 @@ found and fixed along the way):
 Raw inbox for things you type here directly — I triage these into the table above/below once
 there's a clear question or the work is done. Empty right now except:
 
+- clean up this README file. And rename it to ROADMAP. and move all the postponed items to an new files ROADMAP_POSTPONED. 
+- make a more extensive audit whether frontend follows best practice coding guidelines and sketch out what can be improved here
+- the error with the substract tool has reappeaered where it interacts with the background lattice and background lattice center. it should ignore those background lattice elements. Also it should only interact with currently visible elements - not with hidden ones.
 - take a look into the functions of circle_sectors vs circle_segments. I want to understand why circle_segments allows the concentric offset circle to extend beyond the border of the circle of radius around the anchor point and circle_sectors (and circle_rays doesnt). I would like to have "clip" as bool argument that controls whether the shape shall be clipped to the original exterior or not. At best this clip function would be available for all smart shapes.
 - make the buffer handle on the bbox draggable and make the bounding box shrink and grow accordingly (i think a preview is not possible as we compute the buffer only in python. but maybe you can add this to the postpone feature that we want to receive a preview at some time intervals to see how it would look before releasing the buffer handle. If its easy you can also include that now already.)
 - ~~still cant create a pattern - Create Pattern button stays disabled, no preview generates~~ — **Done, real root cause found and fixed.** Reproduced by simulating a real (non-Playwright) first load — the dev auto-insert gave real shapes and Create Pattern worked fine in that state, so I tested the next most likely thing given how much layer/image work happened this session: added a new empty shapes layer (making it active) and the Lattice dropdown instantly collapsed to just "Background Lattice", button permanently disabled, zero indication why. Root cause: `shapeEntries`/`shapesDataForPattern` (what CreatePatternPanel's Lattice/Face-Element dropdowns and the actual `/api/create-pattern` request body are built from) were scoped to only the currently-*active* layer's shapes (`shapes = shapesPerLayer[uniActiveId]`), not the whole project — so switching to any other layer (a fresh empty one, an image layer, ...) made the panel silently think you had zero shapes anywhere. Fixed by aggregating across every shapes-layer instead (`Object.values(shapesPerLayer).flatMap(...)`, an existing pattern already used elsewhere in this file) — same fix applied to `loadedShapeEntries` (MODULE tab), which had the identical bug. Verified via Playwright: added an empty layer, lattice dropdown still showed the real shapes from the other layer, button stayed enabled, and `/api/create-pattern` still fired and returned 200. The shapes *list* in the side panel is intentionally unaffected (still correctly shows only the active layer's shapes) — this only touches the cross-layer references Pattern/Module actually need.
@@ -61,23 +64,20 @@ there's a clear question or the work is done. Empty right now except:
 - ~~whats the status of the smart shape type for a line? where i can adjust the line params after drawing it?~~ — **Already done** (roadmap 2.48, see row below / CHANGELOG). Drawn lines store their pen params + raw skeleton in the shape's `origin` (`{type:'line', lineParams}`); select one and PROPS shows an "Edit Line" section (Width/Y-Scale/Tip Shape/Rotation + Apply), which regenerates the shape from its stored skeleton, undo/redo-tracked. It's not a distinct "smart shape type" the way circles/ngons are (no entry in the SMART tab) — it's the draw-a-line tool's own shapes gaining the same "recipe survives, re-editable later" property smart shapes have. ANSWER: ok great. Now add all the functionality to the edit line options, not just a few. And remove the apply button, changes shall be applied imedietely here even on draf of the sliders. (not sure if this overwelming the undo redo stack maybe you can apply a smart condensing here). And i noticed maybe we need to have the cleanup steps we do for the drawn line here aswell (applying a buffer of 0 at the end)
 - **Background Lattice** (from chat, not a README edit) — you asked what it refers to; I found it's a non-functional placeholder/default value in the Lattice dropdown (both frontend and backend explicitly reject it — backend literally returns `"Background Lattice is not yet supported"`), not connected to whatever you've built in the LATTICE tab despite the similar name. **Postponed** per your note — not implementing either option (reword vs. actually make it reference the live LATTICE-tab config) for now.
 
-- **"Difference" combination op — clarifying which function I meant, since you asked.** In
-  `CombinationPanel`/`P_Shapes.tsx`, selecting 2+ shapes and choosing a combine operation
-  (union/intersection/**difference**) calls one of three functions: `union_shapes` (real, calls the
-  actual `/api/shapes/union` backend route), `intersect_shapes` (real too, presumably has its own
-  backend support — not part of what I found broken), and `substract_shapes` (called for the
-  `difference-left`/`difference-right` variants — this is the one that's a `console.log`-only stub
-  with no backend route at all). "Hook them up with the corresponding backend functions" — the
-  backend already has the actual geometry op for this (Shapely's `.difference()`, likely already
-  wrapped as `ext_difference` or similar in `shape_operations.py`, mirroring how `union_shapes` uses
-  `ext_union`/`/api/shapes/union`) — **implementing this now**: a new `/api/shapes/difference` route
-  mirroring `/api/shapes/union`'s shape, and a real `substract_shapes` frontend implementation to
-  match. `keep_pos`/`keep_substract_ids` (the stub's own long-unused params) — going with the
-  simplest sensible default: the result keeps the position-shape's id/label (matching how
-  `union_shapes` handles its primary shape today), and the subtracted shapes get removed from the
-  canvas same as an eraser cut would. Small unrelated note, no action needed: a fully-working
-  `handlePaste` implementation existed as dead code next to a separate, working, inline duplicate
-  that's what Ctrl+V actually calls — kept the live one, deleted the dead one.
+- ~~"Difference" combination op~~ — **Done**, see CHANGELOG. Was `substract_shapes` (called for the
+  `difference-left`/`difference-right` combination-panel ops), a `console.log`-only stub with no
+  backend route at all, unlike `union_shapes`/`/api/shapes/union` which it sat right next to. Added
+  a new `/api/shapes/difference` route (`pos - union(subtract)`, reusing `ext_difference` — it
+  already existed in `shape_operations.py`, already correctly wired into the backend's own
+  `difference_left`/`difference_right` chain-module ops, just never given a matching direct API
+  route) and a real frontend implementation: the base (`pos`) shape keeps its id/label with updated
+  geometry, the subtracted shapes get removed from the canvas, both undo/redo-tracked. Verified the
+  backend logic directly via Python (difference of two overlapping squares, and a two-shape-union
+  subtract, both came back with the expected area and `is_valid`); the live end-to-end Playwright
+  check hit a 404 because the dev Flask server hasn't picked up the new route yet — **needs a Flask
+  restart** to actually work in the running app. Small unrelated note, no action needed: a
+  fully-working `handlePaste` implementation existed as dead code next to a separate, working,
+  inline duplicate that's what Ctrl+V actually calls — kept the live one, deleted the dead one.
 - **Lattice cell row/col binding UI** — I want to not have to manually click insert-center-element,
   and instead be able to bind-to-cell, pick a lattice, then pick row/column from a pair of dropdowns
   that highlight the corresponding row/column/cell on hover, auto-preselecting the cell the module

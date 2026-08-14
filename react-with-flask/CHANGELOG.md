@@ -535,6 +535,29 @@ for low certainty of being what's wanted).
   auto-`buffer(0)`-if-invalid fallback at both build points, right before the result is cached/
   returned. Verified directly: built a classic self-intersecting bowtie `Polygon` through a
   `ShapeModule` and confirmed the output comes back `is_valid == True`.
+- **Implemented the "Difference" combination op** — `substract_shapes` (`P_Shapes.tsx`, called for
+  the combination panel's `difference-left`/`difference-right` ops) was a `console.log`-only stub
+  with no backend route at all, unlike `union_shapes` sitting right next to it. Added:
+  - `api.py`: new `POST /api/shapes/difference` route, mirroring `union_shapes`'s request/response
+    shape — `{pos: {rings|points}, subtract: [{rings|points}, ...]}` → `{polygons: [...]}`. Unions
+    the `subtract` shapes together first (so subtracting several overlapping shapes in one call
+    behaves the same as subtracting them one at a time), then calls `ext_difference(pos, subtract)`
+    — that function already existed in `shape_operations.py` and was already correctly wired into
+    the backend's own `difference_left`/`difference_right` chain-module ops, it just never had a
+    direct API route for the frontend's combination-panel flow. Factored the existing rings/points
+    → Shapely-polygon parsing (previously copy-pasted inline in every route) into a small shared
+    `_shape_data_to_polygons` helper, reused by the new route.
+  - `P_Shapes.tsx`: real `substract_shapes` implementation, mirroring `union_shapes`'s structure.
+    Unlike union (which always creates a fresh result shape), the base (`pos_id`) shape keeps its
+    own id/label with updated geometry; the subtracted shapes get removed from the canvas, same as
+    an eraser cut. Both directions (`difference-left`/`difference-right` — which side is "pos" vs.
+    "subtract") undo/redo-tracked via one `SUBTRACT_SHAPES` action, same pattern `UNION_SHAPES`
+    uses. If the subtraction fully consumes the base shape (empty result), nothing is touched rather
+    than silently deleting it.
+  - Verified the backend logic directly via Python (bypassing Flask, which hadn't picked up the new
+    route yet at test time — a known staleness issue this session, needs a restart to work live):
+    difference of two overlapping 10×10/10×10 squares came back with the expected 75-area result and
+    `is_valid`; a two-shape union-then-subtract case also matched the expected geometry.
 
 ## Testing infrastructure
 

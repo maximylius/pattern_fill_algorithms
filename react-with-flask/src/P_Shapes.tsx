@@ -3889,13 +3889,69 @@ function P_Shapes() {
         setSelectedShapeIds([[id, [], []], ...newRecords.map(r => [r.id, [], []] as SelectedShapeEntry)]);
     };
 
-    // Stub only — logs and does nothing. Unlike union_shapes below, there's no backend endpoint
-    // for this (no /api/shapes/difference or similar route exists yet), so the "Difference"
-    // combination op is currently a complete no-op in the UI. Flagged in README as a found gap
-    // rather than guessed at here, since keep_pos/keep_substract_ids' intended semantics aren't
-    // obvious from this stub alone.
-    const substract_shapes = (pos_id: ShapeId, substract_ids: ShapeId[], _keep_pos = true, _keep_substract_ids = true) => {
-        console.log("Substracting shapes:", substract_ids, "from", pos_id);
+    // pos_id keeps its id/label (its geometry becomes pos - union(substract_ids)); the
+    // substract_ids shapes get removed from the canvas, same as an eraser cut would — mirrors
+    // union_shapes below, just with a base shape whose identity persists instead of a fresh
+    // result id.
+    const substract_shapes = async (pos_id: ShapeId, substract_ids: ShapeId[]) => {
+        if (!(pos_id in shapes) || !drawInstance.current) return;
+        const validSubtractIds = substract_ids.filter(id => id in shapes && id !== pos_id);
+        if (validSubtractIds.length === 0) return;
+
+        const posShape = shapes[pos_id];
+        const posData = { rings: posShape.shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) };
+        const subtractData = validSubtractIds.map(id => ({
+            rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]),
+        }));
+
+        try {
+            const response = await fetch('/api/shapes/difference', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pos: posData, subtract: subtractData }),
+            });
+            const data = await response.json();
+            if (data.error) { console.error('Difference failed:', data.error); return; }
+            // Fully consumed (nothing left of pos) — leave everything untouched rather than
+            // silently deleting the base shape out from under the user.
+            if (!data.polygons || data.polygons.length === 0) return;
+
+            const originalPosRings = cloneRings(posShape.shapeInstance.rings);
+            const newRings = backendPolygonsToRings(data.polygons);
+            const removedRecords = validSubtractIds.map(id => shapes[id]);
+
+            const applyResult = () => {
+                posShape.shapeInstance.plot(newRings);
+                removedRecords.forEach(rec => rec.shapeInstance.hide());
+                setShapes(prev => {
+                    const next = { ...prev, [pos_id]: { ...posShape } };
+                    for (const rec of removedRecords) delete next[rec.id];
+                    return next;
+                });
+            };
+
+            cleanRedoStack();
+            pushUndoableAction({
+                label: 'SUBTRACT_SHAPES',
+                undo: () => {
+                    posShape.shapeInstance.plot(originalPosRings);
+                    removedRecords.forEach(rec => {
+                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
+                        rec.shapeInstance.show();
+                    });
+                    setShapes(prev => {
+                        const next = { ...prev, [pos_id]: { ...posShape } };
+                        for (const rec of removedRecords) next[rec.id] = rec;
+                        return next;
+                    });
+                },
+                redo: applyResult,
+            });
+            applyResult();
+            setSelectedShapeIds([[pos_id, [], []]]);
+        } catch (err) {
+            console.error('Difference failed:', err);
+        }
     };
 
     const union_shapes = async (triggerIds: ShapeId[]) => {

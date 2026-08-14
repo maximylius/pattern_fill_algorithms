@@ -818,6 +818,64 @@ def union_shapes():
         return jsonify({'error': str(e)}), 500
 
 
+def _shape_data_to_polygons(shape):
+    """Same rings/points -> Shapely polygon list parsing union_shapes() above uses."""
+    polys = []
+    raw_rings = shape.get('rings')
+    if raw_rings:
+        for r in raw_rings:
+            p = rings_to_polygon(r)
+            if p is not None and not p.is_empty:
+                polys.append(p)
+    else:
+        pts = shape.get('points', [])
+        if len(pts) >= 3:
+            try:
+                poly = Polygon(pts)
+                if not poly.is_valid:
+                    poly = poly.buffer(0)
+                if not poly.is_empty:
+                    polys.append(poly)
+            except Exception as e:
+                print(f"Error building polygon: {e}")
+    return polys
+
+
+@app.route('/api/shapes/difference', methods=['POST'])
+def difference_shapes():
+    """pos - union(subtract) — mirrors union_shapes() above. `pos` is a single shape (the
+    'difference-left'/'difference-right' primary), `subtract` is the list of shapes to remove
+    from it (their union is taken first, so subtracting several overlapping shapes in one call
+    behaves the same as subtracting them one at a time)."""
+    data = request.get_json()
+    pos_data = data.get('pos')
+    subtract_data = data.get('subtract', [])
+
+    if not pos_data:
+        return jsonify({'error': 'Missing pos shape'}), 400
+
+    pos_polygons = _shape_data_to_polygons(pos_data)
+    if not pos_polygons:
+        return jsonify({'polygons': []})
+    pos_geom = ext_unary_union(pos_polygons) if len(pos_polygons) > 1 else pos_polygons[0]
+
+    subtract_polygons = []
+    for shape in subtract_data:
+        subtract_polygons.extend(_shape_data_to_polygons(shape))
+
+    try:
+        if subtract_polygons:
+            subtract_geom = ext_unary_union(subtract_polygons) if len(subtract_polygons) > 1 else subtract_polygons[0]
+            result = ext_difference(pos_geom, subtract_geom)
+        else:
+            result = pos_geom
+        if result.is_empty:
+            return jsonify({'polygons': []})
+        return jsonify({'polygons': geom_to_coords(result)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/subtract-hole', methods=['POST'])
 def subtract_hole():
     try:
