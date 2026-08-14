@@ -615,6 +615,23 @@ function renderInputControl(
     if (param.type === 'tuple') return <TupleEditor value={val} info={param} onChange={onChange} />;
     if (param.type === 'list') return <ListEditor value={val} onChange={onChange} elementOptions={param.element_options} paramDefault={param.default} elementType={param.element_type} moduleName={moduleName} paramName={param.name} />;
     if (param.type === 'dict') return <DictEditor value={val} onChange={onChange} />;
+    // A scalar Literal[...] param (e.g. quad_lattice's shading_mode) — render as a dropdown of
+    // its exact allowed values instead of a free-text input that could be typo'd into an invalid
+    // choice the backend would silently fall back away from.
+    if ((param.element_options?.length ?? 0) > 0) {
+        const opts = param.element_options as (string | number)[];
+        const current = (val ?? param.default) as string | number;
+        return (
+            <Form.Select size="sm" value={String(current)} disabled={disabled}
+                onChange={e => {
+                    const raw = e.target.value;
+                    const matched = opts.find(o => String(o) === raw);
+                    onChange(matched !== undefined ? matched : raw);
+                }}>
+                {opts.map(o => <option key={String(o)} value={String(o)}>{String(o)}</option>)}
+            </Form.Select>
+        );
+    }
     if (param.type === 'bool') {
         return <Form.Check type="switch" id={`param-${param.name}`} checked={!!val}
             onChange={e => onChange(e.target.checked)} disabled={disabled} />;

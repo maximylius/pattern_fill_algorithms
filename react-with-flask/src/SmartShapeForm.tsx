@@ -527,6 +527,22 @@ function renderInput(
     const cp = constraintsToInputProps(info.constraints);
     const staticInput = (() => {
         if (info.type === 'tuple') return <TupleEditor value={val} info={info} onChange={onChange} />;
+        // A scalar Literal[...] param — render as a dropdown of its exact allowed values instead
+        // of a free-text input that could be typo'd into a value the backend silently ignores.
+        if ((info.element_options?.length ?? 0) > 0) {
+            const opts = info.element_options as (string | number)[];
+            const current = (val ?? info.default) as string | number;
+            return (
+                <Form.Select size="sm" value={String(current)}
+                    onChange={e => {
+                        const raw = e.target.value;
+                        const matched = opts.find(o => String(o) === raw);
+                        onChange(matched !== undefined ? matched : raw);
+                    }}>
+                    {opts.map(o => <option key={String(o)} value={String(o)}>{String(o)}</option>)}
+                </Form.Select>
+            );
+        }
         if (info.type === 'bool') {
             return <Form.Check type="switch" id={`param-${key}`} checked={!!val}
                 onChange={e => onChange(e.target.checked)} />;

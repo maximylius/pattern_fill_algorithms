@@ -120,10 +120,13 @@ def _plain_list_element_type(annotation) -> str | None:
 
 
 def _element_options(annotation):
-    """If annotation is list[Literal[v1, v2, ...]], return [v1, v2, ...]. Else None."""
+    """If annotation is a bare Literal[v1, v2, ...] or list[Literal[v1, v2, ...]], return
+    [v1, v2, ...]. Else None."""
     if annotation is inspect.Parameter.empty:
         return None
     origin = get_origin(annotation)
+    if origin is Literal:
+        return list(get_args(annotation))
     if origin is list:
         args = get_args(annotation)
         if args:
@@ -256,6 +259,13 @@ def get_detailed_params(func):
             # initialises in list mode (backend accepts both float and list[float])
             if default_val is not None and not isinstance(default_val, list):
                 default_val = [default_val]
+        elif get_origin(inner) is Literal:
+            # A bare Literal['a', 'b', ...] isn't a "list" param — element_options (below) is what
+            # drives the frontend's dropdown, so effective_type just needs to be a real type name
+            # (e.g. 'str') instead of the unrecognized 'typing.Literal' _type_name would otherwise
+            # produce, which fell through to a plain text input with no dropdown.
+            lit_args = get_args(inner)
+            effective_type = _type_name(type(lit_args[0])) if lit_args else 'str'
         else:
             effective_type = _type_name(get_origin(inner) or inner)
 
