@@ -524,6 +524,18 @@ for low certainty of being what's wanted).
   Playwright: mid-drag shows a live `rotate(...)` transform, cleared to `null` after mouseup, for
   both rotate and skew; resize and the underlying shape rotation both still work unaffected.
 
+- **Roadmap 2.11: `.buffer(0)`-if-invalid was missing from the shared chain-module/pattern build
+  path.** Grepped `api/py_patterns/models/` and `shape_operations.py` for `buffer(0)`/`make_valid` —
+  zero hits, despite the simpler single-shot API routes (`/api/shapes/union`, `/api/shapes/skeleton`,
+  `/api/subtract-hole`, `/api/shapes/transform`, `/api/line/post-process`) all already applying it to
+  their incoming geometry. `ShapeModule.build()` and `SmartShape.build()` — the shared build path
+  every chain module goes through, and by extension every pattern-generation face element too — had
+  no such fallback anywhere, so a self-intersecting shape (e.g. from a freehand draw) could silently
+  propagate invalid geometry through an entire operation chain. Added the same
+  auto-`buffer(0)`-if-invalid fallback at both build points, right before the result is cached/
+  returned. Verified directly: built a classic self-intersecting bowtie `Polygon` through a
+  `ShapeModule` and confirmed the output comes back `is_valid == True`.
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers

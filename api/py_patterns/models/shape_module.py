@@ -464,6 +464,18 @@ class ShapeModule:
                     res = op_func(res, *built_args, **kwargs)
 
         # =====================================================
+        # VALIDITY FIX
+        # Mirrors the auto-buffer(0)-if-invalid fallback the simpler single-shot API routes
+        # (/api/shapes/union, /api/shapes/skeleton, /api/subtract-hole, /api/shapes/transform,
+        # /api/line/post-process) already apply on incoming geometry — this build path (chain
+        # modules, and by extension pattern generation via PatternModule) had no such fallback
+        # anywhere, so a self-intersecting shape (e.g. from a freehand draw) could silently
+        # propagate invalid geometry through an operation chain. Only touches actual Shapely
+        # geometry results — `res` can also be a list/dict/None/etc. depending on the operation.
+        if hasattr(res, 'is_valid') and hasattr(res, 'buffer') and not res.is_valid:
+            res = res.buffer(0)
+
+        # =====================================================
         # STORE PREBUILD (KEEP EXISTING BEHAVIOR)
         # =====================================================
         if self.prebuild:

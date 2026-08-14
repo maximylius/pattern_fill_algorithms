@@ -217,6 +217,12 @@ class SmartShape:
             from shapely.affinity import scale as _aff_scale
             result = _aff_scale(result, sx, sy)
 
+        # Same auto-buffer(0)-if-invalid fallback the simpler single-shot API routes already
+        # apply (/api/shapes/union, /api/shapes/skeleton, ...) — extreme param combinations can
+        # produce a self-intersecting polygon here too, same as ShapeModule.build()'s equivalent.
+        if hasattr(result, 'is_valid') and not result.is_valid:
+            result = result.buffer(0)
+
         # When the caller needs a ShapeModule (e.g. PatternModule → to_uv()),
         # wrap the geometry so the ShapeModule interface is available.
         from .shape_module import ShapeModule

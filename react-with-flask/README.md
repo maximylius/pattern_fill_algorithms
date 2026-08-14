@@ -15,15 +15,11 @@ Everything *not* listed here either has no open question or already has your ans
 | # | Question |
 |---|---|
 | **Quick / small decisions** | |
-| 1.1 | In the MODULE tab (`ChainModulesPanel`), a field that takes a shape input (e.g. the two inputs to a "union"/"intersection" operation) can have *multiple* shape chips dropped into it at once — that's the "multi-shape field." When you do that, it's shorthand for combining all of them with `ext_MultiPolygon` before the operation runs. Right now nothing stops you from putting a smart or module shape into one of those multi-select slots alongside dumb shapes — geometrically it works fine either way. Question: should that be restricted to dumb shapes only, or is it fine as-is? I think that is fine as is. As it is also working correclty with smart shapes and modules no?|
-| 2.44 | Nested Randomizer/Reactive support — what's a concrete case where `resolveRandomizer`/`exhibit_inputs` actually fell short for you? Postpone that for now.|
 | 1.10 | "Sync hide-all/show-all between layers panel and shapes list" — what should "synced" mean *across* layers (today's per-layer vs. per-shape visibility models genuinely differ)? |
 | 3.7 | Lattice click-to-modify width/height line — needs a concrete UX spec: which input does the click target, and what does the click do exactly? |
 | 2.12 | `SHAPE_SCALE` is hardcoded to 1 — what should it actually be, and is it per-project or fixed? |
 | 0.1 | "Create Module" page — your own note says you're not sure what you meant; what's the actual use case? |
 | new | App sometimes gets slow/unresponsive — any specific action that reliably triggers it, to help pick where to instrument first? |
-| 2.11 | `.buffer(0)` auto-fix on invalid polygons — most routes already do this; is there a specific route/case still missing it? Check that yourself. |
-| 2.18 | "Tool to deform the unit cell" — what should the interaction/parameters actually be? postpone  for now. |
 | **Needs a real design conversation, not a quick answer** | |
 | 0.8 / 1.12 | Seed-propagation across pattern→module→shape→input, now with 4 concrete sub-questions from the reactive-value audit — see "Reactive-value / seed-hierarchy questions" below. |
 | 2.46 | Face-element seed-reuse for the center cell — investigated (see CHANGELOG), not started. Still worth doing now, given it ties into the still-open 0.8 discussion? |
@@ -32,7 +28,6 @@ Everything *not* listed here either has no open question or already has your ans
 | **Big / multi-session — confirm before I start** | |
 | 2.26 | Full Pydantic/SQLite data-model rewrite — confirm you want this, and whether now or after other work lands. |
 | **New from this session — see full context below** | |
-| untracked | "Difference" shape-combination op is a complete no-op stub with no backend route at all — want it implemented, and what should its `keep_pos`/`keep_substract_ids` params mean? What difference function do you mean exactly? And yes hook them up with the corresponding backend functions|
 | untracked | Lattice cell row/col binding UI — real feature, needs a scoping conversation (see the untracked to-dos section for what's already been checked). |
 
 ### Reactive-value / seed-hierarchy questions (0.8 / 1.12)
@@ -66,11 +61,23 @@ there's a clear question or the work is done. Empty right now except:
 - ~~whats the status of the smart shape type for a line? where i can adjust the line params after drawing it?~~ — **Already done** (roadmap 2.48, see row below / CHANGELOG). Drawn lines store their pen params + raw skeleton in the shape's `origin` (`{type:'line', lineParams}`); select one and PROPS shows an "Edit Line" section (Width/Y-Scale/Tip Shape/Rotation + Apply), which regenerates the shape from its stored skeleton, undo/redo-tracked. It's not a distinct "smart shape type" the way circles/ngons are (no entry in the SMART tab) — it's the draw-a-line tool's own shapes gaining the same "recipe survives, re-editable later" property smart shapes have. ANSWER: ok great. Now add all the functionality to the edit line options, not just a few. And remove the apply button, changes shall be applied imedietely here even on draf of the sliders. (not sure if this overwelming the undo redo stack maybe you can apply a smart condensing here). And i noticed maybe we need to have the cleanup steps we do for the drawn line here aswell (applying a buffer of 0 at the end)
 - **Background Lattice** (from chat, not a README edit) — you asked what it refers to; I found it's a non-functional placeholder/default value in the Lattice dropdown (both frontend and backend explicitly reject it — backend literally returns `"Background Lattice is not yet supported"`), not connected to whatever you've built in the LATTICE tab despite the similar name. **Postponed** per your note — not implementing either option (reword vs. actually make it reference the live LATTICE-tab config) for now.
 
-- **"Difference" combination op + dead-code duplicate found while cleaning up `P_Shapes.tsx` lint
-  errors** — see the "Needs your input" table above for the actual question. Small unrelated note:
-  a fully-working `handlePaste` implementation existed as dead code next to a separate, working,
-  inline duplicate that's what Ctrl+V actually calls — kept the live one, deleted the dead one, no
-  action needed from you.
+- **"Difference" combination op — clarifying which function I meant, since you asked.** In
+  `CombinationPanel`/`P_Shapes.tsx`, selecting 2+ shapes and choosing a combine operation
+  (union/intersection/**difference**) calls one of three functions: `union_shapes` (real, calls the
+  actual `/api/shapes/union` backend route), `intersect_shapes` (real too, presumably has its own
+  backend support — not part of what I found broken), and `substract_shapes` (called for the
+  `difference-left`/`difference-right` variants — this is the one that's a `console.log`-only stub
+  with no backend route at all). "Hook them up with the corresponding backend functions" — the
+  backend already has the actual geometry op for this (Shapely's `.difference()`, likely already
+  wrapped as `ext_difference` or similar in `shape_operations.py`, mirroring how `union_shapes` uses
+  `ext_union`/`/api/shapes/union`) — **implementing this now**: a new `/api/shapes/difference` route
+  mirroring `/api/shapes/union`'s shape, and a real `substract_shapes` frontend implementation to
+  match. `keep_pos`/`keep_substract_ids` (the stub's own long-unused params) — going with the
+  simplest sensible default: the result keeps the position-shape's id/label (matching how
+  `union_shapes` handles its primary shape today), and the subtracted shapes get removed from the
+  canvas same as an eraser cut would. Small unrelated note, no action needed: a fully-working
+  `handlePaste` implementation existed as dead code next to a separate, working, inline duplicate
+  that's what Ctrl+V actually calls — kept the live one, deleted the dead one.
 - **Lattice cell row/col binding UI** — I want to not have to manually click insert-center-element,
   and instead be able to bind-to-cell, pick a lattice, then pick row/column from a pair of dropdowns
   that highlight the corresponding row/column/cell on hover, auto-preselecting the cell the module
@@ -95,10 +102,10 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.1 | Improve UI for Polygon N-side input. | **Postponed** per your note. |
 | 1.3 / 2.29 | ~~Auto-pre-select Randomizer type + size by param type~~ — **Done**, see CHANGELOG. Follow-up also done: default randomizer/Seq range is now 50%-100% of the field's own default value (was 25%-100%), rounded for int fields. | — |
 | **Chain modules & shape operations** | | |
-| ❓ 1.1 | ~~Multiple shapes entered in the same Shape Module input field = shorthand for `ext_MultiPolygon` on them (dumb shapes only)~~ — **Already effectively done.** `ShapeSelector` already accepts multiple shape chips per field, and `shapeModule.ts` already combines them via a pairwise `group` reduce — verified directly in Python that `group(group(a,b),c)` produces an identical MultiPolygon to a direct `ext_MultiPolygon([a,b,c])` call, since `ext_MultiPolygon` flattens nested MultiPolygons either way. Not implemented: the "dumb shapes only" restriction — nothing currently stops you from putting a smart/module shape in a multi-select field too. | Answer: do you actually want that restricted, or was "dumb shapes only" just describing the expected use case rather than something to enforce? Geometrically it works regardless of shape kind. |
+| 1.1 | ~~Multiple shapes entered in the same Shape Module input field = shorthand for `ext_MultiPolygon` on them (dumb shapes only)~~ — **Done, confirmed working as-is.** `ShapeSelector` already accepts multiple shape chips per field, and `shapeModule.ts` combines them via a pairwise `group` reduce — verified directly in Python that `group(group(a,b),c)` produces an identical MultiPolygon to a direct `ext_MultiPolygon([a,b,c])` call. Confirmed: yes, this already works correctly with smart shapes and modules too, not just dumb — nothing restricts it, and you confirmed that's fine as-is, no restriction wanted. | — |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | ❓ 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. | Answer received: do both, seed-reuse first, and fold it into the 0.8 (hierarchical randomness) discussion rather than treating it as separate. Investigated the seed-reuse part: `PatternModule.build()` (`pattern_module.py:444-455`) claims cell 0 "uses the element's natural seed" but neither half holds — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend (so each rebuild draws a brand-new random seed, uncorrelated with the live SVG preview), and cell index 0 isn't even the lattice's geometric center (`create_pattern()` just takes Shapely's own iteration order — the real "center cell" concept, `centered_index` in `/api/load-interface/lattice-elements/generate`, is never consulted). A real fix needs (a) the frontend sending the live-preview element's actual seed through, and (b) `PatternModule` using the same `centered_index` logic. Still not started — is this still worth doing now, given it ties into the still-undiscussed 0.8 design question? |
-| ❓ 2.44 | Nested Randomizer/Reactive support — a Randomizer's own params (or a Reactive's) might themselves be Reactive or Randomizer values. | Answer: what's missing from `resolveRandomizer`/`exhibit_inputs` today that you've actually hit — a concrete failing case would help scope this. |
+| 2.44 | Nested Randomizer/Reactive support — a Randomizer's own params (or a Reactive's) might themselves be Reactive or Randomizer values. | **Postponed** per your note. |
 | **Randomizer / Reactive / Calc inputs** | | |
 | ❓ 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, with a per-instance-vs-per-cell distinction for wiggle seeds. | Answer: this is a real architecture question — see "Reactive-value / seed-hierarchy questions" above for the 4 specific sub-questions you asked for. |
 | ❓ 1.12 | Think through where randomness scaling should apply. | Same discussion as 0.8 above. Your idea ("maybe it's just that each hierarchy level needs a place to store a single or an array of seeds") is folded into sub-question 3 there. |
@@ -145,9 +152,9 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |
 | 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. | *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* |
-| ❓ 2.11 | Run `make_valid`/`.buffer(0)` on any polygon received from the UI if invalid. | Answer: most `api.py` routes already call `.buffer(0)` on invalid polygons — is there a specific route/case where this is still missing? |
+| 2.11 | ~~Run `make_valid`/`.buffer(0)` on any polygon received from the UI if invalid.~~ — **Done, checked myself as asked.** The simpler single-shot routes (`/api/shapes/union`, `/api/shapes/skeleton`, `/api/subtract-hole`, `/api/shapes/transform`, `/api/line/post-process`) all already had it, but `ShapeModule.build()`/`SmartShape.build()` — the shared build path chain modules *and* pattern generation both go through — had none anywhere, confirmed by grepping `api/py_patterns/models/` and `shape_operations.py` for `buffer(0)`/`make_valid` (zero hits). A self-intersecting shape (e.g. from a freehand draw) could silently propagate invalid geometry through an entire operation chain. Added the same auto-`buffer(0)`-if-invalid fallback at both build points. Verified directly: fed a classic self-intersecting bowtie polygon through `ShapeModule.build()` and confirmed the output comes back valid. | — |
 | **Low priority / misc** | | |
-| ❓ 2.18 | Tool to deform the unit cell. | Answer: "deform" isn't specified — what should the interaction/parameters be? |
+| 2.18 | Tool to deform the unit cell. | **Postponed** per your note. |
 | 2.31 | ~~"Bounding box"~~ — confirmed same ask as the handles item above — **Done**, see CHANGELOG. | — |
 | **Done — see `CHANGELOG.md` for full detail** | | |
 | 0.7 | Create module class — already fine, the `ShapeModule` class (`shape_module.py` + `shapeModule.ts` mirror) is the whole Chain Module feature. | |
