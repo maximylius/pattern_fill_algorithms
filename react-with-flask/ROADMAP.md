@@ -180,7 +180,6 @@ scanning it (or searching for ❓) is the whole picture — no separate summary 
 | 2.14 | Clicking empty canvas (no drag, no shape hit) clears the current selection, unless Ctrl is held. | **Done.** Extended to `rectangle-selection`/`freehand-selection` (only `click-only-selection` had this before) — their trivial-click branch discarded the temp drag shape but never called `selectShapes(e, [])`. Fixing that unmasked a real crash: a genuine zero-movement click never expands `points` past its initial single-point anchor, and the trivial-click check unconditionally read `points[2][0]`, throwing and aborting the whole handler before the new deselect call could run. Guarded with `points.length < 4` first. Verified live. |
 | **Layers & image processing** | | |
 | 1.7 | Image Processing page: per-layer default toggle for "display SVG on top of picture". | — |
-| 1.8 | Layer color picker + opacity slider; centroid markers overlay (× for dumb shapes, `CgSmartphoneChip` icon for smart shapes). | — |
 | **Lattice & pattern** | | |
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
