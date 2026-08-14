@@ -258,13 +258,15 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
    via Playwright.~~ Same ad hoc `parseFloat`/`Number(...)` pattern (and likely the same class of
    bug, not individually re-verified) still remains in `TextToolPanel.tsx`, `ChainModulesPanel.tsx`,
    and `P_Repetition.tsx` — medium, a full consistency pass across those.
-5. **Refs mutated/read during render** (violates React's render-purity contract; flagged by
-   `react-hooks/refs`) in `hooks/useImageLayers.ts:205`, `hooks/useUnifiedLayers.ts:56`,
-   `components/UnifiedLayersPanel.tsx:199,317` (a ref read during render drives the displayed
-   swatch color), `svg_grid.tsx:15`. Low risk today, but inconsistent with the correct
-   `useEffect`-based pattern already used ~10x in `P_Shapes.tsx`, and blocks future React Compiler
-   adoption. Fix: move writes into `useEffect`; consider promoting `UnifiedLayersPanel`'s
-   "last color" ref to real state since it affects render output. Small, 4 spots.
+5. **Re-checked, none of the 4 spots are real bugs**: `useImageLayers.ts:205`/`useUnifiedLayers.ts:56`
+   are the same "sync a ref to latest state during render" idiom already used pervasively elsewhere
+   in this codebase (e.g. `P_Shapes.tsx`'s `shapesRef`) — safe and consistent, not worth
+   special-casing just to satisfy the lint rule. `UnifiedLayersPanel.tsx:199,317`'s "last color" ref
+   read during render looked like the one real case (drives displayed swatch color, could go stale)
+   — but both writes to it happen synchronously, immediately before the `onUpdateLayerProps` call
+   that changes `layers` state and forces the very re-render that reads it, so there's no actual
+   staleness window. `svg_grid.tsx:15` doesn't contain a ref at all (just an interface's closing
+   brace) — the audit's line reference was stale even at the time it was written. No fix applied.
 6. **Fast Refresh (HMR) broken in 7 files** — `CalcPicker.tsx`, `ParameterRenderer.tsx`,
    `RandomizerConfigStore.tsx`, `ReactivePicker.tsx`, `ShapeFooter.tsx`, `TextToolPanel.tsx`,
    `ZoomInput.tsx` mix non-component exports into component files
