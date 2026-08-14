@@ -558,6 +558,16 @@ for low certainty of being what's wanted).
     route yet at test time — a known staleness issue this session, needs a restart to work live):
     difference of two overlapping 10×10/10×10 squares came back with the expected 75-area result and
     `is_valid`; a two-shape union-then-subtract case also matched the expected geometry.
+- **Fixed reversed skew-handle direction** — a real regression from the turn-knob feature added
+  earlier this session. The skew handle sits *below* its pivot (`handleBottomY > pivot.y`), and
+  SVG's `rotate()` is clockwise-positive, which swings a below-pivot point *left* for a positive
+  angle — the opposite of the shape's own shear math, where points below the pivot move *right* for
+  `skewDeg > 0` (`x' = x + tanX*(y-cy)`). The handle's visual tilt used the same sign as the shape's
+  `skewDeg` directly, so it tracked backwards relative to the mouse. Negated it
+  (`processTransformDrag`'s skew branch: `handleTurnDeg = -skewDeg`) so the handle now swings the
+  same direction as the nearest part of the shape. The shape's own skew was never wrong — only the
+  handle's visual feedback had the sign flipped. Verified via Playwright: dragging the handle 80px
+  right now moves its rendered screen position right (previously moved left).
 
 ## Testing infrastructure
 

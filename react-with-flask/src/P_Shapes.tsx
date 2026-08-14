@@ -1989,7 +1989,12 @@ function P_Shapes() {
                     }));
                     shape.shapeInstance.plot(newRings);
                 }
-                handleTurnDeg = skewDeg;
+                // Negated: the skew handle sits BELOW the pivot (handleBottomY > pivot Y), and
+                // SVG's rotate() is clockwise-positive, which swings a below-pivot point LEFT for
+                // a positive angle — the opposite of the shape's own shear, where points below the
+                // pivot move RIGHT for skewDeg > 0 (x' = x + tanX*(y-cy)). Negating makes the
+                // handle track the same direction as the part of the shape nearest to it.
+                handleTurnDeg = -skewDeg;
                 turnPivot = resolvedSkewPivotRef.current ?? [drag.centerX, drag.centerY];
             }
 
