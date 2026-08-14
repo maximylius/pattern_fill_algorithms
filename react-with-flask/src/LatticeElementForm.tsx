@@ -9,9 +9,9 @@ export type LatticesData = Record<string, LatticeParams>;
 
 type LatticeElementFormProps = {
     onClose?: () => void;
-    onUpdate: (latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number; polygons?: number[][][][]; centered_index?: number }) => void;
-    onInsertCenterElement?: (polygons: number[][][][], latticeName: string) => void;
-    onInsertLattice?: (polygons: number[][][][], latticeName: string) => void;
+    onUpdate: (latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number; polygons?: number[][][][]; centered_index?: number; cell_positions?: [number, number, number][] }) => void;
+    onInsertCenterElement?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => void;
+    onInsertLattice?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => void;
     /** Pre-fetched data — skips network requests when provided */
     preloadedLatticesData?: LatticesData;
     /** Called whenever the draggable curvature handle's position/value changes (or it stops
@@ -61,6 +61,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     const [isUpdating, setIsUpdating] = useState(false);
     const [lastPolygons, setLastPolygons] = useState<number[][][][] | null>(null);
     const [centeredIndex, setCenteredIndex] = useState<number | null>(null);
+    const [lastCellPositions, setLastCellPositions] = useState<[number, number, number][] | null>(null);
 
     const containerRef = useRef<HTMLDivElement>(null);
     // Coalesce rapid updates instead of abort-and-refire (see handleUpdate) — abort() only stops
@@ -197,7 +198,8 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 if (data.error) { setError(`Failed to generate lattice: ${data.error}`); return; }
                 setLastPolygons(data.polygons);
                 setCenteredIndex(data.centered_index);
-                onUpdate({ name: selectedLattice, args, row_index: row ?? data.row_index ?? 0, col_index: col ?? data.col_index ?? 0, polygons: data.polygons, centered_index: data.centered_index });
+                setLastCellPositions(data.cell_positions ?? null);
+                onUpdate({ name: selectedLattice, args, row_index: row ?? data.row_index ?? 0, col_index: col ?? data.col_index ?? 0, polygons: data.polygons, centered_index: data.centered_index, cell_positions: data.cell_positions });
             })
             .catch(e => setError(String(e)))
             .finally(() => {
@@ -460,15 +462,17 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                         <div className="d-flex flex-column gap-2">
                             {onInsertCenterElement && (
                                 <Button variant="outline-success" size="sm" onClick={() => {
-                                    const centerPolygon = lastPolygons[centeredIndex ?? 0] ? [lastPolygons[centeredIndex ?? 0]] : [];
-                                    onInsertCenterElement(centerPolygon, selectedLattice);
+                                    const idx = centeredIndex ?? 0;
+                                    const centerPolygon = lastPolygons[idx] ? [lastPolygons[idx]] : [];
+                                    const centerPosition = lastCellPositions?.[idx] ? [lastCellPositions[idx]] : undefined;
+                                    onInsertCenterElement(centerPolygon, selectedLattice, centerPosition);
                                 }}>
                                     Insert Center Element Dumb
                                 </Button>
                             )}
                             {onInsertLattice && (
                                 <Button variant="outline-success" size="sm" onClick={() => {
-                                    onInsertLattice(lastPolygons, selectedLattice);
+                                    onInsertLattice(lastPolygons, selectedLattice, lastCellPositions ?? undefined);
                                 }}>
                                     Insert Lattice Dumb
                                 </Button>

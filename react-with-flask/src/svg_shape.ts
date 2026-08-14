@@ -131,6 +131,13 @@ export class SvgGroupShape {
         return (this._group as any).node as SVGGElement;
     }
 
+    /** Per-ring child <path> nodes, same order as `rings` — lets a caller tag each one with its
+     *  own metadata (e.g. a lattice insert tagging every cell with data-row-id/data-col-id). */
+    get pathNodes(): SVGPathElement[] {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return this._paths.map(p => (p as any).node as SVGPathElement);
+    }
+
     plot(rings: ShapeRings): void {
         this.rings = rings;
         this._buildPaths(rings);

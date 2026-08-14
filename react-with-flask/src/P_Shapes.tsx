@@ -3485,23 +3485,52 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setViewBoxCenter({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
     };
 
-    const handleInsertLatticeAsDumbShapes = (polygons: number[][][][], latticeName: string, centerOnly?: boolean) => {
+    const handleInsertLatticeAsDumbShapes = (polygons: number[][][][], latticeName: string, centerOnly?: boolean, cellPositions?: [number, number, number][]) => {
         if (!drawInstance.current) return;
 
         const baseLabel = centerOnly
             ? latticeName.replace(/\s*Lattice\s*/i, '').trim() + ' Center'
             : latticeName;
         const toInsert = centerOnly ? polygons.slice(0, 1) : polygons;
+        const toInsertPositions = centerOnly ? cellPositions?.slice(0, 1) : cellPositions;
 
-        // Group all lattice elements into a single shape with multiple polygon parts
+        // One ring per lattice cell (still one ShapeRecord/Shapes-List row/undo step — same as
+        // before — but rendered via createSvgShapeGroup so each cell is its own <path> child of
+        // a <g>, not merged into one multi-subpath <path>). Individually addressable cells are
+        // what let data-row-id/data-col-id below mean anything, and are needed later for the
+        // planned cell-hover-highlight UI (roadmap: "Lattice cell row/col binding UI").
         const combinedShapeRings: ShapeRings = toInsert.map(rings => ({
             exterior: rings[0] as Point[],
             holes: rings.slice(1) as Point[][]
         }));
 
         const id = `shape_${Date.now()}`;
-        const shapeInstance = createSvgShape(getActiveContainer(),combinedShapeRings);
+        const shapeInstance = combinedShapeRings.length > 1
+            ? createSvgShapeGroup(getActiveContainer(), combinedShapeRings)
+            : createSvgShape(getActiveContainer(), combinedShapeRings);
         (shapeInstance.node as SVGElement).classList.add('lattice-shape');
+        (shapeInstance.node as SVGElement).setAttribute('data-lattice-id', id);
+        // Tag each cell's own <path> with its row/col/sub-index (e.g. kairo's 4 pentagons per
+        // cell all share row/col but differ in sub-index) so which lattice cell a point falls
+        // into is answerable straight from the DOM, without redoing the backend's row/col math.
+        // Only possible when we actually got a per-path group (>1 ring) with matching position
+        // data — a single-cell "Insert Center Element" is one <path>, tag the outer node instead.
+        if (toInsertPositions && toInsertPositions.length === combinedShapeRings.length) {
+            if ('pathNodes' in shapeInstance) {
+                const nodes = (shapeInstance as { pathNodes: SVGPathElement[] }).pathNodes;
+                nodes.forEach((node, i) => {
+                    const [r, c, s] = toInsertPositions[i];
+                    node.setAttribute('data-row-id', String(r));
+                    node.setAttribute('data-col-id', String(c));
+                    node.setAttribute('data-sub-id', String(s));
+                });
+            } else if (toInsertPositions.length === 1) {
+                const [r, c, s] = toInsertPositions[0];
+                (shapeInstance.node as SVGElement).setAttribute('data-row-id', String(r));
+                (shapeInstance.node as SVGElement).setAttribute('data-col-id', String(c));
+                (shapeInstance.node as SVGElement).setAttribute('data-sub-id', String(s));
+            }
+        }
 
         const shapeObjArr: ShapeObjItem[] = [{
             shapeInstance,
@@ -3565,8 +3594,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 const data = await res.json();
                 if (!res.ok || data.error || !data.polygons?.length) return;
                 const centerIdx = data.centered_index ?? 0;
-                handleInsertLatticeAsDumbShapes([data.polygons[centerIdx]], hexName, true);
-                handleInsertLatticeAsDumbShapes(data.polygons, hexName, false);
+                const cellPositions: [number, number, number][] | undefined = data.cell_positions;
+                handleInsertLatticeAsDumbShapes([data.polygons[centerIdx]], hexName, true, cellPositions ? [cellPositions[centerIdx]] : undefined);
+                handleInsertLatticeAsDumbShapes(data.polygons, hexName, false, cellPositions);
             } catch {
                 // dev convenience only — never let this block real app startup
             }
@@ -4370,13 +4400,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setLatticeElementParams(prev => ({ ...prev, ...latticeData }));
     }, []);
 
-    const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string) => {
-        handleInsertLatticeAsDumbShapes(polygons, latticeName, true);
+    const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => {
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, true, cellPositions);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string) => {
-        handleInsertLatticeAsDumbShapes(polygons, latticeName, false);
+    const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => {
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, false, cellPositions);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
