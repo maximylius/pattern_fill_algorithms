@@ -4,11 +4,19 @@ Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
 postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
+0.7. Create module class — already fine, no gap to fill: `ShapeModule` (`shape_module.py` + its `shapeModule.ts` mirror) already is the whole Chain Module feature.
+
 0.10. Cmd+A / Ctrl+A now selects all shapes instead of triggering the browser's default select-all.
+
+0.11. Circular sectors outer-radius bug — re-verified directly, already fine.
 
 0.12. Mirror function added (`ext_mirror` in `shape_operations.py`, backend-only so far — not yet exposed as a pickable operation in ChainModulesPanel's UI). Locked-proportions-by-default for scale not addressed yet.
 
+1.1. Multiple shapes entered in the same Shape Module input field (shorthand for `ext_MultiPolygon` on them) — already works, confirmed rather than assumed. `ShapeSelector` already accepts multiple shape chips per field, and `shapeModule.ts` combines them via a pairwise `group` reduce; verified directly in Python that `group(group(a,b),c)` produces an identical MultiPolygon to a direct `ext_MultiPolygon([a,b,c])` call. Confirmed working for smart shapes and modules too, not just dumb — nothing restricts it, and no restriction is wanted.
+
 1.2. Toolbar submenus (all 5 split-buttons) now correctly close when a different toolbar button is clicked — two of them (eraser, lattice) were missing the "close on outside click" effect the other three already had.
+
+1.4. api.py param defaults fallback — already fine; the roadmap's original description no longer matches the current code.
 
 1.5. Layer order (move up/down) and per-layer opacity already existed on the live layer system — added the missing piece, `exportCombinedLayers(format)`: computes the envelope (union bounding box) of every visible image layer, sets the output resolution from the highest pixel-density layer involved, composites all layers onto an offscreen canvas in order with each layer's opacity applied, and downloads as PNG or JPEG. Uncovered space stays transparent for PNG; JPEG (no alpha channel) fills white there instead. New "Export ▾" button in `UnifiedLayersPanel`'s header. Scoped to the export itself — feeding the result into `pixel_to_np_array` (a backend, file-path-based utility) wasn't specified enough to implement.
 
@@ -17,6 +25,8 @@ postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 1.9. "Fit to Size" button added for image layers — sets zoom/viewBoxCenter so the selected image layer fills the canvas.
 
 2.2. Startup auto-load of a default image into the first image layer (found already in-progress, uncommitted, before this pass) — finished off: hardened the backing `/api/image/local-file` endpoint to only serve files inside the project directory (it was an unauthenticated arbitrary-file-read otherwise), and gated the frontend auto-load behind `navigator.webdriver` so e2e runs aren't affected, matching the existing hexagon-auto-insert convention.
+
+2.5. Auto-close empty chain-module panel — already fine, superseded by the current tab system.
 
 2.6. `renderSimpleInput` (randomizer sub-form) and `TupleEditor` now route through the existing `NumericInput` component instead of a native `<Form.Control type="number">`, so every numeric input in the app consistently accepts `.`/`,` as the decimal separator and stays invalid-with-red-border until blur instead of silently reverting mid-typing.
 
@@ -36,6 +46,8 @@ postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
 2.17. Investigation found the actual polygon-cutting mechanism (`splitShapeByLine`) already fully built and shipped as the eraser's "Split by Line" mode — draw a line, it splits every dumb-shape it crosses, undo-aware. Added the two things the roadmap actually asked for on top of that: scope control (cut only selected polygons, or all visible — new submenu dropdown) and vertex-snapping for the cutting line's endpoints (checkbox + radius slider, on by default with selected-scope, matching the spec's stated defaults). Verified the snap-to-nearest-vertex logic directly and that the new submenu controls render correctly.
 
+2.19. Multipolygon path grouping — already fine, `createSvgShapeGroup`/`createSvgNestedGroupShape` already do this.
+
 2.24. Axis ticks and the cursor-coordinate footer were already fully implemented and committed (`svg_grid.tsx`'s zoom-aware tick marks, `P_Shapes.tsx`'s ref-based cursor position readout) — verified both work correctly, no code changes needed.
 
 2.27. Shape auto-naming consolidated into one isolated function (`utils/shapeLabels.ts`): no more underscores ("Circular Sectors_1" → "Circular Sectors 1"), and the first shape of a kind is now numbered starting at 1 ("Freehand" → "Freehand 1") instead of staying bare. N-Sided Polygon's naming (reported still broken after the above landed) turned out to be a separate bug: the auto-name suggestion matched on the Python function name (`'create_ngon'`), but the shape picker's `selectedShape` state actually holds the backend's display name (`'N-Sided Polygon'`) — the two never matched, so it silently fell through to the raw display name every time. Fixed and confirmed live: selecting the shape now suggests "4-sided Polygon 1" (n's default of 4), and changing n before inserting updates the suggestion (e.g. to "7-sided Polygon 1").
@@ -54,11 +66,19 @@ postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
 2.40. Selecting a single Module shape now auto-opens the Shapes Properties panel.
 
+2.41. Deactivate all svg element effects — already fine, `shapesInteractable` toggle already exists.
+
+2.42. No shape-module preview when input empty — already fine, `chainIsValid()` already guards this.
+
 2.43. `ListItemEditorModal` and `ParamEditorModal` (the "add randomizer/sequence/reactive" modals) now show an explicit "New" button alongside Link/Copy, selected by default, positioned in the row below the type tabs — previously "New" was only an implicit state with no visible button, and the two modals placed the row inconsistently relative to each other.
 
 2.45. Backend `ext_select_by_index(default_shape, alternative_shapes, index)` added to `shape_operations.py` — picks one of `[default_shape, *alternative_shapes]` by index, wrapping via modulo for safety. Not yet exposed as a pickable operation in ChainModulesPanel's UI. The roadmap's "non-selected shapes don't need to be built" laziness optimization is not implemented — by the time this function runs, `ShapeModule.build()` has already built all args.
 
 2.47. Right-clicking a toolbar split-button now does the same thing as clicking its dropdown arrow (all 5), instead of showing the browser's context menu.
+
+2.48. "Edit Line" section in PROPS regenerates a drawn line's shape from its stored skeleton, so its draw params stay live-adjustable after the fact instead of the line being frozen at creation time. Follow-up requested (not yet done): expose all of `LinePenOptions`, not just the current few; apply changes live on every slider drag instead of needing an Apply button; apply the same buffer(0) cleanup the original draw-a-line flow applies.
+
+new. Ungrouped "Draw Outline" and "Draw Line" into two independent toolbar split-buttons (previously combined), each with its own Drag/Click toggle (`DragClickToggle`) switching that tool between drag-drawing and click-drawing.
 
 1.3 / 2.29. `ParamEditorModal` (scalar float/int params) already used `pickBestRandomizer()` to auto-pre-select randomizer type, but `ListItemEditorModal` (list params' "+ Add Randomizer") always defaulted to `randTypes[0]` — whatever happened to be first in the randomizer registry — ignoring the element type entirely. Fixed: threads the list's element type through and uses `pickBestRandomizer()` there too. Follow-up: the low/high (and Seq start/stop) default range seeded from a field's own default value changed from 25%-100% to 50%-100% of it, rounded for int fields.
 

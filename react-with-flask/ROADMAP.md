@@ -12,7 +12,7 @@ Everything *not* listed here either has no open question or already has your ans
 | **Quick / small decisions** | |
 | 1.10 | "Sync hide-all/show-all between layers panel and shapes list" — what should "synced" mean *across* layers (today's per-layer vs. per-shape visibility models genuinely differ)? |
 | 3.7 | Lattice click-to-modify width/height line — needs a concrete UX spec: which input does the click target, and what does the click do exactly? |
-| 2.12 | `SHAPE_SCALE` is hardcoded to 1 — what should it actually be, and is it per-project or fixed? |
+| 2.12 | `SHAPE_SCALE` is hardcoded to 1 — what should it actually be, and is it per-project or fixed? I think you mean the bottom input of the of smart shapes? There purpose is to allow  |
 | 0.1 | "Create Module" page — your own note says you're not sure what you meant; what's the actual use case? |
 | new | App sometimes gets slow/unresponsive — any specific action that reliably triggers it, to help pick where to instrument first? |
 | **Needs a real design conversation, not a quick answer** | |
@@ -47,35 +47,27 @@ found and fixed along the way):
 ## new untracked to-dos (dont delete this heading)
 
 Raw inbox for things you type here directly — I triage these into the table above/below once
-there's a clear question or the work is done. Finished items get trimmed to a one-line pointer
-(full detail lives in `CHANGELOG.md`) instead of lingering here in full.
+there's a clear question. Once the work is done, the line is removed here entirely (not trimmed to
+a pointer) — `CHANGELOG.md` is the single place finished work is described, so there's no short-form
+duplicate lingering in this file.
 
-- ~~clean up this README file. And rename it to ROADMAP. and move all the postponed items to a
-  new file ROADMAP_POSTPONED.~~ — **Done.** Renamed (`git mv`, history preserved) to `ROADMAP.md`;
-  postponed/shelved items moved to `ROADMAP_POSTPONED.md`; trimmed the verbose "Done" narratives in
-  this section down to one-liners now that `CHANGELOG.md` has the full story for all of them.
+- Freehand-selection/rectangle-selection vertex conflict: when a shape's vertices are selectable and
+  the shape is axis-aligned (so some/all vertices sit exactly on the bounding box edge), the bbox
+  overlay currently intercepts clicks meant for those vertices. Fix: when this selection mode is
+  active and vertices are selected, the bbox overlay should render *behind* the vertex handles so
+  vertices take priority over the bbox for hit-testing.
 - make a more extensive audit whether frontend follows best practice coding guidelines and sketch
   out what can be improved here.
-- ~~take a look into the functions of circle_sectors vs circle_segments... "clip" as bool
-  argument...~~ — **Done**, see CHANGELOG. New `clip: bool = True` param on all 3 circle-family
-  shapes (segments/sectors/rays).
 - make the buffer handle on the bbox draggable and make the bounding box shrink and grow
   accordingly (i think a preview is not possible as we compute the buffer only in python. but maybe
   you can add this to the postpone feature that we want to receive a preview at some time intervals
   to see how it would look before releasing the buffer handle. If its easy you can also include
   that now already.)
-- add a new feature: auto merge simple shapes: it should automatically merge any intersecting
-  simple shapes. it should be a toggle at the bottom of the toolbar and it should of course only
-  work with the add shapes tool.
 - Edit Line section (PROPS panel, roadmap 2.48) needs more work: expose all of `LinePenOptions`,
   not just the current few; apply changes live on every slider drag instead of needing the Apply
   button (batch/condense undo entries so dragging a slider doesn't flood the undo stack — not sure
   of the best approach yet); and apply the same buffer(0) cleanup step the original draw-a-line flow
   applies at the end, since regenerating from the stored skeleton should get the same treatment.
-- ~~"Difference" combination op~~ — **Done**, see CHANGELOG. New `/api/shapes/difference` route +
-  real `substract_shapes` frontend implementation (was a dead stub). Verified the backend logic
-  directly via Python; **needs a Flask restart** to actually work live (404 until then — the dev
-  server hasn't picked up the new route).
 - **Lattice cell row/col binding UI** — bind-to-cell → pick a lattice → pick row/column from a pair
   of dropdowns that highlight the corresponding row/column/cell on hover, auto-preselecting the cell
   the module centroid falls in, instead of manually clicking insert-center-element. Checked whether
@@ -92,43 +84,26 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | # | Item | What I need from you |
 |---|---|---|
 | **Smart shapes** | | |
-| new | ~~Give each smart shape's 3 center-offset concepts (anchor / vanishing_point / concentric_offset) their own independently-set x/y coordinate pair~~ — **Done**, see CHANGELOG. All 4 circle-family shapes now expose whichever of the 3 they meaningfully support. | — |
-| new | ~~Is circle_segments still worth keeping now that circle_sectors has cuts too?~~ — **Answered, postponed.** Keep it for now — still nice for the frontend since it gives users access to a "single sector circle" circle_sectors can't cleanly express. Backend goal: eventually remove circle_segments to keep the codebase smaller, but only after circle_segments can do a full 360° segment (it currently collapses to 0° instead) — that's the actual blocker, not a decision. | — |
+| new | Is circle_segments still worth keeping now that circle_sectors has cuts too? | **Answered, postponed.** Keep it for now — still nice for the frontend since it gives users access to a "single sector circle" circle_sectors can't cleanly express. Backend goal: eventually remove circle_segments to keep the codebase smaller, but only after circle_segments can do a full 360° segment (it currently collapses to 0° instead) — that's the actual blocker, not a decision. |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. | Answered — when out of tasks: Cut lines visible when smart shape is selected, endpoints adjustable (angle + cut position), full cut line draggable along the cut axis. Queued. |
-| 1.3 / 2.29 | ~~Auto-pre-select Randomizer type + size by param type~~ — **Done**, see CHANGELOG. Follow-up also done: default randomizer/Seq range is now 50%-100% of the field's own default value (was 25%-100%), rounded for int fields. | — |
 | **Chain modules & shape operations** | | |
-| 1.1 | ~~Multiple shapes entered in the same Shape Module input field = shorthand for `ext_MultiPolygon` on them (dumb shapes only)~~ — **Done, confirmed working as-is.** `ShapeSelector` already accepts multiple shape chips per field, and `shapeModule.ts` combines them via a pairwise `group` reduce — verified directly in Python that `group(group(a,b),c)` produces an identical MultiPolygon to a direct `ext_MultiPolygon([a,b,c])` call. Confirmed: yes, this already works correctly with smart shapes and modules too, not just dumb — nothing restricts it, and you confirmed that's fine as-is, no restriction wanted. | — |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | ❓ 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. | Answer received: do both, seed-reuse first, and fold it into the 0.8 (hierarchical randomness) discussion rather than treating it as separate. Investigated the seed-reuse part: `PatternModule.build()` (`pattern_module.py:444-455`) claims cell 0 "uses the element's natural seed" but neither half holds — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend (so each rebuild draws a brand-new random seed, uncorrelated with the live SVG preview), and cell index 0 isn't even the lattice's geometric center (`create_pattern()` just takes Shapely's own iteration order — the real "center cell" concept, `centered_index` in `/api/load-interface/lattice-elements/generate`, is never consulted). A real fix needs (a) the frontend sending the live-preview element's actual seed through, and (b) `PatternModule` using the same `centered_index` logic. Still not started — is this still worth doing now, given it ties into the still-undiscussed 0.8 design question? |
 | **Randomizer / Reactive / Calc inputs** | | |
 | ❓ 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, with a per-instance-vs-per-cell distinction for wiggle seeds. | Answer: this is a real architecture question — see "Reactive-value / seed-hierarchy questions" above for the 4 specific sub-questions you asked for. |
 | ❓ 1.12 | Think through where randomness scaling should apply. | Same discussion as 0.8 above. Your idea ("maybe it's just that each hierarchy level needs a place to store a single or an array of seeds") is folded into sub-question 3 there. |
 | **Drawing tools & canvas interaction** | | |
-| new | ~~Add on-canvas control UI handles, starting with the bounding box~~ — **Done**, see CHANGELOG. Verified working for dumb, smart, and module shapes (not lattices — no on-canvas handles of any kind there yet, only the separate curvature handle from 3.6). | — |
-| new | ~~Ungroup "Draw Outline" and "Draw Line" into separate tools, add a drag/click toggle~~ — **Done**, see CHANGELOG (this session). | — |
-| 2.48 | ~~After finishing a drawn line, keep its draw params live-adjustable — changing them updates the already-drawn line.~~ — **Done**, see CHANGELOG. "Edit Line" section in PROPS regenerates the shape from its stored skeleton. Follow-up requested — see "new untracked to-dos" above (expose all params, live-apply, buffer(0) cleanup). | — |
 | new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer received: represent as a true Python line (e.g. Shapely `LineString`), not a polygon. Not yet implemented — this is a real data-model addition (new shape kind alongside dumb/smart/module, new SVG rendering, new backend serialization) — flagging before starting since it touches a lot of surface area. |
 | ❓ 3.7 | Lattice: click a width/height line to modify the `nth % len` input; angle placement at the topmost-visible or leftmost element. | Answer: needs a concrete UX spec for the click-to-modify interaction — which input, what does the click do exactly? |
-| 2.36 | ~~Rectangle-selection tool "lost"~~ — **Done**, see CHANGELOG. | — |
-| 2.39 | ~~Simple shapes/lines usable in "subtract" mode~~ — **Done**, see CHANGELOG. | — |
-| 2.47 | ~~Right-click toolbar = same as arrow click~~ — **Done**, see CHANGELOG. | — |
 | **Selection & editing** | | |
 | ❓ 1.10 | Sync "hide all"/"show all" between the layers panel and the shapes list. | Answer: these are two genuinely different visibility models today (per-layer `<g class="hidden">` vs. per-shape `hiddenShapeIds` within the active layer) — what should "synced" mean across layers, not just within one? |
 | 2.14 | Clicking empty canvas (no drag, no shape hit) clears the current selection, unless Ctrl is held. | You asked me to pick — my recommendation: extend to the other two *selection* tools (`freehand-selection`, `rectangle-selection`), since they're semantically about selecting too; leave drawing/eraser/pan tools alone, since a click there means "start an action," not "select nothing." Going with this unless you say otherwise. |
 | **Layers & image processing** | | |
 | 1.7 | Image Processing page: per-layer default toggle for "display SVG on top of picture". | — |
 | 1.8 | Layer color picker + opacity slider; centroid markers overlay (× for dumb shapes, `CgSmartphoneChip` icon for smart shapes). | — |
-| 1.5 | ~~Combine layers (order/opacity/export)~~ — **Done**, see CHANGELOG. `pixel_to_np_array` hookup postponed, see `ROADMAP_POSTPONED.md`. | — |
-| 1.6 / 1.9 | ~~Image rotation slider / "Fit to Size"~~ — **Done**, see CHANGELOG. | — |
-| 2.2 | ~~Default-load image path~~ — **Done**, startup auto-load into the first image layer. | — |
 | **Lattice & pattern** | | |
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
-| 3.1 / 3.4 | ~~Bounding-box scale, on-canvas~~ — **Done**, see CHANGELOG. Verified working for dumb, smart, and module shapes (not lattices — those don't have on-canvas handles of any kind yet). | — |
-| 3.3 | ~~Skew, on-canvas~~ — **Done**, see CHANGELOG — includes a bottom-edge handle + draggable pivot line (own independent pivot, shears the whole selection as one rigid group). Verified working for dumb, smart, and module shapes. | — |
-| 3.5 | ~~Rotate, on-canvas~~ — **Done**, see CHANGELOG — respects `rotCenterMode` (group/origin/custom/corners), same pivot logic the PROPS Rotate button uses, plus a draggable pivot line reusing `customRotCenter`. Verified working for dumb, smart, and module shapes. | — |
-| 3.2 | ~~Centroid move (lattice offset_x/y)~~ — **Done**, see CHANGELOG. Renamed to anchor_x/anchor_y, added to all 6 lattice types, and given the same paired x/y + reset widget style as the smart-shape offset triples. | — |
-| 3.6 | ~~Curvature (lattice), visual draggable handle~~ — **Done**, see CHANGELOG. | — |
 | **Style & visuals** | | |
 | ❓ 2.20 | Expandable "Style" section (lattice element config + ShapePropsPanel): cmap/color/edgecolor/linewidth/linestyle/opacity, apply-to-selected vs. apply-to-more (current/future/dumb/smart/module checkboxes), CSS override so specified colors win over defaults. | Answer: this touches creation defaults, per-shape styling, and the CSS variable scheme — worth mapping out together before I start, rather than guessing the cascade rules. |
 | **Data model & architecture (large, deferred)** | | |
@@ -141,39 +116,6 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |
 | 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. | *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* |
-| 2.11 | ~~Run `make_valid`/`.buffer(0)` on any polygon received from the UI if invalid.~~ — **Done**, see CHANGELOG. Added the missing fallback to `ShapeModule.build()`/`SmartShape.build()` — the shared build path every chain module and pattern-generation face element goes through, the one place that pattern was actually missing (the simpler single-shot routes already had it). | — |
-| **Low priority / misc** | | |
-| 2.31 | ~~"Bounding box"~~ — confirmed same ask as the handles item above — **Done**, see CHANGELOG. | — |
-| **Done — see `CHANGELOG.md` for full detail** | | |
-| 0.7 | Create module class — already fine, the `ShapeModule` class (`shape_module.py` + `shapeModule.ts` mirror) is the whole Chain Module feature. | |
-| 0.11 | Circular sectors outer-radius bug — already fine, re-verified directly. | |
-| 0.12 | Mirror function added (`ext_mirror`); locked-proportion scale default not addressed. | |
-| 1.2 | Toolbar submenu closes on other button click. | |
-| 1.4 | api.py param defaults fallback — already fine, description no longer matches current code. | |
-| 2.5 | Auto-close empty chain-module panel — already fine, superseded by the current tab system. | |
-| 2.6 | Invalid-input-until-blur + red border. | |
-| 2.7 | list[T] type display + default Seq range. | |
-| 2.8 | Chain Module live preview — already fine, verified working. | |
-| 2.9 | Convert smart shape to dumb (undo-aware) — actionable half done; "disallow modification?" half is an open question in the source, not a spec. | |
-| 2.10 | Shape smoothing algorithms in UI — already fine, verified working. | |
-| 2.13 | "Show More"/"Show Less" labels. | |
-| 2.15 | Lattice pre-sets dropdown. | |
-| 2.16 | Mirror polygon along axis/point. | |
-| 2.17 | Polygon cutter tool — the mechanism (`splitShapeByLine`) already existed as the eraser's "Split by Line" mode; **this mode has since been removed** (see the newer "buggy, use Substract + Explode" decision, logged in CHANGELOG). | |
-| 2.19 | Multipolygon path grouping — already fine, `createSvgShapeGroup`/`createSvgNestedGroupShape` already do this. | |
-| 2.24 | Axis ticks + cursor coordinate footer — already fine, verified working. | |
-| 2.27 | Shape naming rework (underscores, n-gon special case). | |
-| 2.28 | Bind-to-cell single-select dropdown. | |
-| 2.30 | `bind_skeleton` in ShapeModule operation list. | |
-| 2.35 | "Rx" → "React" abbreviation. | |
-| 2.38 | Line dash/dotted custom styles — already fully built; fixed the one real gap (Y height as % of width). | |
-| 2.40 | Module selected → open Shapes Properties panel. | |
-| 2.41 | Deactivate all svg element effects — already fine, `shapesInteractable` toggle already exists. | |
-| 2.42 | No shape-module preview when input empty — already fine, `chainIsValid()` already guards this. | |
-| 2.43 | Randomizer modal button row reorder (New/Link/Copy). | |
-| 2.45 | Shape-selector-by-index function (`ext_select_by_index`) — added, not yet exposed in ChainModulesPanel's operation list. | |
-| — | Y-scale-as-%-of-width, dumb-shape rotation parameter, shape-naming double-increment, selection-tool-does-subtract + rectangle-selection coverage bugs, split-by-line eraser removal, `c_rel_x` comma-decimal handling, Rndm pill ×-button race + randomizer/Seq defaults, calc-field UX (S/R/Rx tooltips, "N" token tooltip, Add Reactive/Calc modal mixup). | |
-| — | Silent pattern-generation failures, cross-layer Pattern/Module shape references, missing `buffer(0)` fallback in the chain/pattern build path, reversed skew-handle direction, hidden shapes not exempt from subtract/erase, rotate/skew handle redesign (length, turn-knob feedback, stick removal, draggable pivot line), "Difference" combination op. | |
 
 ## Notes on scope decisions
 
@@ -184,9 +126,10 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 just missing a decision): 2.20 (Style section touches creation defaults, per-shape styling, and the
 CSS variable scheme); the lattice cell-binding UI (see untracked to-dos above).
 
-See `CHANGELOG.md` for finished items, non-roadmap cleanup done along the way, testing
-infrastructure status, and the temporary dev-only hexagon auto-insert. See `ROADMAP_POSTPONED.md`
-for items explicitly postponed or shelved.
+See `CHANGELOG.md` for finished items (the only place they're described — this file drops a row once
+it's done, rather than keeping a short-form duplicate), non-roadmap cleanup done along the way,
+testing infrastructure status, and the temporary dev-only hexagon auto-insert. See
+`ROADMAP_POSTPONED.md` for items explicitly postponed or shelved.
 
 ## Data structures
 
@@ -246,6 +189,7 @@ size)`); `ReactiveValue`/`CalculationValue` (frontend-only so far, `ReactivePick
 
 Items are numbered `section.item` from the original list (e.g. "implement 1.2, 1.3 and 2.4") so
 they're easy to refer to in conversation — numbering never changes, even as items move around this
-table or off to `CHANGELOG.md`/`ROADMAP_POSTPONED.md`. One table, sorted thematically; open/
-actionable items first within each theme, low-priority and Done items pushed toward the bottom.
+table or off to `CHANGELOG.md`/`ROADMAP_POSTPONED.md`. One table, sorted thematically, open/
+actionable items only — once an item is done, its row is removed here (not trimmed to a pointer);
+`CHANGELOG.md` is the single source for what happened and how, keyed by the same numbering.
 Postponed/shelved items live in `ROADMAP_POSTPONED.md`, not here.
