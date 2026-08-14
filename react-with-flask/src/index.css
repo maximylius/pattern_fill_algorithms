@@ -28,6 +28,7 @@ a {
   --default-smart-color: 100 200 130;
   --default-chain-color: 255 150 40;
   --default-lattice-color: 205 205 205;
+  --default-hover-hatch-color: 40 40 40;
 }
 a:hover {
   color: #535bf2;
@@ -121,6 +122,7 @@ button:focus-visible {
       stroke-width: 3px;
       fill-opacity: calc(0.7 * var(--layer-opacity, 1));
       transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
+      fill: url(#hatch-pattern-hover);
       &.lattice-shape { fill: url(#hatch-pattern); }
     }
 
@@ -129,6 +131,10 @@ button:focus-visible {
       fill-opacity: calc(0.8 * var(--layer-opacity, 1));
       &.lattice-shape { fill: url(#hatch-pattern); }
       &.hovered { fill-opacity: calc(1 * var(--layer-opacity, 1)); }
+      /* Brief "just selected" feedback -- a fast in, slow fade-out stroke glow, one shot (not
+         looping). Class is added for ~1s and removed by JS (see the "Selection glow" effect),
+         same fire-and-forget pattern as .fade-out on substract-shape below. */
+      &.select-flash { animation: selectFlash 1s ease-out; }
     }
 
     &.line-preview {
@@ -403,8 +409,9 @@ button:focus-visible {
   & g.ghost-overlay :is(polygon, path) {
     fill: rgba(13, 110, 253, 0.15);
     stroke: rgba(13, 110, 253, 0.8);
-    stroke-width: calc(10px / var(--zoom, 1));
-    stroke-dasharray: 8 5;
+    stroke-width: calc(8px / var(--zoom, 1));
+    /* stroke-width: calc(10px / var(--zoom, 1)); */
+    /* stroke-dasharray: 8 5; */
     pointer-events: none;
     vector-effect: non-scaling-stroke;
   }
@@ -534,6 +541,18 @@ svg.selected-bbox {
   }
   100% {
     opacity: 0;
+  }
+}
+
+/* Newly-selected shape's border glows brightly then settles back to normal over ~1s. */
+@keyframes selectFlash {
+  0% {
+    stroke: #fff;
+    filter: drop-shadow(0 0 6px rgb(255 255 255 / 0.9));
+  }
+  100% {
+    stroke: #000;
+    filter: drop-shadow(0 0 0 rgb(255 255 255 / 0));
   }
 }
 

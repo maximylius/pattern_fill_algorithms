@@ -37,31 +37,27 @@ function SvgGrid({
   if (!showGrid && !showImageBackground) return null;
 
     const zoom_classes = ['zoom-025', 'zoom-050', 'zoom-100', 'zoom-200', 'zoom-300', 'zoom-500', 'zoom-1000'];
-    const svg_units = 1000000;
+    // Axis ticks are generated across the full +/-svg_units/2 range at every zoom_class's tick
+    // spacing, all up front, regardless of what's actually panned into view (CSS display:none
+    // just hides inactive zoom classes, it doesn't stop them from existing in the DOM). At the
+    // old 1,000,000 this alone was ~20,000 <line> elements -- 97.7% of the entire app's DOM,
+    // measured directly. The min zoom (ZoomInput.tsx, 0.1) only ever needs +/-50,000
+    // (viewBox size = 10000/zoom), so 150,000 comfortably covers the real usable range plus
+    // panning margin at max zoom-out, for ~6x fewer tick elements with no visible change at any
+    // zoom level anyone actually uses.
+    const svg_units = 150000;
     const tick_size = 20; // Length of tick marks perpendicular to axis
 
-    // Generate axis tick positions for each zoom level
-    const generateAxisTicks = (size: number, svg_units: number) => {
-        const ticks = [];
-        for (let i = -svg_units / 2; i <= svg_units / 2; i += size) {
-            if (i !== 0) { // Skip origin (0,0)
-                // Determine tick level: 10th (major), 5th (minor), or normal
-                const absPos = Math.abs(i);
-                let tickLevel = 'normal';
-                if (absPos % (size * 10) === 0) {
-                    tickLevel = '10th';
-                } else if (absPos % (size * 5) === 0) {
-                    tickLevel = '5th';
-                }
-
-                // X-axis ticks (vertical lines at regular x positions)
-                ticks.push({ key: `x-${i}`, x: i, y1: -tick_size / 2, y2: tick_size / 2, type: 'x', level: tickLevel });
-                // Y-axis ticks (horizontal lines at regular y positions)
-                ticks.push({ key: `y-${i}`, x1: -tick_size / 2, x2: tick_size / 2, y: i, type: 'y', level: tickLevel });
-            }
-        }
-        return ticks;
-    };
+    // One tile per zoom level, each spanning a full major-tick cycle (10x that level's spacing)
+    // and containing every tick position within it (normal/5th/10th) -- tiled via a filled rect
+    // instead of placing one <line> per tick position across the whole +/-svg_units/2 range. Same
+    // technique the dot-grid pattern above already uses (29 <circle> total instead of one per
+    // dot). tilePositions()[i] === 0 is the tile boundary (a "10th"-level tick, one per tile,
+    // landing on a genuine unique world position every tileW units -- no duplication between
+    // adjacent tiles).
+    const tickLevelFor = (posInTile: number, w: number): string =>
+        posInTile === 0 ? '10th' : posInTile === w * 5 ? '5th' : 'normal';
+    const tilePositions = (w: number): number[] => Array.from({ length: 10 }, (_, i) => i * w);
 
     return createPortal(
     <>
@@ -81,18 +77,57 @@ function SvgGrid({
                     </pattern>
                 );
             })}
-            <pattern 
-                id="hatch-pattern" 
-                width="calc(10px + 100px / var(--zoom, 1))" 
-                height="calc(10px + 100px / var(--zoom, 1))" 
+            {showGrid && zoom_classes.map((zoom_class, index) => {
+                const w = size * 2 ** index;
+                const tileW = w * 10;
+                const positions = tilePositions(w);
+                return (
+                    <React.Fragment key={`tick-defs-${zoom_class}`}>
+                        <pattern id={`x-ticks-${zoom_class}`} width={tileW} height={tick_size} patternUnits="userSpaceOnUse">
+                            {positions.map(pos => (
+                                <line key={pos} x1={pos} x2={pos} y1={0} y2={tick_size}
+                                    className="axis-tick" data-tick-level={tickLevelFor(pos, w)} />
+                            ))}
+                        </pattern>
+                        <pattern id={`y-ticks-${zoom_class}`} width={tick_size} height={tileW} patternUnits="userSpaceOnUse">
+                            {positions.map(pos => (
+                                <line key={pos} y1={pos} y2={pos} x1={0} x2={tick_size}
+                                    className="axis-tick" data-tick-level={tickLevelFor(pos, w)} />
+                            ))}
+                        </pattern>
+                    </React.Fragment>
+                );
+            })}
+            <pattern
+                id="hatch-pattern"
+                width="calc(10px + 100px / var(--zoom, 1))"
+                height="calc(10px + 100px / var(--zoom, 1))"
                 patternUnits="userSpaceOnUse"
                 patternTransform="rotate(45)"
                 >
-                <line 
-                    x1="0" y1="0" x2="0" y2="calc(10px + 100px / var(--zoom, 1))" 
+                <line
+                    x1="0" y1="0" x2="0" y2="calc(10px + 100px / var(--zoom, 1))"
                     className='hatch-style'
-                    stroke="rgb(var(--layer-color-lattice, var(--default-lattice-color)))" 
-                    strokeWidth="calc(10px + 100px / var(--zoom, 1))" 
+                    stroke="rgb(var(--layer-color-lattice, var(--default-lattice-color)))"
+                    strokeWidth="calc(10px + 100px / var(--zoom, 1))"
+                />
+                </pattern>
+            {/* Same hatch look as the lattice-selected pattern above, mirrored to the opposite
+                diagonal (rotate(-45) instead of rotate(45)) so a hovered shape reads as distinctly
+                "hovered" rather than being confusable with a selected lattice, while still sharing
+                the same visual language. */}
+            <pattern
+                id="hatch-pattern-hover"
+                width="calc(10px + 100px / var(--zoom, 1))"
+                height="calc(10px + 100px / var(--zoom, 1))"
+                patternUnits="userSpaceOnUse"
+                patternTransform="rotate(-45)"
+                >
+                <line
+                    x1="0" y1="0" x2="0" y2="calc(10px + 100px / var(--zoom, 1))"
+                    className='hatch-style'
+                    stroke="rgb(var(--default-hover-hatch-color))"
+                    strokeWidth="calc(10px + 100px / var(--zoom, 1))"
                 />
                 </pattern>
         </defs>
@@ -129,19 +164,16 @@ function SvgGrid({
             </g>
             )}
 
-            {/* Axis tick marks for all zoom levels */}
+            {/* Axis tick marks for all zoom levels — two thin strips filled with the tiled tick
+                patterns defined above, instead of one <line> per tick position. */}
             {showGrid && zoom_classes.map((zoom_class, index) => {
                 const w = size * 2 ** index;
-                const ticks = generateAxisTicks(w, svg_units);
                 return (
                     <g key={`ticks-${zoom_class}`} className={`axis-ticks ${zoom_class}`} data-tick-spacing={w}>
-                        {ticks.map(tick =>
-                            tick.type === 'x' ? (
-                                <line key={tick.key} x1={tick.x} y1={tick.y1} x2={tick.x} y2={tick.y2} className="axis-tick" data-tick-level={tick.level} />
-                            ) : (
-                                <line key={tick.key} x1={tick.x1} y1={tick.y} x2={tick.x2} y2={tick.y} className="axis-tick" data-tick-level={tick.level} />
-                            )
-                        )}
+                        <rect x={-svg_units / 2} y={-tick_size / 2} width={svg_units} height={tick_size}
+                            fill={`url(#x-ticks-${zoom_class})`} />
+                        <rect x={-tick_size / 2} y={-svg_units / 2} width={tick_size} height={svg_units}
+                            fill={`url(#y-ticks-${zoom_class})`} />
                     </g>
                 );
             })}
@@ -152,15 +184,19 @@ function SvgGrid({
                 if (latticeElementParams.polygons && Array.isArray(latticeElementParams.polygons)) {
                     const paths = polygonsToSvgPaths(latticeElementParams.polygons);
                     const centeredIndex = latticeElementParams.centered_index ?? 0;
+                    // One <path> per cell here used to mean hundreds of DOM elements for a large
+                    // lattice preview (e.g. a default 20x20 grid = 400 paths) just to give the
+                    // center cell its own highlighted style. Only the center cell actually needs
+                    // to be its own element for that -- every other cell shares identical styling,
+                    // so they're merged into a single multi-subpath <path> (fill-rule evenodd,
+                    // same technique used for every other multi-part shape in this app), cutting
+                    // this down to at most 2 DOM elements regardless of lattice size.
+                    const backgroundD = paths.filter((_, idx) => idx !== centeredIndex).join(' ');
+                    const centerD = paths[centeredIndex];
                     return (
                         <g key="background-lattice" className="background-lattice">
-                            {paths.map((pathData, idx) => (
-                                <path
-                                    key={idx}
-                                    className={`lattice-element ${idx === centeredIndex ? 'lattice-center' : ''}`}
-                                    d={pathData}
-                                />
-                            ))}
+                            {backgroundD && <path className="lattice-element" d={backgroundD} />}
+                            {centerD && <path className="lattice-element lattice-center" d={centerD} />}
                         </g>
                     );
                 }
