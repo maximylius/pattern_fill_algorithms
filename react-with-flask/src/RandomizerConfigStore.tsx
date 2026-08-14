@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useMemo } from 'react';
 import type { RandomizerValue, SeqItem } from './ParameterRenderer';
 import type { ReactiveValue } from './ReactivePicker';
 import type { CalculationValue } from './CalcPicker';
@@ -82,8 +82,13 @@ export function ConfigStoreProvider({ children }: { children: React.ReactNode })
         []
     );
 
+    const value = useMemo(
+        () => ({ configs, addConfig, updateConfig, subscribeToUpdate }),
+        [configs, addConfig, updateConfig, subscribeToUpdate]
+    );
+
     return (
-        <ConfigStoreContext.Provider value={{ configs, addConfig, updateConfig, subscribeToUpdate }}>
+        <ConfigStoreContext.Provider value={value}>
             {children}
         </ConfigStoreContext.Provider>
     );

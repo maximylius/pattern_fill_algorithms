@@ -287,10 +287,7 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
    `AbortController` + result cache the other two lack. Fix: extract a shared
    `useDebouncedPreview`-style hook (not a pure copy-paste — behavior isn't currently equivalent).
    Medium.
-9. **`RandomizerConfigStore`'s context value isn't memoized** — a fresh object every provider
-   render, so every consumer (SmartShapeForm, ChainModulesPanel, ReactivePicker, CalcPicker, ...)
-   re-renders on identity rather than actual data change. Low impact today, one-line `useMemo` fix.
-   Small.
+9. ~~**`RandomizerConfigStore`'s context value isn't memoized**~~ **Fixed** — wrapped in `useMemo`.
 10. **Dead code in `components/P_Shapes/utils/line-polygon.ts`**: 4 unused helpers
     (`ellipseSupport`, `polygonSupport`, `arcBetween`, `pointsToPathData`, ~65 lines) from an
     abandoned approach superseded by the LUT-based `getScaledAndRotatedTip`/`getPreparedTip`. Also:
