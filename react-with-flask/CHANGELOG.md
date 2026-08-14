@@ -918,6 +918,14 @@ report couldn't be diagnosed — the actual shading math is byte-for-byte unchan
 commit and your current working copy, so if something regressed it's from further back than what's
 diffable, or specific to a parameter combination not yet described.
 
+new. Re-verified: "substract shape still cutting the background lattice, hidden elements not
+ignored" was a stale report — already fixed by an earlier commit this session
+(`isShapeExemptFromSubtractErase` in `P_Shapes.tsx`, checked at all 5 subtract/eraser call sites:
+skips hidden shapes via `hiddenShapeIdsRef`, and skips any `.lattice-shape` element unless it's
+explicitly selected first, hidden always winning even then). Confirmed live via Playwright this
+round: inserted a lattice via "Insert Lattice Dumb", drew a Substract-mode rectangle directly over
+it covering the whole canvas, and its path data came back byte-for-byte identical — untouched.
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers

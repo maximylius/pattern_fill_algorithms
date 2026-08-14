@@ -7,7 +7,7 @@ clear question. Once the work is done, the line is removed here entirely (not tr
 — `CHANGELOG.md` is the single place finished work is described, so there's no short-form duplicate
 lingering in this file.
 
-- add the tooltips to the lattice creation (read them from hints of the function signature)
+- add the tooltips to the lattice creation (read them from hints of the function signature) and i think for the lattice creation input fields you are not reusing the logic of the other input fields - which you should. The only thing: the lattice input fields are not allowed to take in Randomizers, Reactive and Calc. Or maybe i am wrong here: maybe they are allowed to take in reactive for the progress field.
 - add keybindings to the mouswheel: to change the zoom setting when hovering over canvas. And when holding down mouse-wheel button it should allow to pan. clear?
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
 - the vanishing point UI should actually be connected with a line to the offset and be a bit bigger (x2).
@@ -67,7 +67,6 @@ lingering in this file.
 - i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
 - i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
 - i noticed that generaly speaking i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 
-- still the substract shape is substracting from the background lattice -  i thought you fixed that the background lattice and its center element shall be ignored.Also hidden elements shall be ignored.
 
 Where I need a decision from you before I can act, the **What I need from you** column has a
 question — reply inline after "Answer:" (or just tell me in chat) and I'll pick it back up. Rows
