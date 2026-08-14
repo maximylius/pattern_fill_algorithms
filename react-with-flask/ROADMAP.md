@@ -10,8 +10,6 @@ lingering in this file.
 - add the tooltips to the lattice creation (read them from hints of the function signature)
 - add keybindings to the mouswheel: to change the zoom setting when hovering over canvas. And when holding down mouse-wheel button it should allow to pan. clear?
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
-- make a more extensive audit whether frontend follows best practice coding guidelines and sketch
-  out what can be improved here.
 - the vanishing point UI should actually be connected with a line to the offset and be a bit bigger (x2).
   The same for the concentric offset point. When dragging the concentric offset point it would be
   cool if the ring borders would be visible while dragging it. The anchor point should get an Anchor icon. The concentric offset point should get an icon like the one for buffer (multiple rings). Vanishing point should get maybe something like a "V" with the narrow tip at the vanishing point and the open part pointing towards the anchor.
@@ -128,6 +126,106 @@ found and fixed along the way). 3 of 4 answered — only #4 still open:
 4. Still open: `Calculation.resolve_randomizer`/`resolve_reactive` in `inputs.py` are still literal
    placeholders (`return 1`, `return context.get(str(rv), 0)`) — is wiring those up in scope for
    the seed-hierarchy work, or a separate follow-up?
+
+## Frontend best-practices audit (untriaged — pick items to act on)
+
+Read-only agent audit of `react-with-flask/src`, sourced from manual review plus `npx eslint src`
+and `npx tsc --noEmit` (both clean against current config — everything below is a real finding, not
+hypothetical). TS baseline unchanged (2 pre-existing errors each in `line-polygon.ts`/
+`SmartShapeForm.tsx`). ESLint baseline: 59 errors / 46 warnings. Ordered most- to least-valuable;
+sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
+
+1. **Real bug: global keyboard shortcuts fire even when the Shapes page isn't visible.**
+   `P_Shapes.tsx:1192-1196` registers `window.addEventListener('keydown', ...)` unconditionally on
+   mount; since all 3 pages stay permanently mounted (CSS `display` toggle, per this file's own
+   CLAUDE.md), the handler (Ctrl+Z/Y/A/C, Delete, Escape, ...) is always live. Pressing e.g. Ctrl+Z
+   or Delete while on `/repetition` or `/stencil` silently undoes/deletes shapes on the hidden
+   Shapes page — invisible until switching tabs back. Fix: gate on an "is this page active" flag.
+   Medium.
+2. **Fetch failures in `P_Shapes.tsx` are silent — no consistent error-surfacing convention.** 19
+   fetch call sites, ~15 just `console.error` and return on failure (buffer, simplify, skeleton,
+   union, difference, re-roll, create-pattern, ...) — a backend error looks like a no-op to the
+   user. `SmartShapeForm.tsx`/`ChainModulesPanel.tsx` already have the right pattern
+   (`utils/apiError.ts::extractApiErrorMessage` + visible `error` state); `CreatePatternPanel.tsx`
+   has a third, independently-written variant that shows errors but skips
+   `extractApiErrorMessage`, so a hard backend crash (HTML/Werkzeug error page instead of JSON)
+   surfaces as a raw "Unexpected token '&lt;'" parse error instead of a readable message. Fix:
+   retrofit `P_Shapes.tsx`'s silent call sites and `CreatePatternPanel.tsx`'s preview fetch onto the
+   existing shared pattern. Medium–large (mechanical, many call sites).
+3. **`P_ImageProcessing.tsx` reimplements the same layer/undo machinery as `hooks/useImageLayers.ts`,
+   and has already drifted.** Independently defines its own action-union/undo-stack instead of
+   reusing the shared hook; `hooks/useImageLayers.ts:259` wraps `updateLayerProps` in `useCallback`,
+   `P_ImageProcessing.tsx:413` doesn't — a plain function recreated every render, which ESLint
+   confirms breaks `fitSelectedLayer`'s `useCallback` memoization at line 566. Medium (not a
+   drop-in unify — `Layer` shapes differ: `anchor`/`zoom` vs. `svgX/svgY/svgW/svgH`).
+4. **Ad hoc numeric parsing bypasses the shared `NumericInput` — causes a real input bug.**
+   `ParameterRenderer.tsx`'s `NumericInput` correctly treats a lone `-`/trailing `.` as "still
+   typing"; `LatticeElementForm.tsx`, `TextToolPanel.tsx`, `ChainModulesPanel.tsx`, `P_Repetition.tsx`
+   reimplement `parseFloat`/`Number(...)` inline instead. Concrete bug:
+   `LatticeElementForm.tsx:398,404` (anchor X/Y) do `parseFloat(e.target.value) || 0` — typing `-`
+   alone parses to `NaN`, `NaN || 0` resets the field to `0` before a digit can follow, so
+   **negative anchor coordinates can't be typed via keyboard at all**. Fix: route through
+   `NumericInput` or extract its parsing logic standalone. Small (the bug) / medium (full pass).
+5. **Refs mutated/read during render** (violates React's render-purity contract; flagged by
+   `react-hooks/refs`) in `hooks/useImageLayers.ts:205`, `hooks/useUnifiedLayers.ts:56`,
+   `components/UnifiedLayersPanel.tsx:199,317` (a ref read during render drives the displayed
+   swatch color), `svg_grid.tsx:15`. Low risk today, but inconsistent with the correct
+   `useEffect`-based pattern already used ~10x in `P_Shapes.tsx`, and blocks future React Compiler
+   adoption. Fix: move writes into `useEffect`; consider promoting `UnifiedLayersPanel`'s
+   "last color" ref to real state since it affects render output. Small, 4 spots.
+6. **Fast Refresh (HMR) broken in 7 files** — `CalcPicker.tsx`, `ParameterRenderer.tsx`,
+   `RandomizerConfigStore.tsx`, `ReactivePicker.tsx`, `ShapeFooter.tsx`, `TextToolPanel.tsx`,
+   `ZoomInput.tsx` mix non-component exports into component files
+   (`react-refresh/only-export-components`, 18+ occurrences). Worst: `RandomizerConfigStore.tsx`
+   exports its Context object from the same file as the Provider that wraps the entire app —
+   editing this file forces a full reload, losing the in-memory shape list, undo/redo stack, and
+   canvas state. Real daily-workflow cost for a single-dev tool. Fix: move non-component exports to
+   sibling `.ts` files. Medium (mechanical, 7 files).
+7. **11 missing-dependency `useEffect`/`useCallback` warnings in `P_Shapes.tsx`** rely on an
+   unenforced, undocumented safety convention. Spot-checked 2 (`createShapes`, line 984;
+   `performHoleSubtraction`, line 2927) — both safe today (read via `shapesRef.current`, write via
+   functional `setShapes(prev => ...)`), but nothing stops a future edit from reading non-ref state
+   directly and silently reintroducing stale-closure bugs, and unlike a few other spots in the same
+   file, none of these 11 carry an explanatory `eslint-disable` comment. Fix: audit each of the 11,
+   annotate with why it's safe (don't blindly fill in the deps — that reintroduces listener churn).
+   Medium — needs a careful read per site.
+8. **Debounced-preview logic hand-rolled independently 3x** — `SmartShapeForm.tsx`,
+   `ChainModulesPanel.tsx`, `CreatePatternPanel.tsx` each reimplement "debounce a live-preview fetch
+   via setTimeout+useRef." Already diverged: `CreatePatternPanel.tsx` additionally has an
+   `AbortController` + result cache the other two lack. Fix: extract a shared
+   `useDebouncedPreview`-style hook (not a pure copy-paste — behavior isn't currently equivalent).
+   Medium.
+9. **`RandomizerConfigStore`'s context value isn't memoized** — a fresh object every provider
+   render, so every consumer (SmartShapeForm, ChainModulesPanel, ReactivePicker, CalcPicker, ...)
+   re-renders on identity rather than actual data change. Low impact today, one-line `useMemo` fix.
+   Small.
+10. **Dead code in `components/P_Shapes/utils/line-polygon.ts`**: 4 unused helpers
+    (`ellipseSupport`, `polygonSupport`, `arcBetween`, `pointsToPathData`, ~65 lines) from an
+    abandoned approach superseded by the LUT-based `getScaledAndRotatedTip`/`getPreparedTip`. Also:
+    `getScaledAndRotatedTip` has 5 unconditional `console.log` calls on a hot path (every brush-tip
+    recompute). Small.
+11. **40+ `console.*` calls in `P_Shapes.tsx`**, several inside mouse-move/drawing handlers that
+    fire on every point placed while drawing — spams the console and adds overhead in the tightest
+    interaction loop. Small.
+12. **Confirmed unused in `SmartShapeForm.tsx`**: `parseToken` import, `detectMode` function,
+    `predeterminedSize` variable — each verified single-occurrence, no other references. Small.
+13. **`LatticeElementPanel.tsx`: vestigial collapse-toggle** — `setCollapsed` destructured but never
+    called (the toggle header is commented out), so `collapsed` still hides the panel via
+    `display: none` but there's no way to un-collapse it anymore. Small, minor UI regression.
+14. **`P_Repetition.tsx`: "Transformation" dropdown wired to the wrong state** — copy-paste from the
+    "Tiling" dropdown above it, uses `pattern`/`setPattern` instead of the declared-but-unused
+    `transformation`/`setTransformation`, so selecting a transformation overwrites the Tiling
+    choice. Page is an acknowledged placeholder stub, so low priority. Small, 2-line fix.
+15. **Scattered `any` worth opportunistic tightening** (separate from `svg_shape.ts`'s ~25
+    deliberate, individually-justified `any` casts around the untyped `svg.js` library, which are
+    fine as-is): `svg_grid.tsx:11-13` (4 `any` params, cheap to type in a 183-line file), plus a long
+    tail across `P_Shapes.tsx`. Small per-file, not worth a dedicated pass.
+
+Checked and found acceptable, not flagged: `ShapePropsPanel`'s ~25-prop interface (direct
+parent→child, not drilling); `key={index}` usage in list renders (all fixed-length or
+fully-controlled rows, the reordering bug doesn't apply); the always-mounted 3-page structure
+(intentional per CLAUDE.md — only the keyboard leakage above, #1, is a real bug from it);
+`P_Repetition.tsx`/`P_Stencil.tsx` are acknowledged stubs, not audited beyond #14.
 
 ## Data structures
 
