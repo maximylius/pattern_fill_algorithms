@@ -1,5 +1,33 @@
 # Roadmap
 
+## Open questions for you — batched so you can answer now (2026-08-14 backlog push)
+
+Not blocking — I'll keep working through the backlog and make a reasonable call on each of these
+if unanswered when I get to it (noting the assumption I went with), but answering now avoids me
+guessing wrong and redoing work.
+
+1. **Lattice input reactive/calc restriction** (item below): you flagged your own uncertainty —
+   fully static-only, or is `progress` specifically allowed to be Reactive? My default if
+   unanswered: static-only everywhere except `progress`, since that's the one param semantically
+   about "where in the sequence am I," which is exactly what Reactive inputs are for elsewhere.
+2. **`apply_geom_transforms` frontend Transform section**: some shapes (e.g. `ngon.py`) already
+   declare their own `scale_x`/`scale_y` with different meaning, so the decorator's version gets
+   silently skipped for them (name collision guard from earlier this session). Should the generic
+   collapsed "Transform" section hide Scale X/Y for those specific shapes (avoids a confusing
+   no-op control), or show them anyway? My default if unanswered: hide per-field whenever that
+   shape doesn't actually expose that decorator param, driven off the same params list already
+   used to render everything else — least surprising, no extra bookkeeping needed.
+3. **Edit Line undo-batching during slider drag**: one undo entry per whole drag session
+   (mousedown-to-mouseup), or coalesce within a rolling time window regardless of drag boundaries?
+   My default if unanswered: per drag session (matches how bbox-handle resize/rotate already
+   batches undo elsewhere in this app).
+4. **Vector Path / Split Path / Brush system**: this is the single largest item left (new shape
+   kind alongside dumb/smart/module, new tool, new backend serialization, snapping behavior) —
+   given today's time pressure, is it fine for me to give it a first real pass once the smaller
+   items are done, or would you rather scope it together in a dedicated conversation first? My
+   default if unanswered: build a first pass, flag explicitly what's still rough, since deferring
+   the single biggest item indefinitely isn't obviously better than an imperfect first cut.
+
 ## new untracked to-dos (dont delete this heading)
 
 Raw inbox for things you type here directly — I triage these into the table below once there's a
@@ -50,7 +78,6 @@ lingering in this file.
   empty svg element that gets activated" rather than any per-cell DOM element.
 - i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
 - i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
-- it shall not generate a new preview for pattern and not show a preview for pattern when nothing has changed since the last pattern generation.
 - i want to have the bounding box handles also for the image layer - they should allow dynamic resizing and rotation of the image layers.
 - make an overview table in a file backend_overview.md where you list all the functions that exists in the backend, what they do and where they are used.
 - is it better practice to split the api.py script into multiple sub-scripts? If so do so.
@@ -121,6 +148,8 @@ function restoreLayer(layerId) {
 }
 "
 - fix error when trying to create a pattern with the  cairo lattice or hexagon lattice (aswell as probably for other lattices) "'MultiPolygon' object has no attribute 'exterior'". ah i see i think the error originates from our new home bind to cell method. 
+- remind me again: because that matter for the cairo lattice: do we track the order of the vertices for the transformation? or do we have the option to? because it would be nice to have the shape following accordingly.with the rotation.
+- and investigate for me from the transformation methods: when reprojecting to the same home cell - should all transformation yield exactly our ininitial shape? because currently only the mvc transformation does.
 - low priority, do it when you wouldnt know what else to do: "Bitte ersetze das aktuelle lineare Zoom-Slider-System durch einen Joystick-Slider (Rate-based Slider), um den extremen Zoombereich (0.01x bis 100x) ohne Sensitivitätskonflikte steuern zu können.Technische Implementierungsvorgaben:Slider-Setup: Der HTML-Slider (<input type="range">) erhält einen Wertebereich von z. B. -50 bis +50. Der Standardwert (value) ist 0 (die exakte Mitte).Die Zoom-Logik (Speed statt Position): Der Slider-Wert darf nicht direkt die Zoom-Stufe spiegeln. Stattdessen steuert der Wert die Geschwindigkeit und Richtung der Zoom-Veränderung.Wert = 0: Zoom-Geschwindigkeit ist Null. Der Zoom steht still.Wert > 0 (Rechts): Zoomt kontinuierlich hinein. Je höher der Wert, desto schneller.Wert < 0 (Links): Zoomt kontinuierlich heraus. Je niedriger der Wert, desto schneller.Die Animations-Schleife: Verwende requestAnimationFrame, um den Zoom-Faktor pro Frame basierend auf dem aktuellen Slider-Wert exponentiell/prozentual zu verändern (z. B. currentZoom *= (1 + sliderValue * 0.001)), solange der Slider ungleich 0 ist.Das Auto-Snap-Back (Zurückspringen): Sobald das mouseup- oder touchend-Event auf dem Slider feuert, muss der Slider-Wert automatisch und sofort per JavaScript wieder auf 0 gesetzt werden. Dadurch stoppt der Zoom augenblicklich auf der erreichten Stufe.Bitte setze diese Joystick-Mechanik im UI und im Zoom-Controller der App um."
 - the ngon has no clip argument. i think that would be usefull and should work in the same way that the clip argument works for circles. Also ngon does not have seem to have a dragable concentric offset point that can be manipulated in the ui. also the points for the circle shapes dont seem fixed on the canvas are just dragged along while panning 
 - lower priority than anything else in this file: incorporate the einstein_tile.py as a lattice.
