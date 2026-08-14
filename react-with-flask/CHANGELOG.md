@@ -871,6 +871,53 @@ shape like a single 180°-spanning sector (whose bounding box sits entirely in o
 unexpected zero-area result. Would need `apply_linear_cuts` to reference the shape's own bbox center
 instead of the origin to handle this generally — flagged, not started.
 
+new. Easing-function hover tooltip (roadmap 0.8 sub-question #1 follow-up). An info icon next to
+the "Easing function" label in `ReactivePicker.tsx`'s `EasingSection` (shared by Pixel Image,
+Lattice Position, Cell Coordinates, and Shape Layer reactive types) now explains the full pipeline
+on hover: raw position → anchor-adjusted 0-1 progress → easing curve scaled into
+lowerbound/upperbound → `Start value + Factor * (eased result)`.
+
+new. Literal-typed params (e.g. quad_lattice's `shading_mode: Literal['add','mul','max','min',
+'none']`) now render as dropdowns instead of free text. `get_detailed_params`
+(`api/func_interface.py`) only ever extracted `element_options` for `list[Literal[...]]`, never for
+a bare scalar `Literal[...]` param — those fell through as the unrecognized type string
+`'typing.Literal'` and rendered as a plain text input with no indication of the allowed values,
+easy to typo into something the backend silently ignored. `_element_options` now also matches bare
+`Literal` annotations, and `effective_type` resolves to the literal values' own type (`'str'` etc.)
+instead of the typing repr. Both frontend param dispatchers — `ParameterRenderer.tsx`'s
+`renderInputControl` (lattice params) and `SmartShapeForm.tsx`'s `renderInput` (smart-shape params,
+a separate independent dispatcher) — now render a `Form.Select` of the exact allowed values
+whenever `element_options` is present on a non-list param.
+
+new. "avoid_touch" argument only exists for circle_rays and ngon, should only be visible in UI for
+those two and grouped under the wiggle section — verified already true, no code needed. Params come
+from each shape's own backend signature (`get_detailed_params`/`get_smart_shapes`), so a param only
+declared in `circle_rays.py`/`ngon.py` never appears for any other shape, and both files already
+declare `avoid_touch` immediately after `wiggle_args` — since the frontend renders params in
+signature declaration order, it's already grouped directly under the wiggle section too.
+
+new. quad_lattice auto-curvature was spiraling instead of closing into a circle. **Fixed directly in
+your working copy of `quad_lattice.py`, not committed** (file still mixes your in-progress rewrite).
+Root cause: the new vectorized non-shading pathway (and, redundantly, the shading pathway too)
+applied curvature via an inline `theta = atan2(y, x) + curvature * r` formula instead of the shared
+`warp_points` helper every other lattice (hex/kairo) uses — that formula rotates each point by an
+amount proportional to *its own distance from the world origin*, a logarithmic-spiral formula,
+instead of treating x as arc-length-along-the-strip and y as a radial offset from a curvature-sized
+circle center, which is what actually closes a flat lattice into a circle. Reproduced directly: the
+buggy formula put the shape's centroid ~100,000 units from its own bounding box; switching both
+pathways to the shared `warp_points` (already imported, just unused for this) brings the centroid
+back inside the bbox and closes the shape into a compact ring. Also found while fixing: the shading
+pathway's `transform_to_cell(current_uv, cell_params)` call already applies curvature internally
+(`cell_params`'s last element flows into `transform_to_cell`'s own `warp_points` call) — so the buggy
+inline formula there wasn't filling a gap, it was a *second* curvature warp stacked on an
+already-correctly-curved result. Removed entirely there rather than replaced with another
+`warp_points` call. Verified: non-shading and shading paths now give consistent-order-of-magnitude
+radii for the same `auto_curvature` settings, and `curvature=0` (the default, most existing
+lattices) is completely unaffected either way. The separate "shading looks less cool than before"
+report couldn't be diagnosed — the actual shading math is byte-for-byte unchanged between the last
+commit and your current working copy, so if something regressed it's from further back than what's
+diffable, or specific to a parameter combination not yet described.
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers
