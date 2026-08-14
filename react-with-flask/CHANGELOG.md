@@ -4,6 +4,8 @@ Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
 postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
+Fixed `'MultiPolygon' object has no attribute 'exterior'` crash creating patterns with cairo/hexagon lattices — `lattice_projections.py`'s `_exterior_coords()` assumed every lattice cell is a single `Polygon`; some cells come back as a `MultiPolygon` (sliver gap from a union). Now falls back to the largest-area part. Verified directly against a synthetic MultiPolygon cell.
+
 Lattice creation tooltips + smart-shape argument tooltips. `ParameterRenderer.tsx` (shared by lattice input forms) now wraps each param label in an `OverlayTrigger`/`Tooltip` showing `param.description` (already populated backend-side from docstrings/`Annotated[...]` metadata) when present. `SmartShapeForm.tsx`'s own separate `renderInput`/label dispatcher already had equivalent tooltip support — verified this covers the full smart-shape param surface, no further change needed there. Both roadmap items closed. Verified live via Playwright: hovering a lattice param label (e.g. "cols") shows a tooltip with the real description text ("Number of columns").
 
 0.7. Create module class — already fine, no gap to fill: `ShapeModule` (`shape_module.py` + its `shapeModule.ts` mirror) already is the whole Chain Module feature.

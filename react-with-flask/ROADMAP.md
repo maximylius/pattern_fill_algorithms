@@ -51,7 +51,7 @@ lingering in this file.
   not just the current few; apply changes live on every slider drag instead of needing the Apply
   button (batch/condense undo entries so dragging a slider doesn't flood the undo stack — not sure
   of the best approach yet); and apply the same buffer(0) cleanup step the original draw-a-line flow
-  applies at the end, since regenerating from the stored skeleton should get the same treatment.
+  applies at the end, since regenerating from the stored skeleton should get the same treatment. implement it then.
 - **Lattice cell row/col binding UI** — bind-to-cell → pick a lattice → pick row/column from a pair
   of dropdowns that highlight the corresponding row/column/cell on hover, auto-preselecting the cell
   the module centroid falls in, instead of manually clicking insert-center-element. Full spec (your
@@ -146,7 +146,6 @@ function restoreLayer(layerId) {
     console.log(`Layer ${layerId} wiederhergestellt (${originalNodes.length} Elemente).`);
 }
 "
-- fix error when trying to create a pattern with the  cairo lattice or hexagon lattice (aswell as probably for other lattices) "'MultiPolygon' object has no attribute 'exterior'". ah i see i think the error originates from our new home bind to cell method. 
 - remind me again: because that matter for the cairo lattice: do we track the order of the vertices for the transformation? or do we have the option to? because it would be nice to have the shape following accordingly.with the rotation.
 - and investigate for me from the transformation methods: when reprojecting to the same home cell - should all transformation yield exactly our ininitial shape? because currently only the mvc transformation does.
 - still unclear why reactive values always just resolve to their default
@@ -154,6 +153,8 @@ function restoreLayer(layerId) {
 - low priority, do it when you wouldnt know what else to do: "Bitte ersetze das aktuelle lineare Zoom-Slider-System durch einen Joystick-Slider (Rate-based Slider), um den extremen Zoombereich (0.01x bis 100x) ohne Sensitivitätskonflikte steuern zu können.Technische Implementierungsvorgaben:Slider-Setup: Der HTML-Slider (<input type="range">) erhält einen Wertebereich von z. B. -50 bis +50. Der Standardwert (value) ist 0 (die exakte Mitte).Die Zoom-Logik (Speed statt Position): Der Slider-Wert darf nicht direkt die Zoom-Stufe spiegeln. Stattdessen steuert der Wert die Geschwindigkeit und Richtung der Zoom-Veränderung.Wert = 0: Zoom-Geschwindigkeit ist Null. Der Zoom steht still.Wert > 0 (Rechts): Zoomt kontinuierlich hinein. Je höher der Wert, desto schneller.Wert < 0 (Links): Zoomt kontinuierlich heraus. Je niedriger der Wert, desto schneller.Die Animations-Schleife: Verwende requestAnimationFrame, um den Zoom-Faktor pro Frame basierend auf dem aktuellen Slider-Wert exponentiell/prozentual zu verändern (z. B. currentZoom *= (1 + sliderValue * 0.001)), solange der Slider ungleich 0 ist.Das Auto-Snap-Back (Zurückspringen): Sobald das mouseup- oder touchend-Event auf dem Slider feuert, muss der Slider-Wert automatisch und sofort per JavaScript wieder auf 0 gesetzt werden. Dadurch stoppt der Zoom augenblicklich auf der erreichten Stufe.Bitte setze diese Joystick-Mechanik im UI und im Zoom-Controller der App um."
 - the ngon has no clip argument. i think that would be usefull and should work in the same way that the clip argument works for circles. Also ngon does not have seem to have a dragable concentric offset point that can be manipulated in the ui. also the points for the circle shapes dont seem fixed on the canvas are just dragged along while panning 
 - lower priority than anything else in this file: incorporate the einstein_tile.py as a lattice.
+- once you are out of stuff to do in this script feel free to look into the postponeed script for stuff you can tackle there.
+- and at least draft out the data types as far as possible. try to store each datatyp
 
 Where I need a decision from you before I can act, the **What I need from you** column has a
 question — reply inline after "Answer:" (or just tell me in chat) and I'll pick it back up. Rows
