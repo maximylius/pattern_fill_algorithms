@@ -4,6 +4,8 @@ Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
 postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
+Two small frontend audit findings fixed: `LatticeElementPanel.tsx`'s collapse-toggle header was fully wired (`P_Shapes.tsx` already had the state) but commented out — uncommented, verified live. `P_Repetition.tsx`'s Transformation dropdown was a copy-paste of the Tiling dropdown above it, reading/writing `pattern`/`setPattern` instead of its own declared `transformation`/`setTransformation` — selecting a transformation was silently overwriting the Tiling choice. Fixed to use its own state.
+
 Pattern creation's Transformation dropdown: removed `auto` (behaves identically to `homography` today, confirmed by reading `_transform_pts`'s fallback logic — old saved values migrate forward) and added a tooltip per method explaining what it does. Verified live: dropdown now shows exactly `Homography/Radial/Mvc/Bounds`, defaulting to `Homography`. Excluding inapplicable methods per lattice type is flagged, not done — needs new plumbing (lattice cell type isn't currently passed to `CreatePatternPanel.tsx`), logged in ROADMAP.
 
 Bind-to-cell (ChainModulesPanel MODULE tab) now has a "target" pick-from-canvas button next to its cell dropdown, reusing the same `onStartPicking`/click-to-pick mechanism already used by `ShapeSelector`'s own pick button, instead of requiring the dropdown only. Verified live: button renders, wired to the existing picking callback.

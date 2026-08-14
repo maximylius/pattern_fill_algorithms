@@ -301,13 +301,13 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
     interaction loop. Small.
 12. **Confirmed unused in `SmartShapeForm.tsx`**: `parseToken` import, `detectMode` function,
     `predeterminedSize` variable — each verified single-occurrence, no other references. Small.
-13. **`LatticeElementPanel.tsx`: vestigial collapse-toggle** — `setCollapsed` destructured but never
-    called (the toggle header is commented out), so `collapsed` still hides the panel via
-    `display: none` but there's no way to un-collapse it anymore. Small, minor UI regression.
-14. **`P_Repetition.tsx`: "Transformation" dropdown wired to the wrong state** — copy-paste from the
-    "Tiling" dropdown above it, uses `pattern`/`setPattern` instead of the declared-but-unused
-    `transformation`/`setTransformation`, so selecting a transformation overwrites the Tiling
-    choice. Page is an acknowledged placeholder stub, so low priority. Small, 2-line fix.
+13. ~~**`LatticeElementPanel.tsx`: vestigial collapse-toggle**~~ **Fixed** — uncommented the header
+    (it was fully wired already: `latticePanelCollapsed`/`setLatticePanelCollapsed` state existed
+    in `P_Shapes.tsx` and was already passed in, just never rendered). Verified live: clicking the
+    header hides/shows the panel body.
+14. ~~**`P_Repetition.tsx`: "Transformation" dropdown wired to the wrong state**~~ **Fixed** — now
+    uses its own `transformation`/`setTransformation` state instead of clobbering the Tiling
+    dropdown's `pattern`/`setPattern`.
 15. **Scattered `any` worth opportunistic tightening** (separate from `svg_shape.ts`'s ~25
     deliberate, individually-justified `any` casts around the untyped `svg.js` library, which are
     fine as-is): `svg_grid.tsx:11-13` (4 `any` params, cheap to type in a 183-line file), plus a long

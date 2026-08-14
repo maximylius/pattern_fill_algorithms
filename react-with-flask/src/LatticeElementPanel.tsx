@@ -18,7 +18,7 @@ const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>
 
         return (
             <div ref={ref} style={{ borderTop: '1px solid #dee2e6', paddingTop: '0.5rem', marginTop: '0.5rem' }}>
-                {/* <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', cursor: 'pointer' }} onClick={() => setCollapsed?.(!collapsed)}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', cursor: 'pointer' }} onClick={() => setCollapsed?.(!collapsed)}>
                     <h5 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, flex: 1 }}>
                         Lattice Element
                     </h5>
@@ -26,7 +26,7 @@ const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>
                         {collapsed ? '+' : '−'}
                     </span>
                     <Button variant="close" onClick={(e) => { e.stopPropagation(); onClose?.(); }} size="sm" style={{ padding: 0 }} />
-                </div> */}
+                </div>
                 {/* Keep mounted while collapsed so state is preserved — just hide visually */}
                 <div style={{ display: collapsed ? 'none' : undefined, paddingBottom: '0.5rem' }}>
                     <LatticeElementForm

@@ -143,10 +143,10 @@ function P_Repetition() {
         </Form.Group>
         <Form.Group className="mb-3">
           <Form.Label>Transformation</Form.Label>
-          <Form.Select value={pattern} onChange={e => setPattern(e.target.value)}>
-            <option value="grid">None</option>
-            <option value="hexagon">R90</option>
-            <option value="girih tiles">Girih</option>
+          <Form.Select value={transformation} onChange={e => setTransformation(e.target.value)}>
+            <option value="None">None</option>
+            <option value="R90">R90</option>
+            <option value="Girih">Girih</option>
           </Form.Select>
         </Form.Group>
       </Col>
