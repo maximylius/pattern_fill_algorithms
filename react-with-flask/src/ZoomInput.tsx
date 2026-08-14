@@ -15,6 +15,17 @@ export function useZoom() {
     return context;
 }
 
+/** ZoomProvider mounts inside ShapeFooter, below the canvas in the component tree -- P_Shapes.tsx
+ *  itself can't call useZoom() directly since it isn't a descendant. Rendered as a ShapeFooter
+ *  `children` (which ShapeFooter mounts INSIDE ZoomProvider), this bridges the context's real
+ *  setZoom back up to P_Shapes via a plain callback ref, so e.g. a canvas wheel-zoom handler can
+ *  drive the same single source of truth the zoom slider uses instead of fighting it. */
+export function ZoomBridge({ onReady }: { onReady: (setZoom: ZoomContextType['setZoom']) => void }) {
+    const { setZoom } = useZoom();
+    useEffect(() => { onReady(setZoom); }, [setZoom, onReady]);
+    return null;
+}
+
 interface ZoomProviderProps {
     children: ReactNode;
     onZoomChange?: (zoom: number) => void;
