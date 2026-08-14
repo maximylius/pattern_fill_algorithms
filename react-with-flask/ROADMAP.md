@@ -293,9 +293,11 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
     abandoned approach superseded by the LUT-based `getScaledAndRotatedTip`/`getPreparedTip`. Also:
     `getScaledAndRotatedTip` has 5 unconditional `console.log` calls on a hot path (every brush-tip
     recompute). Small.
-11. **40+ `console.*` calls in `P_Shapes.tsx`**, several inside mouse-move/drawing handlers that
-    fire on every point placed while drawing — spams the console and adds overhead in the tightest
-    interaction loop. Small.
+11. **Re-checked, claim didn't hold up**: audited every `handleMouseMove` in `P_Shapes.tsx` (7 of
+    them, drawing/select/bbox-drag/pivot-drag/line-preview) — none actually contain a `console.*`
+    call. The ~40 calls that do exist are all in one-shot `mousedown`/`mouseup`/`finish` handlers
+    (once per gesture, not once per move event), so there's no hot-loop spam to fix here. Leaving
+    them as-is rather than stripping useful debug output for no real perf win.
 12. ~~**Confirmed unused in `SmartShapeForm.tsx`**~~ **Fixed** — removed `parseToken` import,
     `detectMode` function, `predeterminedSize` variable.
 13. ~~**`LatticeElementPanel.tsx`: vestigial collapse-toggle**~~ **Fixed** — uncommented the header
