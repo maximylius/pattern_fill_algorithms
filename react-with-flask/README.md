@@ -15,19 +15,15 @@ Everything *not* listed here either has no open question or already has your ans
 | # | Question |
 |---|---|
 | **Quick / small decisions** | |
-| new | Is `circle_segments` still worth keeping now that `circle_sectors` has cuts too, or should it be removed? |
-| 1.1 | Multi-shape Shape Module fields already work for smart/module shapes too (not just dumb) — do you want that restricted, or is it fine as-is? Keep it for now, move it to the postpone section with the comment that i might still be nice for the frontend because the user can now have access to a "single sector circle". But in the backend we would like to eventually get rid of the circe_segments to keep codebase small. But before that we would need to make circle_segments work with a 360deg segment - which currently collapses to a 0deg segement instead. |
+| 1.1 | Multi-shape Shape Module fields already work for smart/module shapes too (not just dumb) — do you want that restricted, or is it fine as-is? |
 | 2.44 | Nested Randomizer/Reactive support — what's a concrete case where `resolveRandomizer`/`exhibit_inputs` actually fell short for you? |
 | 1.10 | "Sync hide-all/show-all between layers panel and shapes list" — what should "synced" mean *across* layers (today's per-layer vs. per-shape visibility models genuinely differ)? |
-| 2.14 | Click-empty-canvas-clears-selection — extend from `click-only-selection` to all selection tools, or keep it exclusive to that one? |
-| 1.5 | Exported combined-layers image → how should it feed into `pixel_to_np_array`? |
-| 2.33 | Lattice deformation formula has an x/y-subscript mismatch (`pt(x1,y2)` uses y0/y1/y2 in the x half) — confirm/correct it. Also: how do already-adjusted in-between points update on later iterations? |
+| 3.7 | Lattice click-to-modify width/height line — needs a concrete UX spec: which input does the click target, and what does the click do exactly? |
 | 2.12 | `SHAPE_SCALE` is hardcoded to 1 — what should it actually be, and is it per-project or fixed? |
 | 0.1 | "Create Module" page — your own note says you're not sure what you meant; what's the actual use case? |
 | new | App sometimes gets slow/unresponsive — any specific action that reliably triggers it, to help pick where to instrument first? |
 | 2.11 | `.buffer(0)` auto-fix on invalid polygons — most routes already do this; is there a specific route/case still missing it? |
 | 2.18 | "Tool to deform the unit cell" — what should the interaction/parameters actually be? |
-| 3.7 | Lattice click-to-modify width/height line — needs a concrete UX spec: which input does the click target, and what does the click do exactly? |
 | **Needs a real design conversation, not a quick answer** | |
 | 0.8 / 1.12 | Seed-propagation across pattern→module→shape→input, now with 4 concrete sub-questions from the reactive-value audit — see "Reactive-value / seed-hierarchy questions" below. |
 | 2.46 | Face-element seed-reuse for the center cell — investigated (see CHANGELOG), not started. Still worth doing now, given it ties into the still-open 0.8 discussion? |
@@ -85,7 +81,7 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 |---|---|---|
 | **Smart shapes** | | |
 | new | ~~Give each smart shape's 3 center-offset concepts (anchor / vanishing_point / concentric_offset) their own independently-set x/y coordinate pair~~ — **Done**, see CHANGELOG. All 4 circle-family shapes now expose whichever of the 3 they meaningfully support. | — |
-| ❓ new | Is circle_segments still worth keeping now that circle_sectors has cuts too? | My read: not fully redundant — circle_segments computes true continuous concentric rings with no angular discretization at all, while circle_sectors always partitions into `n_sectors` wedges even at `every_nth=[1]` (no gaps), so for smooth ring-only shapes circle_segments will look rounder at a given `n_segments` and has no analog to circle_sectors' per-sector gap pattern. circle_segments also still only has the one concentric-offset-style param (no anchor/vanishing_point). If you don't use the "smooth rings, no sector partitioning" look, it may be redundant — didn't want to delete a shape kind without confirming, since existing saved shapes could reference it. |
+| new | ~~Is circle_segments still worth keeping now that circle_sectors has cuts too?~~ — **Answered, postponed.** Keep it for now — still nice for the frontend since it gives users access to a "single sector circle" circle_sectors can't cleanly express. Backend goal: eventually remove circle_segments to keep the codebase smaller, but only after circle_segments can do a full 360° segment (it currently collapses to 0° instead) — that's the actual blocker, not a decision. | — |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. | Answered — when out of tasks: Cut lines visible when smart shape is selected, endpoints adjustable (angle + cut position), full cut line draggable along the cut axis. Queued. |
 | 0.4 | Replace selected vertices with a SmartShape (auto-infers, selects, adjusts); its children (circles, circle segments, rectangles) become clickable/editable in place. | **Postponed** per your note. |
 | 2.1 | Improve UI for Polygon N-side input. | **Postponed** per your note. |
@@ -111,17 +107,17 @@ question — reply inline after "Answer:" (or just tell me in chat) and I'll pic
 | 2.47 | ~~Right-click toolbar = same as arrow click~~ — **Done**, see CHANGELOG. | — |
 | **Selection & editing** | | |
 | ❓ 1.10 | Sync "hide all"/"show all" between the layers panel and the shapes list. | Answer: these are two genuinely different visibility models today (per-layer `<g class="hidden">` vs. per-shape `hiddenShapeIds` within the active layer) — what should "synced" mean across layers, not just within one? |
-| ❓ 2.14 | Clicking empty canvas (no drag, no shape hit) clears the current selection, unless Ctrl is held. | Answer: today this only exists for the `click-only-selection` tool variant — extend to all tools, or is that intentional? |
+| 2.14 | Clicking empty canvas (no drag, no shape hit) clears the current selection, unless Ctrl is held. | You asked me to pick — my recommendation: extend to the other two *selection* tools (`freehand-selection`, `rectangle-selection`), since they're semantically about selecting too; leave drawing/eraser/pan tools alone, since a click there means "start an action," not "select nothing." Going with this unless you say otherwise. |
 | **Layers & image processing** | | |
 | 1.7 | Image Processing page: per-layer default toggle for "display SVG on top of picture". | — |
 | 1.8 | Layer color picker + opacity slider; centroid markers overlay (× for dumb shapes, `CgSmartphoneChip` icon for smart shapes). | — |
-| ❓ 1.5 | ~~Combine layers (order/opacity/export)~~ — **Done**, see CHANGELOG. `pixel_to_np_array` hookup still unspecified. | Answer: how should the exported combined-layers image feed into `pixel_to_np_array`? |
+| 1.5 | ~~Combine layers (order/opacity/export)~~ — **Done**, see CHANGELOG. `pixel_to_np_array` hookup **postponed** per your note. | — |
 | 1.6 / 1.9 | ~~Image rotation slider / "Fit to Size"~~ — **Done**, see CHANGELOG. | — |
 | 2.2 | ~~Default-load image path~~ — **Done**, startup auto-load into the first image layer. | — |
 | **Lattice & pattern** | | |
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
-| ❓ 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | Answer: the given formula mixes an x-subscript with a y-subscript (`pt(x1,y2)` uses `y0/y1/y2` in the x half) — please confirm/correct it. Also: for an already-deformed lattice, how do already-adjusted in-between points get updated on later iterations, and how is "the initial vertex" tracked? |
+| 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | **Postponed** per your note. |
 | 3.1 / 3.4 | ~~Bounding-box scale, on-canvas~~ — **Done**, see CHANGELOG. Verified working for dumb, smart, and module shapes (not lattices — those don't have on-canvas handles of any kind yet). | — |
 | 3.3 | ~~Skew, on-canvas~~ — **Done**, see CHANGELOG — includes a bottom-edge handle + draggable pivot marker (own independent pivot, shears the whole selection as one rigid group). Verified working for dumb, smart, and module shapes. | — |
 | 3.5 | ~~Rotate, on-canvas~~ — **Done**, see CHANGELOG — respects `rotCenterMode` (group/origin/custom/corners), same pivot logic the PROPS Rotate button uses, plus a draggable pivot marker reusing `customRotCenter`. Verified working for dumb, smart, and module shapes. | — |
