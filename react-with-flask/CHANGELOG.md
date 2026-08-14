@@ -506,6 +506,24 @@ for low certainty of being what's wanted).
   from the other layer, Create Pattern stayed enabled, and `/api/create-pattern` still fired
   automatically and returned 200.
 
+- **Rotate/skew handles: 3x longer sticks + live "turn-knob" rotation feedback.** Stick length
+  (`stickLen` in both `BoundingBoxOverlay.tsx`'s render and `P_Shapes.tsx`'s
+  `updateBboxOverlayDom` — kept in sync, as documented) tripled. Separately: the handle (stick +
+  hit-circle + symbol) now visually spins/tilts around its pivot in step with the drag, on top of
+  the shape itself already rotating/skewing live — like a turn-knob, rather than only jumping to a
+  new axis-aligned position each frame as the shape's bounding box changed shape. Implementation:
+  `BoundingBoxOverlay.tsx` wraps the stick/hit-circle/symbol in their own `.transform-handle-inner`
+  sub-group (siblings of the pivot-line/marker, which must stay independent — dragging the amount
+  handle doesn't move the pivot); `processTransformDrag` (`P_Shapes.tsx`) sets a live
+  `transform="rotate(deg, pivotX, pivotY)"` on that sub-group each frame using the already-computed
+  `deltaDeg`/`skewDeg`, around the same pivot resolution `resolvedRotatePivot`/`resolvedSkewPivot`
+  already use (new `resolvedRotatePivotRef`, mirroring the existing `resolvedSkewPivotRef` pattern);
+  falls back to the handle's own fixed base point when there's no single shared pivot (e.g.
+  `rotCenterMode` "shape" with multiple shapes selected, each spinning around its own center).
+  Cleared on mouseup so a later resize drag doesn't inherit a stale rotation. Verified via
+  Playwright: mid-drag shows a live `rotate(...)` transform, cleared to `null` after mouseup, for
+  both rotate and skew; resize and the underlying shape rotation both still work unaffected.
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers

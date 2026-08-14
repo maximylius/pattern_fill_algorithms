@@ -123,7 +123,7 @@ function updateBboxOverlayDom(svgEl: SVGSVGElement, minX: number, maxX: number, 
     const bottomY = maxY;
     const bboxWidth = maxX - minX;
     const bboxHeight = maxY - minY;
-    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 0.5;
+    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 1.5;
     const handleTopY = topY - stickLen;
     const handleBottomY = bottomY + stickLen;
     (['buffer', 'rotate', 'skew'] as const).forEach((kind) => {
@@ -559,6 +559,7 @@ function P_Shapes() {
     // it, otherwise the selection's own combined centroid (see resolvedSkewPivot below).
     const [skewPivot, setSkewPivot] = useState<[number, number] | null>(null);
     const resolvedSkewPivotRef = useRef<[number, number] | null>(null);
+    const resolvedRotatePivotRef = useRef<[number, number] | null>(null);
     // Which pivot marker (if any) is currently being dragged — separate from transformDragRef,
     // which drives the rotate/skew angle itself.
     const pivotDragRef = useRef<{ kind: 'rotate' | 'skew' } | null>(null);
@@ -1915,6 +1916,12 @@ function P_Shapes() {
             const start = toSvg(drag.startX, drag.startY);
             const cur = toSvg(e.clientX, e.clientY);
 
+            // Live "turn-knob" feedback: the handle itself spins/tilts around its pivot in step
+            // with the drag (on top of the shape already rotating/skewing live), set below and
+            // applied to .transform-handle-inner after updateBboxOverlayDom. Cleared on mouseup.
+            let handleTurnDeg: number | null = null;
+            let turnPivot: [number, number] | null = null;
+
             if (drag.kind === 'rotate') {
                 // Angle delta measured from the shared bbox center (where the handle is drawn).
                 // The pivot each shape actually rotates AROUND respects rotCenterMode — same
@@ -1960,6 +1967,8 @@ function P_Shapes() {
                     }));
                     shape.shapeInstance.plot(newRings);
                 }
+                handleTurnDeg = deltaDeg;
+                turnPivot = groupPivot ?? resolvedRotatePivotRef.current ?? [drag.centerX, drag.centerY];
             } else if (drag.kind === 'skew') {
                 // Horizontal drag distance -> skew angle (deg), clamped to a sane range. Shears
                 // around one shared pivot Y for the whole selection (resolvedSkewPivot — the
@@ -1980,6 +1989,8 @@ function P_Shapes() {
                     }));
                     shape.shapeInstance.plot(newRings);
                 }
+                handleTurnDeg = skewDeg;
+                turnPivot = resolvedSkewPivotRef.current ?? [drag.centerX, drag.centerY];
             }
 
             // Recompute the bbox from the just-applied live-preview geometry and push it straight
@@ -1998,6 +2009,16 @@ function P_Shapes() {
                 }
             }
             if (pMinX !== Infinity) updateBboxOverlayDom(svgEl, pMinX, pMaxX, pMinY, pMaxY);
+
+            // Spin the handle itself around its pivot in step with the drag ("turn-knob" feedback,
+            // requested on top of the shape already rotating/skewing live above). Applied to the
+            // stick+hit-circle+symbol sub-group only — the pivot-line/marker are separate siblings
+            // and must stay untouched, the pivot itself doesn't move just because the amount handle
+            // is being dragged. Cleared on mouseup (see the drag-finalize handler).
+            if (handleTurnDeg !== null && turnPivot) {
+                const inner = svgEl.querySelector(`.transform-handle.${drag.kind} .transform-handle-inner`);
+                inner?.setAttribute('transform', `rotate(${handleTurnDeg} ${turnPivot[0]} ${turnPivot[1]})`);
+            }
         };
 
         /** Drags the rotate/skew pivot marker itself — repositions where that handle's transform
@@ -2349,6 +2370,16 @@ function P_Shapes() {
                         });
                         sendSvgToBackend(shapeUpdateArr);
                     }
+                }
+
+                // Clear the live turn-knob rotation set on .transform-handle-inner during the
+                // drag (see processTransformDrag) — the next normal render recomputes the handle's
+                // straight-stick position from scratch with no transform, so a leftover one here
+                // would visually mis-rotate the handle until the next rotate/skew drag overwrites it.
+                if (kind === 'rotate' || kind === 'skew') {
+                    const svgEl = drawInstance.current?.node as SVGSVGElement | undefined;
+                    const inner = svgEl?.querySelector(`.transform-handle.${kind} .transform-handle-inner`);
+                    inner?.removeAttribute('transform');
                 }
 
                 transformDragRef.current = null;
@@ -3984,6 +4015,7 @@ function P_Shapes() {
         }
         return null; // 'shape' mode, multiple shapes: no single shared pivot
     }, [selectedShapeIds, shapes, rotCenterMode, customRotCenter]);
+    useEffect(() => { resolvedRotatePivotRef.current = resolvedRotatePivot; }, [resolvedRotatePivot]);
 
     /** Skew's pivot — always a single shared point for the whole selection (no per-shape mode
      *  like rotate has). Defaults to the selection's own combined centroid until dragged. */

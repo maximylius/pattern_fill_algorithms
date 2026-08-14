@@ -140,7 +140,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     const bottomY = displayBbox.maxY;
     const bboxWidth = displayBbox.maxX - displayBbox.minX;
     const bboxHeight = displayBbox.maxY - displayBbox.minY;
-    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 0.5;
+    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 1.5;
     const handleTopY = topY - stickLen;
     const handleBottomY = bottomY + stickLen;
 
@@ -153,25 +153,32 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
         const hy = onEdge ? edgeY : (kind === 'skew' ? handleBottomY : handleTopY);
         return (
             <g key={kind} className={'transform-handle ' + kind + (active ? ' active' : '')}>
-                {!onEdge && <line x1={hx} y1={edgeY} x2={hx} y2={hy} className="transform-handle-stick" />}
-                <circle
-                    cx={hx}
-                    cy={hy}
-                    r="calc(150px / var(--zoom, 1))"
-                    className="transform-handle-hit"
-                    onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onHandleDragStart(kind, e); }}
-                    style={{ pointerEvents: 'auto', cursor: kind === 'rotate' ? 'grab' : 'pointer' }}
-                />
-                <text
-                    x={hx}
-                    y={hy}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    style={{ pointerEvents: 'none', fontSize: 'calc(210px / var(--zoom, 1))', userSelect: 'none' }}
-                    className="transform-handle-symbol"
-                >
-                    {symbol}
-                </text>
+                {/* Stick + hit-circle + symbol live in their own sub-group so a live drag can spin
+                    them around the pivot (like a turn-knob) without touching the pivot-line/marker
+                    below, which must stay independent — the pivot itself doesn't move just because
+                    you're dragging the amount handle. See processTransformDrag's rotate/skew
+                    branches, which set a transform="rotate(...)" on .transform-handle-inner. */}
+                <g className="transform-handle-inner">
+                    {!onEdge && <line x1={hx} y1={edgeY} x2={hx} y2={hy} className="transform-handle-stick" />}
+                    <circle
+                        cx={hx}
+                        cy={hy}
+                        r="calc(150px / var(--zoom, 1))"
+                        className="transform-handle-hit"
+                        onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onHandleDragStart(kind, e); }}
+                        style={{ pointerEvents: 'auto', cursor: kind === 'rotate' ? 'grab' : 'pointer' }}
+                    />
+                    <text
+                        x={hx}
+                        y={hy}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        style={{ pointerEvents: 'none', fontSize: 'calc(210px / var(--zoom, 1))', userSelect: 'none' }}
+                        className="transform-handle-symbol"
+                    >
+                        {symbol}
+                    </text>
+                </g>
                 {/* Pivot line + draggable marker — only for rotate/skew, only when there's a
                     single shared pivot point to show. The handle circle above stays put when
                     this marker is dragged; only the pivot itself moves. */}
