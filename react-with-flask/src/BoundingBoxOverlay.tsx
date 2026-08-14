@@ -37,6 +37,12 @@ interface BoundingBoxOverlayProps {
     rotatePivot?: [number, number] | null;
     skewPivot?: [number, number] | null;
     onPivotDragStart?: (kind: 'rotate' | 'skew', e: React.MouseEvent) => void;
+    /** When true, don't force this overlay to the top of the paint order — instead force the
+     *  vertex-points group (`.svg-points`, rendered by SvgPoints) there instead. For an
+     *  axis-aligned shape, its corner vertices sit exactly on top of the bbox's own corner
+     *  resize-handles; when vertices are actually selected, dragging one of those coincident
+     *  points should move the vertex, not resize the box. */
+    vertexPriority?: boolean;
 }
 
 /** Compute bounding box from selected shapes */
@@ -71,6 +77,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     rotatePivot,
     skewPivot,
     onPivotDragStart,
+    vertexPriority,
 }) => {
     const ids = useMemo(
         () => selectedShapeIds.map(([id]) => id).filter(id => id in shapes),
@@ -83,11 +90,19 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     // (rendered elsewhere) can end up after us in the DOM and sit exactly on top of a bbox
     // corner handle whenever a shape's vertex coincides with its own bbox corner (e.g. any
     // rectangle), silently swallowing the resize-handle's clicks. Force this group to always be
-    // the last child of the SVG root so it always paints (and hit-tests) on top.
+    // the last child of the SVG root so it always paints (and hit-tests) on top — unless
+    // vertexPriority flips that: vertices are actually selected, so the coincident point should
+    // hit-test as a vertex-drag, not a bbox resize.
     const groupRef = useRef<SVGGElement | null>(null);
     useLayoutEffect(() => {
         const g = groupRef.current;
-        if (g && g.parentNode && g.parentNode.lastElementChild !== g) {
+        if (!g || !g.parentNode) return;
+        if (vertexPriority) {
+            const pointsGroup = g.parentNode.querySelector(':scope > .svg-points');
+            if (pointsGroup && g.parentNode.lastElementChild !== pointsGroup) {
+                g.parentNode.appendChild(pointsGroup);
+            }
+        } else if (g.parentNode.lastElementChild !== g) {
             g.parentNode.appendChild(g);
         }
     });

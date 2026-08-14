@@ -662,6 +662,18 @@ for low certainty of being what's wanted).
   picks up a toggle flipped after the drawing-tool effects were first registered (an early version
   read the raw `autoMergeOnDraw` state directly inside `createShapes` and silently kept using a stale
   value, exactly the kind of bug `hiddenShapeIdsRef` was introduced for earlier this session).
+- **Vertex handles now win over bbox resize-handles when both are selected.** For an axis-aligned
+  shape, its own corner vertices sit exactly on top of the bbox's corner resize-handles (same
+  point). `BoundingBoxOverlay` already force-appends itself to the end of the SVG on every render so
+  it always paints on top (a deliberate earlier fix, so bbox handles wouldn't get silently swallowed
+  by vertex hit targets) — but that meant a coincident vertex could never be clicked at all while
+  `selectVertices` mode had it selected. Added a `vertexPriority` prop (`P_Shapes.tsx` passes
+  `selectVertices && selectedShapeIds.some(([, , ptids]) => ptids.length > 0)`): when true, the same
+  layout effect force-appends the `.svg-points` group instead of itself, flipping the paint order the
+  other way for exactly this case. Verified via Playwright: after a rectangle-select drag that picks
+  up a rectangle's vertices, `.svg-points` is the SVG's last child (vertices on top); after a plain
+  whole-shape click-select with no vertices selected, `.selected-shapes-bbox` is still last (bbox on
+  top, original behavior preserved).
 
 ## Testing infrastructure
 

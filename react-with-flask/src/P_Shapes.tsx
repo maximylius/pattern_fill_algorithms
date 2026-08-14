@@ -5490,6 +5490,7 @@ function P_Shapes() {
                                 const start = kind === 'rotate' ? resolvedRotatePivot : resolvedSkewPivot;
                                 pivotDragLastPosRef.current = start ?? null;
                             }}
+                            vertexPriority={selectVertices && selectedShapeIds.some(([, , ptids]) => ptids.length > 0)}
                         />
                     )}
                     {/* Draggable anchor/vanishing_point/concentric_offset markers for the
