@@ -30,21 +30,25 @@ lingering in this file.
   applies at the end, since regenerating from the stored skeleton should get the same treatment.
 - **Lattice cell row/col binding UI** — bind-to-cell → pick a lattice → pick row/column from a pair
   of dropdowns that highlight the corresponding row/column/cell on hover, auto-preselecting the cell
-  the module centroid falls in, instead of manually clicking insert-center-element.
-  **First step done**: `/api/load-interface/lattice-elements/generate` now returns a `cell_positions`
-  array (`[row, col, sub_index]` per polygon, built to survive empty-cell gaps rather than relying on
-  fragile `index // ncols` arithmetic); `handleInsertLatticeAsDumbShapes` now renders each lattice
-  cell as its own `<path data-row-id data-col-id data-sub-id>` inside a `<g data-lattice-id>` (via the
-  existing `createSvgShapeGroup`, same pattern already used for other multi-polygon shapes) instead of
-  merging all cells into one path — confirmed with you first that this stays exactly one Shapes-List
-  row/one undo step, only the DOM underneath changes. DOM structure verified live (one group, many
-  child paths, Shapes List unchanged); the actual row/col tag *values* still need a live check after
-  your next restart — the dev server hadn't picked up the backend half yet when I tested.
-  **Still not started** — the rest of your spec (auto-match by centroid as the default, a dropdown to
-  browse/override, hover-highlighting the corresponding lattice cell, click-on-canvas to override the
-  centroid guess, displaying the pick as e.g. "Hexagon Lattice El(row,col,el)", a "target" button to
-  jump into pick mode): this is real UI work on top of the tagging now in place — say when you want me
-  to start it.
+  the module centroid falls in, instead of manually clicking insert-center-element. Full spec (your
+  words): auto-match by centroid as the default; a dropdown to browse/override that highlights the
+  lattice on hover and especially the cell it thinks will be assigned; click-on-canvas overrides the
+  centroid guess; the pick displays as e.g. "Hexagon Lattice El(row,col,el)"; a "target" button to
+  jump into pick mode.
+  **Data-layer half done, course-corrected once already**: `/api/load-interface/lattice-elements/
+  generate` returns `cell_positions` (`[row, col, sub_index]` per polygon, immune to empty-cell gaps
+  unlike naive `index // ncols`). First attempt tagged every cell as its own `data-row-id`/`data-col-id`
+  `<path>` inside a `<g>` — you flagged the real perf cost of turning a large lattice into hundreds of
+  separate DOM elements, so that's reverted: lattice inserts are back to one merged `<path>` (same as
+  before any of this started). `cell_positions` is now kept in a side-map
+  (`latticeCellPositionsByShapeIdRef`) instead, and `latticeCellIndex.ts` answers "which cell contains
+  this point" via a spatial hash grid over real bounding boxes + point-in-polygon tests — deliberately
+  not row/col arithmetic, since you flagged curvature/wiggle can make a lattice's real layout irregular.
+  Verified correct (regular grid, boundary point, irregular/overlapping layout, sub-indexed cells) and
+  fast (5000 queries over 1600 cells in ~30ms). **Not wired into any UI yet** — no hover overlay, no
+  pick mode, no dropdown. Say when you want that built; it'd reuse the existing `ghostPolygons`-style
+  single-reusable-overlay pattern already used for other live previews, per your idea of "prepare some
+  empty svg element that gets activated" rather than any per-cell DOM element.
 - i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
 - i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
 - i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 
