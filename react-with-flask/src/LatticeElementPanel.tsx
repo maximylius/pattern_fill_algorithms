@@ -11,11 +11,10 @@ interface LatticeElementPanelProps {
     onInsertCenterElement?: (polygons: number[][][][], latticeName: string) => void;
     onInsertLattice?: (polygons: number[][][][], latticeName: string) => void;
     onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;
-    onPreviewUpdate?: (polygons: number[][][][] | null) => void;
 }
 
 const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>(
-    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice, onCurvatureHandleChange, onPreviewUpdate }, ref) => {
+    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice, onCurvatureHandleChange }, ref) => {
 
         return (
             <div ref={ref} style={{ borderTop: '1px solid #dee2e6', paddingTop: '0.5rem', marginTop: '0.5rem' }}>
@@ -44,7 +43,6 @@ const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>
                         }}
                         onClose={onClose}
                         onCurvatureHandleChange={onCurvatureHandleChange}
-                        onPreviewUpdate={onPreviewUpdate}
                     />
                 </div>
             </div>

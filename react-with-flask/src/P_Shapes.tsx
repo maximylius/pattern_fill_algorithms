@@ -5489,7 +5489,6 @@ function P_Shapes() {
                                         onInsertCenterElement={handleInsertCenterElementCb}
                                         onInsertLattice={handleInsertLatticeCb}
                                         onCurvatureHandleChange={setCurvatureHandle}
-                                        onPreviewUpdate={setGhostPolygons}
                                     />
                             )}
 

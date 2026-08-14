@@ -17,11 +17,6 @@ type LatticeElementFormProps = {
      *  applying — no curvature param, or nothing built yet — with null), so the canvas-owning
      *  parent can render it. */
     onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;
-    /** Live ghost-preview of the whole built lattice, shown on canvas while editing — same
-     *  onPreviewUpdate/setGhostPolygons convention SmartShapeForm/ChainModulesPanel/
-     *  CreatePatternPanel already use. Also what gives the curvature handle's position (the
-     *  lattice's own bounding-box edge) something visible to sit next to. */
-    onPreviewUpdate?: (polygons: number[][][][] | null) => void;
 };
 
 /** A draggable on-canvas handle for a lattice's curvature param — horizontal drag distance
@@ -50,7 +45,7 @@ function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
 }
 
-export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onPreviewUpdate }: LatticeElementFormProps) {
+export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange }: LatticeElementFormProps) {
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
     const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -185,10 +180,9 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
         })
             .then(r => r.json())
             .then((data: any) => {
-                if (data.error) { setError(`Failed to generate lattice: ${data.error}`); onPreviewUpdate?.(null); return; }
+                if (data.error) { setError(`Failed to generate lattice: ${data.error}`); return; }
                 setLastPolygons(data.polygons);
                 setCenteredIndex(data.centered_index);
-                onPreviewUpdate?.(data.polygons ?? null);
                 onUpdate({ name: selectedLattice, args, row_index: row ?? data.row_index ?? 0, col_index: col ?? data.col_index ?? 0, polygons: data.polygons, centered_index: data.centered_index });
             })
             .catch(e => { if ((e as any)?.name !== 'AbortError') setError(String(e)); })
@@ -233,7 +227,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
         onCurvatureHandleChange?.(curvatureHandle);
     }, [curvatureHandle, onCurvatureHandleChange]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    useEffect(() => () => { onCurvatureHandleChange?.(null); onPreviewUpdate?.(null); }, []);
+    useEffect(() => () => { onCurvatureHandleChange?.(null); }, []);
 
     if (isLoading) {
         return (
@@ -294,7 +288,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                     {selectedLattice && (
                         <Button variant="outline-danger" size="sm"
                             style={{ padding: '0 4px', lineHeight: 1.2, fontSize: '0.7rem' }}
-                            onClick={() => { setSelectedLattice(''); setArgs({}); setDropdownOpen(false); setLastPolygons(null); onPreviewUpdate?.(null); onCurvatureHandleChange?.(null); }}>
+                            onClick={() => { setSelectedLattice(''); setArgs({}); setDropdownOpen(false); setLastPolygons(null); onCurvatureHandleChange?.(null); }}>
                             ×
                         </Button>
                     )}

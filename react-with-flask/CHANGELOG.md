@@ -468,6 +468,20 @@ for low certainty of being what's wanted).
   (separate from the curvature handle added this session), and the offset-triple markers (anchor/
   vanishing_point/concentric_offset) are still smart-shape-only, not modules — those remain
   genuinely not-yet-done.
+- **Correction: reverted the lattice ghost-preview wiring added earlier this session (3.6's
+  curvature-handle commit).** That commit's claim that "the lattice panel never rendered a live
+  preview on canvas at all before this" was wrong — `svg_grid.tsx` already had a separate, working
+  preview mechanism (`showLatticeElement`/`latticeElementParams` → grey-dashed `path.lattice-element`
+  with `fill: none`, `stroke: #999`, plus a blue-outlined `.lattice-center` for the centered cell —
+  see `index.css`), driven by `handleLatticeUpdate`/`latticeElementParams` state, unrelated to
+  `ghostPolygons`. The new `onPreviewUpdate={setGhostPolygons}` wiring added a second, solid-blue-fill
+  overlay on top of it (appended last in the SVG, so highest z-order) — not broken, just visually
+  burying the existing grey preview the user actually preferred. Removed the `onPreviewUpdate` prop
+  from `LatticeElementForm`/`LatticeElementPanel` and its call site entirely — the curvature handle
+  itself is unaffected (its position comes from `LatticeElementForm`'s own `lastPolygons` state, not
+  `ghostPolygons`) and still has the original grey preview to sit next to. Verified via Playwright:
+  `path.lattice-element` count back to normal (400 for the default lattice), `g.ghost-overlay` count
+  0, curvature handle still present.
 
 ## Testing infrastructure
 
