@@ -1224,16 +1224,27 @@ export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData
                 <TbTarget style={{ verticalAlign: 'middle', marginRight: '3px' }} />
                 Bind to Cell
               </span>
-              <Form.Select
-                size="sm"
-                value={bindCellSource[0] ?? ''}
-                onChange={e => setBindCellSource(e.target.value ? [e.target.value] : [])}
-                style={{ fontSize: '0.75rem' }}>
-                <option value="">— none —</option>
-                {shapeEntries.map(e => (
-                  <option key={e.id} value={e.id}>{e.label}</option>
-                ))}
-              </Form.Select>
+              <div className="d-flex align-items-center gap-1">
+                <Form.Select
+                  size="sm"
+                  value={bindCellSource[0] ?? ''}
+                  onChange={e => setBindCellSource(e.target.value ? [e.target.value] : [])}
+                  style={{ fontSize: '0.75rem' }}>
+                  <option value="">— none —</option>
+                  {shapeEntries.map(e => (
+                    <option key={e.id} value={e.id}>{e.label}</option>
+                  ))}
+                </Form.Select>
+                <button title="Pick cell from canvas"
+                  style={{
+                    border: '1px solid #ccc', borderRadius: '3px', background: 'none',
+                    padding: '2px 4px', lineHeight: 1, cursor: 'pointer', fontSize: '0.85rem',
+                    display: 'flex', alignItems: 'center', flexShrink: 0, color: '#555',
+                  }}
+                  onClick={() => onStartPicking(id => { if (id) setBindCellSource([id]); })}>
+                  <TbTarget />
+                </button>
+              </div>
             </div>
           </div>
 

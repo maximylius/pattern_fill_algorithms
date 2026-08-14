@@ -84,7 +84,6 @@ lingering in this file.
 const layerCache = new Map();
 - the pattern input lets you choose among the transformation methods. but as we know the lattice type we can maybe exclude some of the transformation methods from the list if they are not applicable. And can we get rid of auto to force the user to make a choice?Also add tooltips here for the modes.
 - also double check whether the helper function for each lattice are actually relied upon and whether they might be out of date and thus cause this problem of not reprojecting to the same shape even in home cell.
-- the input to bind the home cell is still missing the button to go select a target.
 /**
  * Kompaktiert eine Ebene: Konvertiert alle Kinder in einen einzigen Pfad
  */
