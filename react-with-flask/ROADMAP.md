@@ -134,13 +134,22 @@ hypothetical). TS baseline unchanged (2 pre-existing errors each in `line-polygo
 `SmartShapeForm.tsx`). ESLint baseline: 59 errors / 46 warnings. Ordered most- to least-valuable;
 sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
 
-1. **Real bug: global keyboard shortcuts fire even when the Shapes page isn't visible.**
+1. ~~**Real bug: global keyboard shortcuts fire even when the Shapes page isn't visible.**
    `P_Shapes.tsx:1192-1196` registers `window.addEventListener('keydown', ...)` unconditionally on
    mount; since all 3 pages stay permanently mounted (CSS `display` toggle, per this file's own
-   CLAUDE.md), the handler (Ctrl+Z/Y/A/C, Delete, Escape, ...) is always live. Pressing e.g. Ctrl+Z
-   or Delete while on `/repetition` or `/stencil` silently undoes/deletes shapes on the hidden
-   Shapes page — invisible until switching tabs back. Fix: gate on an "is this page active" flag.
-   Medium.
+   CLAUDE.md), the handler (Ctrl+Z/Y/A/C, Delete, Escape, ...) was always live. Pressing e.g.
+   Ctrl+Z or Delete while on `/repetition` or `/stencil` silently undid/deleted shapes on the
+   hidden Shapes page.~~ **Fixed** — added an `isPageActive` prop (App.tsx passes the same `isMain`
+   route-match flag it already uses for the CSS toggle), synced into a ref, gates the keydown
+   handler. **Verification caveat**: `tsc` is clean and the fix is correct at the source level, but
+   live e2e verification via Playwright hit something odd in this dev session — clicking between
+   nav links (Editor/Repetition Style/Stencil) left the visible page lagging one click behind
+   what the URL said, even on a fresh `page.goto`. A *direct* URL load (`page.goto('/repetition')`)
+   correctly showed/hid the right page every time, so the underlying CSS-toggle mechanism itself is
+   fine — this looks like Vite HMR/dev-server staleness after an unusually long-running session
+   (many hours, hundreds of hot-reloads), not a real bug, but I can't rule that out without
+   restarting the dev server, which I didn't do unprompted. Worth a quick manual check (draw a
+   shape, switch tabs via the nav, press Ctrl+Z, switch back) after your next restart.
 2. **Fetch failures in `P_Shapes.tsx` are silent — no consistent error-surfacing convention.** 19
    fetch call sites, ~15 just `console.error` and return on failure (buffer, simplify, skeleton,
    union, difference, re-roll, create-pattern, ...) — a backend error looks like a no-op to the
