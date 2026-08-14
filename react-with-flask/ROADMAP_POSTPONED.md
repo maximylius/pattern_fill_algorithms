@@ -1,0 +1,29 @@
+# Postponed / Shelved
+
+| # | Item | Why postponed / shelved |
+|---|---|---|
+| **Smart shapes** | | |
+| 0.4 | Replace selected vertices with a SmartShape (auto-infers, selects, adjusts); its children (circles, circle segments, rectangles) become clickable/editable in place. | Postponed per your note. |
+| 2.1 | Improve UI for Polygon N-side input. | Postponed per your note. |
+| **Chain modules & shape operations** | | |
+| 2.44 | Nested Randomizer/Reactive support — a Randomizer's own params (or a Reactive's) might themselves be Reactive or Randomizer values. | Postponed per your note. |
+| **Randomizer / Reactive / Calc inputs** | | |
+| 2.23 | Let users write custom Randomizer/Reactive functions from browser-typed code, prepopulated with `np.random`/`math` helpers. | Postponed per your note — means the server executes user-supplied code, a real tradeoff even single-user-local. |
+| **Drawing tools & canvas interaction** | | |
+| — | Idea: track dumb shapes back to the smart-shape params that generated them. | Postponed per your note. |
+| **Lattice & pattern** | | |
+| 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | Postponed per your note. |
+| **Data model & architecture** | | |
+| 0.5 | "Conformal Mask" coordinate transform (e^z, Escher grid, doubly-periodic/elliptic functions) — map a polygon inside a lattice cell to u,v ∈ [0,1]. | Shelved per your note — your own comment already flagged it low-priority. |
+| 1.11 | Let users upload a custom `.py` script (smart shapes / lattices / chain modules) with a function checklist UI, imported server-side. | Postponed per your note — means the server dynamically imports/executes uploaded code. |
+| **Low priority / misc** | | |
+| 2.18 | Tool to deform the unit cell. | Postponed per your note. |
+| **From chat (not a numbered roadmap item)** | | |
+| — | "Background Lattice" dropdown option — turned out to be a non-functional placeholder (both frontend and backend reject it outright; backend literally returns `"Background Lattice is not yet supported"`), unrelated to whatever lattice you've configured live in the LATTICE tab despite the similar name. | Postponed per your note — not implementing either fix option (reword the UI so it's clear it's a placeholder, vs. actually make it reference the live LATTICE-tab config) for now. |
+
+## About this file
+
+Items explicitly postponed or shelved from `ROADMAP.md`, moved here to keep the main roadmap
+focused on what's actually active. Numbering matches `ROADMAP.md` — an item's number never
+changes, whether it lives here or there. Nothing here is being worked on; if you want to revive
+one, move it back (or just say so and it'll get picked up).

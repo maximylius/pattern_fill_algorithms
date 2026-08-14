@@ -1,8 +1,8 @@
 # Changelog
 
-Roadmap items (see `README.md`'s numbering) that have been implemented. Numbers match the
-Overview table in `README.md` — an item's number never changes, whether it's still pending there
-or listed as done here.
+Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers match the
+Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
+postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
 0.10. Cmd+A / Ctrl+A now selects all shapes instead of triggering the browser's default select-all.
 
@@ -24,7 +24,7 @@ or listed as done here.
 
 2.8. Verified already fully implemented and working — `ChainModulesPanel.tsx`'s debounced preview effect (guards on `chainIsValid`, caches, dedupes in-flight requests) feeds `onPreviewUpdate` → `setGhostPolygons`, rendered as a live preview overlay on the canvas. No changes needed.
 
-2.9. Added "Convert to Dumb" / "Copy as Dumb" buttons to ShapePropsPanel, shown whenever the selection includes at least one smart shape. Convert replaces each selected smart shape in place with a plain dumb shape of identical geometry (new `CONVERT_TO_DUMB` undo-action type, same hide-old/show-new pattern as `MERGE_SHAPES`/`UNION_SHAPES`); Copy adds a dumb-shape copy alongside the untouched original (reuses the existing `CREATE_SHAPES` action). Both move the selection to the new dumb shape(s). Verified end-to-end: convert flips the shape's class with selection preserved and undo/redo both correct; copy takes shape count 1→2 with the original unaffected and undo removing just the copy. Scoped to the actionable half of the item only — "disallow modification of smart shapes outside chain modules?" is phrased as an open question in the source, not a spec (see README.md's Notes).
+2.9. Added "Convert to Dumb" / "Copy as Dumb" buttons to ShapePropsPanel, shown whenever the selection includes at least one smart shape. Convert replaces each selected smart shape in place with a plain dumb shape of identical geometry (new `CONVERT_TO_DUMB` undo-action type, same hide-old/show-new pattern as `MERGE_SHAPES`/`UNION_SHAPES`); Copy adds a dumb-shape copy alongside the untouched original (reuses the existing `CREATE_SHAPES` action). Both move the selection to the new dumb shape(s). Verified end-to-end: convert flips the shape's class with selection preserved and undo/redo both correct; copy takes shape count 1→2 with the original unaffected and undo removing just the copy. Scoped to the actionable half of the item only — "disallow modification of smart shapes outside chain modules?" is phrased as an open question in the source, not a spec (see ROADMAP.md's Notes).
 
 2.10. Verified already fully implemented — `smooth_geom` is both registered in the backend's `SHAPE_OPERATIONS` dispatch and selectable as "Smooth" in ChainModulesPanel's operation list. No changes needed.
 
@@ -135,10 +135,10 @@ function's docstring; `n_segments` moved up in the UI param order. `ngon.py` por
 circle_segments' wedge-cut capability (independently-angled cut boundaries per stripe) so it's a
 capability superset of circle_segments.
 
-## README to-do batch (post-refactor session)
+## ROADMAP to-do batch (post-refactor session)
 
 A batch of bugs/small features reported live and tracked as an ad-hoc "new untracked to dos" list
-in `README.md` rather than numbered roadmap items — logged here since they don't have a roadmap
+in `ROADMAP.md` rather than numbered roadmap items — logged here since they don't have a roadmap
 number:
 
 - **Line-tool Y Scale tied to absolute width.** `LinePenOptions.penScaleY` stored an absolute value
@@ -369,7 +369,7 @@ for low certainty of being what's wanted).
     instead of the mathematically-correct `20`. Fixed by having `_resolve_input_value()` return the
     raw geometric fact only (row/col/cell index, x/y centroid, pixel value, shape metric) —
     `realize()` is now the single place start_val/factor/easing apply.
-  - Also found (and fixed the crash risk for, but the semantics need a decision — see README): the
+  - Also found (and fixed the crash risk for, but the semantics need a decision — see ROADMAP): the
     "anchor row/col/x/y" fields in `LatticePositionForm`/`CellCoordinatesForm` wrote into
     `easing_kwargs.anchor`, which (a) no easing function accepts as a kwarg — same crash class as
     above — and (b) `pattern_module.py` never read `anchor` for `rel="index"`/`"coords"` at all, so
@@ -407,7 +407,7 @@ for low certainty of being what's wanted).
     never read, and an empty `catch {}` (added a comment documenting the intentional silent-fail,
     satisfying `no-empty` without changing behavior).
   - Found and flagged (not silently fixed) two real functional gaps surfaced by this pass, logged
-    in README as separate items since fixing either is a bigger call than a lint cleanup: the
+    in ROADMAP as separate items since fixing either is a bigger call than a lint cleanup: the
     "Difference" shape-combination op (`substract_shapes`) is a `console.log`-only stub with no
     backing `/api/shapes/difference` route at all; and a fully-built `handlePaste` implementation
     was sitting completely unused next to a working, separate inline duplicate that's what Ctrl+V
@@ -419,7 +419,7 @@ for low certainty of being what's wanted).
   - Verified with `npx tsc --noEmit` (P_Shapes.tsx: 0 errors) and a throwaway Playwright smoke test
     exercising draw, select-all, copy, paste, undo, and corner-handle resize — all unchanged.
 - **`shapes` reference-instability fix** (found while investigating whether bbox handles already
-  work on smart shapes — see README). `shapes` was computed every render as
+  work on smart shapes — see ROADMAP). `shapes` was computed every render as
   `shapesPerLayer[uniActiveId] ?? {}`; that `?? {}` produced a brand-new object reference on every
   render whenever the active layer had no entry yet in `shapesPerLayer`, which is exactly the
   situation eslint's `react-hooks/exhaustive-deps` had been flagging across ~15 different hooks in
