@@ -6,6 +6,8 @@ import os
 import locale
 import inspect
 import traceback
+import time
+from functools import wraps
 from shapely.geometry import Polygon, MultiPolygon, LinearRing
 from api.py_patterns.models.shape_operations import (
     ext_buffer, 
@@ -79,6 +81,55 @@ def _log_5xx_responses(response):
             f"{data.get('traceback', '')}"
         )
     return response
+
+# ============================================================================
+# Rolling perf log — round-trip timing for a handful of routes flagged as
+# possibly slow (roadmap "App sometimes gets slow/unresponsive"). Not a general
+# instrumentation layer, just @_log_perf('label') on the specific routes worth
+# watching for now: lattice load, create-pattern, line post-process.
+# ============================================================================
+API_PERF_LOG_PATH = os.path.join(os.path.dirname(__file__), 'api_perf.log')
+API_PERF_LOG_MAX_LINES = 200
+
+
+def _append_perf_log(text: str) -> None:
+    import datetime
+    ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    entry = f'[{ts}] {text}'
+    try:
+        existing: list = []
+        if os.path.exists(API_PERF_LOG_PATH):
+            with open(API_PERF_LOG_PATH, 'r', encoding='utf-8') as f:
+                existing = f.read().splitlines()
+        lines = (existing + [entry])[-API_PERF_LOG_MAX_LINES:]
+        with open(API_PERF_LOG_PATH, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+    except Exception:
+        pass  # logging must never break a request
+
+
+def _log_perf(label: str):
+    """Times the wrapped route, appends to api_perf.log, and — when the response is a JSON
+    object — embeds the elapsed ms as `_perf_ms` so the frontend can split round-trip time
+    into server-compute vs. network+serialization (see perf.ts's `perfFetch`)."""
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            t0 = time.perf_counter()
+            result = fn(*args, **kwargs)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            _append_perf_log(f'{label}: {elapsed_ms:.1f}ms')
+            try:
+                body, status = (result if isinstance(result, tuple) else (result, 200))[:2]
+                data = body.get_json(silent=True)
+                if isinstance(data, dict):
+                    data['_perf_ms'] = round(elapsed_ms, 1)
+                    body.set_data(json.dumps(data))
+            except Exception:
+                pass  # timing must never break a request
+            return result
+        return wrapper
+    return decorator
 
 # ============================================================================
 # Utility Functions
@@ -522,6 +573,7 @@ def get_lattice_elements():
 
 
 @app.route('/api/load-interface/lattice-elements/generate', methods=['POST'])
+@_log_perf('lattice-load')
 def generate_lattice_element():
     try:
         from flask import request, jsonify
@@ -676,6 +728,7 @@ def transform_shape_geometry():
 
 
 @app.route('/api/line/post-process', methods=['POST'])
+@_log_perf('line-post-process')
 def line_post_process():
     """
     Clean up a freshly drawn line polygon:
@@ -1281,6 +1334,7 @@ def execute_chain():
 
 
 @app.route('/api/create-pattern', methods=['POST'])
+@_log_perf('create-pattern')
 def create_pattern():
     """
     Project face elements into lattice cells using transform_geom_cell_to_cell.

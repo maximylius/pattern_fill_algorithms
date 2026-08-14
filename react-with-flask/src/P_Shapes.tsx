@@ -33,6 +33,7 @@ import type { PatternCell } from './svg_shape';
 import type { ShapeRings, SvgShape } from './types';
 import { getPreparedTip, drawStyledLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
+import { perfFetch } from './utils/perf';
 import { nextShapeLabel } from './utils/shapeLabels';
 import type {
     Point,
@@ -1878,7 +1879,7 @@ function P_Shapes() {
             if (opts.smoothOnCreate) {
                 try {
                     const width = opts.penScaleX * 2;
-                    const res = await fetch('/api/line/post-process', {
+                    const res = await perfFetch('draw-line', '/api/line/post-process', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({

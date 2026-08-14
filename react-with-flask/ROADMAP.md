@@ -17,7 +17,10 @@ lingering in this file.
   that now already.)
 - the vanishing point UI should actually be connected with a line to the offset and be a bit bigger (x2).
   The same for the concentric offset point. When dragging the concentric offset point it would be
-  cool if the ring borders would be visible while dragging it.
+  cool if the ring borders would be visible while dragging it. The anchor point should get an Anchor icon. The concentric offset point should get an icon like the one for buffer (multiple rings). Vanishing point should get maybe something like a "V" with the narrow tip at the vanishing point and the open part pointing towards the anchor.
+- "avoid_touch" argument only exists for circle_rays and ngon. it should only be visible in UI for these two. And it should be grouped underneath the wiggle section as its only relevant there.
+- apply_geom_transforms in backend: i am not sure if we dont have a shortcoming here: they dont have pivot points defined. Lets try to make this capable of taking in the pivot points. Once they are i think it would be great to have a transform section at the bottom of the input for smart shapes that is collapsed by default. it should include the rotate, scale x and y option, skew x and y and buffer. 
+- when selecting a draw-line it shall open the props panel and by default have the line section expanded. same with smart shapes and modules.
 - Add a hover tooltip on the easing-function section (Reactive Input config) explaining in detail
   how it works — came up while answering the seed-hierarchy question below.
 - add tooltips for all remaining smart shapes input arguments.
@@ -35,8 +38,9 @@ lingering in this file.
   `centered_index`. Nothing on the frontend/DOM side tracks row/col per rendered lattice-cell SVG
   element today — that part, plus the dropdown + hover-highlight UI itself, is all new work either
   way. Needs a scoping conversation before starting.
-- Reminder: the "Difference" combination op (`/api/shapes/difference`) still needs a Flask restart
-  to actually work live — the dev server hasn't picked up the route yet (404 until restarted).
+- Reminder: the "Difference" combination op (`/api/shapes/difference`) and the new performance
+  logging (lattice load / create-pattern / draw-a-line) both still need a Flask restart to
+  actually work live — the dev server hasn't picked up either yet.
 
 Where I need a decision from you before I can act, the **What I need from you** column has a
 question — reply inline after "Answer:" (or just tell me in chat) and I'll pick it back up. Rows
@@ -73,7 +77,7 @@ scanning it (or searching for ❓) is the whole picture — no separate summary 
 | ❓ 2.26 | Full Pydantic/SQLite data-model rewrite (detailed German spec: `BaseShape`, dependency graph, SQLite `shapes`/`dependencies` tables, project management). | Answer: this replaces the current data model wholesale — confirm you want to start this (and whether now, or after other work lands), since it's a multi-session undertaking. Not attempting without your explicit go-ahead. |
 | ❓ 0.1 | New "Create Module" page: build/load/modify a module (an arrangement of shapes exposing slider inputs). | Two bundled proposals from your notes: (1) rename current "Shape Module"/Chain Module → "Shape Chain" everywhere; (2) a new "Module" concept — a shape with named, semantically-typed input channels (e.g. a 0-100% progress channel controlling thickness). You said you're not sure anymore — parked as-is; ping me whenever it's clearer, no rush. |
 | **Process / testing / infra** | | |
-| ❓ new | App sometimes gets slow/unresponsive — investigate lightweight performance tracking to find bottlenecks. | Answer: any specific action that reliably triggers the slowdown, to help narrow down where to instrument first? Your reply: "Maybe its the best if you manage to implement some performance profiling for both frontend and back-end interaction to see where performance bottle necks occur. E.g. by loading a Lattice, creating a pattern or drawing a line." — reasonable starting scope: instrument those 3 actions (lattice load, create-pattern, draw-a-line) first rather than trying to profile everything at once. Confirm that scope before I start, since "add profiling" can mean anything from a few `console.time`/`time.perf_counter` calls to a full instrumentation layer. |
+| new | App sometimes gets slow/unresponsive. | **Instrumentation landed**, see CHANGELOG — lattice load, create-pattern, and draw-a-line now log round-trip + server-compute time to the browser console (`[perf] ...`) and `api/api_perf.log`. Needs a Flask restart to pick up the backend half (same as the Difference op). Once that's live, use the app normally and check the logs next time it feels slow — no more input needed from you until then. |
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |
 | 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. | *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* |

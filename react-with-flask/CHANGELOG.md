@@ -720,6 +720,27 @@ for low certainty of being what's wanted).
     []}` no longer raises (previously `ZeroDivisionError`); normal `wiggle_args` on `n=4` and
     `n=6` n-gons no longer raises on the closing edge (previously `IndexError`), both producing
     valid geometry.
+- **Added lightweight performance logging for the 3 actions flagged as "sometimes slow"** (lattice
+  load, create-pattern, draw-a-line) — a scoped starting point, not a general instrumentation
+  layer, per your confirmed scope. Backend: new `@_log_perf('label')` decorator (`api.py`, mirrors
+  the existing `_log_5xx_responses`/`api_errors.log` rolling-log pattern) applied to
+  `generate_lattice_element`, `create_pattern`, `line_post_process` — times the route with
+  `time.perf_counter()`, appends `label: N.Nms` to a new rolling `api/api_perf.log` (last 200
+  lines, same as the error log), and embeds the elapsed ms as `_perf_ms` in the JSON response body
+  when the response is a JSON object. Frontend: new `perfFetch(label, url, init)`
+  (`src/utils/perf.ts`) wraps `fetch`, times the round-trip with `performance.now()`, reads back
+  `_perf_ms` from the response (via `res.clone().json()`, so the caller can still consume the
+  original response normally) and logs `[perf] label: round-trip N.Nms, server N.Nms,
+  network+serialize ~N.Nms` to the console — splitting round-trip time into server-compute vs.
+  everything else is the actual point, so "the algorithm is slow" and "the response is just huge"
+  read differently in the log. Wired into the 3 real trigger points: `LatticeElementForm.tsx`'s
+  live lattice preview, `CreatePatternPanel.tsx`'s live pattern preview, `P_Shapes.tsx`'s
+  draw-a-line smoothing step. Verified the frontend half directly via Playwright (drew a
+  rectangle, opened the Lattice tab, captured `[perf] lattice-load: round-trip 686.3ms` in the
+  console — no server-time suffix yet since, like the Difference op earlier this session, the dev
+  server hasn't picked up the new backend route); verified the backend decorator logic directly
+  via a standalone Flask test-client probe (confirms `_perf_ms` lands in the JSON body with the
+  right value and the route's own status/body are otherwise untouched).
 
 ## Testing infrastructure
 

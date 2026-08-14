@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import { MdClose, MdAdd, MdDragHandle } from 'react-icons/md';
 import type { ShapeOriginData } from './types';
+import { perfFetch } from './utils/perf';
 
 /** One entry in the shapes dict sent to /api/create-pattern */
 export type PatternShapeEntry =
@@ -265,7 +266,7 @@ export default function CreatePatternPanel({
             const ctrl = new AbortController();
             previewAbortRef.current = ctrl;
 
-            const promise: Promise<number[][][][] | null> = fetch('/api/create-pattern', {
+            const promise: Promise<number[][][][] | null> = perfFetch('create-pattern', '/api/create-pattern', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 signal: ctrl.signal,

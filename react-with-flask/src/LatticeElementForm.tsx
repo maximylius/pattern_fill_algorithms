@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { Form, Button, Badge, Spinner } from 'react-bootstrap';
 import { ParameterRenderer, prepareArgsForApi, type ParamInfo } from './ParameterRenderer';
 import { cachedFetch } from './apiCache';
+import { perfFetch } from './utils/perf';
 
 export type LatticeParams = ParamInfo[];
 export type LatticesData = Record<string, LatticeParams>;
@@ -166,7 +167,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
         const row = rowIndex === '' ? null : parseInt(String(rowIndex));
         const col = colIndex === '' ? null : parseInt(String(colIndex));
 
-        fetch('/api/load-interface/lattice-elements/generate', {
+        perfFetch('lattice-load', '/api/load-interface/lattice-elements/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
