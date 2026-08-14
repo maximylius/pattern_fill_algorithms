@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Form, Button, Badge, Spinner } from 'react-bootstrap';
-import { ParameterRenderer, prepareArgsForApi, type ParamInfo } from './ParameterRenderer';
+import { ParameterRenderer, prepareArgsForApi, NumericInput, type ParamInfo } from './ParameterRenderer';
 import { cachedFetch } from './apiCache';
 import { perfFetch } from './utils/perf';
 
@@ -393,18 +393,14 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                             <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
                         </div>
                         <div className="flex-grow-1 d-flex gap-1 align-items-center flex-wrap">
-                            <Form.Control size="sm" type="number" step="any"
-                                value={ax}
-                                onChange={e => setAnchor(parseFloat(e.target.value) || 0, ay)}
-                                style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
-                                placeholder="x"
-                            />
-                            <Form.Control size="sm" type="number" step="any"
-                                value={ay}
-                                onChange={e => setAnchor(ax, parseFloat(e.target.value) || 0)}
-                                style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
-                                placeholder="y"
-                            />
+                            <div style={{ width: '5.5rem', flex: '0 0 5.5rem', fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                                <NumericInput value={ax} isFloat={true} defaultValue={0}
+                                    onChange={v => setAnchor(v ?? 0, ay)} />
+                            </div>
+                            <div style={{ width: '5.5rem', flex: '0 0 5.5rem', fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                                <NumericInput value={ay} isFloat={true} defaultValue={0}
+                                    onChange={v => setAnchor(ax, v ?? 0)} />
+                            </div>
                             {!isDefault && (
                                 <button onClick={() => setAnchor(0, 0)}
                                     style={{ fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6', borderRadius: '3px', cursor: 'pointer', background: 'white', lineHeight: 1.4, color: '#888' }}
