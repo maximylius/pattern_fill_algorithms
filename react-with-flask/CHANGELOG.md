@@ -970,6 +970,21 @@ existing shape pipeline today — collapsing to one path would need a new lazy-m
 mechanism, and there's no evidence pattern sizes currently get large enough to need it. Moved to
 `ROADMAP_POSTPONED.md` as a flagged "maybe."
 
+new. Backlog batch: fixed the reported ngon.py crash (`'<=' not supported between instances of
+'int' and 'list'` — `levels` compared as a whole list instead of `levels[0]`), which unmasked a
+second bug right behind it (`concentric_offset_x/y` broadcasting a scalar across a 2-tuple instead
+of each axis's own component, giving a `(2,2)` array instead of a point) — both verified directly
+across default/single-ring/multi-ring/offset cases. Fixed the layers panel list not actually being
+scrollable (`flex: 1` without `min-height: 0`, the classic flex-child-grows-instead-of-scrolls trap)
+— verified live that its scrollHeight now correctly exceeds a capped clientHeight instead of
+expanding past its bounds. Added grab/grabbing cursor for the pan tool and middle-mouse panning.
+Diagnosed (not fixed, logged against roadmap 0.8) why reactive values "fall back to defaults" —
+`PatternModule.build()` reuses one shared face-element template instance and one shared context for
+every cell using that template, with no cell index threaded into the build call anywhere;
+`resolve_all_inputs` writes correctly-computed per-cell values into `context.input_lookup` keyed
+only by `(path, input_index)`, so cells sharing a template collide on the same key and all read back
+whichever cell's value was written last.
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers
