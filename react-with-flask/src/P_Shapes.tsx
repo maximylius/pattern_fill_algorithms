@@ -489,6 +489,8 @@ function P_Shapes() {
     const [editingLabelVal, setEditingLabelVal] = useState('');
     const [shapesListCollapsed, setShapesListCollapsed] = useState(false);
     const [hiddenShapeIds, setHiddenShapeIds] = useState<Set<ShapeId>>(new Set());
+    const hiddenShapeIdsRef = useRef<Set<ShapeId>>(new Set());
+    useEffect(() => { hiddenShapeIdsRef.current = hiddenShapeIds; }, [hiddenShapeIds]);
     const bboxDragRef = useRef<{ corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: {minX: number, maxX: number, minY: number, maxY: number} } | null>(null);
     const bboxOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
     const bboxRafIdRef = useRef<number | null>(null);
@@ -1361,7 +1363,7 @@ function P_Shapes() {
                             const pathBounds = getPathBoundingBox(points);
                             const affectedShapeIds: ShapeId[] = [];
                             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                                if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                                if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
                                 const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
                                 if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
                                     affectedShapeIds.push(shapeId as ShapeId);
@@ -1471,7 +1473,7 @@ function P_Shapes() {
                         const pathBounds = getPathBoundingBox(points);
 
                         for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                            if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                            if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
                             const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
                             if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
                                 affectedShapeIds.push(shapeId as ShapeId);
@@ -1631,7 +1633,7 @@ function P_Shapes() {
                     const pathBounds = getPathBoundingBox(finalPoints as Point[]);
                     const affectedShapeIds: ShapeId[] = [];
                     for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                        if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                        if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
                         const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
                         if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
                             affectedShapeIds.push(shapeId as ShapeId);
@@ -2935,7 +2937,7 @@ function P_Shapes() {
                 // Skip lattice background/center elements unless explicitly selected first —
                 // matching label text ("Lattice") missed the center element, whose label has
                 // "Lattice" stripped out (e.g. "Quadrilateral Center").
-                if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
 
                 if (isPointInShape(lastPoint, shapeRecord.shapeInstance.rings)) {
                     affectedShapeIds.add(shapeId as ShapeId);
@@ -2955,7 +2957,7 @@ function P_Shapes() {
             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
                 if (shapeRecord.shapeClass !== 'dumb-shape') continue;
                 if (deletedShapeIds.includes(shapeId as ShapeId)) continue;
-                if (isLatticeShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
 
                 const oldRings = JSON.parse(JSON.stringify(shapeRecord.shapeInstance.rings));
                 const newRings = removeVerticesNearPoint(shapeRecord.shapeInstance.rings, lastPoint, tolerance);
@@ -3127,10 +3129,15 @@ function P_Shapes() {
         }
     }, [showSmartShapeForm, showShapeModule, selectedShapeIds.length]);
 
-    // Lattice background/center elements shouldn't be affected by subtract/erase by default —
-    // they're decorative and typically much larger than the shapes a user actually means to hit
-    // — unless the user has explicitly selected that lattice shape via the Shapes List first.
-    const isLatticeShapeExemptFromSubtractErase = (shapeId: ShapeId, shapeRecord: ShapeRecord): boolean => {
+    // Shapes subtract/erase should never touch, regardless of whether their bounding box/point
+    // happens to intersect the eraser path:
+    //  - Hidden shapes (toggled off via the Shapes List's own eye icon) — the user can't see this
+    //    geometry, so cutting/erasing it is confusing and almost certainly not what they meant.
+    //  - Lattice background/center elements — decorative and typically much larger than the
+    //    shapes a user actually means to hit — unless explicitly selected via the Shapes List
+    //    first (a hidden lattice shape is still skipped even then; hidden always wins).
+    const isShapeExemptFromSubtractErase = (shapeId: ShapeId, shapeRecord: ShapeRecord): boolean => {
+        if (hiddenShapeIdsRef.current.has(shapeId)) return true;
         if (!(shapeRecord.shapeInstance.node as Element).classList.contains('lattice-shape')) return false;
         return !selectedShapeIdsRef.current.some(([id]) => id === shapeId);
     };

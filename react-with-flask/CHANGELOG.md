@@ -568,6 +568,18 @@ for low certainty of being what's wanted).
   same direction as the nearest part of the shape. The shape's own skew was never wrong — only the
   handle's visual feedback had the sign flipped. Verified via Playwright: dragging the handle 80px
   right now moves its rendered screen position right (previously moved left).
+- **Subtract/erase now also skips hidden shapes, not just lattice-background elements.** The
+  lattice-background exemption (`isLatticeShapeExemptFromSubtractErase`, checked at all 5
+  subtract/eraser call sites) was already in place and working. Missing, and presumably what
+  "reappeared" referred to: none of those call sites skipped shapes toggled off via the Shapes
+  List's own eye icon (`hiddenShapeIds`) — subtract/erase could still cut or delete geometry the
+  user can't even see on screen. Added a `hiddenShapeIdsRef` (mirrors `hiddenShapeIds` state, same
+  ref-sync pattern the existing `selectedShapeIdsRef` check already used — needed since these checks
+  run inside effects that don't re-register on every state change) and renamed the function to
+  `isShapeExemptFromSubtractErase` since it now covers both cases; hidden always wins even for an
+  explicitly-selected lattice shape. Verified via Playwright: drew two non-overlapping rectangles,
+  hid the second, erase-clicked exactly on its former location, then un-hid it again — it survived
+  untouched (both shapes present), where before this fix it would have been silently deleted.
 
 ## Testing infrastructure
 
