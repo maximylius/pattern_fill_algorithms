@@ -932,6 +932,44 @@ new param's default (1.0) instead, which looks like "the scale changed" but is r
 customization no longer being recognized under its new name. Not something to fix in code; just
 re-set the aspect ratio you want.
 
+new. Canvas DOM element count cut ~140x, several rounds of investigation prompted by the user
+directly measuring the live DOM. Landed changes:
+- **Shape hover/click delegation**: one listener set on the SVG root instead of 3 per shape
+  (mouseenter/mouseleave/click) — resolved via the existing `elementToShapeIdRef` map, using
+  bubbling mouseover/mouseout so precision is unaffected (a bubbled event's `e.target` is always
+  the real element under the cursor regardless of listener location).
+- **Selection-flash glow**: a newly-selected shape's border glows for ~1s (`.select-flash`,
+  `selectFlash` keyframes). Fixed a real bug found while verifying — the removal timer was tied
+  to the effect's cleanup, so any unrelated `selectedShapeIds` change within that 1s window
+  cancelled it without rescheduling, leaving the glow stuck permanently; switched to a bare
+  fire-and-forget `setTimeout`.
+- **Axis ticks pattern-tiled instead of one `<line>` per tick**: the user measured `<line>`
+  elements at 19,854 — 97.7% of the app's entire DOM. Root cause: `SvgGrid` placed one `<line>`
+  per tick position across a fixed +/-500,000-unit range at all 7 zoom levels' spacing, all up
+  front. Fixed using the same technique the dot-grid two patterns down already used (29 `<circle>`
+  total, not one per dot): one small tile per zoom level containing a full major-tick cycle,
+  filled into a long rect via `patternUnits`. Also reduced the range to +/-75,000 (the min zoom,
+  0.1, only ever needs +/-50,000). Result: 19,854 → 144, verified visually via screenshot —
+  axes, tick weight variation, and dot grid all render identically to before.
+- **Lattice live-preview merged**: `SvgGrid`'s "background-lattice" preview (shown while browsing
+  the Lattice tab, separate from the actual insert-as-dumb-shapes path fixed earlier) rendered
+  one `<path>` per cell just to give the center cell a distinct highlight class — same
+  400-elements-for-a-default-lattice issue as the already-fixed insert path. Only the center cell
+  needs to be its own element; merged the rest into one multi-subpath path. 400 → 2, verified live.
+- **Mirrored hover hatch**: added `hatch-pattern-hover` (same look as the existing
+  lattice-selected hatch, rotated -45° instead of 45° so hover reads as distinct), applied to
+  non-lattice shape hover per the user's request to reuse that visual language.
+
+Also discussed and deliberately NOT changed: Canvas (HTML5 `<canvas>`) instead of SVG — this app's
+entire interaction model (selection, hover, bbox handles, undo snapshotting, CSS styling) depends
+on each shape being a real DOM element with native hit-testing; moving to Canvas means
+reimplementing all of that by hand, not an optimization. `SvgNestedGroupShape` (pattern output) has
+the same structural DOM-bloat shape as the fixed lattice-cell issue, but unlike the purely
+decorative lattice background, pattern cells are individually selectable/editable for free via the
+existing shape pipeline today — collapsing to one path would need a new lazy-materialize-on-click
+mechanism, and there's no evidence pattern sizes currently get large enough to need it. Moved to
+`ROADMAP_POSTPONED.md` as a flagged "maybe."
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers

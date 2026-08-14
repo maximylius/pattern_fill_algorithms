@@ -22,6 +22,7 @@
 | 2.18 | Tool to deform the unit cell. | Postponed per your note. |
 | **From chat (not a numbered roadmap item)** | | |
 | — | "Background Lattice" dropdown option — turned out to be a non-functional placeholder (both frontend and backend reject it outright; backend literally returns `"Background Lattice is not yet supported"`), unrelated to whatever lattice you've configured live in the LATTICE tab despite the similar name. | Postponed per your note — not implementing either fix option (reword the UI so it's clear it's a placeholder, vs. actually make it reference the live LATTICE-tab config) for now. |
+| — | Pattern output (`SvgNestedGroupShape`, used by Create Pattern) has the same structural DOM-bloat shape as the lattice-cell issue that got fixed — outer `<g>` + one `<g>` per cell + at least one `<path>` per cell, so a 30x30 pattern is 900+ cells / 1800+ DOM nodes minimum, worse if any projected face element is itself multi-part. Unlike the lattice background (purely decorative), pattern cells are today individually selectable/editable/ungroupable via the existing generic shape pipeline for free — collapsing to one merged path would need a new "lazily materialize this one cell into a real editable shape on click" mechanism to keep that working, not a drop-in swap. No evidence yet that pattern cell counts actually get large enough in practice to matter. | Postponed per your note — flagged as a real "maybe" for whenever pattern sizes are large enough to actually measure a problem, not acted on now. |
 
 ## About this file
 
