@@ -6,9 +6,9 @@ from ..models.randomizer import Randomizer, resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
 from ..geom_helpers.curve_modifications import make_wiggly, make_wiggly_param_variants, tame_curve
 from .smart_shape_helpers import apply_geom_transforms
-from typing import Annotated, List, Tuple, Union
-from annotated_types import Gt, Ge, Interval, Len
-from shapely.geometry import Polygon, LineString, MultiPolygon
+from typing import Annotated, List, Union
+from annotated_types import Gt, Ge, Interval
+from shapely.geometry import Polygon, LineString
 from shapely.affinity import rotate
 from shapely.ops import unary_union
 import numpy as np
@@ -34,7 +34,8 @@ def create_ngon(
     avoid_touch: Annotated[bool, "Prevent edge self-intersection"] = True,
     concentric_offset_x: Annotated[float, "Relative center offset x (factor of scale)"] = 0.,
     concentric_offset_y: Annotated[float, "Relative center offset y (factor of scale)"] = 0.,
-    center: Annotated[Tuple[float, float], Len(2), "Initial vertex start point"] = (0.0, 0.0),
+    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of scale), applied on top of everything else"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of scale)"] = 0.,
     scale_x: float = 1.0,
     scale_y: float = 1.0,
     seed: Annotated[int, "Set seed to always realize the same geometry"] = None,
@@ -42,7 +43,8 @@ def create_ngon(
 ) -> Polygon:
     if isinstance(seed, (float,int)):
         np.random.seed(int(seed))
-    
+
+    center = (anchor_x * scale, anchor_y * scale)
     levels = sorted(np.atleast_1d(rings).flatten().tolist(), reverse=True)
     r_points = [1.0] + levels + ([0.0] if not levels or levels[-1] > 0 else [])
     # 1. Resolve Angles and Side Lengths (Full logic from original)
@@ -134,13 +136,17 @@ def create_ngon(
                 s_hi, s_lo = r_points[i], r_points[i+1]
                 # Skalierung erfolgt vom Fokuspunkt (cpx, cpy) aus
                 shell = s_hi * (pts - [cpx, cpy]) + [cpx, cpy]
-                holes = [s_lo * (pts - [cpx, cpy]) + [cpx, cpy]] if s_lo > 0 else []
-                ring_geoms.append([shell, holes])
+                band = Polygon(shell)
+                if s_lo > 0:
+                    hole = s_lo * (pts - [cpx, cpy]) + [cpx, cpy]
+                    # .difference(), not a raw Polygon(shell, [hole]) — a duplicate (or
+                    # near-duplicate) boundary value then collapses to a safe empty band
+                    # instead of an invalid self-touching ring (shell == hole exactly).
+                    band = band.difference(Polygon(hole))
+                if not band.is_empty:
+                    ring_geoms.append(band)
 
-        if len(ring_geoms) <= 1:
-            poly = Polygon(*ring_geoms[0])
-        else:
-            poly = MultiPolygon(ring_geoms)
+        poly = unary_union(ring_geoms) if ring_geoms else Polygon()
     # 4. Slicing Logic (Applied to the final polygon)
     if cuts:
         cuts_list = sorted([cuts] if isinstance(cuts, (int, float)) else cuts, reverse=True)

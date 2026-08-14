@@ -674,6 +674,37 @@ for low certainty of being what's wanted).
   up a rectangle's vertices, `.svg-points` is the SVG's last child (vertices on top); after a plain
   whole-shape click-select with no vertices selected, `.selected-shapes-bbox` is still last (bbox on
   top, original behavior preserved).
+- **`ngon.py`: fixed a genuinely invalid (not just visually zero-width) outer ring, and renamed
+  `center` to `anchor_x`/`anchor_y` to match the circle family.** Two related fixes:
+  - Ring construction built each band as a raw `Polygon(shell, [hole])` instead of the
+    difference-based approach every sibling shape (`circle_segments`/`circle_sectors`/
+    `circle_rays`) already uses. When a user's own `rings` list started at (or near) 1.0 — e.g.
+    `rings=[1.0, 0.5]` — the unconditional `r_points = [1.0] + levels + [...]` prepend duplicated
+    that boundary, and constructing a `Polygon` whose hole is identical to its own exterior
+    produces `is_valid == False` (a genuinely corrupt polygon, not the "safe empty band" the
+    sibling shapes get from an equivalent duplicate — those use `.difference()`, which collapses a
+    duplicate to a valid empty result instead). Switched ngon to the same `.difference()`-based
+    band construction (skipping any band that comes out empty), which fixes this at the root and
+    happens to make ngon's "insert a duplicate value to hide a band" behavior consistent with
+    `circle_segments`' already-documented version of the same convention. Verified directly via
+    Python: `rings=[1.0, 0.5]` now returns `is_valid == True` (previously `False`, with a
+    zero-area corrupt outer part); normal ring configs (single ring, multi-ring, +cuts,
+    +concentric_offset, deliberate mid-list duplicates) produce byte-for-byte the same areas as
+    before.
+  - `center: Tuple[float, float]` (an absolute-coordinate "initial vertex start point", not a
+    factor of `scale` like every other offset ngon has) replaced with `anchor_x`/`anchor_y: float`
+    (factor of `scale`, matching the circle family's `anchor_x`/`anchor_y` naming and semantics
+    exactly). No frontend changes needed for this — `SmartShapeForm.tsx`'s offset-triple widget
+    (paired x/y inputs, reset button, on-canvas pick button, live marker) is entirely
+    convention-driven off whichever `{key}_x`/`{key}_y` pairs a shape's own params expose, so ngon
+    picks up the exact same "anchor" widget circle-family shapes already use automatically.
+    Verified directly via Python: `anchor_x=0.2, anchor_y=0.1` at `scale=650` shifts the shape's
+    centroid by exactly `(130, 65)` with identical area to the unshifted shape (a pure rigid
+    translate, no distortion).
+  - Found but not fixed (out of scope for what was asked): `wiggle_args` on `create_ngon` can raise
+    `ZeroDivisionError`/`IndexError` — logged live in `api/api_errors.log`. Root cause is in the
+    shared `cycle_list`/`make_wiggly_param_variants` helpers (`cycle_list` divides by `len(l)` with
+    no empty-list guard), not ngon-specific, so likely affects other wiggle-capable shapes too.
 
 ## Testing infrastructure
 
