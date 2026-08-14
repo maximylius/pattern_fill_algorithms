@@ -405,8 +405,16 @@ def get_shading_progress(r, c, nrows, ncols, stype, origin, repeat):
 # Geometry helpers
 # ---------------------------------------------------------------------------
 
-def _exterior_coords(poly: Polygon) -> np.ndarray:
-    """Closed ring as (N+1, 2) array."""
+def _exterior_coords(poly: Polygon | MultiPolygon) -> np.ndarray:
+    """Closed ring as (N+1, 2) array.
+
+    Lattice cells are expected to be a single Polygon, but some lattice
+    generators (e.g. cairo/hex) can hand back a MultiPolygon when a union
+    leaves a sliver gap — fall back to the largest-area part so projection
+    doesn't crash on `.exterior` not existing.
+    """
+    if isinstance(poly, MultiPolygon):
+        poly = max(poly.geoms, key=lambda p: p.area)
     return np.array(poly.exterior.coords)
 
 
