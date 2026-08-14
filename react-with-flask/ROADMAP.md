@@ -7,6 +7,7 @@ clear question. Once the work is done, the line is removed here entirely (not tr
 — `CHANGELOG.md` is the single place finished work is described, so there's no short-form duplicate
 lingering in this file.
 
+- literal inputs  should be dropdown choice inputs forms (e.g. quad lattice shading_mode)
 - add the tooltips to the lattice creation (read them from hints of the function signature)
 - add keybindings to the mouswheel: to change the zoom setting when hovering over canvas. And when holding down mouse-wheel button it should allow to pan. clear?
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
@@ -35,11 +36,12 @@ lingering in this file.
   `centered_index`. Nothing on the frontend/DOM side tracks row/col per rendered lattice-cell SVG
   element today — that part, plus the dropdown + hover-highlight UI itself, is all new work either
   way. Needs a scoping conversation before starting.
-- Reminder: kairo_lattice.py's dtype-casting fix and spiral_quad_lattice.py's `return_type` fix
-  (both below) are applied in those files but **not committed** — both files currently mix your
-  own in-progress rewrites with my fix, so I left them for you to review together rather than
-  presuming to commit your unfinished work. Also, everything in `api.py` still needs a Flask
-  restart to go live.
+- Reminder: everything in `api.py` (including the spiral-lattice `return_type` fix, which lives
+  entirely there — `spiral_quad_lattice.py` itself never needed a change) still needs a Flask
+  restart to go live. kairo_lattice.py's dtype-casting crash is now fixed by your own edit
+  (explicit `float(scale)`/`float(aspect_ratio)`) — my non-in-place `x_grid = x_grid + ...` fix is
+  still there too, redundant but harmless; drop it if you'd rather keep just your version. Whole
+  file still uncommitted along with the rest of your in-progress rewrite there.
 - **Solved: "first lattice load is slow" / "too many repeated requests on load".** Root cause
   confirmed directly (not guessed): `P_Shapes.tsx` fired 5 lattice-generate requests
   *concurrently* (`Promise.all`) on every single app mount, to pre-warm the toolbar's lattice-

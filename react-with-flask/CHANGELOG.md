@@ -838,6 +838,39 @@ for low certainty of being what's wanted).
     the whole file would misattribute your unfinished work. Left as local uncommitted changes for
     you to review together.
 
+new. circle_sectors — three compounding bugs from your recent 360°-span vectorization work, all in
+`create_circle_sectors` (`circle_sectors.py`), found by sweeping every `n_sectors`/`cuts`/`wiggle`
+combination directly and comparing areas against the true circle area:
+- `n_sectors=1` special case (`if n_sectors == 1 and np.all(mask):`) never actually triggered — the
+  default `every_nth=[2]`/`keep_nth=False` filter excludes the lone sector (index 0 is a multiple of
+  2, then `keep_nth=False` inverts that to "discard"), so `active_steps` came out empty and the shape
+  was silently zero-area. This is also what made `cuts` look broken on a single sector —
+  `apply_linear_cuts`'s `not geom.is_empty` guard was correctly skipping cuts on an already-empty
+  base shape, not a real cuts regression. Fixed: `n_sectors == 1` now unconditionally spans the full
+  circle.
+- The 360° "safety box" polygon (both the wiggle and non-wiggle branches) repeated one corner
+  instead of using all 4 distinct corners, halving it into a triangle covering only half the
+  intended box area. Fixed in both branches.
+- The non-wiggle "bulk vectorized polygon engine" built each sector as a flat apex+2-edge-point
+  chord instead of following the arc — fine for narrow spans, but at exactly 180° the two edge
+  points sit diametrically opposite through the apex and the "triangle" degenerates to a zero-area
+  line (reproduced: `n_sectors=2` with default filtering → one 180°-spanning sector →
+  `area=0.0`/`MultiLineString`). Replaced with a vectorized multi-point arc fan — `n_arc` sized off
+  the widest span in the batch, coords built via `np.linspace`/broadcasting into one
+  `(n_sectors, n_arc+1, 2)` array — so it's still one `shapely.polygons()` call, no per-sector Python
+  loop, keeping the speedup you were after.
+
+Verified directly: `n_sectors` 1/2/8/16 all give correct non-degenerate areas now (matching the
+expected fraction of the true circle area for the default `every_nth=[2]` filtering), cuts work
+again on `n_sectors=1`, the wiggle branch (untouched by this fix) still works, and `n_sectors=200`
+shows no perf regression (~75ms per call). One known pre-existing limitation surfaced along the way,
+not introduced by this fix and not fixed here: `apply_linear_cuts` computes its cut planes relative
+to world origin `(0,0)`, assuming the wrapped shape is roughly centered there — for an asymmetric
+shape like a single 180°-spanning sector (whose bounding box sits entirely in one half-plane), some
+`cuts` values can end up slicing through a region the shape doesn't occupy at all, giving an
+unexpected zero-area result. Would need `apply_linear_cuts` to reference the shape's own bbox center
+instead of the origin to handle this generally — flagged, not started.
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers
