@@ -4,6 +4,8 @@ Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
 postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
+Pattern creation's Transformation dropdown: removed `auto` (behaves identically to `homography` today, confirmed by reading `_transform_pts`'s fallback logic — old saved values migrate forward) and added a tooltip per method explaining what it does. Verified live: dropdown now shows exactly `Homography/Radial/Mvc/Bounds`, defaulting to `Homography`. Excluding inapplicable methods per lattice type is flagged, not done — needs new plumbing (lattice cell type isn't currently passed to `CreatePatternPanel.tsx`), logged in ROADMAP.
+
 Bind-to-cell (ChainModulesPanel MODULE tab) now has a "target" pick-from-canvas button next to its cell dropdown, reusing the same `onStartPicking`/click-to-pick mechanism already used by `ShapeSelector`'s own pick button, instead of requiring the dropdown only. Verified live: button renders, wired to the existing picking callback.
 
 `return_type` no longer shown as a lattice creation param — the backend already force-overrides it to `list` when serving the frontend (`api.py`), so exposing it as a choice was a no-op control. Added to `LatticeElementForm.tsx`'s existing param-filter list alongside `plot`/`anchor_x`/`anchor_y`. Verified live.

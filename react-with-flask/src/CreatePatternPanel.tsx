@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Button, Form } from 'react-bootstrap';
+import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdClose, MdAdd, MdDragHandle } from 'react-icons/md';
 import type { ShapeOriginData } from './types';
 import { perfFetch } from './utils/perf';
@@ -23,6 +23,18 @@ export interface OutputLayerAssignment {
     rule: AssigningRule;
     fit_colors?: FitColorsConfig;
 }
+
+/** 'auto' is omitted from the dropdown below -- it behaves identically to 'homography' today
+ *  (lattice_projections.py's _transform_pts already forces a stable fallback for non-quad cells
+ *  regardless of which of the two was requested), so it was a confusing duplicate choice, not a
+ *  real "smart" mode. Still accepted here for old saved values, migrated to 'homography' on load. */
+const PROJ_METH_HINTS: Record<'auto' | 'homography' | 'radial' | 'mvc' | 'bounds', string> = {
+    auto: 'Alias for Homography (kept for backward compatibility with old saves).',
+    homography: 'Best for 4-sided (quadrilateral) cells — a true perspective-correct mapping. Falls back automatically to Radial for cells with a different vertex count.',
+    radial: 'Maps by angle and distance from the cell centroid. Works for any cell shape; best for roughly star-convex/regular cells (triangles, hexagons, ...).',
+    mvc: 'Mean value coordinates — a smooth generalized-barycentric mapping. Works for any (even irregular or concave) cell shape; the most robust general-purpose choice.',
+    bounds: 'Simple bounding-box stretch, ignoring the cell\'s actual shape. Fastest and most predictable, but distorts non-rectangular cells the most.',
+};
 
 export interface CreatePatternParams {
     /** Shape ID of the lattice */
@@ -146,9 +158,15 @@ export default function CreatePatternPanel({
             : ids[0] ?? '__empty__';
         return [initial];
     });
-    const [proj_meth, setReproj_meth] = useState<'auto' | 'homography' | 'radial' | 'mvc' | 'bounds'>(() =>
-        (lsGetCP().proj_meth as 'auto' | 'homography' | 'radial' | 'mvc' | 'bounds') ?? 'auto'
-    );
+    const [proj_meth, setReproj_meth] = useState<'auto' | 'homography' | 'radial' | 'mvc' | 'bounds'>(() => {
+        // 'auto' and 'homography' behave identically today (lattice_projections.py's
+        // _transform_pts already forces a stable fallback for non-quad cells regardless of which
+        // of the two was requested), so 'auto' was a confusing duplicate choice rather than a
+        // real "smart" mode -- dropped from the dropdown below. Old saved values still get
+        // migrated forward so a returning user's choice doesn't silently change behavior.
+        const saved = lsGetCP().proj_meth as 'auto' | 'homography' | 'radial' | 'mvc' | 'bounds' | undefined;
+        return saved === 'auto' ? 'homography' : saved ?? 'homography';
+    });
     const [outputLayers, setOutputLayers] = useState<OutputLayerEntry[]>(() => {
         const sv = lsGetCP().outputLayers as OutputLayerEntry[] | undefined;
         if (Array.isArray(sv) && sv.length > 0) {
@@ -503,19 +521,21 @@ export default function CreatePatternPanel({
                 <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
                     Transformation
                 </label>
-                <select
-                    value={proj_meth}
-                    onChange={e => setReproj_meth(e.target.value as typeof proj_meth)}
-                    style={{
-                        padding: '3px 8px', border: '1px solid #ced4da',
-                        borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
-                        background: 'white', color: '#555',
-                    }}
-                >
-                    {(['auto', 'homography', 'radial', 'mvc', 'bounds'] as const).map(t => (
-                        <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
-                    ))}
-                </select>
+                <OverlayTrigger placement="top" overlay={<Tooltip>{PROJ_METH_HINTS[proj_meth]}</Tooltip>}>
+                    <select
+                        value={proj_meth}
+                        onChange={e => setReproj_meth(e.target.value as typeof proj_meth)}
+                        style={{
+                            padding: '3px 8px', border: '1px solid #ced4da',
+                            borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
+                            background: 'white', color: '#555',
+                        }}
+                    >
+                        {(['homography', 'radial', 'mvc', 'bounds'] as const).map(t => (
+                            <option key={t} value={t} title={PROJ_METH_HINTS[t]}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
+                        ))}
+                    </select>
+                </OverlayTrigger>
             </div>
 
             {/* Seed */}
