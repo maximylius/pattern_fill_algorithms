@@ -37,9 +37,21 @@ lingering in this file.
 - Reminder: the "Difference" combination op (`/api/shapes/difference`) and the new performance
   logging (lattice load / create-pattern / draw-a-line) both still need a Flask restart to
   actually work live — the dev server hasn't picked up either yet.
+- **Investigating: "first lattice load is slow, then instant" (your report).** `api/api_perf.log`
+  already shows the pattern clearly: the first ~8-10 `lattice-load` calls after a Flask restart
+  run 700ms-3800ms, then every call after that (even minutes later) is 60-250ms. That "several
+  slow calls, not just one" shape doesn't fit a simple one-time Python import cost (which would
+  only make call #1 slow) — working theory is a per-lattice-*type* first-use cost (each of the
+  ~8-10 lattice types paying its own warm-up the first time it's generated, e.g. Shapely/GEOS or
+  numpy dispatch caching on first use of that function's specific code path), not a one-time
+  app-startup cost. Added a phase breakdown (`setup`/`generate`/`normalize`/`serialize`, logged to
+  `api_perf.log` per call) to `generate_lattice_element` to get real numbers instead of guessing
+  further — **needs the Flask restart above** to take effect. Once restarted: reproduce the slow
+  first-load a few times (try a few different lattice types, then re-try one you already tried),
+  and I'll read the breakdown to confirm which phase is actually slow and where the "already
+  warm" cutoff really lives.
 - i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
 - i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
-- when I merge simple shapes of which parts are drawn with the brush tool i immeditately loose the option to modify the line attributes. Is there a way to keep this option (at least if the line was created recently enough that it is still in the undo stack?) Actually move this item to the postpone list.
 - i noticed that generaly speaking i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 
 - still the substract shape is substracting from the background lattice -  i thought you fixed that the background lattice and its center element shall be ignored.Also hidden elements shall be ignored.
 

@@ -575,17 +575,21 @@ def get_lattice_elements():
 @app.route('/api/load-interface/lattice-elements/generate', methods=['POST'])
 @_log_perf('lattice-load')
 def generate_lattice_element():
+    # Fine-grained breakdown on top of @_log_perf's total — investigating a reported "first
+    # lattice load is slow, then instant" pattern; want to see which phase actually eats the
+    # time on a cold call before guessing at a fix.
+    _t_start = time.perf_counter()
     try:
         from flask import request, jsonify
         import traceback
         from api.func_interface import get_lattice_function_map
         data = request.get_json() or {}
-        
+
         # --- 1. Extraction & Defaults ---
         lattice_name = data.get('name')
         args = data.get('args', {})
         scale_xy = data.get('scale', [SHAPE_SCALE, SHAPE_SCALE])
-        
+
         # Ensure scale is a pair
         sx = scale_xy[0] if len(scale_xy) > 0 else SHAPE_SCALE
         sy = scale_xy[1] if len(scale_xy) > 1 else SHAPE_SCALE
@@ -606,8 +610,10 @@ def generate_lattice_element():
         col_idx = max(0, min(data.get('col_index', ncols // 2), ncols - 1))
         el_idx = data.get('el_index', 0)
 
+        _t_setup = time.perf_counter()
         # --- 4. Lattice Generation ---
         result_raw = func(**{**clean_args, 'return_type':list})
+        _t_generate = time.perf_counter()
 
         # --- 5. Normalise result to flat list of polygons + locate target ---
         # All current lattice functions return MultiPolygon (flat); legacy list-of-lists also supported.
@@ -656,11 +662,21 @@ def generate_lattice_element():
 
         all_geom = ext_MultiPolygon(processed_polygons)
         offset_geom = ext_translate(all_geom, xoff=-target_centroid.x, yoff=-target_centroid.y)
+        _t_normalize = time.perf_counter()
 
-        return jsonify({
+        response = jsonify({
             'polygons': geom_to_coords(offset_geom),
             'centered_index': target_flat
         })
+        _t_serialize = time.perf_counter()
+        _append_perf_log(
+            f'lattice-load breakdown ({lattice_name}): '
+            f'setup={(_t_setup - _t_start)*1000:.1f}ms, '
+            f'generate={(_t_generate - _t_setup)*1000:.1f}ms, '
+            f'normalize={(_t_normalize - _t_generate)*1000:.1f}ms, '
+            f'serialize={(_t_serialize - _t_normalize)*1000:.1f}ms'
+        )
+        return response
 
     except Exception as e:
         traceback.print_exc()

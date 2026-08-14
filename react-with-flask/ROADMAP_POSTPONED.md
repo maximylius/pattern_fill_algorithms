@@ -11,6 +11,7 @@
 | 2.23 | Let users write custom Randomizer/Reactive functions from browser-typed code, prepopulated with `np.random`/`math` helpers. | Postponed per your note — means the server executes user-supplied code, a real tradeoff even single-user-local. |
 | **Drawing tools & canvas interaction** | | |
 | — | Idea: track dumb shapes back to the smart-shape params that generated them. | Postponed per your note. |
+| — | Merging simple shapes that include brush-drawn (`draw-line`) parts loses the ability to modify those lines' attributes afterward — even if the line is recent enough to still be in the undo stack. | Postponed per your note. |
 | **Lattice & pattern** | | |
 | 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | Postponed per your note. |
 | **Data model & architecture** | | |
