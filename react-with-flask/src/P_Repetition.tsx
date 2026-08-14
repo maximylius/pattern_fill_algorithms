@@ -89,7 +89,7 @@ function P_Repetition() {
               min={0}
               max={360}
               value={angle1}
-              onChange={e => setAngle1(Math.round(Number(e.target.value) / 45) * 45)}
+              onChange={e => { const n = Number(e.target.value); if (!isNaN(n)) setAngle1(Math.round(n / 45) * 45); }}
               style={{ width: '70px' }}
             />
           </div>
@@ -110,7 +110,7 @@ function P_Repetition() {
               min={0}
               max={360}
               value={angle2}
-              onChange={e => setAngle2(Math.round(Number(e.target.value) / 45) * 45)}
+              onChange={e => { const n = Number(e.target.value); if (!isNaN(n)) setAngle2(Math.round(n / 45) * 45); }}
               style={{ width: '70px' }}
             />
           </div>
@@ -123,7 +123,7 @@ function P_Repetition() {
               min={1e-16}
               max={1e16}
               value={height}
-              onChange={e => setHeight(Number(e.target.value))}
+              onChange={e => { const n = Number(e.target.value); if (!isNaN(n)) setHeight(n); }}
               style={{ width: '70px' }}
             />
           </div>
@@ -136,7 +136,7 @@ function P_Repetition() {
               min={1e-16}
               max={1e16}
               value={width}
-              onChange={e => setWidth(Number(e.target.value))}
+              onChange={e => { const n = Number(e.target.value); if (!isNaN(n)) setWidth(n); }}
               style={{ width: '70px' }}
             />
           </div>

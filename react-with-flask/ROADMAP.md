@@ -255,9 +255,14 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
    anchor X/Y inputs (`parseFloat(e.target.value) || 0` — typing `-` alone parsed to `NaN`,
    `NaN || 0` reset the field to `0` before a digit could follow, so negative anchor coordinates
    couldn't be typed via keyboard at all) — fixed, now routes through `NumericInput`, verified live
-   via Playwright.~~ Same ad hoc `parseFloat`/`Number(...)` pattern (and likely the same class of
-   bug, not individually re-verified) still remains in `TextToolPanel.tsx`, `ChainModulesPanel.tsx`,
-   and `P_Repetition.tsx` — medium, a full consistency pass across those.
+   via Playwright.~~ **Re-checked the rest**: `TextToolPanel.tsx`'s two sites and 6 of
+   `P_Repetition.tsx`'s 8 sites are `Form.Range` sliders, whose value is always a well-formed
+   numeric string — the typing bug can't occur there, no fix needed. The remaining genuinely
+   free-text `type="number"` sites — `ChainModulesPanel.tsx`'s `OpParamInput` static number field,
+   and `P_Repetition.tsx`'s angle1/angle2/height/width `Form.Control` fields — did have the same
+   bug class and are now fixed: invalid intermediate typing (`-` alone, trailing `.`) is ignored
+   instead of committing `NaN`, rather than pulling in the full `NumericInput` component (these are
+   simple standalone fields, not worth the shared component's extra API surface).
 5. **Re-checked, none of the 4 spots are real bugs**: `useImageLayers.ts:205`/`useUnifiedLayers.ts:56`
    are the same "sync a ref to latest state during render" idiom already used pervasively elsewhere
    in this codebase (e.g. `P_Shapes.tsx`'s `shapesRef`) — safe and consistent, not worth

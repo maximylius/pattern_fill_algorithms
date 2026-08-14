@@ -4,6 +4,8 @@ Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
 postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
+Fixed the negative-number-unstypeable bug class (found earlier this session in `LatticeElementForm.tsx`'s anchor inputs) at its two other genuine occurrences: `ChainModulesPanel.tsx`'s `OpParamInput` static number field and `P_Repetition.tsx`'s angle1/angle2/height/width fields — invalid intermediate typing now ignored instead of committing `NaN`. Re-checked `TextToolPanel.tsx` and 6 of `P_Repetition.tsx`'s other number inputs first: those are `Form.Range` sliders, which can't hit this bug (their value is always a well-formed numeric string), so left as-is.
+
 Removed 4 confirmed-unused helper functions (`ellipseSupport`, `polygonSupport`, `arcBetween`, `pointsToPathData`, ~65 lines, an abandoned approach superseded by the LUT-based `getScaledAndRotatedTip`/`getPreparedTip`) and 5 unconditional `console.log` calls from `getScaledAndRotatedTip` in `components/P_Shapes/utils/line-polygon.ts` — that function is the actual hot path for every brush-tip recompute while drawing, so this one was real spam, unlike the `P_Shapes.tsx` mousemove-handler claim below. `tsc` baseline unchanged (same 2 pre-existing errors in this file, now at shifted line numbers).
 
 Removed confirmed-unused code in `SmartShapeForm.tsx`: `parseToken` import, `detectMode` function, `predeterminedSize` variable. `tsc` baseline unchanged.

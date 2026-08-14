@@ -604,7 +604,15 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
         step={p.step ?? 'any'}
         style={{ width: p.width ?? '4.5rem', fontSize: '0.73rem' }}
         value={(value as number) ?? p.default}
-        onChange={e => onChange(e.target.value === '' ? p.default : parseFloat(e.target.value))} />
+        onChange={e => {
+          const v = e.target.value;
+          if (v === '') { onChange(p.default); return; }
+          // Ignore intermediate invalid states ('-' alone, trailing '.', etc.) instead of
+          // committing NaN -- committing it would render back as an empty/reset field and
+          // silently swallow the next keystroke, making negative numbers untypeable.
+          const n = parseFloat(v);
+          if (!isNaN(n)) onChange(n);
+        }} />
     );
   };
 
