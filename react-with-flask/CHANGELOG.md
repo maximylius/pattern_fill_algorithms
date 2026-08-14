@@ -4,6 +4,8 @@ Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
 postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
 
+Removed confirmed-unused code in `SmartShapeForm.tsx`: `parseToken` import, `detectMode` function, `predeterminedSize` variable. `tsc` baseline unchanged.
+
 `RandomizerConfigStore`'s context value is now `useMemo`'d instead of a fresh object literal every provider render — every consumer (SmartShapeForm, ChainModulesPanel, ReactivePicker, CalcPicker, ...) was re-rendering on identity change alone. Pure perf fix, no behavior change.
 
 Two small frontend audit findings fixed: `LatticeElementPanel.tsx`'s collapse-toggle header was fully wired (`P_Shapes.tsx` already had the state) but commented out — uncommented, verified live. `P_Repetition.tsx`'s Transformation dropdown was a copy-paste of the Tiling dropdown above it, reading/writing `pattern`/`setPattern` instead of its own declared `transformation`/`setTransformation` — selecting a transformation was silently overwriting the Tiling choice. Fixed to use its own state.

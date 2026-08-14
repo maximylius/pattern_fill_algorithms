@@ -4,7 +4,7 @@ import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-boo
 import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
-import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, parseToken, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, NumericInput, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
+import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, NumericInput, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
 import { ReactivePicker, ReactiveLayersContext, type LayerOption } from './ReactivePicker';
 import ParamEditorModal from './ParamEditorModal';
 import { CalcPicker, isCalculationValue, type CalculationValue } from './CalcPicker';
@@ -177,13 +177,6 @@ function clearRealizations(
 function isFuncRepr(val: unknown): boolean {
     return typeof val === 'string' && val.startsWith('<');
 }
-function detectMode(val: unknown): ParamMode {
-    if (isCalculationValue(val)) return 'calc';
-    if (isReactiveValue(val)) return 'reactive';
-    if (isRandomizerValue(val)) return 'random';
-    return 'static';
-}
-
 /** Return the appropriate `size` value for a randomizer given the parent param.
  *  null → leave blank (single value). */
 function computeDefaultSize(paramName: string, param: ParamInfo | undefined): number | null {
@@ -278,8 +271,6 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
     const filtered = search
         ? allTypes.filter(t => stripped(t).toLowerCase().includes(search.toLowerCase()))
         : allTypes;
-
-    const predeterminedSize = computeDefaultSize(parentParamName ?? '', parentParamInfo);
 
     return (
         <div>

@@ -296,8 +296,8 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
 11. **40+ `console.*` calls in `P_Shapes.tsx`**, several inside mouse-move/drawing handlers that
     fire on every point placed while drawing — spams the console and adds overhead in the tightest
     interaction loop. Small.
-12. **Confirmed unused in `SmartShapeForm.tsx`**: `parseToken` import, `detectMode` function,
-    `predeterminedSize` variable — each verified single-occurrence, no other references. Small.
+12. ~~**Confirmed unused in `SmartShapeForm.tsx`**~~ **Fixed** — removed `parseToken` import,
+    `detectMode` function, `predeterminedSize` variable.
 13. ~~**`LatticeElementPanel.tsx`: vestigial collapse-toggle**~~ **Fixed** — uncommented the header
     (it was fully wired already: `latticePanelCollapsed`/`setLatticePanelCollapsed` state existed
     in `P_Shapes.tsx` and was already passed in, just never rendered). Verified live: clicking the
