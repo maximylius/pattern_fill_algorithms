@@ -655,16 +655,37 @@ def generate_lattice_element():
 
             # --- 5. Normalise result to flat list of polygons + locate target ---
             # All current lattice functions return MultiPolygon (flat); legacy list-of-lists also supported.
+            # cell_positions tracks the true (row, col, sub_index) for each entry in all_polys, built
+            # in lockstep as polygons are collected -- both branches below filter out empty polygons,
+            # which shifts flat-array indices, so a naive `row = index // ncols` on the frontend would
+            # silently misalign the moment any cell/sub-element is empty. Shipping the real position
+            # per polygon here (instead of just ncols and letting the frontend divide) keeps this
+            # correct regardless of how many empties got skipped.
+            cell_positions: list = []
             if hasattr(result_raw, 'geoms'):
                 # MultiPolygon — polys are in row-major order (r * ncols + c) * n_subs + el
-                all_polys = [p for p in result_raw.geoms if p and not p.is_empty]
-                n_subs = max(1, len(all_polys) // max(1, nrows * ncols))
+                n_subs_guess = max(1, len(result_raw.geoms) // max(1, nrows * ncols))
+                all_polys = []
+                for flat_i, p in enumerate(result_raw.geoms):
+                    if not p or p.is_empty:
+                        continue
+                    cell_idx, e_idx = divmod(flat_i, n_subs_guess)
+                    r_idx, c_idx = divmod(cell_idx, ncols)
+                    cell_positions.append([r_idx, c_idx, e_idx])
+                    all_polys.append(p)
+                n_subs = n_subs_guess
                 el_idx = el_idx % n_subs
-                target_flat = (row_idx * ncols + col_idx) * n_subs + el_idx
-                target_flat = min(target_flat, len(all_polys) - 1)
+                target_flat = None
+                for i, (r_idx, c_idx, e_idx) in enumerate(cell_positions):
+                    if r_idx == row_idx and c_idx == col_idx and e_idx == el_idx:
+                        target_flat = i
+                        break
+                if target_flat is None:
+                    target_flat = min((row_idx * ncols + col_idx) * n_subs + el_idx, len(all_polys) - 1)
                 center_cell_raw = all_polys[target_flat]
             elif isinstance(result_raw, list):
                 num_elements = len(result_raw[0][0])
+                n_subs = num_elements
                 el_idx = el_idx % num_elements
                 flat_list = []
                 target_flat = None
@@ -674,6 +695,7 @@ def generate_lattice_element():
                             if poly and not poly.is_empty:
                                 if r_idx == row_idx and c_idx == col_idx and e_idx == el_idx:
                                     target_flat = len(flat_list)
+                                cell_positions.append([r_idx, c_idx, e_idx])
                                 flat_list.append(poly)
                 all_polys = flat_list
                 if target_flat is None:
@@ -704,7 +726,13 @@ def generate_lattice_element():
 
         response = jsonify({
             'polygons': geom_to_coords(offset_geom),
-            'centered_index': target_flat
+            'centered_index': target_flat,
+            # [row, col, sub_index] per entry in 'polygons', same order/length — lets the frontend
+            # tag each inserted lattice cell's DOM element with its real row/col without redoing
+            # (and potentially misaligning on) the empty-cell-skipping arithmetic done above.
+            'cell_positions': cell_positions,
+            'ncols': ncols,
+            'nrows': nrows,
         })
         _t_serialize = time.perf_counter()
         _append_perf_log(
