@@ -769,6 +769,74 @@ for low certainty of being what's wanted).
     preview tick, throttled — not one per mousemove/rAF frame; after mouseup, the committed shape's
     bbox matches the last preview almost exactly, confirming the preview accurately predicts the
     real result.
+- **Solved "first lattice load is slow" / "too many repeated requests on load" — root-caused with
+  direct evidence, not guessed at.** Two compounding sources of concurrent lattice-generate
+  requests, plus the underlying mechanism that made concurrency itself so costly:
+  - `P_Shapes.tsx`'s mount effect fired 5 `/api/load-interface/lattice-elements/generate` requests
+    *concurrently* via `Promise.all` on every single app load (pre-warming the toolbar's lattice-
+    element picker's `preGeneratedLattices` cache). Changed to a sequential `for` loop (`await`
+    each before starting the next), updating `preGeneratedLattices` incrementally as each
+    completes — each type becomes available as soon as its own request finishes rather than only
+    after all 5 finish, so this isn't a regression for perceived speed even without the
+    concurrency problem below.
+  - `LatticeElementForm.tsx`'s debounced live-preview called `abortRef.current?.abort()` before
+    firing each new request, on the (wrong) assumption that this stops the previous request's
+    work. `AbortController.abort()` only makes the *client* stop waiting on the fetch — it never
+    signals the server, which keeps executing the now-abandoned request to completion regardless.
+    Quickly trying several lattice types (or dragging a slider) therefore piled up multiple
+    genuinely-still-running server-side requests. Replaced with a coalescing pattern: a new
+    `isUpdatingRef`/`pendingUpdateRef` pair makes `handleUpdate()` wait for the in-flight request
+    to finish (rather than abort+refire) and then fire once more with the latest params if
+    anything changed in the meantime — at most one request in flight from this component, ever.
+  - The reason overlapping requests were so expensive: Python threads don't parallelize CPU-bound
+    work (the GIL), they just context-switch and slow each other down. Proved directly with an
+    isolated benchmark (same lattice function, same params): a solo call took 48.9ms; 5 concurrent
+    calls took 358-370ms *each* (~7x slower, for barely more total throughput than one slow call);
+    the same 5 calls serialized behind a `threading.Lock` came back to 44-49ms each (232ms total
+    vs. 371ms concurrent — serializing is strictly faster, not just fairer). Added
+    `_LATTICE_GENERATE_LOCK` around `generate_lattice_element`'s generate/normalize/scale work in
+    `api.py` as a backstop, in case some other future call site reintroduces overlap.
+  - Found and fixed along the way: `_append_perf_log`/`_append_error_log` do a read-modify-write
+    (read whole file, append, write back) with no locking — concurrent requests writing at the
+    same time could corrupt the file (found a literal torn log line missing its timestamp prefix,
+    direct evidence of interleaved writes). Added one process-wide `_LOG_WRITE_LOCK` shared by
+    both.
+  - Added `_warm_up_lattice_functions()`, called once at module load: runs every lattice generator
+    with small (`ncols=3, nrows=3`) args during `flask run` startup, so whatever fraction of the
+    slowness *is* a genuine first-call cost gets paid before the server even starts accepting
+    connections, not during a user's first real interaction. Complementary to the concurrency fix
+    above, not a replacement for it — an early version of this investigation mistakenly attributed
+    the whole pattern to per-lattice-type warm-up before the concurrency evidence came in; kept
+    the warm-up since it's still a real, if smaller, improvement.
+  - Verified the GIL-contention theory would reproduce against the live (restarted) server too:
+    firing 5 concurrent HTTP requests to different lattice types showed the same inflated-timing
+    signature end-to-end, not just in the isolated Python benchmark.
+- **Fixed two real crashes found while investigating the above, both root-caused via direct
+  reproduction:**
+  - `create_spiral_lattice()` doesn't accept `ncols`/`nrows`/`return_type` at all (it has its own
+    `n_radial`/`n_angular`/`n_levels` grid-density params and always returns a nested list) — but
+    `generate_lattice_element` unconditionally called every lattice function with
+    `return_type=list` regardless of whether that function declares the param, so picking Spiral
+    Lattice always 500'd with `unexpected keyword argument 'return_type'`. Fixed by checking
+    `'return_type' in inspect.signature(func).parameters` first, same guard `clean_function_args`
+    already uses for `'plot'`.
+  - `create_kairo_lattice`'s `x_grid += shear_offsets[:, np.newaxis]` is an in-place add. If
+    `scale`/`aspect_ratio` arrive as whole-number JSON integers (very plausible — JSON keeps `6`
+    as a Python `int`, it doesn't get promoted to `float` just because the param is typed
+    `float`), `size_w`/`size_h` end up as Python `int`s too, making `x_grid` an `int64` array —
+    and an in-place `+=` then can't cast the `float64` `shear_offsets` in (`UFuncTypeError`,
+    NumPy's `same_kind` casting rule forbids float→int). Reproduced directly with
+    `scale=6, aspect_ratio=1`; fixed by switching to a non-in-place `x_grid = x_grid + ...`, which
+    allocates a fresh (correctly `float64`) array instead of writing back into the original
+    dtype. Scanned every other lattice generator for the same in-place-add-on-possibly-int-array
+    pattern directly (`hex`/`quad`/`octa_sq`/`trgl` all confirmed safe — each forces a `float`
+    literal like `1.5 *` or `/2` into their scale computation before it reaches any `+=`, so their
+    grids are always `float64` regardless of input types).
+  - Both fixes are applied in their files but **not committed** — `kairo_lattice.py` and
+    `spiral_quad_lattice.py` (like several other smart-shape/lattice files this session) currently
+    mix substantial in-progress rewrites of your own with these two targeted fixes, so committing
+    the whole file would misattribute your unfinished work. Left as local uncommitted changes for
+    you to review together.
 
 ## Testing infrastructure
 

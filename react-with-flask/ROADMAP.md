@@ -7,6 +7,7 @@ clear question. Once the work is done, the line is removed here entirely (not tr
 — `CHANGELOG.md` is the single place finished work is described, so there's no short-form duplicate
 lingering in this file.
 
+- add the tooltips to the lattice creation (read them from hints of the function signature)
 - add keybindings to the mouswheel: to change the zoom setting when hovering over canvas. And when holding down mouse-wheel button it should allow to pan. clear?
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
 - make a more extensive audit whether frontend follows best practice coding guidelines and sketch
@@ -34,22 +35,36 @@ lingering in this file.
   `centered_index`. Nothing on the frontend/DOM side tracks row/col per rendered lattice-cell SVG
   element today — that part, plus the dropdown + hover-highlight UI itself, is all new work either
   way. Needs a scoping conversation before starting.
-- Reminder: the "Difference" combination op (`/api/shapes/difference`) and the new performance
-  logging (lattice load / create-pattern / draw-a-line) both still need a Flask restart to
-  actually work live — the dev server hasn't picked up either yet.
-- **Investigating: "first lattice load is slow, then instant" (your report).** `api/api_perf.log`
-  already shows the pattern clearly: the first ~8-10 `lattice-load` calls after a Flask restart
-  run 700ms-3800ms, then every call after that (even minutes later) is 60-250ms. That "several
-  slow calls, not just one" shape doesn't fit a simple one-time Python import cost (which would
-  only make call #1 slow) — working theory is a per-lattice-*type* first-use cost (each of the
-  ~8-10 lattice types paying its own warm-up the first time it's generated, e.g. Shapely/GEOS or
-  numpy dispatch caching on first use of that function's specific code path), not a one-time
-  app-startup cost. Added a phase breakdown (`setup`/`generate`/`normalize`/`serialize`, logged to
-  `api_perf.log` per call) to `generate_lattice_element` to get real numbers instead of guessing
-  further — **needs the Flask restart above** to take effect. Once restarted: reproduce the slow
-  first-load a few times (try a few different lattice types, then re-try one you already tried),
-  and I'll read the breakdown to confirm which phase is actually slow and where the "already
-  warm" cutoff really lives.
+- Reminder: kairo_lattice.py's dtype-casting fix and spiral_quad_lattice.py's `return_type` fix
+  (both below) are applied in those files but **not committed** — both files currently mix your
+  own in-progress rewrites with my fix, so I left them for you to review together rather than
+  presuming to commit your unfinished work. Also, everything in `api.py` still needs a Flask
+  restart to go live.
+- **Solved: "first lattice load is slow" / "too many repeated requests on load".** Root cause
+  confirmed directly (not guessed): `P_Shapes.tsx` fired 5 lattice-generate requests
+  *concurrently* (`Promise.all`) on every single app mount, to pre-warm the toolbar's lattice-
+  element picker. `LatticeElementForm`'s own live-preview also "cancelled" a stale request by
+  calling `AbortController.abort()` before firing the next one — which only stops the *client*
+  from waiting, never the *server* from still computing — so quickly trying a few lattice types
+  piled up several abandoned-but-still-running requests. Python threads don't parallelize
+  CPU-bound work (the GIL), they just thrash each other: proved directly with an isolated
+  benchmark — the same lattice call took 48.9ms solo, 358-370ms *each* when 5 ran concurrently
+  (~7x slower), back down to 44-49ms each once serialized behind a lock. Fixed on both ends:
+  `P_Shapes.tsx`'s prefetch now runs sequentially instead of via `Promise.all`;
+  `LatticeElementForm.tsx` now coalesces rapid updates (waits for the in-flight request instead
+  of abort-and-refire) instead of relying on `AbortController` to do something it can't; `api.py`
+  additionally serializes `generate_lattice_element`'s heavy work behind a lock as a backstop.
+  Also found and fixed along the way: concurrent requests could corrupt `api_perf.log`/
+  `api_errors.log` (no write-locking — found a literal torn line missing its timestamp), and
+  added a startup warm-up pass for all 6 lattice generators (pays part of the very-first-ever-call
+  cost during `flask run` startup instead of a user's first interaction). All of this needs the
+  Flask restart above to take effect — once restarted, try switching through a few lattice types
+  quickly and it should no longer bog down.
+- Explained (not a bug): renaming `wh_ratio`→`aspect_ratio` in hex_lattice.py made the Lattice
+  tab's `localStorage`-persisted custom value for the old param name orphaned — it falls back to
+  the new param's default (1.0) instead, which looks like "the scale changed" but is really just
+  your old customization no longer being recognized under its new name. Not something to fix in
+  code; just re-set the aspect ratio you want.
 - i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
 - i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
 - i noticed that generaly speaking i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 

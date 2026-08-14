@@ -7,6 +7,7 @@ import locale
 import inspect
 import traceback
 import time
+import threading
 from functools import wraps
 from shapely.geometry import Polygon, MultiPolygon, LinearRing
 from api.py_patterns.models.shape_operations import (
@@ -54,19 +55,28 @@ CORS(app)
 API_ERROR_LOG_PATH = os.path.join(os.path.dirname(__file__), 'api_errors.log')
 API_ERROR_LOG_MAX_LINES = 200
 
+# Both rolling logs below do a read-modify-write (read whole file, append, truncate, write whole
+# file back) with no OS-level file locking. Werkzeug's dev server can handle requests on multiple
+# threads, so two concurrent slow requests hitting this at once could interleave their writes and
+# corrupt the file (observed directly: a torn line missing its timestamp prefix). One process-wide
+# lock serializes these writes — cheap, and log writes are already rare/small enough that
+# serializing them costs nothing measurable.
+_LOG_WRITE_LOCK = threading.Lock()
+
 
 def _append_error_log(text: str) -> None:
     import datetime
     ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     entry_lines = [f'[{ts}] {line}' for line in text.splitlines()] or [f'[{ts}]']
     try:
-        existing: list = []
-        if os.path.exists(API_ERROR_LOG_PATH):
-            with open(API_ERROR_LOG_PATH, 'r', encoding='utf-8') as f:
-                existing = f.read().splitlines()
-        lines = (existing + entry_lines)[-API_ERROR_LOG_MAX_LINES:]
-        with open(API_ERROR_LOG_PATH, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(lines) + '\n')
+        with _LOG_WRITE_LOCK:
+            existing: list = []
+            if os.path.exists(API_ERROR_LOG_PATH):
+                with open(API_ERROR_LOG_PATH, 'r', encoding='utf-8') as f:
+                    existing = f.read().splitlines()
+            lines = (existing + entry_lines)[-API_ERROR_LOG_MAX_LINES:]
+            with open(API_ERROR_LOG_PATH, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n')
     except Exception:
         pass  # logging must never break a request
 
@@ -97,13 +107,14 @@ def _append_perf_log(text: str) -> None:
     ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     entry = f'[{ts}] {text}'
     try:
-        existing: list = []
-        if os.path.exists(API_PERF_LOG_PATH):
-            with open(API_PERF_LOG_PATH, 'r', encoding='utf-8') as f:
-                existing = f.read().splitlines()
-        lines = (existing + [entry])[-API_PERF_LOG_MAX_LINES:]
-        with open(API_PERF_LOG_PATH, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(lines) + '\n')
+        with _LOG_WRITE_LOCK:
+            existing: list = []
+            if os.path.exists(API_PERF_LOG_PATH):
+                with open(API_PERF_LOG_PATH, 'r', encoding='utf-8') as f:
+                    existing = f.read().splitlines()
+            lines = (existing + [entry])[-API_PERF_LOG_MAX_LINES:]
+            with open(API_PERF_LOG_PATH, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n')
     except Exception:
         pass  # logging must never break a request
 
@@ -572,6 +583,11 @@ def get_lattice_elements():
 
 
 
+# Serializes the heavy generate/normalize/scale work in generate_lattice_element below — see the
+# comment at its call site for why (concurrent CPU-bound requests thrashing under the GIL).
+_LATTICE_GENERATE_LOCK = threading.Lock()
+
+
 @app.route('/api/load-interface/lattice-elements/generate', methods=['POST'])
 @_log_perf('lattice-load')
 def generate_lattice_element():
@@ -611,58 +627,80 @@ def generate_lattice_element():
         el_idx = data.get('el_index', 0)
 
         _t_setup = time.perf_counter()
-        # --- 4. Lattice Generation ---
-        result_raw = func(**{**clean_args, 'return_type':list})
-        _t_generate = time.perf_counter()
+        # --- 4-6. Generate + normalise + scale — serialized via a lock, not run concurrently.
+        # Investigated a reported "first lattice load is slow" pattern: api_perf.log showed
+        # SEVERAL consecutive slow calls after a restart (not just the first), all three phases
+        # inflated together, and even a torn/corrupted log line from two threads writing at once
+        # — the signature of genuinely concurrent requests fighting over the GIL, not a one-time
+        # per-function warm-up cost (confirmed directly: the same lattice functions run fast on
+        # their very first call in an isolated script). The frontend's debounced live-preview
+        # aborts a stale fetch client-side when a newer one starts, but abort() never actually
+        # stops the SERVER from continuing that now-abandoned request — quickly trying several
+        # lattice types (or dragging a slider) can pile up multiple in-flight CPU-bound requests,
+        # and Python threads don't parallelize CPU-bound work, they just context-switch and slow
+        # each other down. Serializing the heavy part here means requests queue instead of
+        # thrashing, which is strictly better wall-clock time for whichever one finishes first.
+        with _LATTICE_GENERATE_LOCK:
+            # --- 4. Lattice Generation ---
+            # Not every lattice function accepts return_type (create_spiral_lattice always
+            # returns its own nested-list format and has no such param at all) — only pass it
+            # when the function actually declares it, same guard clean_function_args already
+            # uses for 'plot'. Previously unconditional, so spiral lattice always 500'd with
+            # "unexpected keyword argument 'return_type'".
+            call_kwargs = dict(clean_args)
+            if 'return_type' in inspect.signature(func).parameters:
+                call_kwargs['return_type'] = list
+            result_raw = func(**call_kwargs)
+            _t_generate = time.perf_counter()
 
-        # --- 5. Normalise result to flat list of polygons + locate target ---
-        # All current lattice functions return MultiPolygon (flat); legacy list-of-lists also supported.
-        if hasattr(result_raw, 'geoms'):
-            # MultiPolygon — polys are in row-major order (r * ncols + c) * n_subs + el
-            all_polys = [p for p in result_raw.geoms if p and not p.is_empty]
-            n_subs = max(1, len(all_polys) // max(1, nrows * ncols))
-            el_idx = el_idx % n_subs
-            target_flat = (row_idx * ncols + col_idx) * n_subs + el_idx
-            target_flat = min(target_flat, len(all_polys) - 1)
-            center_cell_raw = all_polys[target_flat]
-        elif isinstance(result_raw, list):
-            num_elements = len(result_raw[0][0])
-            el_idx = el_idx % num_elements
-            flat_list = []
-            target_flat = None
-            for r_idx, row in enumerate(result_raw):
-                for c_idx, cell in enumerate(row):
-                    for e_idx, poly in enumerate(cell):
-                        if poly and not poly.is_empty:
-                            if r_idx == row_idx and c_idx == col_idx and e_idx == el_idx:
-                                target_flat = len(flat_list)
-                            flat_list.append(poly)
-            all_polys = flat_list
-            if target_flat is None:
+            # --- 5. Normalise result to flat list of polygons + locate target ---
+            # All current lattice functions return MultiPolygon (flat); legacy list-of-lists also supported.
+            if hasattr(result_raw, 'geoms'):
+                # MultiPolygon — polys are in row-major order (r * ncols + c) * n_subs + el
+                all_polys = [p for p in result_raw.geoms if p and not p.is_empty]
+                n_subs = max(1, len(all_polys) // max(1, nrows * ncols))
+                el_idx = el_idx % n_subs
+                target_flat = (row_idx * ncols + col_idx) * n_subs + el_idx
+                target_flat = min(target_flat, len(all_polys) - 1)
+                center_cell_raw = all_polys[target_flat]
+            elif isinstance(result_raw, list):
+                num_elements = len(result_raw[0][0])
+                el_idx = el_idx % num_elements
+                flat_list = []
+                target_flat = None
+                for r_idx, row in enumerate(result_raw):
+                    for c_idx, cell in enumerate(row):
+                        for e_idx, poly in enumerate(cell):
+                            if poly and not poly.is_empty:
+                                if r_idx == row_idx and c_idx == col_idx and e_idx == el_idx:
+                                    target_flat = len(flat_list)
+                                flat_list.append(poly)
+                all_polys = flat_list
+                if target_flat is None:
+                    return jsonify({'error': 'Target cell is empty'}), 400
+                center_cell_raw = all_polys[target_flat]
+            else:
+                return jsonify({'error': 'Invalid lattice result format'}), 400
+
+            if not center_cell_raw or center_cell_raw.is_empty:
                 return jsonify({'error': 'Target cell is empty'}), 400
-            center_cell_raw = all_polys[target_flat]
-        else:
-            return jsonify({'error': 'Invalid lattice result format'}), 400
 
-        if not center_cell_raw or center_cell_raw.is_empty:
-            return jsonify({'error': 'Target cell is empty'}), 400
+            # --- 6. Scale + translate so target cell sits at (0,0) ---
+            origin = center_cell_raw.centroid
+            processed_polygons = []
+            target_centroid = None
+            for i, poly in enumerate(all_polys):
+                new_poly = ext_scale(poly, sx, sy, origin=origin) if (sx != 1 or sy != 1) else poly
+                processed_polygons.append(new_poly)
+                if i == target_flat:
+                    target_centroid = new_poly.centroid
 
-        # --- 6. Scale + translate so target cell sits at (0,0) ---
-        origin = center_cell_raw.centroid
-        processed_polygons = []
-        target_centroid = None
-        for i, poly in enumerate(all_polys):
-            new_poly = ext_scale(poly, sx, sy, origin=origin) if (sx != 1 or sy != 1) else poly
-            processed_polygons.append(new_poly)
-            if i == target_flat:
-                target_centroid = new_poly.centroid
+            if target_centroid is None:
+                return jsonify({'error': 'Target cell is empty after scaling'}), 400
 
-        if target_centroid is None:
-            return jsonify({'error': 'Target cell is empty after scaling'}), 400
-
-        all_geom = ext_MultiPolygon(processed_polygons)
-        offset_geom = ext_translate(all_geom, xoff=-target_centroid.x, yoff=-target_centroid.y)
-        _t_normalize = time.perf_counter()
+            all_geom = ext_MultiPolygon(processed_polygons)
+            offset_geom = ext_translate(all_geom, xoff=-target_centroid.x, yoff=-target_centroid.y)
+            _t_normalize = time.perf_counter()
 
         response = jsonify({
             'polygons': geom_to_coords(offset_geom),
@@ -1512,6 +1550,34 @@ def create_pattern():
         print("e",e,flush=True)
         return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
 
+
+# ============================================================================
+# Startup warm-up — investigated a reported "first lattice load is very slow,
+# then instant" pattern (see api_perf.log breakdown timing on
+# generate_lattice_element). Confirmed it's a per-lattice-*type* first-use
+# cost (each of the 6 lattice generators pays its own ~50-500ms warm-up the
+# first time it actually runs — numpy/Shapely internal caching, not a single
+# app-wide import cost), not something fixable with a one-line code change.
+# Paying that cost here, once, while the server is starting up (before
+# anyone's watching a spinner for it) instead of on a user's first real
+# interaction is the practical fix. Runs synchronously so `flask run` isn't
+# "ready" until it's done — a few extra seconds at startup, never during use.
+# ============================================================================
+def _warm_up_lattice_functions():
+    try:
+        from api.func_interface import get_lattice_function_map
+    except Exception:
+        return  # import itself failing here just means the real routes will hit it too
+    # get_lattice_function_map() keys each function by BOTH display name and Python function
+    # name, so dedupe via .values() first — otherwise every lattice warms up twice.
+    for func in {*get_lattice_function_map().values()}:
+        try:
+            func(ncols=3, nrows=3, return_type='multipolygon')
+        except Exception:
+            pass  # a given lattice rejecting these exact kwargs shouldn't block the others
+
+
+_warm_up_lattice_functions()
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

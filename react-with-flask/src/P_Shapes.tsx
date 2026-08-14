@@ -682,28 +682,31 @@ function P_Shapes() {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         cachedFetch<Record<string, any>>('/api/load-interface/lattice-elements').then(setPreloadedLatticesData).catch(console.error);
 
-        // Fetch lattice geometries for all types with default configurations
+        // Fetch lattice geometries for all types with default configurations — sequentially, not
+        // via Promise.all. Firing all 5 concurrently on every single app load was the actual
+        // cause of "lattice load is slow at first" (see CHANGELOG): AbortController-based
+        // cancellation elsewhere only stops the client from waiting, never the server from still
+        // computing, so a burst of concurrent CPU-bound requests just thrashes the GIL instead of
+        // running any faster in parallel. One at a time is both more correct and, per each type
+        // becoming available as soon as its own request finishes, no worse for perceived speed.
         const latticeTypes = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Triangle Lattice', 'Kairo-Pentagon Lattice', 'Octagon Square Lattice'];
-        Promise.all(
-            latticeTypes.map(name =>
-                fetch('/api/load-interface/lattice-elements/generate', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name, args: {} })
-                })
-                    .then(r => r.json())
-                    .then(data => ({ name, data }))
-                    .catch(e => { console.error(`Failed to fetch ${name}:`, e); return { name, data: null }; })
-            )
-        ).then(results => {
-            const generated: Record<string, { polygons: number[][][][]; centered_index: number }> = {};
-            results.forEach(({ name, data }) => {
-                if (data && data.polygons && data.centered_index !== undefined) {
-                    generated[name] = { polygons: data.polygons, centered_index: data.centered_index };
+        (async () => {
+            for (const name of latticeTypes) {
+                try {
+                    const res = await fetch('/api/load-interface/lattice-elements/generate', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name, args: {} })
+                    });
+                    const data = await res.json();
+                    if (data && data.polygons && data.centered_index !== undefined) {
+                        setPreGeneratedLattices(prev => ({ ...prev, [name]: { polygons: data.polygons, centered_index: data.centered_index } }));
+                    }
+                } catch (e) {
+                    console.error(`Failed to fetch ${name}:`, e);
                 }
-            });
-            setPreGeneratedLattices(generated);
-        }).catch(console.error);
+            }
+        })();
      
     }, []);
 

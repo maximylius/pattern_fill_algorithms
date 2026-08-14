@@ -63,7 +63,10 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     const [centeredIndex, setCenteredIndex] = useState<number | null>(null);
 
     const containerRef = useRef<HTMLDivElement>(null);
-    const abortRef = useRef<AbortController | null>(null);
+    // Coalesce rapid updates instead of abort-and-refire (see handleUpdate) — abort() only stops
+    // the client from waiting, not the server from still working.
+    const isUpdatingRef = useRef(false);
+    const pendingUpdateRef = useRef(false);
     // Set to true during initialization to suppress the first auto-update trigger
     const skipNextAutoUpdate = useRef(false);
 
@@ -158,9 +161,20 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
 
     const handleUpdate = () => {
         if (!selectedLattice) return;
-        abortRef.current?.abort();
-        abortRef.current = new AbortController();
-        const { signal } = abortRef.current;
+        if (isUpdatingRef.current) {
+            // A request is already in flight. Previously this aborted it and fired a new one
+            // immediately — but AbortController only stops the CLIENT from waiting on the old
+            // fetch, it never tells the server to stop, so quickly trying several lattice types
+            // (or dragging a slider) piled up multiple abandoned-but-still-running requests on
+            // the backend. Concurrent CPU-bound Python threads don't parallelize (the GIL), they
+            // just thrash each other — this was the actual cause of "lattice load is slow"
+            // (confirmed directly, see CHANGELOG). Coalesce instead: remember an update is
+            // wanted and let the in-flight request's own completion (below) fire it, using
+            // whatever the latest params are by then.
+            pendingUpdateRef.current = true;
+            return;
+        }
+        isUpdatingRef.current = true;
         setIsUpdating(true);
         setError(null);
 
@@ -177,7 +191,6 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 col_index: col,
                 el_index: elIndex,
             }),
-            signal,
         })
             .then(r => r.json())
             .then((data: any) => {
@@ -186,8 +199,15 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 setCenteredIndex(data.centered_index);
                 onUpdate({ name: selectedLattice, args, row_index: row ?? data.row_index ?? 0, col_index: col ?? data.col_index ?? 0, polygons: data.polygons, centered_index: data.centered_index });
             })
-            .catch(e => { if ((e as any)?.name !== 'AbortError') setError(String(e)); })
-            .finally(() => setIsUpdating(false));
+            .catch(e => setError(String(e)))
+            .finally(() => {
+                isUpdatingRef.current = false;
+                setIsUpdating(false);
+                if (pendingUpdateRef.current) {
+                    pendingUpdateRef.current = false;
+                    handleUpdate();
+                }
+            });
     };
 
     const filteredLattices = Object.keys(latticesData).filter(name =>
