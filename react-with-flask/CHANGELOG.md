@@ -595,6 +595,29 @@ for low certainty of being what's wanted).
   shape's own geometry byte-for-byte unchanged — it only relocates the pivot, going through the
   separate `pivotDragRef` state machine, never touching `transformDragRef` (which is what actually
   applies rotation/skew to the shape).
+- **Added a `clip: bool` param to all 3 circle-family smart shapes** (`circle_segments.py`,
+  `circle_sectors.py`, `circle_rays.py`) — investigated why `circle_segments` let the
+  concentric-offset funnel push inner rings past the true outer circle while `circle_sectors`/
+  `circle_rays` didn't. Root cause: the latter two already had an unconditional
+  `shapely.intersection(seg, outer_boundary)` clip in their final-assembly step; `circle_segments`
+  had no equivalent — its ring bands are built by linear interpolation between the true-circle edge
+  (`s=1`) and the concentric-offset point, and an inner "island" band (a standalone `poly_hi`, not a
+  difference against the true circle) has no boundary check at all, so a far-enough
+  `concentric_offset_x/y` lets it bulge outside the radius. Fixed by giving `circle_segments` the
+  same `outer_boundary = Polygon(radius*sin(angles), radius*cos(angles))` intersection, applied
+  right before the final rotate/anchor-translate step (so it clips in the same pre-transform
+  coordinate space the ring/cut geometry is already built in). Exposed as `clip: bool = True` on all
+  three functions — `circle_sectors`/`circle_rays`'s existing hardcoded clip became conditional on
+  the new param (default `True` preserves their exact current output byte-for-byte); `False` lets
+  anyone who actually wants the "extends beyond" look opt into it deliberately, on any of the three.
+  Scoped to just the circle family (they share the well-defined "funnel toward an offset point,
+  clip to a true outer circle" pattern) rather than every smart shape — "clip to the original
+  exterior" isn't a well-defined concept for shapes without that same funnel/outer-circle structure
+  (e.g. `ngon.py`), so a broader rollout would need its own scoping pass rather than guessing at
+  what it should mean there. Verified directly via Python: with `concentric_offset_x/y=0.9` and a
+  multi-ring `rings=[0.7, 0.4]` config (producing a standalone inner-island band), `clip=False`
+  reproduces the original bug (max point ~756 units from center against a radius-650 circle) on all
+  three shapes; `clip=True` (the default) bounds all three to exactly radius 650.
 
 ## Testing infrastructure
 

@@ -56,11 +56,9 @@ there's a clear question or the work is done. Finished items get trimmed to a on
   this section down to one-liners now that `CHANGELOG.md` has the full story for all of them.
 - make a more extensive audit whether frontend follows best practice coding guidelines and sketch
   out what can be improved here.
-- take a look into the functions of circle_sectors vs circle_segments. I want to understand why
-  circle_segments allows the concentric offset circle to extend beyond the border of the circle of
-  radius around the anchor point and circle_sectors (and circle_rays doesnt). I would like to have
-  "clip" as bool argument that controls whether the shape shall be clipped to the original exterior
-  or not. At best this clip function would be available for all smart shapes.
+- ~~take a look into the functions of circle_sectors vs circle_segments... "clip" as bool
+  argument...~~ — **Done**, see CHANGELOG. New `clip: bool = True` param on all 3 circle-family
+  shapes (segments/sectors/rays).
 - make the buffer handle on the bbox draggable and make the bounding box shrink and grow
   accordingly (i think a preview is not possible as we compute the buffer only in python. but maybe
   you can add this to the postpone feature that we want to receive a preview at some time intervals

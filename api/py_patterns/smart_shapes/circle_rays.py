@@ -31,6 +31,7 @@ def create_circle_rays(
     vanishing_point_y: Annotated[float, "Ray-origin-only offset y (factor of radius)"] = 0.,
     concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of radius) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
     concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of radius)"] = 0.,
+    clip: Annotated[bool, "Clip rays to the true outer circle. When False, rays can extend beyond it (e.g. with a large vanishing_point offset)"] = True,
     wiggle_args: list = [],
     avoid_touch: bool = True,
     n_segements: Annotated[int, Ge(3)] = 360,
@@ -149,7 +150,7 @@ def create_circle_rays(
     # 7. Final Assembly
     final_parts = []
     for ray in rays:
-        clipped_ray = shapely.intersection(ray, crcl_outer)
+        clipped_ray = shapely.intersection(ray, crcl_outer) if clip else ray
         for ring in rings:
             part = shapely.intersection(clipped_ray, ring)
             if not part.is_empty: 

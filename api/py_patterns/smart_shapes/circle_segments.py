@@ -28,6 +28,7 @@ def create_circle_segments(
     concentric_offset_y: Annotated[float, "Funnel offset y (factor of radius)"] = 0.5,
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius), applied on top of everything else"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of radius)"] = 0.,
+    clip: Annotated[bool, "Clip the result to the true circle of radius. When False, inner rings can extend beyond the true circle if concentric_offset pushes their funnel point outside it"] = True,
     meld: Annotated[bool, "Whether to merge overlapping geometries into one"] = True,
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     plot: Annotated[bool, "If True, renders a preview plot immediately"] = False,
@@ -48,7 +49,8 @@ def create_circle_segments(
     # Calculate absolute center offsets based on radius
     cx, cy = concentric_offset_x * radius, concentric_offset_y * radius
     angles = np.linspace(0, 2 * pi, n_segments, endpoint=False)
-    
+    outer_boundary = Polygon(np.column_stack([radius * np.sin(angles), radius * np.cos(angles)]))
+
     # --- 1. RADIAL RINGS (Interpolation Logic) ---
     rings = [rings] if isinstance(rings, (int, float)) else rings
     levels = sorted(rings, reverse=True)
@@ -112,6 +114,9 @@ def create_circle_segments(
         result_geom = combined_rings.intersection(combined_slices)
     else:
         result_geom = combined_rings
+
+    if clip:
+        result_geom = result_geom.intersection(outer_boundary)
 
     # --- 3. FINAL TRANSFORMATION ---
     # Rotate the entire result around the shifted center (cx, cy)

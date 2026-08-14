@@ -31,6 +31,7 @@ def create_circle_sectors(
     vanishing_point_y: Annotated[float, "Sector-apex-only offset y (factor of radius)"] = 0.,
     concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of radius) — the outer ring always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
     concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of radius)"] = 0.,
+    clip: Annotated[bool, "Clip sectors to the true outer circle. When False, sectors can extend beyond it (e.g. with a large vanishing_point offset)"] = True,
     wiggle_args: Annotated[list, "Parameters for organic edge distortion"] = [],
     avoid_touch: Annotated[bool, "Prevents overlapping during wiggle/taming"] = True,
     n_segements: Annotated[int, Ge(3), "Resolution of arcs"] = 360,
@@ -116,7 +117,7 @@ def create_circle_sectors(
     outer_boundary = _ring_poly(1.0)
 
     for seg in geoms:
-        seg_clipped = shapely.intersection(seg, outer_boundary)
+        seg_clipped = shapely.intersection(seg, outer_boundary) if clip else seg
         for i in range(len(pts) - 1):
             if i % 2 == 0: # Solid rings
                 ring = _ring_poly(pts[i])
