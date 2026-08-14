@@ -3679,7 +3679,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             shapeInstance,
             shapeClass: 'dumb-shape',
             id,
-            label: baseLabel,
+            // labelBase (not label) so createShapes' existing nextShapeLabel auto-numbering
+            // kicks in on a name collision -- was a fixed `label`, which every other shape type
+            // gets auto-numbering for but this one bypassed entirely, so inserting the same
+            // lattice type twice produced two identically-named shapes instead of "... 2".
+            labelBase: baseLabel,
         }];
 
         if (shapeObjArr.length > 0) {
