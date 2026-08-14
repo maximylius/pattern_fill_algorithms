@@ -317,12 +317,6 @@ button:focus-visible {
     &.e,  &.w  { cursor: ew-resize; }
   }
 
-  & .transform-handle-stick {
-    stroke: #666;
-    stroke-width: calc(6px / var(--zoom, 1));
-    pointer-events: none;
-  }
-
   & .transform-handle-hit {
     fill: white;
     stroke: #666;
@@ -343,9 +337,14 @@ button:focus-visible {
 
   & .pivot-line {
     stroke: #999;
-    stroke-width: calc(3px / var(--zoom, 1));
+    stroke-width: calc(6px / var(--zoom, 1));
     stroke-dasharray: 6, 5;
     pointer-events: none;
+  }
+
+  & .pivot-line-hit {
+    stroke: transparent;
+    stroke-width: calc(24px / var(--zoom, 1));
   }
 
   & .pivot-marker {

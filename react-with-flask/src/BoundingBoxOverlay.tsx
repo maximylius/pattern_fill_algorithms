@@ -159,7 +159,6 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
                     you're dragging the amount handle. See processTransformDrag's rotate/skew
                     branches, which set a transform="rotate(...)" on .transform-handle-inner. */}
                 <g className="transform-handle-inner">
-                    {!onEdge && <line x1={hx} y1={edgeY} x2={hx} y2={hy} className="transform-handle-stick" />}
                     <circle
                         cx={hx}
                         cy={hy}
@@ -181,10 +180,15 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
                 </g>
                 {/* Pivot line + draggable marker — only for rotate/skew, only when there's a
                     single shared pivot point to show. The handle circle above stays put when
-                    this marker is dragged; only the pivot itself moves. */}
+                    this marker is dragged; only the pivot itself moves. The line itself (not just
+                    the small marker circle) is draggable too — a wide invisible hit-line
+                    underneath the visible dashed one, same onPivotDragStart as the marker. */}
                 {pivot && onPivotDragStart && (kind === 'rotate' || kind === 'skew') && (
                     <>
-                        <line x1={hx} y1={hy} x2={pivot[0]} y2={pivot[1]} className={'pivot-line ' + kind} />
+                        <line x1={hx} y1={hy} x2={pivot[0]} y2={pivot[1]} className="pivot-line-hit"
+                            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onPivotDragStart(kind, e); }}
+                            style={{ pointerEvents: 'auto', cursor: 'pointer' }} />
+                        <line x1={hx} y1={hy} x2={pivot[0]} y2={pivot[1]} className={'pivot-line ' + kind} style={{ pointerEvents: 'none' }} />
                         <circle
                             cx={pivot[0]}
                             cy={pivot[1]}

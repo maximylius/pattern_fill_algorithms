@@ -134,19 +134,17 @@ function updateBboxOverlayDom(svgEl: SVGSVGElement, minX: number, maxX: number, 
         const edgeY = kind === 'skew' ? bottomY : topY;
         const hx = minX + bboxWidth * xFraction;
         const hy = onEdge ? edgeY : (kind === 'skew' ? handleBottomY : handleTopY);
-        const stick = handleGroup.querySelector('.transform-handle-stick');
-        if (stick) {
-            stick.setAttribute('x1', String(hx)); stick.setAttribute('y1', String(edgeY));
-            stick.setAttribute('x2', String(hx)); stick.setAttribute('y2', String(hy));
-        }
         const hit = handleGroup.querySelector('.transform-handle-hit');
         if (hit) { hit.setAttribute('cx', String(hx)); hit.setAttribute('cy', String(hy)); }
         const text = handleGroup.querySelector('.transform-handle-symbol');
         if (text) { text.setAttribute('x', String(hx)); text.setAttribute('y', String(hy)); }
         // The pivot line's handle-end follows the handle; its far end (the pivot itself) only
-        // moves when the user drags the pivot marker directly, so it's left untouched here.
-        const pivotLine = handleGroup.querySelector('.pivot-line');
-        if (pivotLine) { pivotLine.setAttribute('x1', String(hx)); pivotLine.setAttribute('y1', String(hy)); }
+        // moves when the user drags the pivot marker/line directly, so it's left untouched here.
+        // Both the visible dashed line and its wide invisible hit-line move together.
+        for (const cls of ['.pivot-line', '.pivot-line-hit']) {
+            const pivotLine = handleGroup.querySelector(cls);
+            if (pivotLine) { pivotLine.setAttribute('x1', String(hx)); pivotLine.setAttribute('y1', String(hy)); }
+        }
     });
 }
 
@@ -2046,9 +2044,11 @@ function P_Shapes() {
             const group = svgEl.querySelector('.selected-shapes-bbox');
             const handleGroup = group?.querySelector(`.transform-handle.${drag.kind}`);
             const marker = handleGroup?.querySelector('.pivot-marker');
-            const line = handleGroup?.querySelector('.pivot-line');
             if (marker) { marker.setAttribute('cx', String(svgP.x)); marker.setAttribute('cy', String(svgP.y)); }
-            if (line) { line.setAttribute('x2', String(svgP.x)); line.setAttribute('y2', String(svgP.y)); }
+            for (const cls of ['.pivot-line', '.pivot-line-hit']) {
+                const line = handleGroup?.querySelector(cls);
+                if (line) { line.setAttribute('x2', String(svgP.x)); line.setAttribute('y2', String(svgP.y)); }
+            }
             pivotDragLastPosRef.current = [svgP.x, svgP.y];
         };
 

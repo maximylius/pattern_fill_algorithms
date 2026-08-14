@@ -580,6 +580,21 @@ for low certainty of being what's wanted).
   explicitly-selected lattice shape. Verified via Playwright: drew two non-overlapping rectangles,
   hid the second, erase-clicked exactly on its former location, then un-hid it again — it survived
   untouched (both shapes present), where before this fix it would have been silently deleted.
+- **Rotate/skew handles: removed the straight stick, made the whole pivot-line draggable.**
+  Clarification on the turn-knob work earlier this session — the two-line design (a straight stick
+  from the bbox edge to the handle, plus a separate dashed line from the handle to the pivot) wasn't
+  what was wanted; only the pivot line should exist. Removed
+  `.transform-handle-stick` entirely from `BoundingBoxOverlay.tsx` (and its now-dead position-sync
+  code in `updateBboxOverlayDom`), and bumped `.pivot-line`'s `stroke-width` from 3px to 6px to
+  match what the stick used to be. Made the line itself draggable, not just the small marker circle
+  at its end — added a `.pivot-line-hit` sibling (transparent, 24px wide) with the same
+  `onPivotDragStart` handler the marker already used, kept in sync via the same imperative
+  `setAttribute` updates `updateBboxOverlayDom`/`processPivotDrag` already apply to `.pivot-line`.
+  Verified via Playwright: `.transform-handle-stick` count is 0, `.pivot-line-hit` exists for both
+  rotate and skew, and dragging the line (via its wide hit area, not just the endpoint) leaves the
+  shape's own geometry byte-for-byte unchanged — it only relocates the pivot, going through the
+  separate `pivotDragRef` state machine, never touching `transformDragRef` (which is what actually
+  applies rotation/skew to the shape).
 
 ## Testing infrastructure
 
