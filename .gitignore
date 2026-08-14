@@ -12,6 +12,7 @@ __pycache__/
 api/*map_output.png
 api/api.log
 api/api_errors.log
+api/api_perf.log
 output/
 pattern_pngs/
 

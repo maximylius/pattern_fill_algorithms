@@ -7,19 +7,15 @@ clear question. Once the work is done, the line is removed here entirely (not tr
 — `CHANGELOG.md` is the single place finished work is described, so there's no short-form duplicate
 lingering in this file.
 
+- add keybindings to the mouswheel: to change the zoom setting when hovering over canvas. And when holding down mouse-wheel button it should allow to pan. clear?
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
 - make a more extensive audit whether frontend follows best practice coding guidelines and sketch
   out what can be improved here.
-- make the buffer handle on the bbox draggable and make the bounding box shrink and grow
-  accordingly (i think a preview is not possible as we compute the buffer only in python. but maybe
-  you can add this to the postpone feature that we want to receive a preview at some time intervals
-  to see how it would look before releasing the buffer handle. If its easy you can also include
-  that now already.)
 - the vanishing point UI should actually be connected with a line to the offset and be a bit bigger (x2).
   The same for the concentric offset point. When dragging the concentric offset point it would be
   cool if the ring borders would be visible while dragging it. The anchor point should get an Anchor icon. The concentric offset point should get an icon like the one for buffer (multiple rings). Vanishing point should get maybe something like a "V" with the narrow tip at the vanishing point and the open part pointing towards the anchor.
 - "avoid_touch" argument only exists for circle_rays and ngon. it should only be visible in UI for these two. And it should be grouped underneath the wiggle section as its only relevant there.
-- apply_geom_transforms in backend: i am not sure if we dont have a shortcoming here: they dont have pivot points defined. Lets try to make this capable of taking in the pivot points. Once they are i think it would be great to have a transform section at the bottom of the input for smart shapes that is collapsed by default. it should include the rotate, scale x and y option, skew x and y and buffer. 
+- apply_geom_transforms in backend: i am not sure if we dont have a shortcoming here: they dont have pivot points defined. Lets try to make this capable of taking in the pivot points. Once they are i think it would be great to have a transform section at the bottom of the input for smart shapes that is collapsed by default. it should include the rotate, scale x and y option, skew x and y and buffer. The origin shall be selectable from a dropdown that we have in the props panel. But we want a last option "Custom". and when this is selected we get the same input group that allows to click on the canvas or manually enter the coordinates. Ofcourse the pivot can be different between rotation, scale and skew. Also add this custom option to the props panel. 
 - when selecting a draw-line it shall open the props panel and by default have the line section expanded. same with smart shapes and modules.
 - Add a hover tooltip on the easing-function section (Reactive Input config) explaining in detail
   how it works — came up while answering the seed-hierarchy question below.
@@ -41,6 +37,11 @@ lingering in this file.
 - Reminder: the "Difference" combination op (`/api/shapes/difference`) and the new performance
   logging (lattice load / create-pattern / draw-a-line) both still need a Flask restart to
   actually work live — the dev server hasn't picked up either yet.
+- i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
+- i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
+- when I merge simple shapes of which parts are drawn with the brush tool i immeditately loose the option to modify the line attributes. Is there a way to keep this option (at least if the line was created recently enough that it is still in the undo stack?) Actually move this item to the postpone list.
+- i noticed that generaly speaking i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 
+- still the substract shape is substracting from the background lattice -  i thought you fixed that the background lattice and its center element shall be ignored.Also hidden elements shall be ignored.
 
 Where I need a decision from you before I can act, the **What I need from you** column has a
 question — reply inline after "Answer:" (or just tell me in chat) and I'll pick it back up. Rows

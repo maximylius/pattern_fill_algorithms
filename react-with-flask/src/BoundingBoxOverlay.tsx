@@ -252,10 +252,13 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
             {make_bbox_handle('s', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.maxY)}
             {make_bbox_handle('e', displayBbox.maxX, (displayBbox.minY + displayBbox.maxY) / 2)}
             {make_bbox_handle('w', displayBbox.minX, (displayBbox.minY + displayBbox.maxY) / 2)}
-            {/* Buffer (top edge, 25%), rotate (top edge, 50%), skew (bottom edge, 50%) */}
-            {!dragPreview && make_transform_handle('buffer', 0.25, '◎')}
-            {!dragPreview && make_transform_handle('rotate', 0.5, '↻', rotatePivot)}
-            {!dragPreview && make_transform_handle('skew', 0.5, '◫', skewPivot)}
+            {/* Buffer (top edge, 25%), rotate (top edge, 50%), skew (bottom edge, 50%) — hidden
+                during a corner-resize drag (dragPreview set, activeHandle null) to declutter, but
+                NOT during buffer's own drag: buffer now sets dragPreview too (its periodic
+                preview), and activeHandle !== null there tells the two conditions apart. */}
+            {(!dragPreview || activeHandle !== null) && make_transform_handle('buffer', 0.25, '◎')}
+            {(!dragPreview || activeHandle !== null) && make_transform_handle('rotate', 0.5, '↻', rotatePivot)}
+            {(!dragPreview || activeHandle !== null) && make_transform_handle('skew', 0.5, '◫', skewPivot)}
         </g>,
         svgRef
     );

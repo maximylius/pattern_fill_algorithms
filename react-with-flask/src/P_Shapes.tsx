@@ -2003,6 +2003,62 @@ function P_Shapes() {
             }
         };
 
+        /** Screen-space buffer-handle drag distance converted to SVG units, via the same
+         *  getScreenCTM().inverse() mapping processTransformDrag/the mouseup finalize both need —
+         *  correct regardless of zoom/pan. Dragging up = positive (outward) buffer. */
+        const computeBufferDragDistance = (drag: { startX: number; startY: number }, curClientX: number, curClientY: number): number => {
+            const svgEl = drawInstance.current?.node as SVGSVGElement;
+            const ctm = svgEl?.getScreenCTM();
+            if (!ctm) return 0;
+            const inv = ctm.inverse();
+            const toSvgPt = (clientX: number, clientY: number) => {
+                const pt = svgEl.createSVGPoint();
+                pt.x = clientX; pt.y = clientY;
+                return pt.matrixTransform(inv);
+            };
+            const start = toSvgPt(drag.startX, drag.startY);
+            const end = toSvgPt(curClientX, curClientY);
+            return start.y - end.y;
+        };
+
+        // Throttles the periodic buffer-preview backend call (roundtrip cost means this can't run
+        // every mousemove/rAF frame like rotate/skew's live .plot() does) — at most once every
+        // 200ms, and never a second request while one's still in flight.
+        let bufferPreviewInFlight = false;
+        let bufferPreviewLastFetchTime = 0;
+        const maybeFetchBufferPreview = (distance: number) => {
+            if (Math.abs(distance) < 0.5) { setGhostPolygons(null); setBboxDragPreview(null); return; }
+            const now = performance.now();
+            if (bufferPreviewInFlight || now - bufferPreviewLastFetchTime < 200) return;
+            bufferPreviewLastFetchTime = now;
+            bufferPreviewInFlight = true;
+            const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapesRef.current);
+            const shapesData = ids.map(id => ({
+                id, rings: shapesRef.current[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]),
+            }));
+            fetch('/api/shapes/transform', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ operation: 'buffer', shapes: shapesData, kwargs: { distance } }),
+            })
+                .then(r => r.json())
+                .then((data: { shapes?: { id: string; polygons: number[][][][] }[] }) => {
+                    // Drag may have ended (or moved past the throttle window) while this was in
+                    // flight — only apply if a buffer drag is still actually in progress.
+                    if (!transformDragRef.current || transformDragRef.current.kind !== 'buffer') return;
+                    const allPolys = (data.shapes ?? []).flatMap(s => s.polygons ?? []);
+                    setGhostPolygons(allPolys.length ? allPolys : null);
+                    if (allPolys.length === 0) { setBboxDragPreview(null); return; }
+                    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                    for (const poly of allPolys) for (const ring of poly) for (const [x, y] of ring) {
+                        if (x < minX) minX = x; if (x > maxX) maxX = x;
+                        if (y < minY) minY = y; if (y > maxY) maxY = y;
+                    }
+                    if (minX !== Infinity) setBboxDragPreview({ minX, maxX, minY, maxY });
+                })
+                .catch(err => console.error('Buffer preview failed:', err))
+                .finally(() => { bufferPreviewInFlight = false; });
+        };
+
         /** Per-shape centroid of a ShapeRings — used as the rotate/skew pivot. */
         const ringsCentroid = (rings: ShapeRings): [number, number] => {
             const pts = rings.flatMap(r => r.exterior);
@@ -2014,7 +2070,14 @@ function P_Shapes() {
 
         const processTransformDrag = (e: MouseEvent) => {
             const drag = transformDragRef.current;
-            if (!drag || drag.kind === 'buffer') return; // buffer applies once on mouseup only
+            if (!drag) return;
+            if (drag.kind === 'buffer') {
+                // No live .plot() preview (that's rotate/skew below) — a periodic (throttled)
+                // backend round-trip instead, rendered via the shared ghost-overlay mechanism.
+                // The shape itself is only actually mutated once, on mouseup.
+                maybeFetchBufferPreview(computeBufferDragDistance(drag, e.clientX, e.clientY));
+                return;
+            }
             const svgEl = drawInstance.current?.node as SVGSVGElement;
             if (!svgEl) return;
             const ctm = svgEl.getScreenCTM();
@@ -2333,8 +2396,9 @@ function P_Shapes() {
                 }
                 return;
             }
-            // Rotate/skew handles — live-preview via direct .plot(), buffer has no live preview
-            // (would need a backend round-trip per frame) and is only applied on mouseup.
+            // Rotate/skew handles live-preview via direct .plot(); buffer instead gets a
+            // throttled backend-round-trip preview (see maybeFetchBufferPreview) since it can't
+            // run every frame. All three only actually apply their change on mouseup.
             if (transformDragRef.current) {
                 transformLastMouseEventRef.current = e;
                 if (transformRafIdRef.current === null) {
@@ -2404,26 +2468,16 @@ function P_Shapes() {
                 const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapesRef.current);
 
                 if (kind === 'buffer') {
-                    // No live preview was applied — shapesRef.current still holds the untouched
-                    // geometry, so the existing async buffer helper (real backend call) is safe
-                    // to call directly; it reads current state itself and pushes its own undo.
-                    // Convert screen-space drag distance to SVG units via the same
-                    // getScreenCTM().inverse() mapping processTransformDrag uses, so it's
-                    // correct regardless of zoom/pan — dragging up = positive (outward) buffer.
-                    const svgEl = drawInstance.current?.node as SVGSVGElement;
-                    const ctm = svgEl?.getScreenCTM();
-                    let distance = 0;
-                    if (ctm && transformLastMouseEventRef.current) {
-                        const inv = ctm.inverse();
-                        const toSvgPt = (clientX: number, clientY: number) => {
-                            const pt = svgEl.createSVGPoint();
-                            pt.x = clientX; pt.y = clientY;
-                            return pt.matrixTransform(inv);
-                        };
-                        const start = toSvgPt(transformDragRef.current.startX, transformDragRef.current.startY);
-                        const end = toSvgPt(transformLastMouseEventRef.current.clientX, transformLastMouseEventRef.current.clientY);
-                        distance = start.y - end.y;
-                    }
+                    // Only the periodic preview (ghost overlay + bbox rect) was shown during the
+                    // drag — shapesRef.current still holds the untouched geometry, so the existing
+                    // async buffer helper (real backend call) is safe to call directly; it reads
+                    // current state itself and pushes its own undo. Clear the now-stale preview
+                    // immediately — the real commit below replaces the geometry shortly after.
+                    setGhostPolygons(null);
+                    setBboxDragPreview(null);
+                    const distance = transformLastMouseEventRef.current
+                        ? computeBufferDragDistance(transformDragRef.current, transformLastMouseEventRef.current.clientX, transformLastMouseEventRef.current.clientY)
+                        : 0;
                     if (Math.abs(distance) > 0.5) handleBufferSelectedRef.current?.(distance);
                 } else {
                     // Rotate/skew already live-previewed via direct .plot() against each shape's

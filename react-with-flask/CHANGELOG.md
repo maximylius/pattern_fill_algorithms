@@ -741,6 +741,34 @@ for low certainty of being what's wanted).
   server hasn't picked up the new backend route); verified the backend decorator logic directly
   via a standalone Flask test-client probe (confirms `_perf_ms` lands in the JSON body with the
   right value and the route's own status/body are otherwise untouched).
+- **Buffer handle: periodic live preview + bbox shrink/grow while dragging.** The buffer handle
+  was already draggable (mousedown → track distance → commit on mouseup), but showed nothing
+  during the drag itself — the bbox rect and shape stayed frozen until release, when the backend
+  buffer call finally landed. A true per-frame preview isn't feasible (buffer is a real Shapely
+  call, not something to reimplement client-side), so instead: `processTransformDrag`'s buffer
+  branch now computes the live drag distance every frame but only actually calls the backend at
+  most once every 200ms (and never while a previous preview call is still in flight) via a new
+  `maybeFetchBufferPreview`. The result is piped into the existing `ghostPolygons` ghost-overlay
+  mechanism (`ChainModulesPanel`/`CreatePatternPanel` already use the same one for their own live
+  previews) for the dashed preview outline, and its bounding box into `bboxDragPreview` — the same
+  state `BoundingBoxOverlay`'s corner-resize drag already uses for its own live bbox-rect resize,
+  so the buffer preview gets the "bbox shrinks/grows accordingly" behavior for free by reusing that
+  existing plumbing rather than adding a parallel one. On mouseup, the preview is cleared and the
+  existing `handleBufferSelected` commits for real, unchanged.
+  - Found and fixed a real bug this surfaced: `BoundingBoxOverlay` unconditionally hid the buffer/
+    rotate/skew handles whenever `dragPreview` was set (previously only ever true during a corner-
+    resize drag, to declutter). Buffer's own drag now sets `dragPreview` too, which would've made
+    the handle vanish out from under the user's mouse mid-drag. Fixed by also checking
+    `activeHandle !== null` (set for exactly the handle currently being dragged) — the corner-
+    resize decluttering still works (`activeHandle` stays null there), buffer/rotate/skew no
+    longer disappear during their own drag.
+  - Verified via Playwright end-to-end against the live backend: mid-drag, the bbox rect (measured
+    via `rect.bbox-rect:not(.bbox-rect-old)`, since the static "old bbox" ghost outline also
+    carries the `.bbox-rect` class) grows from the original ~150×100 to ~270×220 as the drag
+    distance increases, with a real `/api/shapes/transform` (`operation: buffer`) request per
+    preview tick, throttled — not one per mousemove/rAF frame; after mouseup, the committed shape's
+    bbox matches the last preview almost exactly, confirming the preview accurately predicts the
+    real result.
 
 ## Testing infrastructure
 
