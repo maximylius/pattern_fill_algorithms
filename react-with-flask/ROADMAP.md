@@ -16,8 +16,11 @@ lingering in this file.
 - apply_geom_transforms in backend: i am not sure if we dont have a shortcoming here: they dont have pivot points defined. Lets try to make this capable of taking in the pivot points. Once they are i think it would be great to have a transform section at the bottom of the input for smart shapes that is collapsed by default. it should include the rotate, scale x and y option, skew x and y and buffer. The origin shall be selectable from a dropdown that we have in the props panel. But we want a last option "Custom". and when this is selected we get the same input group that allows to click on the canvas or manually enter the coordinates. Ofcourse the pivot can be different between rotation, scale and skew. Also add this custom option to the props panel. 
 - when selecting a draw-line it shall open the props panel and by default have the line section expanded. same with smart shapes and modules.
 - the naming of the background lattice must also be enumerated if the name is already taken.
-- i feel that we once had way cooler shading mechanism for quadrilateral lattice than we currently do. did we accindentally overwrite them? — Couldn't diagnose from the current diff alone: comparing your dirty `quad_lattice.py` against the last commit, the actual shading math (`get_global_shading_progress`, the bilinear UV blend, `tilt_strength`, `map_width`/`cosine_loop`/`triangle_wave`) is unchanged — same formulas before and after your current rewrite. So if something looks worse, it's either from further back than the last commit (nothing to diff against), or a specific *parameter combination* that used to look different — if you can tell me which shading_mode/settings looked cooler before (or point me at an old export/screenshot), I can dig further.
-- also the auto-curvature for quad-lattice is not working anymore. its choosing a curvature way to high. Whats the issue here? the old curvature created a circle. now the curvature somehow creates a spiral. whats wrong? — **Found and fixed directly in your working copy (not committed — file still mixes your in-progress rewrite).** Root cause: your new vectorized non-shading pathway (and, redundantly, the shading pathway too) applied curvature via an inline `theta = atan2(y,x) + curvature*r` formula instead of the shared `warp_points` helper every other lattice (hex/kairo) uses. That formula rotates each point by an amount proportional to *its own distance from the world origin* — a logarithmic-spiral formula — instead of treating x as arc-length-along-the-strip and y as a radial offset from a curvature-sized circle center, which is what actually closes a flat lattice into a circle. Reproduced directly: the buggy formula put the shape's centroid ~100,000 units away from its own bounding box; after switching both pathways to call `warp_points` (already imported, unused for this), the centroid lands back inside the bbox and the shape closes into a compact ring as expected. Also found while fixing: the shading pathway's `transform_to_cell(current_uv, cell_params)` call *already* applies curvature internally (via `cell_params`'s last element), so the buggy inline formula there wasn't filling a gap — it was a second curvature warp stacked on top of an already-correctly-curved result. Removed entirely there rather than replaced. Verified: non-shading and shading paths now give consistent-order-of-magnitude radii for the same `auto_curvature` settings, and `curvature=0` (the default, most existing lattices) is completely unaffected either way.
+- Shading mechanism for quadrilateral lattice looks worse than it used to — did we accidentally
+  overwrite it? Couldn't diagnose from the diff alone (shading math unchanged since the last
+  commit), so it's either from further back than what's diffable, or a specific parameter
+  combination that used to look different. Need: which `shading_mode`/settings looked cooler
+  before, or an old export/screenshot to compare against.
 - add tooltips for all remaining smart shapes input arguments.
 - Edit Line section (PROPS panel, roadmap 2.48) needs more work: expose all of `LinePenOptions`,
   not just the current few; apply changes live on every slider drag instead of needing the Apply
@@ -32,38 +35,7 @@ lingering in this file.
   (backend already has per-cell row/col) and `/api/load-interface/lattice-elements/generate`'s
   `centered_index`. Nothing on the frontend/DOM side tracks row/col per rendered lattice-cell SVG
   element today — that part, plus the dropdown + hover-highlight UI itself, is all new work either
-  way. Needs a scoping conversation before starting.
-- Reminder: everything in `api.py` (including the spiral-lattice `return_type` fix, which lives
-  entirely there — `spiral_quad_lattice.py` itself never needed a change) still needs a Flask
-  restart to go live. kairo_lattice.py's dtype-casting crash is now fixed by your own edit
-  (explicit `float(scale)`/`float(aspect_ratio)`) — my non-in-place `x_grid = x_grid + ...` fix is
-  still there too, redundant but harmless; drop it if you'd rather keep just your version. Whole
-  file still uncommitted along with the rest of your in-progress rewrite there.
-- **Solved: "first lattice load is slow" / "too many repeated requests on load".** Root cause
-  confirmed directly (not guessed): `P_Shapes.tsx` fired 5 lattice-generate requests
-  *concurrently* (`Promise.all`) on every single app mount, to pre-warm the toolbar's lattice-
-  element picker. `LatticeElementForm`'s own live-preview also "cancelled" a stale request by
-  calling `AbortController.abort()` before firing the next one — which only stops the *client*
-  from waiting, never the *server* from still computing — so quickly trying a few lattice types
-  piled up several abandoned-but-still-running requests. Python threads don't parallelize
-  CPU-bound work (the GIL), they just thrash each other: proved directly with an isolated
-  benchmark — the same lattice call took 48.9ms solo, 358-370ms *each* when 5 ran concurrently
-  (~7x slower), back down to 44-49ms each once serialized behind a lock. Fixed on both ends:
-  `P_Shapes.tsx`'s prefetch now runs sequentially instead of via `Promise.all`;
-  `LatticeElementForm.tsx` now coalesces rapid updates (waits for the in-flight request instead
-  of abort-and-refire) instead of relying on `AbortController` to do something it can't; `api.py`
-  additionally serializes `generate_lattice_element`'s heavy work behind a lock as a backstop.
-  Also found and fixed along the way: concurrent requests could corrupt `api_perf.log`/
-  `api_errors.log` (no write-locking — found a literal torn line missing its timestamp), and
-  added a startup warm-up pass for all 6 lattice generators (pays part of the very-first-ever-call
-  cost during `flask run` startup instead of a user's first interaction). All of this needs the
-  Flask restart above to take effect — once restarted, try switching through a few lattice types
-  quickly and it should no longer bog down.
-- Explained (not a bug): renaming `wh_ratio`→`aspect_ratio` in hex_lattice.py made the Lattice
-  tab's `localStorage`-persisted custom value for the old param name orphaned — it falls back to
-  the new param's default (1.0) instead, which looks like "the scale changed" but is really just
-  your old customization no longer being recognized under its new name. Not something to fix in
-  code; just re-set the aspect ratio you want.
+  way. Needs a scoping conversation before starting. Answer: Start by doing this: you receive the background lattice from the backend and there the cells are ordered in a way so try to give each svg lattice element a proper data-row-id and data-col-id as a first step. Ah and i noticed something: in the background-lattice version you keep each lattice cell a sepearate path. but then when its inserted as dumb its get converted into a single path. i prefer it to stay individual elements but grouped and it needs an lattice id. Can you follow me? then alone from the DOM elements we can tell into which cell the centroid of our shape falls - and this shall be the default cell selected as homecell.
 - i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
 - i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
 - i noticed that generaly speaking i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 

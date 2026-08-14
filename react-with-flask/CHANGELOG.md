@@ -926,6 +926,12 @@ explicitly selected first, hidden always winning even then). Confirmed live via 
 round: inserted a lattice via "Insert Lattice Dumb", drew a Substract-mode rectangle directly over
 it covering the whole canvas, and its path data came back byte-for-byte identical — untouched.
 
+new. Explained (not a bug): renaming `wh_ratio`→`aspect_ratio` in hex_lattice.py made the Lattice
+tab's `localStorage`-persisted custom value for the old param name orphaned — it falls back to the
+new param's default (1.0) instead, which looks like "the scale changed" but is really just the old
+customization no longer being recognized under its new name. Not something to fix in code; just
+re-set the aspect ratio you want.
+
 ## Testing infrastructure
 
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers
