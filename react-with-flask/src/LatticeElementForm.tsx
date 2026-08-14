@@ -349,9 +349,11 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                     <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Parameters</Form.Label>
                     {(() => {
                         // Filter out plot and the anchor pair (rendered separately below, in the
-                        // same paired-x/y-with-reset style SmartShapeForm's offset triples use)
-                        // and reorder: auto_curvature before curvature
-                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'anchor_x' && p.name !== 'anchor_y');
+                        // same paired-x/y-with-reset style SmartShapeForm's offset triples use),
+                        // and return_type (the backend always forces this to 'list' when serving
+                        // the frontend, per api.py -- exposing it as a choice here is a no-op
+                        // control), and reorder: auto_curvature before curvature
+                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type');
                         const reordered = [...filtered];
                         const autoCurvIdx = reordered.findIndex(p => p.name === 'auto_curvature');
                         const curvIdx = reordered.findIndex(p => p.name === 'curvature');
