@@ -135,7 +135,10 @@ export default function UnifiedLayersPanel({
       </div>
 
       {/* ── Layer list ── */}
-      <div style={{ overflowY: 'auto', flex: 1 }}>
+      {/* minHeight: 0 is required here, not just flex: 1 -- flex items default to min-height:
+          auto (grow to fit content) even with flex: 1, so without this the list pushes past its
+          allotted space instead of actually scrolling, hiding whatever's below the visible part. */}
+      <div style={{ overflowY: 'auto', flex: 1, minHeight: 0 }}>
         {displayed.map((layer, displayIdx) => {
           const isActive = activeId === layer.id;
           const isImg = layer.kind === 'image';
