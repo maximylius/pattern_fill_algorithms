@@ -502,6 +502,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [hiddenShapeIds, setHiddenShapeIds] = useState<Set<ShapeId>>(new Set());
     const hiddenShapeIdsRef = useRef<Set<ShapeId>>(new Set());
     useEffect(() => { hiddenShapeIdsRef.current = hiddenShapeIds; }, [hiddenShapeIds]);
+    // Row/col/sub metadata per lattice-insert ShapeRecord id, order-aligned with that shape's own
+    // shapeInstance.rings (index i here describes rings[i]). Kept as a side-map rather than a new
+    // ShapeRecord field so lattice-specific data doesn't have to thread through createShapes'
+    // generic shape-creation pipeline (PreparedShape / setShapes / undo redo all copy ShapeRecord
+    // fields individually — adding one there means updating every one of those spots for a
+    // feature only lattice inserts use).
+    const latticeCellPositionsByShapeIdRef = useRef<Record<ShapeId, [number, number, number][]>>({});
     const bboxDragRef = useRef<{ corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: {minX: number, maxX: number, minY: number, maxY: number} } | null>(null);
     const bboxOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
     const bboxRafIdRef = useRef<number | null>(null);
@@ -3494,42 +3501,24 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         const toInsert = centerOnly ? polygons.slice(0, 1) : polygons;
         const toInsertPositions = centerOnly ? cellPositions?.slice(0, 1) : cellPositions;
 
-        // One ring per lattice cell (still one ShapeRecord/Shapes-List row/undo step — same as
-        // before — but rendered via createSvgShapeGroup so each cell is its own <path> child of
-        // a <g>, not merged into one multi-subpath <path>). Individually addressable cells are
-        // what let data-row-id/data-col-id below mean anything, and are needed later for the
-        // planned cell-hover-highlight UI (roadmap: "Lattice cell row/col binding UI").
+        // One merged multi-subpath <path> for the whole lattice (fill-rule evenodd), same as
+        // before -- NOT one <path> per cell. A large lattice can have hundreds of cells, and one
+        // DOM element with many subpaths is cheap for the browser to paint (a single element,
+        // one hit-testable region), while hundreds of separate <path> elements each carry their
+        // own DOM node, style/attribute storage, and svg.js wrapper overhead. "Which cell is
+        // this point in" is instead answered by findLatticeCellAtPoint (latticeCellIndex.ts)
+        // against the geometry + row/col/sub metadata kept in latticeCellPositionsByShapeIdRef
+        // below, not by giving every cell its own DOM element to hit-test against.
         const combinedShapeRings: ShapeRings = toInsert.map(rings => ({
             exterior: rings[0] as Point[],
             holes: rings.slice(1) as Point[][]
         }));
 
         const id = `shape_${Date.now()}`;
-        const shapeInstance = combinedShapeRings.length > 1
-            ? createSvgShapeGroup(getActiveContainer(), combinedShapeRings)
-            : createSvgShape(getActiveContainer(), combinedShapeRings);
+        const shapeInstance = createSvgShape(getActiveContainer(), combinedShapeRings);
         (shapeInstance.node as SVGElement).classList.add('lattice-shape');
-        (shapeInstance.node as SVGElement).setAttribute('data-lattice-id', id);
-        // Tag each cell's own <path> with its row/col/sub-index (e.g. kairo's 4 pentagons per
-        // cell all share row/col but differ in sub-index) so which lattice cell a point falls
-        // into is answerable straight from the DOM, without redoing the backend's row/col math.
-        // Only possible when we actually got a per-path group (>1 ring) with matching position
-        // data — a single-cell "Insert Center Element" is one <path>, tag the outer node instead.
         if (toInsertPositions && toInsertPositions.length === combinedShapeRings.length) {
-            if ('pathNodes' in shapeInstance) {
-                const nodes = (shapeInstance as { pathNodes: SVGPathElement[] }).pathNodes;
-                nodes.forEach((node, i) => {
-                    const [r, c, s] = toInsertPositions[i];
-                    node.setAttribute('data-row-id', String(r));
-                    node.setAttribute('data-col-id', String(c));
-                    node.setAttribute('data-sub-id', String(s));
-                });
-            } else if (toInsertPositions.length === 1) {
-                const [r, c, s] = toInsertPositions[0];
-                (shapeInstance.node as SVGElement).setAttribute('data-row-id', String(r));
-                (shapeInstance.node as SVGElement).setAttribute('data-col-id', String(c));
-                (shapeInstance.node as SVGElement).setAttribute('data-sub-id', String(s));
-            }
+            latticeCellPositionsByShapeIdRef.current[id] = toInsertPositions;
         }
 
         const shapeObjArr: ShapeObjItem[] = [{
