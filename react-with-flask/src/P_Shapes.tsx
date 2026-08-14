@@ -1703,11 +1703,34 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 // distance, so points.length is useless there — use the actual diagonal drag
                 // distance instead, otherwise a fast-but-real rectangle drag gets discarded as
                 // an accidental click and the selection silently does nothing.
+                // A genuine zero-movement click (mousedown+mouseup with no mousemove between --
+                // Playwright's page.mouse.click() does exactly this, and a real fast click can
+                // too) never gets past its initial single-point `points = [anchor]` from
+                // handleMouseDown, since only handleMouseMove expands it to the 4-corner array.
+                // points[2] was assumed to always exist for isRectSelection and crashed with an
+                // uncaught TypeError otherwise, aborting this handler (including the deselect
+                // logic below) before it could run.
                 const isTrivialClick = Date.now() - timestamp.t0 < 300 && (isRectSelection
-                    ? Math.hypot(points[2][0] - points[0][0], points[2][1] - points[0][1]) < 5
+                    ? points.length < 4 || Math.hypot(points[2][0] - points[0][0], points[2][1] - points[0][1]) < 5
                     : points.length < 10);
                 if (isTrivialClick) {
                     (poly.node as unknown as Element).remove();
+                    // Roadmap 2.14: a trivial click (no real drag) with a selection tool active
+                    // should clear the current selection when it didn't land on a shape --
+                    // previously this branch just discarded the temp drag-preview shape and did
+                    // nothing else, so the selection silently never cleared for
+                    // rectangle-selection/freehand-selection (click-only-selection had its own
+                    // separate handler that already did this correctly).
+                    if (shapeType.includes('selection')) {
+                        let el: Element | null = e.target as Element;
+                        let hitId: ShapeId | null = null;
+                        while (el && el !== drawingArea) {
+                            const id = elementToShapeIdRef.current.get(el);
+                            if (id) { hitId = id; break; }
+                            el = el.parentElement;
+                        }
+                        if (!hitId) selectShapes(e, []);
+                    }
                 } else {
                     // Handle substract mode (Substract Polygon) — never for a selection tool,
                     // see the matching guard in handleMouseDown above.
