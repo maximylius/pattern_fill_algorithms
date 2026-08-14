@@ -377,7 +377,13 @@ const get_discrete_zoom_class = (zoom:number)=>{
 
 
 //  TODO: make functions accept the creation and deletion of multiple shapes at once for better undo/redo performance
-function P_Shapes() {
+function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
+    // All 3 top-level pages stay permanently mounted (App.tsx toggles them via CSS display), so
+    // global window-level listeners registered here are otherwise always live even while this
+    // page is hidden -- isPageActiveRef gates the keydown handler below on whichever page is
+    // actually visible, so e.g. Ctrl+Z on /repetition doesn't silently undo a shape on /shapes.
+    const isPageActiveRef = useRef(isPageActive);
+    useEffect(() => { isPageActiveRef.current = isPageActive; }, [isPageActive]);
     const selectedVerticesRef = useRef<SVGGElement | null>(null);
     const [selectedShapeIds, setSelectedShapeIds] = useState<SelectedShapeEntry[]>([]);
     const [hoveredShapeId, setHoveredShapeId] = useState<ShapeId | number>(-1)
@@ -1190,7 +1196,10 @@ function P_Shapes() {
 
     // Register keydown listener ONCE — delegates to ref so handler is never stale
     useEffect(() => {
-        const handler = (e: KeyboardEvent) => keyHandlerRef.current(e);
+        const handler = (e: KeyboardEvent) => {
+            if (!isPageActiveRef.current) return;
+            keyHandlerRef.current(e);
+        };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
     }, []);

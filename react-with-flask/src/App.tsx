@@ -23,7 +23,7 @@ function AppContent() {
 
   return (
     <Container fluid className="flex-grow-1 d-flex flex-column" style={{ overflow: 'hidden', padding: 0, minHeight: 0 }}>
-      <Row style={rowStyle(isMain)}>       <P_ShapesWithZoom /></Row>
+      <Row style={rowStyle(isMain)}>       <P_ShapesWithZoom isPageActive={isMain} /></Row>
       <Row style={rowStyle(isRepetition)}> <P_Repetition /></Row>
       <Row style={rowStyle(isStencil)}>    <P_Stencil /></Row>
     </Container>
