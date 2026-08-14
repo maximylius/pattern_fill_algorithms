@@ -90,8 +90,23 @@ function ShapePropsPanel({
   const [lineDraft, setLineDraft] = useState<LinePenOptions | null>(null);
   useEffect(() => {
     setLineDraft(selectedLineOrigin ? (selectedLineOrigin.lineParams as unknown as LinePenOptions) : null);
+    // Auto-expand on selecting a draw-line shape (roadmap: "when selecting a draw-line it shall
+    // open the props panel and by default have the line section expanded"). Keyed on
+    // selectedLineOrigin?.skeleton, not the whole selectedLineOrigin object -- the parent builds
+    // that object fresh via an inline IIFE every render, so depending on it directly would
+    // re-force this open on every unrelated re-render, fighting a manual collapse; .skeleton is
+    // already used as the stable "did the actual line selection change" signal just above.
+    if (selectedLineOrigin) setEditLineExpanded(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLineOrigin?.skeleton]);
+  useEffect(() => {
+    // Same idea for smart shapes/modules (roadmap: "same with smart shapes and modules") --
+    // shapeName is the closest stable-ish identity signal available (no shape id prop is passed
+    // down to this component); re-selecting a different shape of the identical type won't
+    // re-trigger this, an accepted minor gap given no id is available to compare instead.
+    if (selectedSmartOrigin) setEditSmartExpanded(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSmartOrigin?.shapeName]);
   const [rotateAngle, setRotateAngle] = useState(45);
   const [scaleX, setScaleX] = useState(1);
   const [scaleY, setScaleY] = useState(1);

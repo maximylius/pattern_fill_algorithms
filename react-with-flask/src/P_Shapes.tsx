@@ -682,11 +682,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         });
     };
 
-    // When a Module (ShapeModule/chain result) is selected, open the Shapes Properties panel.
+    // When a Module (ShapeModule/chain result), a draw-line, or a smart shape is selected, open
+    // the Shapes Properties panel -- was module-only; roadmap asked for the same on line/smart
+    // shapes too, so their respective auto-expanding sections (ShapePropsPanel's editLineExpanded/
+    // editSmartExpanded) are actually visible without an extra manual tab click.
     useEffect(() => {
         if (selectedShapeIds.length !== 1) return;
         const [id] = selectedShapeIds[0];
-        if (shapes[id]?.shapeClass === 'module-shape') setActiveTab('props');
+        const rec = shapes[id];
+        if (!rec) return;
+        if (rec.shapeClass === 'module-shape' || rec.origin?.type === 'line' || rec.origin?.type === 'smart') {
+            setActiveTab('props');
+        }
     }, [selectedShapeIds, shapes]);
 
     // Prefetch smart shape data on mount so panels open instantly
