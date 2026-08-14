@@ -288,11 +288,9 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
    `useDebouncedPreview`-style hook (not a pure copy-paste — behavior isn't currently equivalent).
    Medium.
 9. ~~**`RandomizerConfigStore`'s context value isn't memoized**~~ **Fixed** — wrapped in `useMemo`.
-10. **Dead code in `components/P_Shapes/utils/line-polygon.ts`**: 4 unused helpers
-    (`ellipseSupport`, `polygonSupport`, `arcBetween`, `pointsToPathData`, ~65 lines) from an
-    abandoned approach superseded by the LUT-based `getScaledAndRotatedTip`/`getPreparedTip`. Also:
-    `getScaledAndRotatedTip` has 5 unconditional `console.log` calls on a hot path (every brush-tip
-    recompute). Small.
+10. ~~**Dead code in `components/P_Shapes/utils/line-polygon.ts`**~~ **Fixed** — removed the 4 unused
+    helpers and the 5 unconditional `console.log` calls in `getScaledAndRotatedTip` (confirmed real:
+    that function is the hot path for every brush-tip recompute while drawing).
 11. **Re-checked, claim didn't hold up**: audited every `handleMouseMove` in `P_Shapes.tsx` (7 of
     them, drawing/select/bbox-drag/pivot-drag/line-preview) — none actually contain a `console.*`
     call. The ~40 calls that do exist are all in one-shot `mousedown`/`mouseup`/`finish` handlers

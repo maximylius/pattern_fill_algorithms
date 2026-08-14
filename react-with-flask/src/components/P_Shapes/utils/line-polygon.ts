@@ -66,49 +66,6 @@ export function normalizeShapePoints(pts: Point[]): Point[] {
     return centered.map(([x, y]) => [x / maxR, y / maxR]);
 }
 
-/** Support function of rotated ellipse (a, b) at angle alpha in direction (dx, dy). */
-function ellipseSupport(a: number, b: number, alpha: number, dx: number, dy: number): number {
-    const cos = Math.cos(alpha), sin = Math.sin(alpha);
-    const u = cos * dx + sin * dy;
-    const v = -sin * dx + cos * dy;
-    return Math.sqrt((a * u) ** 2 + (b * v) ** 2);
-}
-
-/**
- * Support function of a normalized polygon tip (pts centered, max-radius = 1)
- * rotated by alpha radians and scaled by `scale`, in direction (dx, dy).
- */
-function polygonSupport(pts: Point[], alpha: number, scale: number, dx: number, dy: number): number {
-    const cos = Math.cos(alpha), sin = Math.sin(alpha);
-    let maxDot = 0;
-    for (const [x, y] of pts) {
-        // rotate point by alpha
-        const rx = cos * x - sin * y;
-        const ry = sin * x + cos * y;
-        maxDot = Math.max(maxDot, rx * dx + ry * dy);
-    }
-    return maxDot * scale;
-}
-
-/** Arc points from angle a0 toward angle passThroughAngle on the way to a1, radius r, n interior points. */
-function arcBetween(
-    cx: number, cy: number, r: number,
-    a0: number, a1: number, passThroughAngle: number,
-    n: number
-): Point[] {
-    const norm = (a: number) => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-    const s = norm(a0), e = norm(a1), m = norm(passThroughAngle);
-    const ccwSpan = e >= s ? e - s : e + 2 * Math.PI - s;
-    const mInCcw = m >= s ? m - s <= ccwSpan : m + 2 * Math.PI - s <= ccwSpan;
-    const da = mInCcw ? ccwSpan : -(2 * Math.PI - ccwSpan);
-    const pts: Point[] = [];
-    for (let k = 1; k < n; k++) {
-        const a = a0 + da * k / n;
-        pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
-    }
-    return pts;
-}
-
 /**
  * Compute the polygon outline of a brush stroke.
  * Returns polygon exterior points.
@@ -122,26 +79,21 @@ const getScaledAndRotatedTip = (opts: any): Point[] => {
     const rad = (tipRotation * Math.PI) / 180;
     let basePoints: Point[] = [];
     if (tipShape === 'star') {
-        console.log("drawing star")
         for (let i = 0; i < 10; i++) {
             const r = i % 2 === 0 ? 1 : 0.4;
             const a = (i * Math.PI) / 5;
             basePoints.push([Math.cos(a) * r, Math.sin(a) * r]);
         }
     } else if (tipShape === 'circle') {
-        console.log("drawing circle")
         for (let i = 0; i < 48; i++) {
             const a = (i * Math.PI) / 24;
             basePoints.push([Math.cos(a), Math.sin(a)]);
         }
     } else if (tipShape === 'custom') {
-        console.log("drawing custom")
         basePoints = opts.tipShapePoints || [];
     } else {
-        console.log("drawing default")
         basePoints = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
     }
-    console.log("penScale",penScaleX,penScaleY)
     return basePoints.map(([x, y]) => {
         const sx = x * penScaleX;
         const sy = y * penScaleY;
@@ -434,14 +386,6 @@ export function drawStyledLine(path: Point[], ts: number[], opts: any, tipCacheR
 
 
 
-// Hilfsfunktion: Wandelt ein Punkt-Array in einen SVG-Pfad-String um
-function pointsToPathData(points: Point[]): string {
-    if (points.length < 2) return "";
-    const [first, ...rest] = points;
-    return `M ${first[0]},${first[1]} ` + 
-           rest.map(p => `L ${p[0]},${p[1]}`).join(' ') + 
-           ' Z'; // Z schließt die Fläche, damit sie gefüllt wird
-}
 
 
 
