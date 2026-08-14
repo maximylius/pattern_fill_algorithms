@@ -41,17 +41,16 @@ def create_ngon(
     seed: Annotated[int, "Set seed to always realize the same geometry"] = None,
     plot: bool = False,
 ) -> Polygon:
-    if isinstance(seed, (float,int)):
+    if isinstance(seed, (float, int)):
         np.random.seed(int(seed))
-
     center = (anchor_x * scale, anchor_y * scale)
     levels = sorted(np.atleast_1d(rings).flatten().tolist(), reverse=True)
     r_points = [1.0] + levels + ([0.0] if not levels or levels[-1] > 0 else [])
-    # 1. Resolve Angles and Side Lengths (Full logic from original)
+    
+    # 1. Resolve Angles and Side Lengths
     target_sum = (n - 2) * 180
     angles = (angles + [None] * n)[:n]
     side_lengths = (side_lengths + [None] * n)[:n]
-
     if equiangular:
         angles = [target_sum / n] * n
     else:
@@ -61,7 +60,7 @@ def create_ngon(
         for i in undef_a: angles[i] = max(1.0, fill)
         s_total = sum(angles)
         angles = [a * target_sum / s_total for a in angles]
-
+        
     if parallel and n % 2 == 0:
         half = n // 2
         for i in range(half):
@@ -70,12 +69,11 @@ def create_ngon(
                 side_lengths[i + half] = side_lengths[i]
             elif side_lengths[i + half] is not None: 
                 side_lengths[i] = side_lengths[i + half]
-
+                
     # 2. Solve Directions and Missing Sides
     world_dirs = [0.0]
     for i in range(n - 1):
         world_dirs.append(world_dirs[-1] + (180 - angles[(i + 1) % n]))
-
     undef_s = [i for i, s in enumerate(side_lengths) if s is None]
     if equilateral:
         base = next((x for x in side_lengths if x is not None), sin(pi/n))
@@ -93,26 +91,23 @@ def create_ngon(
         gap, combined = math.sqrt(tx**2 + ty**2), math.sqrt(ux**2 + uy**2)
         fill_val = gap / combined if combined > 1e-5 else 1.0
         for i in undef_s: side_lengths[i] = max(0.1, fill_val)
-
-    # 3. Generate Vertices & Wiggle Logic
-    temp_x, temp_y = 0.0, 0.0
-    pts_raw = []
-    for i in range(n):
-        pts_raw.append((temp_x, temp_y))
-        d = side_lengths[i] * scale
-        temp_x += math.cos(math.radians(world_dirs[i])) * d * scale_x
-        temp_y += math.sin(math.radians(world_dirs[i])) * d * scale_y
+        
+    # 3. Generate Vertices & Wiggle Logic (Vectorized Vertex Creation)
+    s_arr = np.array(side_lengths) * scale
+    w_rad = np.radians(world_dirs)
     
-    # Berechne die Mitte der Form und verschiebe sie auf 'center'
-    pts_arr = np.array(pts_raw)
-    curr_center = (pts_arr.min(axis=0) + pts_arr.max(axis=0)) / 2
-    pts = (pts_arr - curr_center) + np.array(center)
-
-
+    dx_steps = np.cos(w_rad) * s_arr * scale_x
+    dy_steps = np.sin(w_rad) * s_arr * scale_y
+    
+    pts_raw = np.zeros((n, 2))
+    pts_raw[1:, 0] = np.cumsum(dx_steps[:-1])
+    pts_raw[1:, 1] = np.cumsum(dy_steps[:-1])
+    
+    curr_center = (pts_raw.min(axis=0) + pts_raw.max(axis=0)) / 2
+    pts = (pts_raw - curr_center) + np.array(center)
+    
     if len(wiggle_args) > 0:
         w_params = make_wiggly_param_variants(**wiggle_args)(n)
-        # pts[(i+1) % n], not pts[i+1] — the last edge closes the polygon back to vertex 0,
-        # and pts only has n entries (indices 0..n-1), so the unwrapped index went out of bounds.
         edges = [make_wiggly((pts[i], pts[(i+1) % n]), *w_params[i]) for i in range(n)]
         
         if avoid_touch:
@@ -120,67 +115,73 @@ def create_ngon(
                 crossing = [i for i in range(n) if any(LineString(edges[i]).crosses(LineString(edges[j])) for j in range(n) if i != j)]
                 if not crossing: break
                 for i in crossing:
-                    edges[i] = tame_curve(edges[i], 0.96**it - 0.01, 0.98**it * w_params[i][0])
-        pts = [p for e in edges for p in e[:-1]]
-    
-    pts = np.array(pts) #+ curr_center
-    if len(levels)==0 or len(levels)==1 and (1<=levels[0] or levels[0]<=0):
+                    edges[i] = tame_curve(edges[i], 0.96**it - 0.01, 0.98**it * w_params[i])
+        pts = np.array([p for e in edges for p in e[:-1]])
+        
+    if len(levels) == 0 or (len(levels) == 1 and (1 <= levels[0] or levels[0] <= 0)):
         poly = Polygon(pts)
     else:
         (xmin, ymin), (xmax, ymax) = pts.min(axis=0), pts.max(axis=0)
-        # Fokuspunkt startet in der Mitte und wird durch c_rel verschoben
+        # center is the (x, y) tuple -- adding a scalar to the whole tuple broadcasts across BOTH
+        # coordinates (numpy treats it as a length-2 array), making cpx/cpy each come out as a
+        # 2-element array instead of a scalar, and focus a (2,2) array instead of (2,). Use each
+        # axis's own component so cpx/cpy stay scalars.
         cpx = center[0] + (xmax - xmin) * concentric_offset_x
         cpy = center[1] + (ymax - ymin) * concentric_offset_y
+        focus = np.array([cpx, cpy])
         
         ring_geoms = []
         for i in range(len(r_points) - 1):
             if i % 2 == 0:
                 s_hi, s_lo = r_points[i], r_points[i+1]
-                # Skalierung erfolgt vom Fokuspunkt (cpx, cpy) aus
-                shell = s_hi * (pts - [cpx, cpy]) + [cpx, cpy]
+                shell = s_hi * (pts - focus) + focus
                 band = Polygon(shell)
                 if s_lo > 0:
-                    hole = s_lo * (pts - [cpx, cpy]) + [cpx, cpy]
-                    # .difference(), not a raw Polygon(shell, [hole]) — a duplicate (or
-                    # near-duplicate) boundary value then collapses to a safe empty band
-                    # instead of an invalid self-touching ring (shell == hole exactly).
+                    hole = s_lo * (pts - focus) + focus
                     band = band.difference(Polygon(hole))
                 if not band.is_empty:
                     ring_geoms.append(band)
-
         poly = unary_union(ring_geoms) if ring_geoms else Polygon()
-    # 4. Slicing Logic (Applied to the final polygon)
+        
+    # 4. Slicing Logic (Applied via Vectorized Bulk Unary Union Intersections)
     if cuts:
         cuts_list = sorted([cuts] if isinstance(cuts, (int, float)) else cuts, reverse=True)
         angles_list = cycle_list([cut_angles] if isinstance(cut_angles, (int, float)) else cut_angles, n=len(cuts_list))
         
-        # Calculate bounding box to ensure slices cover the whole shape
         minx, miny, maxx, maxy = poly.bounds
         diag = math.sqrt((maxx-minx)**2 + (maxy-miny)**2) * 2
         
-        sliced_geoms = []
-        # Add 1.0 and 0.0 boundaries
-        if cuts_list[0] < 1.0: cuts_list.insert(0, 1.0)
+        if cuts_list < 1.0: cuts_list.insert(0, 1.0)
         if cuts_list[-1] > 0.0: cuts_list.append(0.0)
+
+        stripes = []
+        poly_centroid = poly.centroid
 
         for i in range(len(cuts_list) - 1):
             if (i % 2 == 0) == keep_first:
-                # Map 1.0 -> maxy, 0.0 -> miny
                 h_top = miny + cuts_list[i] * (maxy - miny)
                 h_bottom = miny + cuts_list[i+1] * (maxy - miny)
 
-                # Two independently-rotated half-planes, intersected, instead of one rotated
-                # box — lets each stripe's two boundary lines take different angles (wedge/fan
-                # cuts), not just parallel bands. Ported from circle_segments' cut logic.
                 angle_top = angles_list[min(i, len(angles_list) - 1)]
                 angle_bottom = angles_list[min(i + 1, len(angles_list) - 1)]
+                
                 half_top = rotate(Polygon([(-diag, h_top), (diag, h_top), (diag, -diag), (-diag, -diag)]),
-                                   angle_top, origin=poly.centroid)
+                                   angle_top, origin=poly_centroid)
                 half_bottom = rotate(Polygon([(-diag, diag), (diag, diag), (diag, h_bottom), (-diag, h_bottom)]),
-                                      angle_bottom, origin=poly.centroid)
-                part = poly.intersection(half_top).intersection(half_bottom)
-                if not part.is_empty: sliced_geoms.append(part)
-        poly = unary_union(sliced_geoms)
+                                      angle_bottom, origin=poly_centroid)
+                
+                # Erstelle den Streifen unabhängig von der komplexen 'poly' Geometrie
+                stripe = half_top.intersection(half_bottom)
+                if not stripe.is_empty:
+                    stripes.append(stripe)
+                    
+        # Führe alle Schnitte gesammelt in C++ aus, anstatt iterativ in Python
+        if stripes:
+            poly = poly.intersection(unary_union(stripes))
+        else:
+            poly = Polygon() # Wenn kein Streifen aktiv ist, bleibt nichts übrig
 
-    if plot: GeoSeries([poly]).plot(cmap="viridis", alpha=0.6)
+    if plot: 
+        GeoSeries([poly]).plot(cmap="viridis", alpha=0.6)
     return poly
+
