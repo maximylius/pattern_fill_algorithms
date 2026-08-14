@@ -878,19 +878,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setRedoStack([]);
     };
 
+    // Just registers the DOM-node -> shapeId mapping; hover/click themselves are handled by ONE
+    // delegated listener set on the SVG root (see the "Delegated hover/click" effect below)
+    // instead of 3 listeners per shape (mouseenter/mouseleave/click) -- with potentially hundreds
+    // of shapes on canvas, that's hundreds of DOM listeners for something a single root-level
+    // listener handles just as precisely, since a bubbled event's e.target is always the actual
+    // element under the cursor regardless of where the listener is attached.
     const addHoverListeners = (shape: SvgShape, id: ShapeId) => {
         elementToShapeIdRef.current.set(shape.node, id);
-        shape.on('mouseenter', () => {
-            const currentId = elementToShapeIdRef.current.get(shape.node) ?? id;
-            setHoveredShapeId(currentId);
-        });
-        shape.on('mouseleave', () => setHoveredShapeId(-1));
-        shape.on('click', (e: Event) => {
-            // Lattice background/center elements are decorative, not selectable shapes.
-            if ((shape.node as Element).classList.contains('lattice-shape')) return;
-            const currentId = elementToShapeIdRef.current.get(shape.node) ?? id;
-            selectShapes(e as MouseEvent, [[currentId, [], []]]);
-        });
     };
 
     /** Auto-merge (roadmap: "auto merge simple shapes" toolbar toggle) — after a fresh dumb shape
@@ -1201,6 +1196,57 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         });
     }, [uniActiveId, svgIsReady]);
 
+    // Delegated hover/click — ONE listener set on the SVG root instead of 3 per shape
+    // (mouseenter/mouseleave/click), resolved via elementToShapeIdRef (walking up from e.target
+    // to the nearest registered shape node, same pattern already used for chain-picking). Uses
+    // the bubbling mouseover/mouseout (not mouseenter/mouseleave, which don't bubble and can't be
+    // delegated) plus relatedTarget to only fire "left" when actually leaving the resolved shape,
+    // not when moving between its own descendants -- e.target's hit-testing is exactly as precise
+    // as it was when each shape had its own listener, since the browser computes it the same way
+    // regardless of where the listener happens to be attached.
+    useEffect(() => {
+        const svgEl = drawInstance.current?.node as SVGSVGElement | undefined;
+        if (!svgEl || !svgIsReady) return;
+
+        const resolveShape = (target: EventTarget | null): { id: ShapeId; el: Element } | null => {
+            let el = target as Element | null;
+            while (el && el !== svgEl) {
+                const id = elementToShapeIdRef.current.get(el);
+                if (id) return { id, el };
+                el = el.parentElement;
+            }
+            return null;
+        };
+
+        const handleOver = (e: MouseEvent) => {
+            const hit = resolveShape(e.target);
+            if (hit) setHoveredShapeId(hit.id);
+        };
+        const handleOut = (e: MouseEvent) => {
+            const leaving = resolveShape(e.target);
+            if (!leaving) return;
+            const entering = resolveShape(e.relatedTarget as Element | null);
+            if (entering?.id !== leaving.id) setHoveredShapeId(-1);
+        };
+        const handleClick = (e: MouseEvent) => {
+            const hit = resolveShape(e.target);
+            if (!hit) return;
+            // Lattice background/center elements are decorative, not selectable shapes.
+            if (hit.el.classList.contains('lattice-shape')) return;
+            selectShapes(e, [[hit.id, [], []]]);
+        };
+
+        svgEl.addEventListener('mouseover', handleOver);
+        svgEl.addEventListener('mouseout', handleOut);
+        svgEl.addEventListener('click', handleClick);
+        return () => {
+            svgEl.removeEventListener('mouseover', handleOver);
+            svgEl.removeEventListener('mouseout', handleOut);
+            svgEl.removeEventListener('click', handleClick);
+        };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [svgIsReady]);
+
     // Register keydown listener ONCE — delegates to ref so handler is never stale
     useEffect(() => {
         const handler = (e: KeyboardEvent) => {
@@ -1361,6 +1407,29 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             }
         });
     }, [hoveredShapeId, shapes]);
+
+    // Selection glow — shapes newly added to the selection (not ones that were already selected,
+    // e.g. from a ctrl-click extending the selection or an unrelated re-render) get a one-shot
+    // border-glow animation (.select-flash, ~1s, see selectFlash keyframes in index.css), then the
+    // class is removed so it can play again next time that shape is newly selected. Deliberately
+    // NOT cleaned up via the effect's own return function: this effect re-runs on every
+    // selectedShapeIds change, and a cleanup tied to that would cancel an in-flight removal timer
+    // the moment anything else touches the selection within that ~1s window, then (since that
+    // later run typically finds no *newly* selected shapes) never reschedule it -- leaving the
+    // class stuck on permanently. A bare fire-and-forget setTimeout has no such failure mode;
+    // removing a class from an already-unmounted/removed node is a harmless no-op.
+    const prevSelectedIdsRef = useRef<Set<ShapeId>>(new Set());
+    useEffect(() => {
+        const currentIds = new Set(selectedShapeIds.map(([id]) => id));
+        const newlySelected = [...currentIds].filter(id => !prevSelectedIdsRef.current.has(id));
+        prevSelectedIdsRef.current = currentIds;
+        for (const id of newlySelected) {
+            const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
+            if (!node) continue;
+            node.classList.add('select-flash');
+            setTimeout(() => node.classList.remove('select-flash'), 1000);
+        }
+    }, [selectedShapeIds]);
 
     // Visibility toggling
     useEffect(() => {
