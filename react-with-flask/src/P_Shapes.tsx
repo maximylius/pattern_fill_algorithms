@@ -4,6 +4,7 @@ import { SVG } from '@svgdotjs/svg.js';
 import type { Svg } from '@svgdotjs/svg.js';
 import '@svgdotjs/svg.draw.js';
 import { Col } from 'react-bootstrap';
+import { CgSmartphoneChip } from 'react-icons/cg';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker } from './SmartShapeForm';
 import { prepareArgsForApi } from './ParameterRenderer';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
@@ -1181,6 +1182,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 g.node.style.removeProperty('--layer-color-smart');
                 g.node.style.removeProperty('--layer-color-chain');
             }
+            // --layer-opacity was hardcoded to '1' at group-creation time above with nothing
+            // ever updating it afterward -- index.css already reads it everywhere
+            // (fill-opacity: calc(0.5 * var(--layer-opacity, 1))), it just had no real control.
+            g.node.style.setProperty('--layer-opacity', String(layer.opacity ?? 1));
         }
     }, [uniLayers]);
 
@@ -5588,7 +5593,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             const allPts = allExteriorPoints(shapes[id].shapeInstance.rings);
                             const cx = allPts.reduce((s, [x]) => s + x, 0) / allPts.length;
                             const cy = allPts.reduce((s, [, y]) => s + y, 0) / allPts.length;
-                            return [cx, cy] as [number, number];
+                            const isSmart = shapes[id].shapeClass === 'smart-shape';
+                            return [cx, cy, isSmart] as [number, number, boolean];
                         });
                         const allPts = ids.flatMap(id => allExteriorPoints(shapes[id].shapeInstance.rings));
                         const gcx = allPts.reduce((s, [x]) => s + x, 0) / allPts.length;
@@ -5596,12 +5602,20 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         return (
                             <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 9 }}
                                 viewBox={`${vbX} ${vbY} ${vbSize} ${vbSize}`}>
-                                {/* X markers at each shape's centroid */}
-                                {shapeCentroids.map(([cx, cy], i) => (
-                                    <g key={i} stroke="red" strokeWidth={r * 0.15} strokeLinecap="round">
-                                        <line x1={cx - r} y1={cy - r} x2={cx + r} y2={cy + r} />
-                                        <line x1={cx + r} y1={cy - r} x2={cx - r} y2={cy + r} />
-                                    </g>
+                                {/* Centroid markers: × for dumb shapes, a chip icon for smart
+                                    shapes (roadmap 1.8) -- easier to tell shape kinds apart at a
+                                    glance in a multi-select without reading the Shapes List. */}
+                                {shapeCentroids.map(([cx, cy, isSmart], i) => (
+                                    isSmart ? (
+                                        <g key={i} transform={`translate(${cx - r}, ${cy - r}) scale(${(2 * r) / 24})`}>
+                                            <CgSmartphoneChip color="red" size={24} />
+                                        </g>
+                                    ) : (
+                                        <g key={i} stroke="red" strokeWidth={r * 0.15} strokeLinecap="round">
+                                            <line x1={cx - r} y1={cy - r} x2={cx + r} y2={cy + r} />
+                                            <line x1={cx + r} y1={cy - r} x2={cx - r} y2={cy + r} />
+                                        </g>
+                                    )
                                 ))}
                                 {/* + marker at group centroid when multiple shapes selected */}
                                 {ids.length > 1 && (

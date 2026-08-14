@@ -14,6 +14,9 @@ export interface ShapesLayerMeta {
   visible: boolean;
   collapsed: boolean;
   color: string | null;  // "r g b" space-separated (0-255), null = no color
+  opacity: number;       // 0-1, drives the --layer-opacity CSS var (index.css already reads it
+                          // everywhere, e.g. fill-opacity: calc(0.5 * var(--layer-opacity, 1)) --
+                          // it was just always hardcoded to 1 with no way to actually change it)
 }
 
 export interface ImageLayerEntry extends ImageLayer {
@@ -30,7 +33,7 @@ type LayerAction =
   | { type: 'APPLY_FILTER'; layerId: string; prevPx: ImageData | null; prevUrl: string | null; nextPx: ImageData | null; nextUrl: string | null };
 
 function makeShapesLayer(name: string): ShapesLayerMeta {
-  return { kind: 'shapes', id: uid(), name, visible: true, collapsed: false, color: null };
+  return { kind: 'shapes', id: uid(), name, visible: true, collapsed: false, color: null, opacity: 1 };
 }
 
 function makeImageLayer(name: string): ImageLayerEntry {

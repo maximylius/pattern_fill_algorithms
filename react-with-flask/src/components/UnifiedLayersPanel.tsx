@@ -311,6 +311,7 @@ export default function UnifiedLayersPanel({
                     </>
                   )}
                   {!isImg && (
+                    <>
                     <div className="d-flex align-items-center gap-1 mt-1">
                       <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Color</span>
                       <input
@@ -326,6 +327,17 @@ export default function UnifiedLayersPanel({
                         style={{ width: 28, height: 22, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer', background: 'none' }}
                       />
                     </div>
+                    <div className="d-flex align-items-center gap-1 mb-1">
+                      <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Opacity</span>
+                      <Form.Range min={0} max={1} step={0.01}
+                        value={(layer as ShapesLayerMeta).opacity ?? 1}
+                        onChange={e => onUpdateLayerProps(layer.id, { opacity: parseFloat(e.target.value) })}
+                        style={{ flex: 1 }} />
+                      <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
+                        {Math.round(((layer as ShapesLayerMeta).opacity ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    </>
                   )}
                 </div>
               )}
