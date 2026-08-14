@@ -158,14 +158,13 @@ sizes are rough. Nothing here has been acted on yet — pick what's worth doing.
    `P_ImageProcessing.tsx:413` doesn't — a plain function recreated every render, which ESLint
    confirms breaks `fitSelectedLayer`'s `useCallback` memoization at line 566. Medium (not a
    drop-in unify — `Layer` shapes differ: `anchor`/`zoom` vs. `svgX/svgY/svgW/svgH`).
-4. **Ad hoc numeric parsing bypasses the shared `NumericInput` — causes a real input bug.**
-   `ParameterRenderer.tsx`'s `NumericInput` correctly treats a lone `-`/trailing `.` as "still
-   typing"; `LatticeElementForm.tsx`, `TextToolPanel.tsx`, `ChainModulesPanel.tsx`, `P_Repetition.tsx`
-   reimplement `parseFloat`/`Number(...)` inline instead. Concrete bug:
-   `LatticeElementForm.tsx:398,404` (anchor X/Y) do `parseFloat(e.target.value) || 0` — typing `-`
-   alone parses to `NaN`, `NaN || 0` resets the field to `0` before a digit can follow, so
-   **negative anchor coordinates can't be typed via keyboard at all**. Fix: route through
-   `NumericInput` or extract its parsing logic standalone. Small (the bug) / medium (full pass).
+4. **Ad hoc numeric parsing bypasses the shared `NumericInput`.** ~~`LatticeElementForm.tsx`'s
+   anchor X/Y inputs (`parseFloat(e.target.value) || 0` — typing `-` alone parsed to `NaN`,
+   `NaN || 0` reset the field to `0` before a digit could follow, so negative anchor coordinates
+   couldn't be typed via keyboard at all) — fixed, now routes through `NumericInput`, verified live
+   via Playwright.~~ Same ad hoc `parseFloat`/`Number(...)` pattern (and likely the same class of
+   bug, not individually re-verified) still remains in `TextToolPanel.tsx`, `ChainModulesPanel.tsx`,
+   and `P_Repetition.tsx` — medium, a full consistency pass across those.
 5. **Refs mutated/read during render** (violates React's render-purity contract; flagged by
    `react-hooks/refs`) in `hooks/useImageLayers.ts:205`, `hooks/useUnifiedLayers.ts:56`,
    `components/UnifiedLayersPanel.tsx:199,317` (a ref read during render drives the displayed
