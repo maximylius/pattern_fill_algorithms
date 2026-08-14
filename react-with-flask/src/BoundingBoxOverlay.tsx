@@ -1,6 +1,6 @@
 import React, { useMemo, useEffect, useLayoutEffect, useRef, memo } from 'react';
 import { createPortal } from 'react-dom';
-import type { ShapesDict, SelectedShapeEntry } from './types';
+import type { ShapesDict, SelectedShapeEntry, ShapeId } from './types';
 import { allExteriorPoints } from './svg_shape';
 
 interface BoundingBox {
@@ -43,6 +43,13 @@ interface BoundingBoxOverlayProps {
      *  resize-handles; when vertices are actually selected, dragging one of those coincident
      *  points should move the vertex, not resize the box. */
     vertexPriority?: boolean;
+    /** Called with the currently-selected shape ids every time this overlay positions itself at
+     *  the end of the SVG root -- lets the caller promote those shapes' own DOM nodes to be even
+     *  later siblings, so a selected shape paints/hit-tests above this overlay's handles. Must be
+     *  invoked from inside the same layout effect that positions this overlay (see below) --
+     *  this effect has no dependency array and re-fires on unrelated renders too, so promoting
+     *  from a separately-scheduled effect can't reliably stay "after" it. */
+    onPromoteShapes?: (selectedIds: ShapeId[]) => void;
 }
 
 /** Compute bounding box from selected shapes */
@@ -78,6 +85,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     skewPivot,
     onPivotDragStart,
     vertexPriority,
+    onPromoteShapes,
 }) => {
     const ids = useMemo(
         () => selectedShapeIds.map(([id]) => id).filter(id => id in shapes),
@@ -105,6 +113,10 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
         } else if (g.parentNode.lastElementChild !== g) {
             g.parentNode.appendChild(g);
         }
+        // Promote selected shapes to sit even later than this overlay -- must happen right here,
+        // immediately after the above, not from a separately-scheduled effect (see the
+        // onPromoteShapes prop doc comment for why).
+        onPromoteShapes?.(ids);
     });
 
     // Set up global mouseup listener to end drag

@@ -1442,6 +1442,49 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         });
     }, [hiddenShapeIds, shapes]);
 
+    // Selected-shape z-order: promote each selected shape's own node to be the last child of the
+    // SVG root, so it paints (and hit-tests) above the bbox overlay -- SVG has no z-index, paint
+    // order is DOM order, and normally a shape lives inside its shapes-layer <g>, well before the
+    // bbox overlay's own group (which is portaled straight into the SVG root). BoundingBoxOverlay
+    // re-asserts ITSELF as the SVG root's last child in its own useLayoutEffect on every one of
+    // its renders (no dependency array -- fires on unrelated re-renders too, e.g. hover), so
+    // trying to win a "who's last" race from a separate, less-frequently-firing effect here is
+    // fundamentally unreliable. Instead, the actual DOM move happens from INSIDE that same
+    // effect via the onPromoteShapes callback below, guaranteed to run immediately after
+    // BoundingBoxOverlay positions itself, every time -- no race. This function only does the
+    // bookkeeping (recording each shape's original {parent, nextSibling} so deselecting can put
+    // it back exactly where it came from) and the actual appendChild.
+    const promotedShapeSlotsRef = useRef<Map<ShapeId, { parent: Node; nextSibling: Node | null }>>(new Map());
+    const promoteSelectedShapes = useCallback((selectedIds: ShapeId[]) => {
+        const svgRoot = drawInstance.current?.node as SVGSVGElement | undefined;
+        if (!svgRoot) return;
+        const slots = promotedShapeSlotsRef.current;
+        for (const id of selectedIds) {
+            const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
+            if (!node || !node.parentNode) continue;
+            if (!slots.has(id) && node.parentNode !== svgRoot) {
+                slots.set(id, { parent: node.parentNode, nextSibling: node.nextSibling });
+            }
+            if (svgRoot.lastElementChild !== node) svgRoot.appendChild(node);
+        }
+    }, []);
+
+    // Restoration: whenever a shape drops OUT of the selection, put it back exactly where it was
+    // (a regular useEffect is fine here -- unlike promotion, this only needs to happen once per
+    // actual deselection, not race against anything that re-fires every render).
+    useEffect(() => {
+        const slots = promotedShapeSlotsRef.current;
+        const selectedIds = new Set(selectedShapeIds.map(([id]) => id));
+        for (const [id, slot] of [...slots.entries()]) {
+            if (selectedIds.has(id)) continue;
+            const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
+            if (node && node.parentNode) {
+                slot.parent.insertBefore(node, slot.nextSibling);
+            }
+            slots.delete(id);
+        }
+    }, [selectedShapeIds]);
+
     const toggleGroupUnlock = (id: ShapeId) => {
         setUnlockedGroupIds(prev => {
             const next = new Set(prev);
@@ -5665,6 +5708,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 pivotDragLastPosRef.current = start ?? null;
                             }}
                             vertexPriority={selectVertices && selectedShapeIds.some(([, , ptids]) => ptids.length > 0)}
+                            onPromoteShapes={promoteSelectedShapes}
                         />
                     )}
                     {/* Draggable anchor/vanishing_point/concentric_offset markers for the
