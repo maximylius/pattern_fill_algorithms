@@ -638,6 +638,30 @@ for low certainty of being what's wanted).
   multi-ring `rings=[0.7, 0.4]` config (producing a standalone inner-island band), `clip=False`
   reproduces the original bug (max point ~756 units from center against a radius-650 circle) on all
   three shapes; `clip=True` (the default) bounds all three to exactly radius 650.
+- **Added "auto-merge intersecting shapes" toolbar toggle.** New icon button at the bottom of
+  `ShapeToolbar.tsx` (`autoMergeOnDraw` state, `autoMergeOnDrawRef` for the drawing-tool effects to
+  read live — the same ref-sync pattern `hiddenShapeIdsRef` already uses, needed since those effects'
+  dependency arrays don't include this new state). Only wired into the 6 real "add shapes" drawing-
+  tool finish call sites (dumb-shape drag-draw, freehand, click-poly, draw-line, click-line, plus the
+  Enter-key click-poly finish) via a new `allowAutoMerge` param on `createShapes` — explicitly *not*
+  wired into paste/duplicate or the lattice-insert helper, which also route through `createShapes`
+  but aren't "the add shapes tool." Substract mode never reaches this: its drawing handlers divert to
+  `performHoleSubtraction` before `createShapes` is ever called, so the toggle only ever fires for
+  genuine Add-mode draws. On a new dumb shape, `tryAutoMergeNewShape` iteratively finds existing dumb
+  shapes (excluding lattice-background and hidden ones) whose bbox overlaps the growing merged
+  geometry and does a real pairwise `/api/shapes/union` call for each candidate — a 1-polygon result
+  means they actually touched and gets absorbed into the running geometry; anything else (still 2+
+  separate polygons) means the bbox overlap was a false positive and that candidate is left alone. A
+  bbox check alone isn't enough (two shapes' boxes can overlap without the shapes themselves
+  touching), and Shapely already answers "did this actually merge" for free as a side effect of the
+  union call. Ends in one combined undo step (mirrors `union_shapes`' hide-old/show-new pattern), so
+  one Ctrl+Z undoes the whole absorption cascade back to the freshly-drawn, still-separate shape.
+  Verified via Playwright: two overlapping rectangles collapse to 1 shape with the toggle on (undoing
+  restores 2, undoing again removes the first draw); two non-overlapping rectangles stay separate;
+  with the toggle off, an overlapping draw no longer merges — confirming the ref-based gating actually
+  picks up a toggle flipped after the drawing-tool effects were first registered (an early version
+  read the raw `autoMergeOnDraw` state directly inside `createShapes` and silently kept using a stale
+  value, exactly the kind of bug `hiddenShapeIdsRef` was introduced for earlier this session).
 
 ## Testing infrastructure
 

@@ -455,6 +455,12 @@ function P_Shapes() {
 
     const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
     const [substractMode, setSubstractMode] = useState(false);
+    /** Toolbar toggle: newly drawn dumb shapes that intersect existing ones auto-merge via a
+     *  backend union. Only ever consulted from the "add shapes" drawing-tool finish handlers
+     *  (createShapes' allowAutoMerge param) — never applies to substract/erase/paste/lattice-insert. */
+    const [autoMergeOnDraw, setAutoMergeOnDraw] = useState(false);
+    const autoMergeOnDrawRef = useRef(false);
+    useEffect(() => { autoMergeOnDrawRef.current = autoMergeOnDraw; }, [autoMergeOnDraw]);
     const [latticeMenuOpen, setLatticeMenuOpen] = useState(false);
     const latticeMenuRef = useRef<HTMLDivElement>(null);
     const [selectVertices, setSelectVertices] = useState<boolean>(true);
@@ -870,7 +876,108 @@ function P_Shapes() {
         });
     };
 
-    const createShapes = (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType: OriginType = 'action', layerId?: string) => {
+    /** Auto-merge (roadmap: "auto merge simple shapes" toolbar toggle) — after a fresh dumb shape
+     *  is drawn with the toggle on, iteratively absorb any existing dumb shapes it actually
+     *  intersects (a real Shapely union, not just a bbox check — two bboxes can overlap without
+     *  the shapes themselves touching). One pairwise /api/shapes/union call per candidate: a
+     *  1-polygon result means they touched and got absorbed into the running geometry; anything
+     *  else (still 2+ separate polygons) means they didn't really intersect, so that candidate is
+     *  left alone. Lattice-background and hidden shapes are exempt, same as subtract/erase. Ends
+     *  with a single combined undo step (mirrors union_shapes' hide-old/show-new pattern) so one
+     *  Ctrl+Z undoes the whole cascade back to the freshly-drawn, still-separate shape. */
+    const tryAutoMergeNewShape = async (newRec: { id: ShapeId; label: string; layerId?: string; shapeInstance: SvgShape }) => {
+        const isEligible = (rec: ShapeRecord) =>
+            rec.shapeClass === 'dumb-shape' &&
+            !(rec.shapeInstance.node as Element).classList.contains('lattice-shape') &&
+            !hiddenShapeIdsRef.current.has(rec.id);
+
+        const toRawPolys = (rings: ShapeRings): Point[][][] => rings.map(({ exterior, holes }) => [exterior, ...holes]);
+        const rawBBox = (polys: Point[][][]) => {
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const rings of polys) for (const ring of rings) for (const [x, y] of ring) {
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+            }
+            return { minX, minY, maxX, maxY };
+        };
+        const overlap = (a: ReturnType<typeof rawBBox>, b: ReturnType<typeof rawBBox>) =>
+            a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+
+        let currentPolys = toRawPolys(newRec.shapeInstance.rings);
+        const absorbed: ShapeRecord[] = [];
+        const skipped = new Set<ShapeId>();
+
+        for (let guard = 0; guard < 50; guard++) {
+            const curBox = rawBBox(currentPolys);
+            const candidate = Object.values(shapesRef.current).find(rec =>
+                rec.id !== newRec.id && !absorbed.some(a => a.id === rec.id) && !skipped.has(rec.id) &&
+                isEligible(rec) && overlap(curBox, rawBBox(toRawPolys(rec.shapeInstance.rings)))
+            );
+            if (!candidate) break;
+            try {
+                const response = await fetch('/api/shapes/union', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ shapes: [{ rings: currentPolys }, { rings: toRawPolys(candidate.shapeInstance.rings) }] }),
+                });
+                const data = await response.json();
+                if (!data.polygons || data.polygons.length !== 1) { skipped.add(candidate.id); continue; }
+                currentPolys = data.polygons;
+                absorbed.push(candidate);
+            } catch (err) {
+                console.error('Auto-merge union failed:', err);
+                skipped.add(candidate.id);
+            }
+        }
+
+        if (absorbed.length === 0) return;
+
+        const mergedInstance = createSvgShape(getActiveContainer(), backendPolygonsToRings(currentPolys));
+        (mergedInstance.node as SVGElement).classList.add('dumb-shape');
+        const mergedId = `${Date.now()}_merged`;
+        addHoverListeners(mergedInstance, mergedId);
+        const mergedRecord: ShapeRecord = {
+            id: mergedId, shapeClass: 'dumb-shape', shapeInstance: mergedInstance,
+            label: newRec.label, layerId: newRec.layerId,
+        };
+
+        const sources = [{ id: newRec.id, shapeClass: 'dumb-shape', shapeInstance: newRec.shapeInstance, label: newRec.label, layerId: newRec.layerId } as ShapeRecord, ...absorbed];
+        cleanRedoStack();
+        pushUndoableAction({
+            label: 'AUTO_MERGE',
+            undo: () => {
+                mergedRecord.shapeInstance.hide();
+                sources.forEach(source => {
+                    elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
+                    source.shapeInstance.show();
+                });
+                setShapes(prev => {
+                    const next = { ...prev };
+                    delete next[mergedRecord.id];
+                    for (const source of sources) next[source.id] = source;
+                    return next;
+                });
+            },
+            redo: () => {
+                sources.forEach(source => source.shapeInstance.hide());
+                mergedRecord.shapeInstance.show();
+                elementToShapeIdRef.current.set(mergedRecord.shapeInstance.node, mergedRecord.id);
+                setShapes(prev => {
+                    const next = { ...prev, [mergedRecord.id]: mergedRecord };
+                    for (const source of sources) delete next[source.id];
+                    return next;
+                });
+            },
+        });
+        sources.forEach(source => source.shapeInstance.hide());
+        setShapes(prev => {
+            const next = { ...prev, [mergedRecord.id]: mergedRecord };
+            for (const source of sources) delete next[source.id];
+            return next;
+        });
+        setSelectedShapeIds([[mergedRecord.id, [], []]]);
+    };
+
+    const createShapes = (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType: OriginType = 'action', layerId?: string, allowAutoMerge: boolean = false) => {
         if (shapeObjArr.length === 0) return;
         if (shapeObjArr.length > 1 || !shapeObjArr[0].shapeClass.includes('selection')) {
             if (originType === 'action') {
@@ -944,6 +1051,10 @@ function P_Shapes() {
                     redo: () => createShapes(e, finalizedShapeObjArr, 'redo'),
                     discard: () => discardCreatedShapes(finalizedShapeObjArr),
                 });
+                if (allowAutoMerge && autoMergeOnDrawRef.current && preparedShapes.length === 1 && preparedShapes[0].shapeClass === 'dumb-shape') {
+                    const { finalInstance, id, label } = preparedShapes[0];
+                    void tryAutoMergeNewShape({ id, label, layerId: layerId ?? uniActiveIdRef.current, shapeInstance: finalInstance });
+                }
             }
             setCurrentShape(null);
         } else {
@@ -973,7 +1084,7 @@ function P_Shapes() {
 
     const endClickPolygon = (e: React.MouseEvent) => {
         if (currentShape) {
-            createShapes(e.nativeEvent as MouseEvent, [{ shapeInstance: currentShape, shapeClass: "dumb-shape", id: '', labelBase: 'Click' }]);
+            createShapes(e.nativeEvent as MouseEvent, [{ shapeInstance: currentShape, shapeClass: "dumb-shape", id: '', labelBase: 'Click' }], 'action', undefined, true);
             const nextPoly = drawInstance.current!.polygon() as unknown as SvgPolygon;
             nextPoly.node.classList.add('click-poly');
             setCurrentShape(nextPoly);
@@ -1375,7 +1486,7 @@ function P_Shapes() {
                             if (!shapeType.includes('selection')) {
                                 cleanRedoStack();
                             }
-                            createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }]);
+                            createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                         }
                     }
                     if (!substractMode || points.length < 3) stopDrawing(poly);
@@ -1486,7 +1597,7 @@ function P_Shapes() {
                     } else {
                         // Normal shape creation for freehand and other modes
                         console.log("create freehand shape");
-                        createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }]);
+                        createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                     }
                 }
                 poly = null;
@@ -1646,12 +1757,12 @@ function P_Shapes() {
                     console.log("Punkte nach Workaround (Anzahl):", finalPoints.length);
 
                     // 4. Übergabe an createShapes
-                    createShapes(e, [{ 
-                        shapeInstance: poly, 
-                        shapeClass: toShapeClass(shapeType), 
-                        id: '', 
-                        labelBase: toDefaultLabel(shapeType) 
-                    }]);
+                    createShapes(e, [{
+                        shapeInstance: poly,
+                        shapeClass: toShapeClass(shapeType),
+                        id: '',
+                        labelBase: toDefaultLabel(shapeType)
+                    }], 'action', undefined, true);
                 }
             }
             poly = null; anchor_x = null; anchor_y = null;
@@ -1806,7 +1917,7 @@ function P_Shapes() {
                 node.setAttribute('fill', (opts as any).color || '#555');
                 node.setAttribute('fill-rule', 'nonzero');
                 node.classList.add('dumb-shape');
-                createShapes(e, [{ shapeInstance: svgShape, shapeClass: 'dumb-shape', id: '', labelBase: 'Line', skeleton: { path: pts, timestamps: ts }, origin: { type: 'line', lineParams: { ...opts } } }]);
+                createShapes(e, [{ shapeInstance: svgShape, shapeClass: 'dumb-shape', id: '', labelBase: 'Line', skeleton: { path: pts, timestamps: ts }, origin: { type: 'line', lineParams: { ...opts } } }], 'action', undefined, true);
             }
         };
 
@@ -5017,7 +5128,7 @@ function P_Shapes() {
         if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
         if (e.key === 'Enter' && currentShape) {
-            createShapes(e, [{ shapeInstance: currentShape, shapeClass: "dumb-shape", id: '', labelBase: 'Click' }]);
+            createShapes(e, [{ shapeInstance: currentShape, shapeClass: "dumb-shape", id: '', labelBase: 'Click' }], 'action', undefined, true);
             const nextPoly = drawInstance.current!.polygon() as unknown as SvgPolygon;
             nextPoly.node.classList.add('click-poly');
             setCurrentShape(nextPoly);
@@ -5170,6 +5281,7 @@ function P_Shapes() {
                 substractMode={substractMode} setSubstractMode={setSubstractMode}
                 linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
                 shapes={shapes}
+                autoMergeOnDraw={autoMergeOnDraw} setAutoMergeOnDraw={setAutoMergeOnDraw}
             />
             )}
 

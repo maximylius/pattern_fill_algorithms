@@ -136,6 +136,8 @@ interface ShapeToolbarProps {
     linePenOptions: LinePenOptions;
     setLinePenOptions: (opts: LinePenOptions) => void;
     shapes: ShapesDict;
+    autoMergeOnDraw: boolean;
+    setAutoMergeOnDraw: (v: boolean) => void;
 }
 
 /** A two-option segmented control switching a tool between drag-drawing and click-drawing. */
@@ -175,6 +177,7 @@ export default function ShapeToolbar({
     substractMode, setSubstractMode,
     linePenOptions, setLinePenOptions,
     shapes,
+    autoMergeOnDraw, setAutoMergeOnDraw,
 }: ShapeToolbarProps) {
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
     const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection';
@@ -692,6 +695,26 @@ export default function ShapeToolbar({
                 onClick={() => setActiveTab('pattern')}>
                 <MdPattern />
             </ToolBtn>
+
+            <ToolSep />
+
+            {/* Auto-merge toggle — only ever consulted by the "add shapes" drawing-tool finish
+                handlers (createShapes' allowAutoMerge param), never substract/erase/paste. */}
+            <OverlayTrigger placement="right" overlay={<Tooltip>Auto-merge intersecting shapes {autoMergeOnDraw ? '(on)' : '(off)'}</Tooltip>}>
+                <button data-testid="tool-auto-merge"
+                    onClick={() => setAutoMergeOnDraw(!autoMergeOnDraw)}
+                    style={{
+                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
+                        color: autoMergeOnDraw ? '#0d6efd' : '#555',
+                        background: autoMergeOnDraw ? 'rgba(13,110,253,0.12)' : 'transparent',
+                    }}>
+                    <svg viewBox="0 0 16 16" width="1.1em" height="1.1em" style={{ display: 'inline-block' }}>
+                        <circle cx="6" cy="8" r="5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                        <circle cx="10" cy="8" r="5" fill="currentColor" fillOpacity="0.25" stroke="currentColor" strokeWidth="1.2" />
+                    </svg>
+                </button>
+            </OverlayTrigger>
 
         </div>
     );
