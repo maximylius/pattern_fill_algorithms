@@ -1,5 +1,6 @@
 import React, { createContext, useContext } from 'react';
-import { Form } from 'react-bootstrap';
+import { Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { MdInfoOutline } from 'react-icons/md';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -178,6 +179,30 @@ const ALL_EASING_EXTRA_KEYS = new Set(
     Object.values(EASING_EXTRA_PARAMS).flatMap(ps => ps.map(p => p.name))
 );
 
+const EASING_TOOLTIP = (
+    <Tooltip style={{ maxWidth: '22rem' }}>
+        <div className="text-start" style={{ fontSize: '0.72rem', lineHeight: 1.4 }}>
+            <div className="mb-1"><strong>How this pipeline works</strong></div>
+            <div className="mb-1">
+                1. A raw geometric position (row/col/x/y/cell index, pixel value, or area fraction —
+                depends on the reactive type above) is normalized to a 0–1 <em>progress</em> value,
+                already adjusted by the anchor field(s) if any are shown.
+            </div>
+            <div className="mb-1">
+                2. The easing function reshapes that 0–1 progress into a curve (linear, quadratic,
+                sine, step, ...) and scales the curved result into the <em>lb</em>/<em>ub</em>
+                (lowerbound/upperbound) range you set here — e.g. "ease in quad" with lb=0, ub=1
+                stays near 0 for most of the range then shoots up near the end.
+            </div>
+            <div>
+                3. The final value is <code>Start value + Factor × (eased result)</code> — Start
+                value shifts the whole output, Factor scales it, so you can reuse the same 0–1 shaped
+                curve at any offset/magnitude the target parameter needs.
+            </div>
+        </div>
+    </Tooltip>
+);
+
 function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
     const easing_fun = (value.easing_fun as string) ?? 'linear';
     const extra = EASING_EXTRA_PARAMS[easing_fun] ?? [];
@@ -207,7 +232,14 @@ function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v
         <StartValueFactorForm value={value} onChange={onChange} />
         <div className="border-top pt-2 mt-1">
             <div className="d-flex align-items-center gap-2 mb-2">
-                <span style={labelStyle}>Easing function</span>
+                <span style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                    Easing function
+                    <OverlayTrigger placement="right" overlay={EASING_TOOLTIP}>
+                        <span style={{ display: 'inline-flex', cursor: 'help' }}>
+                            <MdInfoOutline size={12} color="#888" />
+                        </span>
+                    </OverlayTrigger>
+                </span>
                 <Form.Select size="sm" value={easing_fun}
                     onChange={e => setEasing(e.target.value)}
                     style={{ fontSize: '0.73rem' }}>
