@@ -482,6 +482,29 @@ for low certainty of being what's wanted).
   `ghostPolygons`) and still has the original grey preview to sit next to. Verified via Playwright:
   `path.lattice-element` count back to normal (400 for the default lattice), `g.ghost-overlay` count
   0, curvature handle still present.
+- **Fixed the real cause of "Create Pattern button stays disabled, no preview generates"** (a
+  follow-up to the earlier silent-error-swallowing fix — that one WAS real and needed fixing, but
+  wasn't the whole story). Reproduced by simulating a genuine first load (Playwright normally
+  suppresses the dev auto-insert via a `navigator.webdriver` check — spoofed it to `false` to get
+  real shapes auto-inserted like an actual user would see): Create Pattern worked fine in that
+  state. Given how much layer/image work happened this session, tested the next likely thing —
+  added a new empty shapes layer (making it active) — and the Lattice dropdown instantly collapsed
+  to just "Background Lattice", the button went permanently disabled, with no indication why.
+  Root cause: `shapeEntries`/`shapesDataForPattern` (what `CreatePatternPanel`'s Lattice/Face-Element
+  dropdowns render and what `/api/create-pattern`'s request body is built from) were scoped to only
+  `shapes` — the currently-*active* layer's shapes (`shapesPerLayer[uniActiveId]`) — not the whole
+  project. Switching to any other layer (a fresh empty one, an image layer, ...) made the panel
+  silently believe the project had zero shapes anywhere, with nothing telling the user this was a
+  layer-scoping issue rather than a bug. Fixed by introducing `allShapesAcrossLayers` (`useMemo` over
+  `Object.values(shapesPerLayer).flatMap(d => Object.values(d))` — an aggregation pattern already
+  used elsewhere in `P_Shapes.tsx` for a different feature) and deriving `shapeEntries`,
+  `shapesDataForPattern`, *and* `loadedShapeEntries` (the MODULE tab's equivalent, which had the
+  identical bug) from it instead of the active-layer-only `shapes`. Deliberately did **not** touch
+  `activeLayerShapes` (feeds the shapes-list sidebar) — that one's correctly meant to show only the
+  active layer's shapes; this fix is scoped to the cross-layer references Pattern/Module actually
+  need. Verified via Playwright: added an empty layer, lattice dropdown still showed the real shapes
+  from the other layer, Create Pattern stayed enabled, and `/api/create-pattern` still fired
+  automatically and returned 200.
 
 ## Testing infrastructure
 

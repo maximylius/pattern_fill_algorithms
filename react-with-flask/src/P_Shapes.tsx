@@ -4000,10 +4000,24 @@ function P_Shapes() {
     }, [skewPivot, selectedShapeIds, shapes]);
     useEffect(() => { resolvedSkewPivotRef.current = resolvedSkewPivot; }, [resolvedSkewPivot]);
 
+    /** All shapes across every shapes-layer, not just the currently-active one. CreatePatternPanel
+     *  (lattice/face-element pickers) and ChainModulesPanel reference shapes by id regardless of
+     *  which layer happens to be active for drawing — scoping shapeEntries/shapesDataForPattern to
+     *  just `shapes` (the active layer only) meant switching to ANY other layer (a fresh empty
+     *  shapes layer, an image layer, ...) made those panels silently look like the project had zero
+     *  shapes. Confirmed via Playwright: adding a new empty shapes layer collapsed the Lattice
+     *  dropdown to just "Background Lattice" and permanently disabled the Create Pattern button,
+     *  with zero indication why — this is almost certainly what "still can't create a pattern,
+     *  button stays disabled" was hitting. */
+    const allShapesAcrossLayers = useMemo(
+        () => Object.values(shapesPerLayer).flatMap(d => Object.values(d)),
+        [shapesPerLayer]
+    );
+
     /** {id, label} pairs for CreatePatternPanel dropdowns */
     const shapeEntries = useMemo(
-        () => Object.values(shapes).map(s => ({ id: s.id, label: s.label ?? s.id })),
-        [shapes]
+        () => allShapesAcrossLayers.map(s => ({ id: s.id, label: s.label ?? s.id })),
+        [allShapesAcrossLayers]
     );
 
     /** Shapes layers for CreatePatternPanel output_layers dropdown */
@@ -4034,7 +4048,7 @@ function P_Shapes() {
 
     /** Reduced shape data keyed by ID: origin params for smart/module, geom rings for simple */
     const shapesDataForPattern = useMemo(
-        () => Object.values(shapes).reduce((acc, s) => {
+        () => allShapesAcrossLayers.reduce((acc, s) => {
             if (s.origin?.type === 'smart' || s.origin?.type === 'module') {
                 acc[s.id] = { id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass, origin: s.origin };
             } else {
@@ -4043,12 +4057,12 @@ function P_Shapes() {
             }
             return acc;
         }, {} as Record<string, import('./CreatePatternPanel').PatternShapeEntry>),
-        [shapes]
+        [allShapesAcrossLayers]
     );
 
     const loadedShapeEntries = useMemo(
-        () => Object.values(shapes).map(s => ({ id: s.id, label: s.label ?? s.id })),
-        [shapes]
+        () => allShapesAcrossLayers.map(s => ({ id: s.id, label: s.label ?? s.id })),
+        [allShapesAcrossLayers]
     );
 
     // shapes is already scoped to the active layer — no filter needed
