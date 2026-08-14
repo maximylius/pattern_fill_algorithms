@@ -701,10 +701,25 @@ for low certainty of being what's wanted).
     Verified directly via Python: `anchor_x=0.2, anchor_y=0.1` at `scale=650` shifts the shape's
     centroid by exactly `(130, 65)` with identical area to the unshifted shape (a pure rigid
     translate, no distortion).
-  - Found but not fixed (out of scope for what was asked): `wiggle_args` on `create_ngon` can raise
-    `ZeroDivisionError`/`IndexError` — logged live in `api/api_errors.log`. Root cause is in the
-    shared `cycle_list`/`make_wiggly_param_variants` helpers (`cycle_list` divides by `len(l)` with
-    no empty-list guard), not ngon-specific, so likely affects other wiggle-capable shapes too.
+- **Fixed the two `wiggle_args` crashes found while working on `ngon.py` above** (logged live in
+  `api/api_errors.log`), both root-caused and fixed rather than just flagged:
+  - `ZeroDivisionError` in `cycle_list(l, n)`: an explicitly-passed empty list for one of
+    `make_wiggly_param_variants`' sub-params (e.g. `seed: []`) reached `cycle_list` as `len(l)==0`,
+    dividing by zero. Fixed at the source — `make_wiggly_param_variants` now falls back to that
+    param's own default (`max_angle or [30]`, `seed or [None]`, etc.) when given an empty list,
+    same as if it had never been passed. Also hardened `cycle_list` itself to return `[]` for an
+    empty input instead of crashing, as a defensive backstop for any other caller hitting the same
+    shape — not `ngon`-specific, `make_wiggly_param_variants` is shared by every wiggle-capable
+    smart shape.
+  - `IndexError` in `ngon.py`'s own wiggle loop: `edges = [make_wiggly((pts[i], pts[i+1]), ...) for
+    i in range(n)]` never wrapped the last edge back to vertex 0 to close the polygon — `pts[i+1]`
+    at `i = n-1` reached `pts[n]`, one past the end. Fixed to `pts[(i+1) % n]`. `circle_rays.py`/
+    `circle_sectors.py` don't share this bug — their own wiggle loops build each ray/sector
+    independently from a shared apex, not as a chain of shared perimeter vertices, so there's no
+    equivalent "closing edge" to get wrong. Verified directly via Python: `wiggle_args={'seed':
+    []}` no longer raises (previously `ZeroDivisionError`); normal `wiggle_args` on `n=4` and
+    `n=6` n-gons no longer raises on the closing edge (previously `IndexError`), both producing
+    valid geometry.
 
 ## Testing infrastructure
 

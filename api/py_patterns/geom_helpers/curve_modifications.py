@@ -94,6 +94,15 @@ def make_wiggly_param_variants(
         seed:list=[None],
         max_dist:list=[None],
         ):
+    # An explicitly-passed empty list (e.g. a frontend list-editor cleared down to zero
+    # elements) used to reach cycle_list() as len(l)==0, dividing by zero. Fall back to this
+    # param's own default instead of crashing, same as if it had never been passed at all.
+    max_angle = max_angle or [30]
+    step_constrain = step_constrain or [15]
+    noise_points = noise_points or [20]
+    smoothing = smoothing or [True]
+    seed = seed or [None]
+    max_dist = max_dist or [None]
     return lambda size: [
         wiggle_param_variant for wiggle_param_variant in
         zip(

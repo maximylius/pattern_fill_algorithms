@@ -8,11 +8,6 @@ clear question. Once the work is done, the line is removed here entirely (not tr
 lingering in this file.
 
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
-- Found while fixing the n-gon items below, not yet fixed: `wiggle_args` on `create_ngon` (and
-  likely other wiggle-capable shapes, since the crash is in the shared `cycle_list`/
-  `make_wiggly_param_variants` helpers, not ngon-specific) can raise `ZeroDivisionError` or
-  `IndexError` — logged live in `api/api_errors.log` today. `cycle_list(l, n)` divides by
-  `len(l)` with no empty-list guard.
 - make a more extensive audit whether frontend follows best practice coding guidelines and sketch
   out what can be improved here.
 - make the buffer handle on the bbox draggable and make the bounding box shrink and grow
@@ -20,6 +15,12 @@ lingering in this file.
   you can add this to the postpone feature that we want to receive a preview at some time intervals
   to see how it would look before releasing the buffer handle. If its easy you can also include
   that now already.)
+- the vanishing point UI should actually be connected with a line to the offset and be a bit bigger (x2).
+  The same for the concentric offset point. When dragging the concentric offset point it would be
+  cool if the ring borders would be visible while dragging it.
+- Add a hover tooltip on the easing-function section (Reactive Input config) explaining in detail
+  how it works — came up while answering the seed-hierarchy question below.
+- add tooltips for all remaining smart shapes input arguments.
 - Edit Line section (PROPS panel, roadmap 2.48) needs more work: expose all of `LinePenOptions`,
   not just the current few; apply changes live on every slider drag instead of needing the Apply
   button (batch/condense undo entries so dragging a slider doesn't flood the undo stack — not sure
@@ -51,8 +52,8 @@ scanning it (or searching for ❓) is the whole picture — no separate summary 
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. | **Confirmed wanted** — do both, seed-reuse first, folded into the 0.8 discussion rather than treated separately. Investigated the seed-reuse part: `PatternModule.build()` (`pattern_module.py:444-455`) claims cell 0 "uses the element's natural seed" but neither half holds — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend, and cell index 0 isn't even the lattice's geometric center (the real "center cell" concept, `centered_index` in `/api/load-interface/lattice-elements/generate`, is never consulted). A real fix needs (a) the frontend sending the live-preview element's actual seed through, (b) `PatternModule` using `centered_index`. Blocked on 0.8 landing first (see below), not on you — will pick this up once that design is settled. |
 | **Randomizer / Reactive / Calc inputs** | | |
-| ❓ 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, with a per-instance-vs-per-cell distinction for wiggle seeds. | Answer: this is a real architecture question — see "Reactive-value / seed-hierarchy questions" below for the 4 specific sub-questions you asked for. |
-| ❓ 1.12 | Think through where randomness scaling should apply. | Same discussion as 0.8 above. Your idea ("maybe it's just that each hierarchy level needs a place to store a single or an array of seeds") is folded into sub-question 3 there. |
+| ❓ 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, with a per-instance-vs-per-cell distinction for wiggle seeds. | 3 of 4 sub-questions answered — see "Reactive-value / seed-hierarchy questions" below. Only #4 (`Calculation.resolve_randomizer`/`resolve_reactive` scope) still open. |
+| ❓ 1.12 | Think through where randomness scaling should apply. | Same discussion as 0.8 above — your "seed lives on the shape" answer to sub-question 3 covers this too. |
 | **Drawing tools & canvas interaction** | | |
 | new | Discuss true one-way lines (not closed polygons) for laser-cutting — every path incl. draw-line currently makes a polygon; needs a distinct visual style (e.g. dashed, red). | Answer received: represent as a true Python line (e.g. Shapely `LineString`), not a polygon. Not yet implemented — this is a real data-model addition (new shape kind alongside dumb/smart/module, new SVG rendering, new backend serialization) — flagging before starting since it touches a lot of surface area. |
 | ❓ 3.7 | Lattice: click a width/height line to modify the `nth % len` input; angle placement at the topmost-visible or leftmost element. | Answer: needs a concrete UX spec for the click-to-modify interaction — which input, what does the click do exactly? |
@@ -79,21 +80,21 @@ scanning it (or searching for ❓) is the whole picture — no separate summary 
 
 ### Reactive-value / seed-hierarchy questions (0.8 / 1.12)
 From auditing `ReactiveInput`/`Randomizer`/`Calculation` in `inputs.py` (see CHANGELOG for the bugs
-found and fixed along the way):
-1. For `rel="index"`/`"coords"` with subtype `row_col_index`/`xy`, should the two components (row+col,
-   or x+y) really share one `easing_fun`/`easing_kwargs`/`start_val`/`factor`, or does each axis need
-   its own? Right now a tuple gets fed into a scalar-expecting easing function, which only works by
-   accident for linear/identity-shaped configs.
-2. Is `anchor`'s current behavior ("row/col/x/y minus anchor, then `start_val + factor * (that)`")
-   what you actually want, or did you have something else in mind (e.g. anchor as the value at
-   progress=0, normalized against lattice extent so easing's [0,1] range means something)?
-3. On 1.12's "each hierarchy level needs a place to store a seed" idea — should that live on
-   `ReactiveInput`/`Randomizer` themselves (a new field), or on the pattern/module/shape objects that
-   *own* the inputs? The former is simpler; the latter is what'd let a cell's face element "reuse the
-   current seed" (2.46) without the input itself needing to know about hierarchy.
-4. `Calculation.resolve_randomizer`/`resolve_reactive` in `inputs.py` are still literal placeholders
-   (`return 1`, `return context.get(str(rv), 0)`) — is wiring those up in scope for the seed-hierarchy
-   work, or a separate follow-up?
+found and fixed along the way). 3 of 4 answered — only #4 still open:
+1. **Answered: share one easing config.** For `rel="index"`/`"coords"` with subtype
+   `row_col_index`/`xy`, the two components (row+col, or x+y) sharing one `easing_fun`/
+   `easing_kwargs`/`start_val`/`factor` is fine as-is — no per-axis split needed. Follow-up (see
+   untracked to-dos above): add a hover tooltip on the easing-function section explaining in
+   detail how it works — not yet done.
+2. **Answered: current behavior is correct.** `anchor`'s current behavior ("row/col/x/y minus
+   anchor, then `start_val + factor * (that)`") is what you want — no change needed.
+3. **Answered: seed lives on the shape.** Shapes have their own seed field — i.e. the seed lives
+   on the pattern/module/shape objects that *own* the inputs, not on `ReactiveInput`/`Randomizer`
+   themselves. This is what lets a cell's face element "reuse the current seed" (2.46) without the
+   input itself needing to know about hierarchy — 2.46 can move forward once this is implemented.
+4. Still open: `Calculation.resolve_randomizer`/`resolve_reactive` in `inputs.py` are still literal
+   placeholders (`return 1`, `return context.get(str(rv), 0)`) — is wiring those up in scope for
+   the seed-hierarchy work, or a separate follow-up?
 
 ## Data structures
 

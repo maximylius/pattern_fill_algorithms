@@ -111,7 +111,9 @@ def create_ngon(
 
     if len(wiggle_args) > 0:
         w_params = make_wiggly_param_variants(**wiggle_args)(n)
-        edges = [make_wiggly((pts[i], pts[i+1]), *w_params[i]) for i in range(n)]
+        # pts[(i+1) % n], not pts[i+1] — the last edge closes the polygon back to vertex 0,
+        # and pts only has n entries (indices 0..n-1), so the unwrapped index went out of bounds.
+        edges = [make_wiggly((pts[i], pts[(i+1) % n]), *w_params[i]) for i in range(n)]
         
         if avoid_touch:
             for it in range(20):

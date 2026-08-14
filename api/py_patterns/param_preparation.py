@@ -4,12 +4,13 @@ import inspect
 from typing import Iterable, get_origin
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 
-def cycle_list(l:Union[int,float,list,_np_ndarray], n:int, t:Union[list,_np_ndarray]=list) -> Union[list,_np_ndarray]: 
+def cycle_list(l:Union[int,float,list,_np_ndarray], n:int, t:Union[list,_np_ndarray]=list) -> Union[list,_np_ndarray]:
     """
-    Extends list l in a cycle pattern until reaching total length n 
+    Extends list l in a cycle pattern until reaching total length n
     """
     if n==0: return t([])
     l = list(l) if isinstance(l, (list, _np_ndarray)) else [l]
+    if len(l) == 0: return t([])
     return t((l * (n // len(l) + 1))[:n])
 
 def stretch_list(l, n:int) -> list:
