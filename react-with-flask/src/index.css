@@ -80,8 +80,13 @@ button:focus-visible {
 
 /* --- CENTRAL CONTAINER --- */
 #drawing-area > svg {
+  /* No will-change: transform here -- checked directly, nothing in the app ever actually
+     changes this element's transform (pan/zoom go through the SVG viewBox attribute, not CSS
+     transform; .smooth-zoom below is never applied by any code). will-change only pays off
+     applied briefly around something about to animate; left on permanently like this it just
+     reserves a GPU compositing layer forever for a transform that never changes -- pure cost,
+     no benefit. translateZ(0) alone already forces the layer if that's ever needed again. */
   transform: translateZ(0);
-  will-change: transform;
   transition: none;
 
   &.smooth-zoom {
