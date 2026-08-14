@@ -7,6 +7,7 @@ clear question. Once the work is done, the line is removed here entirely (not tr
 — `CHANGELOG.md` is the single place finished work is described, so there's no short-form duplicate
 lingering in this file.
 
+- make the div in which i can scroll through the layers expandable and make sure i can scrooll to the bottom. currently some stuff is lost because its always below visible part.
 - add the tooltips to the lattice creation (read them from hints of the function signature) and i think for the lattice creation input fields you are not reusing the logic of the other input fields - which you should. The only thing: the lattice input fields are not allowed to take in Randomizers, Reactive and Calc. Or maybe i am wrong here: maybe they are allowed to take in reactive for the progress field.
 - add keybindings to the mouswheel: to change the zoom setting when hovering over canvas. And when holding down mouse-wheel button it should allow to pan. clear?
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
@@ -29,16 +30,31 @@ lingering in this file.
   applies at the end, since regenerating from the stored skeleton should get the same treatment.
 - **Lattice cell row/col binding UI** — bind-to-cell → pick a lattice → pick row/column from a pair
   of dropdowns that highlight the corresponding row/column/cell on hover, auto-preselecting the cell
-  the module centroid falls in, instead of manually clicking insert-center-element. Checked whether
-  a datastructure for this already exists ("the explode function?") — no, only third-party library
-  hits. Closest existing thing: `pattern_module.py`'s `_cell_positions`/`_cell_position_for_index`
-  (backend already has per-cell row/col) and `/api/load-interface/lattice-elements/generate`'s
-  `centered_index`. Nothing on the frontend/DOM side tracks row/col per rendered lattice-cell SVG
-  element today — that part, plus the dropdown + hover-highlight UI itself, is all new work either
-  way. Needs a scoping conversation before starting. Answer: Start by doing this: you receive the background lattice from the backend and there the cells are ordered in a way so try to give each svg lattice element a proper data-row-id and data-col-id as a first step. Ah and i noticed something: in the background-lattice version you keep each lattice cell a sepearate path. but then when its inserted as dumb its get converted into a single path. i prefer it to stay individual elements but grouped and it needs an lattice id. Can you follow me? then alone from the DOM elements we can tell into which cell the centroid of our shape falls - and this shall be the default cell selected as homecell.
+  the module centroid falls in, instead of manually clicking insert-center-element.
+  **First step done**: `/api/load-interface/lattice-elements/generate` now returns a `cell_positions`
+  array (`[row, col, sub_index]` per polygon, built to survive empty-cell gaps rather than relying on
+  fragile `index // ncols` arithmetic); `handleInsertLatticeAsDumbShapes` now renders each lattice
+  cell as its own `<path data-row-id data-col-id data-sub-id>` inside a `<g data-lattice-id>` (via the
+  existing `createSvgShapeGroup`, same pattern already used for other multi-polygon shapes) instead of
+  merging all cells into one path — confirmed with you first that this stays exactly one Shapes-List
+  row/one undo step, only the DOM underneath changes. DOM structure verified live (one group, many
+  child paths, Shapes List unchanged); the actual row/col tag *values* still need a live check after
+  your next restart — the dev server hadn't picked up the backend half yet when I tested.
+  **Still not started** — the rest of your spec (auto-match by centroid as the default, a dropdown to
+  browse/override, hover-highlighting the corresponding lattice cell, click-on-canvas to override the
+  centroid guess, displaying the pick as e.g. "Hexagon Lattice El(row,col,el)", a "target" button to
+  jump into pick mode): this is real UI work on top of the tagging now in place — say when you want me
+  to start it.
 - i dont know how far we got with that but: we need to implement proper 1D lines (currently draw-lines is used to draw 2D polygons lines.). What I want is another tool called "Vector Path" and below the Draw Line tool which shall be renamed to "Brush". Make sure that the Vector Path can be used as substract shape to split polygons. So then I need a new mode (below Erase) which is called "Split Path". It has to options: default is "Add Nodes" on meaning that the split line nodes are added to the path. if thats toggle off then no nodes are added to the path. When drawing with path tool there should be a snapping happening when close to a terminal node of another path (not closed polygon). 
 - i want all tools draw-outline, brush, Vector Path, simple shapes and selection-tools should all work with either drag mode or click mode. And there should be a toggle at the bottom of the toolbar for this. This erase the need for nested menus for some of those tools.
-- i noticed that generaly speaking i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 
+- i would like the selected shape to be infront of the boundingbox handles. but the bounding box handles shall be infront of of unselected shapes. I assume that would be handled via z-index. if that easy to implement then please do it. 
+- the reactive values dont seem to work they just seem to fall back to the default values.
+- it shall not generate a new preview for pattern and not show a preview for pattern when nothing has changed since the last pattern generation.
+- i want to have the bounding box handles also for the image layer - they should allow dynamic resizing and rotation of the image layers.
+- make an overview table in a file backend_overview.md where you list all the functions that exists in the backend, what they do and where they are used.
+- is it better practice to split the api.py script into multiple sub-scripts? If so do so.
+- LOW priority after everything else from this section is done: i want methods and an interface in the image tab to load in a pattern picture and then crop the minimal extent necessary to have the complete pattern plus its repetition. Then i can use this to use this minimal picture as a blueprint. Lets work on an automatic detection function. it takes in optional arguments (n_reps_vert, n_reps_hori where the user can set upper and lower limits how often that patterns repeats but thats optional. Then there is a checkbox of list of repetition patterns that can be opted out do avoid having to try unnescessary stuff. the algorithm tries the most likely candidate first quad-lattice, parallel to axis, single rep). I created a draf for the pipeline in detect_pattern.py.
+- again LOW Pirority. But when thinking about what data infrastructure we need. what type shall our pattern actually be? It would be nice to just load it in and have to specify the number of rows and columns and the distortion that should go with it - kind of similar to the lattice input group. But it can have multiple channels to take in info (to adjust to different reactive values). Its individual tile geometry must be saved somewhere - but its saved at best to a unit cell so either a unit-square, unit-regular-hexagon, unit-regular-triangle or unit regular kairo tile.
 
 Where I need a decision from you before I can act, the **What I need from you** column has a
 question — reply inline after "Answer:" (or just tell me in chat) and I'll pick it back up. Rows
