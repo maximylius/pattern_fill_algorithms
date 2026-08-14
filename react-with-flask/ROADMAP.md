@@ -16,17 +16,17 @@ guessing wrong and redoing work.
    collapsed "Transform" section hide Scale X/Y for those specific shapes (avoids a confusing
    no-op control), or show them anyway? My default if unanswered: hide per-field whenever that
    shape doesn't actually expose that decorator param, driven off the same params list already
-   used to render everything else — least surprising, no extra bookkeeping needed.
+   used to render everything else — least surprising, no extra bookkeeping needed. Answer: we don t need to have the scale options twice - only once per smart shape is enough.
 3. **Edit Line undo-batching during slider drag**: one undo entry per whole drag session
    (mousedown-to-mouseup), or coalesce within a rolling time window regardless of drag boundaries?
    My default if unanswered: per drag session (matches how bbox-handle resize/rotate already
-   batches undo elsewhere in this app).
+   batches undo elsewhere in this app). Perfect.
 4. **Vector Path / Split Path / Brush system**: this is the single largest item left (new shape
    kind alongside dumb/smart/module, new tool, new backend serialization, snapping behavior) —
    given today's time pressure, is it fine for me to give it a first real pass once the smaller
    items are done, or would you rather scope it together in a dedicated conversation first? My
    default if unanswered: build a first pass, flag explicitly what's still rough, since deferring
-   the single biggest item indefinitely isn't obviously better than an imperfect first cut.
+   the single biggest item indefinitely isn't obviously better than an imperfect first cut. Yes try to give a first path and keep iterating over it until you are happy with it.
 
 ## new untracked to-dos (dont delete this heading)
 
@@ -35,10 +35,10 @@ clear question. Once the work is done, the line is removed here entirely (not tr
 — `CHANGELOG.md` is the single place finished work is described, so there's no short-form duplicate
 lingering in this file.
 
-- add the tooltips to the lattice creation (read them from hints of the function signature) and i think for the lattice creation input fields you are not reusing the logic of the other input fields - which you should. The only thing: the lattice input fields are not allowed to take in Randomizers, Reactive and Calc. Or maybe i am wrong here: maybe they are allowed to take in reactive for the progress field.
+- i dont think the return_type of a lattice should be expose in the Front End at all. internally always one version is used.
 - add keybindings to the mouswheel: to change the zoom setting when hovering over canvas. And when holding down mouse-wheel button it should allow to pan. clear?
 - i want that the the modal inputs for randomizer, reactive, calc, and sequence that their inputs can be again randomizer, reactive or calc. And that in calc i can refer to the shapes seed (i.e. that i have a seed for some random field of a smart shape be the smart shapes random seed + row_col_index). When going to neste modals another modal would pop up infront slightly offest so that user knows we are in nested modal here.
-- the vanishing point UI should actually be connected with a line to the offset and be a bit bigger (x2).
+- the vanishing point UI should actually be connected with a line to the offset and be a bit bigger (x3).
   The same for the concentric offset point. When dragging the concentric offset point it would be
   cool if the ring borders would be visible while dragging it. The anchor point should get an Anchor icon. The concentric offset point should get an icon like the one for buffer (multiple rings). Vanishing point should get maybe something like a "V" with the narrow tip at the vanishing point and the open part pointing towards the anchor.
 - apply_geom_transforms in backend: i am not sure if we dont have a shortcoming here: they dont have pivot points defined. Lets try to make this capable of taking in the pivot points. Once they are i think it would be great to have a transform section at the bottom of the input for smart shapes that is collapsed by default. it should include the rotate, scale x and y option, skew x and y and buffer. The origin shall be selectable from a dropdown that we have in the props panel. But we want a last option "Custom". and when this is selected we get the same input group that allows to click on the canvas or manually enter the coordinates. Ofcourse the pivot can be different between rotation, scale and skew. Also add this custom option to the props panel. 
@@ -47,7 +47,6 @@ lingering in this file.
   commit), so it's either from further back than what's diffable, or a specific parameter
   combination that used to look different. Need: which `shading_mode`/settings looked cooler
   before, or an old export/screenshot to compare against.
-- add tooltips for all remaining smart shapes input arguments.
 - Edit Line section (PROPS panel, roadmap 2.48) needs more work: expose all of `LinePenOptions`,
   not just the current few; apply changes live on every slider drag instead of needing the Apply
   button (batch/condense undo entries so dragging a slider doesn't flood the undo stack — not sure

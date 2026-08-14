@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Form, Badge } from 'react-bootstrap';
+import { Form, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import ListItemEditorModal, { type ListItemTab } from './ListItemEditorModal';
 import { type ReactiveValue, isReactiveValue } from './ReactivePicker';
 
@@ -670,16 +670,26 @@ export function ParameterRenderer({
 }: ParameterRendererProps) {
     const config = numberInputConfigs?.[param.name];
 
+    const labelContent = (
+        <label style={{ minWidth: '6rem', fontSize: '0.75rem', fontWeight: 500, opacity: disabled ? 0.5 : 1, cursor: param.description ? 'help' : undefined }}>
+            {param.name}
+            {param.type && (
+                <Badge bg="secondary" style={{ fontSize: '0.55rem', marginLeft: '3px' }}>
+                    {param.type === 'list' && param.element_type ? `list[${param.element_type}]` : param.type}
+                </Badge>
+            )}
+        </label>
+    );
+
     return (
         <div className="d-flex align-items-center gap-2 mb-2">
-            <label style={{ minWidth: '6rem', fontSize: '0.75rem', fontWeight: 500, opacity: disabled ? 0.5 : 1 }}>
-                {param.name}
-                {param.type && (
-                    <Badge bg="secondary" style={{ fontSize: '0.55rem', marginLeft: '3px' }}>
-                        {param.type === 'list' && param.element_type ? `list[${param.element_type}]` : param.type}
-                    </Badge>
-                )}
-            </label>
+            {param.description ? (
+                <OverlayTrigger placement="top" overlay={<Tooltip>{param.description}</Tooltip>}>
+                    {labelContent}
+                </OverlayTrigger>
+            ) : (
+                labelContent
+            )}
             {showMode && onModeChange && (
                 <ModeSelect mode={mode} onChange={onModeChange} />
             )}
