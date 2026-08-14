@@ -190,7 +190,7 @@ export default function ShapeToolbar({
     return (
         <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" style={{ width: '2.75rem', flexShrink: 0 }}>
 
-            <ToolBtn tip="Pan" active={shapeType === 'pan'} onClick={() => setShapeType('pan')}>
+            <ToolBtn tip="Pan" testId="tool-pan" active={shapeType === 'pan'} onClick={() => setShapeType('pan')}>
                 <MdPanTool />
             </ToolBtn>
 
@@ -700,7 +700,7 @@ export default function ShapeToolbar({
 
             {/* Auto-merge toggle — only ever consulted by the "add shapes" drawing-tool finish
                 handlers (createShapes' allowAutoMerge param), never substract/erase/paste. */}
-            <OverlayTrigger placement="right" overlay={<Tooltip>Auto-merge intersecting shapes {autoMergeOnDraw ? '(on)' : '(off)'}</Tooltip>}>
+            <OverlayTrigger placement="right" overlay={<Tooltip>Auto-merge shapes {autoMergeOnDraw ? '(on)' : '(off)'}</Tooltip>}>
                 <button data-testid="tool-auto-merge"
                     onClick={() => setAutoMergeOnDraw(!autoMergeOnDraw)}
                     style={{

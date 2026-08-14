@@ -5467,7 +5467,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     <small className="text-muted">{get_discrete_zoom_class(zoom)}</small>
                 </div>
                 {/* Canvas */}
-                <div ref={drawingAreaRef} id="drawing-area" data-testid="shapes-canvas" className={get_discrete_zoom_class(zoom)} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom } as React.CSSProperties}>
+                <div ref={drawingAreaRef} id="drawing-area" data-testid="shapes-canvas" className={get_discrete_zoom_class(zoom)} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom, cursor: isPanning ? 'grabbing' : (shapeType === 'pan' ? 'grab' : undefined) } as React.CSSProperties}>
                     {svgIsReady && drawInstance.current && (
                         <>
                         <SvgGrid
