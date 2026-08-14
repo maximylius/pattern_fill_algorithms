@@ -283,15 +283,8 @@ button:focus-visible {
     }
   }
 
-  & g.axis-ticks {
-    display: none;
-    
-    &[data-tick-spacing="25"],  &[data-tick-spacing="50"]  { display: block; opacity: clamp(0, calc(var(--zoom, 1) * 0.3 - 0.4), 1); }
-    &[data-tick-spacing="100"], &[data-tick-spacing="200"] { display: block; opacity: clamp(0, calc(var(--zoom, 1) * 0.4 - 0.1), 1); }
-    &[data-tick-spacing="300"], &[data-tick-spacing="400"],
-    &[data-tick-spacing="500"], &[data-tick-spacing="600"],
-    &[data-tick-spacing="800"], &[data-tick-spacing="1000"] { display: block; opacity: clamp(0, calc(var(--zoom, 1) * 0.2 + 0.2), 1); }
-  }
+  /* Per-level opacity is set inline in svg_grid.tsx (continuous formula keyed to
+     --zoom and each level's tick spacing) -- no CSS bucket rule needed here. */
 
   /* --- 5. GRID DOTS --- */
   & defs > pattern > circle.grid {

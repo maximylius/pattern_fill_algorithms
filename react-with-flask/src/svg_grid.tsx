@@ -168,8 +168,16 @@ function SvgGrid({
                 patterns defined above, instead of one <line> per tick position. */}
             {showGrid && zoom_classes.map((zoom_class, index) => {
                 const w = size * 2 ** index;
+                // Continuous fade keyed directly to --zoom instead of a discrete on/off bucket --
+                // each doubling of w halves the zoom needed for the same on-screen tick spacing,
+                // so the per-level slope simply doubles with index (same shape as the dot-grid's
+                // r/opacity formulas above, generalized to all 7 levels instead of a hand-picked
+                // literal list that silently missed the two coarsest levels).
+                const slope = 0.3 * 2 ** index;
+                const opacity = `clamp(0, calc(${slope} * var(--zoom, 1) - 0.4), 1)`;
                 return (
-                    <g key={`ticks-${zoom_class}`} className={`axis-ticks ${zoom_class}`} data-tick-spacing={w}>
+                    <g key={`ticks-${zoom_class}`} className={`axis-ticks ${zoom_class}`}
+                        style={{ opacity, pointerEvents: 'none' }}>
                         <rect x={-svg_units / 2} y={-tick_size / 2} width={svg_units} height={tick_size}
                             fill={`url(#x-ticks-${zoom_class})`} />
                         <rect x={-tick_size / 2} y={-svg_units / 2} width={tick_size} height={svg_units}
