@@ -4,53 +4,18 @@ import { isRandomizerValue } from './ParameterRenderer';
 import type { ReactiveValue, LayerOption } from './ReactivePicker';
 import { isReactiveValue } from './ReactivePicker';
 import ParamEditorModal from './ParamEditorModal';
+import { isCalculationValue, calcTokensToExpr } from './calcHelpers';
+import type { CalcToken, CalcTokenType, CalcTokenMode, CalculationValue } from './calcHelpers';
 
 const FUNCTIONS = ["sin", "cos", "tan", "log", "exp", "round", "abs", "sqrt", "floor", "ceil"];
 const OPERATORS = ["+", "-", "*", "/", "^"];
 
 // ---------------------------------------------------------------------------
-// Token types
+// Internal helpers
 // ---------------------------------------------------------------------------
-
-export type CalcTokenType = 'number' | 'operator' | 'function' | 'bracket' | 'variable';
-export type CalcTokenMode = 'static' | 'random' | 'reactive' | 'calc';
-
-export type CalcToken = {
-    id: string;
-    type: CalcTokenType;
-    /** static = literal, random/reactive/calc = the token's own value is itself a nested
-     *  Randomizer/ReactiveInput/Calculation (configured via a nested ParamEditorModal) instead
-     *  of a plain typed literal. */
-    mode: CalcTokenMode;
-    value: string | number | RandomizerValue | ReactiveValue | CalculationValue;
-};
 
 function isNestedValue(v: CalcToken['value']): v is RandomizerValue | ReactiveValue | CalculationValue {
     return typeof v === 'object' && v !== null;
-}
-
-// ---------------------------------------------------------------------------
-// CalculationValue — the serialisable form stored in shape args
-// ---------------------------------------------------------------------------
-
-export type CalculationValue = {
-    __calculation__: true;
-    tokens: CalcToken[];
-    /** Optional free-text expression preview for display */
-    expr?: string;
-};
-
-export function isCalculationValue(v: unknown): v is CalculationValue {
-    return (
-        !!v &&
-        typeof v === 'object' &&
-        !Array.isArray(v) &&
-        (v as Record<string, unknown>).__calculation__ === true
-    );
-}
-
-export function defaultCalculationValue(): CalculationValue {
-    return { __calculation__: true, tokens: [] };
 }
 
 function nestedValueLabel(v: RandomizerValue | ReactiveValue | CalculationValue): string {
@@ -59,15 +24,6 @@ function nestedValueLabel(v: RandomizerValue | ReactiveValue | CalculationValue)
     if (isCalculationValue(v)) return `Calc(${v.tokens.length})`;
     return 'Nested';
 }
-
-/** Build a human-readable expression string from the token list */
-export function calcTokensToExpr(tokens: CalcToken[]): string {
-    return tokens.map(t => isNestedValue(t.value) ? nestedValueLabel(t.value) : String(t.value)).join(' ');
-}
-
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
 
 function uid(): string {
     return Math.random().toString(36).slice(2);

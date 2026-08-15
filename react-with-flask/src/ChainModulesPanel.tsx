@@ -9,7 +9,7 @@ import { type ParamMode, isRandomizerValue, stripConfigIds } from './ParameterRe
 import { type RandomizersData, RandomizerPicker } from './SmartShapeForm';
 import { ReactivePicker, defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from './ReactivePicker';
 import ParamEditorModal from './ParamEditorModal';
-import { isCalculationValue, defaultCalculationValue } from './CalcPicker';
+import { isCalculationValue, defaultCalculationValue } from './calcHelpers';
 import { chainNodeToShapeModule } from './shapeModule';
 import type { ChainNodeData, ShapeModuleData } from './types';
 import { ConfigStoreContext } from './RandomizerConfigStore';

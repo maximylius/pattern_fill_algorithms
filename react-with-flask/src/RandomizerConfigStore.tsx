@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback, useMemo } from 'react';
 import type { RandomizerValue, SeqItem } from './ParameterRenderer';
 import type { ReactiveValue } from './ReactivePicker';
-import type { CalculationValue } from './CalcPicker';
+import type { CalculationValue } from './calcHelpers';
 
 // ---------------------------------------------------------------------------
 // Types

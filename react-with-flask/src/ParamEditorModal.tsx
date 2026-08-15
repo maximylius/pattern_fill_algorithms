@@ -11,7 +11,8 @@ import {
 import { RandomizerPicker } from './SmartShapeForm';
 import { ReactivePicker, isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './ReactivePicker';
 import { ConfigStoreContext, generateConfigLabel } from './RandomizerConfigStore';
-import { CalcPicker, isCalculationValue, defaultCalculationValue, type CalculationValue } from './CalcPicker';
+import { CalcPicker } from './CalcPicker';
+import { isCalculationValue, defaultCalculationValue, type CalculationValue } from './calcHelpers';
 
 // ---------------------------------------------------------------------------
 // Types
