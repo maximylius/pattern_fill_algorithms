@@ -5,7 +5,7 @@ import type { Svg } from '@svgdotjs/svg.js';
 import '@svgdotjs/svg.draw.js';
 import { Col } from 'react-bootstrap';
 import { CgSmartphoneChip } from 'react-icons/cg';
-import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker } from './SmartShapeForm';
+import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker } from './SmartShapeForm';
 import { prepareArgsForApi } from './parameterHelpers';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
 import ShapeModulePanel from './ChainModulesPanel';
@@ -28,6 +28,7 @@ import BoundingBoxOverlay from './BoundingBoxOverlay';
 import RingOverlay from './RingOverlay';
 import { findLatticeCellAtPoint } from './latticeCellIndex';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
+import CutOverlay from './CutOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
 import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
 import UnifiedLayersPanel from './components/UnifiedLayersPanel';
@@ -698,6 +699,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // SmartShapeForm (insert or update mode) — reported up via onOffsetMarkersChange, rendered
     // by OffsetPointsOverlay. null when the form is closed or the shape has none of the triples.
     const [offsetMarkers, setOffsetMarkers] = useState<OffsetMarker[] | null>(null);
+    // Draggable cut-line handles for the currently-open SmartShapeForm in 'update' mode (ROADMAP
+    // 0.3) — reported up via onCutMarkersChange, rendered by CutOverlay. null when the form is
+    // closed, editing an insert (not an already-placed shape), or the shape has < 2 cut boundaries.
+    const [cutMarkers, setCutMarkers] = useState<CutMarker[] | null>(null);
     // Draggable curvature handle for the currently-open LatticeElementForm — reported up via
     // onCurvatureHandleChange, rendered by CurvatureHandleOverlay. null when the form is closed,
     // the lattice type has no curvature param, auto_curvature is on, or nothing's built yet.
@@ -6404,6 +6409,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             shapes={shapes}
                         />
                     )}
+                    {/* Interactive cut-line handles (ROADMAP 0.3) — rendered last among the canvas
+                        overlays (after BoundingBoxOverlay/RingOverlay) so its handles portal in
+                        after theirs and sit in the foreground relative to the bbox handles. */}
+                    {svgIsReady && drawInstance.current && cutMarkers && (
+                        <CutOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            markers={cutMarkers}
+                        />
+                    )}
                 </div>
                 {/* Footer */}
                 <ShapeFooter
@@ -6508,6 +6522,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                                 preloadedWiggleDefaults={preloadedWiggleDefaults}
                                                 viewBoxCenter={viewBoxCenter}
                                                 onOffsetMarkersChange={setOffsetMarkers}
+                                                onCutMarkersChange={setCutMarkers}
                                                 selectedLineOrigin={(() => {
                                                     if (selectedShapeIds.length !== 1) return undefined;
                                                     const rec = shapes[selectedShapeIds[0][0]];

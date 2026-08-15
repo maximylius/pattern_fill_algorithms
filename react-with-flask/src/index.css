@@ -414,6 +414,37 @@ button:focus-visible {
     stroke-dasharray: 3, 3;
   }
 
+  /* --- Interactive cut-line handles (ROADMAP 0.3) --- */
+  & .cut-line {
+    stroke: #ea580c;
+    stroke-width: calc(4px / var(--zoom, 1));
+    stroke-dasharray: 3, 5;
+    opacity: 0.7;
+    fill: none;
+  }
+  & .cut-line-shifting {
+    stroke: #f97316;
+    stroke-dasharray: none;
+    opacity: 1;
+    stroke-width: calc(7px / var(--zoom, 1));
+  }
+  & .cut-midpoint-handle {
+    fill: #ffedd5;
+    stroke: #ea580c;
+    stroke-width: calc(3px / var(--zoom, 1));
+
+    &:hover  { fill: #fed7aa; }
+    &:active { fill: #fdba74; }
+  }
+  & .cut-endpoint-handle {
+    fill: #fff7ed;
+    stroke: #c2410c;
+    stroke-width: calc(4px / var(--zoom, 1));
+
+    &:hover  { fill: #ffedd5; }
+    &:active, &.cut-endpoint-active { fill: #fdba74; stroke: #9a3412; }
+  }
+
   & .offset-ring-preview-circle {
     fill: none;
     stroke: #16a34a;

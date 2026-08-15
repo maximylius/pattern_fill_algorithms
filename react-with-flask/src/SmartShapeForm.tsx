@@ -631,6 +631,12 @@ type SmartShapeFormProps = {
      *  their positions) changes, so the canvas-owning parent can render them. null when none of
      *  the offset triples are present for the current shape. */
     onOffsetMarkersChange?: (markers: OffsetMarker[] | null) => void;
+    /** Called whenever the set of draggable cut-line handles (ROADMAP 0.3) changes — one entry
+     *  per boundary in the `cuts` arg, each carrying both an axis-shift drag (the line body) and
+     *  an angle drag (its outermost-ring endpoint). null when the shape has no `cuts`/`cut_angles`
+     *  params or fewer than 2 cut boundaries (matches the backend's own "cuts only do something
+     *  with len>1" guard in circle_segments.py / apply_linear_cuts). */
+    onCutMarkersChange?: (markers: CutMarker[] | null) => void;
 };
 
 /** One draggable on-canvas marker for a center-offset triple (anchor / vanishing_point /
@@ -649,7 +655,33 @@ export type OffsetMarker = {
     rOuter?: number;
 };
 
-export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [], viewBoxCenter, onOffsetMarkersChange }: SmartShapeFormProps) {
+/** One draggable cut-line handle (ROADMAP 0.3 — interactive CircleSegment cut editing). Modeled
+ *  directly on circle_segments.py's own math: each boundary in `cuts` (sorted descending, same
+ *  as the backend's `c_sorted`) is a line at signed offset p=(v*2-1)*radius from the shape's true
+ *  center, in a frame rotated by that cut's own angle (from `cut_angles`, cycled/exploded to one
+ *  entry per boundary) plus the shape's `slice_angle`. `index` is the position within that sorted
+ *  order — cut_angles is indexed the same way by the backend, so writes must target this index,
+ *  not the boundary's position in the raw (unsorted) `cuts` array. Approximate for shapes with a
+ *  large concentric_offset or a non-zero apply_geom_transforms rotation/scale/skew (those further
+ *  transform the backend's result in ways this overlay doesn't replicate) — good enough to *drag*,
+ *  the real shape geometry always comes from the backend's own recompute on commit, exactly like
+ *  RingOverlay's existing documented approximation for `rings`. */
+export type CutMarker = {
+    key: string;
+    index: number;
+    /** Line endpoints (absolute SVG coords) on the outer boundary circle — dragging either one
+     *  rotates the cut (changes its individual cut_angle, "exploding" cut_angles to a full
+     *  per-cut list per the ROADMAP spec). */
+    x1: number; y1: number;
+    x2: number; y2: number;
+    /** Midpoint (absolute SVG coords) — dragging it shifts the cut along its own axis (changes
+     *  its `cuts` fraction), independent of the two endpoint handles. */
+    mx: number; my: number;
+    onDragAngle: (canvasX: number, canvasY: number) => void;
+    onDragPosition: (canvasX: number, canvasY: number) => void;
+};
+
+export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [], viewBoxCenter, onOffsetMarkersChange, onCutMarkersChange }: SmartShapeFormProps) {
     const [shapesData, setShapesData] = useState<SmartShapesData>({});
     const [randomizersData, setRandomizersData] = useState<RandomizersData>({});
     const [wiggleDefaults, setWiggleDefaults] = useState<ShapeParams>([]);
@@ -670,6 +702,16 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const onPreviewUpdateRef = useRef(onPreviewUpdate);
     const argsRef = useRef(args);
     const selectedShapeRef = useRef(selectedShape);
+    /** Stable refs so fetchPreview (a useCallback with an empty dep array) can auto-commit the
+     *  live-previewed geometry straight into the canvas shape in 'update' mode — see the
+     *  auto-update calls at the end of the cache-hit/in-flight/fresh-fetch branches below. This
+     *  replaces the old "press Update to apply" workflow: dragging a slider (or a canvas handle)
+     *  now updates the actual shape as soon as the debounced preview resolves; Ctrl+Z undoes it
+     *  if the user doesn't like the result, instead of a manual confirm step. */
+    const modeRef = useRef(mode);
+    const onInsertRef = useRef(onInsert);
+    useEffect(() => { modeRef.current = mode; }, [mode]);
+    useEffect(() => { onInsertRef.current = onInsert; }, [onInsert]);
     /** AbortController for any in-flight preview fetch */
     const previewAbortRef = useRef<AbortController | null>(null);
     /** Cache key (serialised body) of the last completed preview */
@@ -827,11 +869,21 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             const bodyObj = { shape_name: shapeName, args: prepareArgsForApi(currentArgs) };
             try { key = JSON.stringify(bodyObj); } catch { key = ''; }
 
+            // Auto-apply a freshly resolved preview straight onto the canvas shape when this
+            // panel is editing an already-placed shape ('update' mode) — no more separate
+            // "Update" click. Only fires in update mode; insert mode still requires Insert.
+            const autoCommitIfUpdate = (polygons: number[][][][]) => {
+                if (modeRef.current === 'update' && polygons.length > 0) {
+                    onInsertRef.current(polygons, '', false, shapeName, currentArgs);
+                }
+            };
+
             // ── Cache hit ─────────────────────────────────────────────────────
             if (key && key === lastPreviewKeyRef.current && lastPreviewResultRef.current) {
                 const cached = lastPreviewResultRef.current;
                 setCurrentPolygons(cached.polygons);
                 onPreviewUpdateRef.current(cached.polygons);
+                autoCommitIfUpdate(cached.polygons);
                 return;
             }
 
@@ -845,6 +897,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         onPreviewUpdateRef.current(result.polygons);
                         if (result.realizations && Object.keys(result.realizations).length > 0)
                             setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
+                        autoCommitIfUpdate(result.polygons);
                     }
                 } catch { /* aborted */ } finally { setIsLoading(false); }
                 return;
@@ -888,6 +941,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         onPreviewUpdateRef.current(result.polygons);
                         if (result.realizations && Object.keys(result.realizations).length > 0)
                             setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
+                        autoCommitIfUpdate(result.polygons);
                     }
                 }
             } catch (e) {
@@ -1134,6 +1188,91 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     }, [offsetMarkers, onOffsetMarkersChange]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => () => { onOffsetMarkersChange?.(null); }, []);
+
+    // Draggable cut-line handles (ROADMAP 0.3) — see CutMarker's own doc comment for the math.
+    // Writes go through handleArgChange -> setArgs -> the existing debounced fetchPreview, which
+    // (in 'update' mode, per the autoCommitIfUpdate change above) auto-applies to the canvas shape
+    // once the drag settles, and undoes as a single Ctrl+Z step exactly like any other param edit —
+    // no bespoke commit/undo path needed here, this plugs straight into that generic mechanism.
+    const cutMarkers = useMemo<CutMarker[] | null>(() => {
+        const cutsRaw = args['cuts'];
+        const cutsList = typeof cutsRaw === 'number' ? [cutsRaw]
+            : Array.isArray(cutsRaw) ? cutsRaw.filter((v): v is number => typeof v === 'number')
+            : [];
+        if (cutsList.length < 2) return null;
+        const sorted = [...cutsList].sort((a, b) => b - a);
+        const anglesRaw = args['cut_angles'];
+        const anglesList = typeof anglesRaw === 'number' ? [anglesRaw]
+            : Array.isArray(anglesRaw) ? anglesRaw.filter((v): v is number => typeof v === 'number')
+            : [0];
+        const sliceAngleDeg = typeof args['slice_angle'] === 'number' ? args['slice_angle'] as number : 0;
+        const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
+        const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
+        const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+
+        const commitPosition = (index: number, newP: number) => {
+            const newValue = Math.max(0, Math.min(1, (newP / rOuter + 1) / 2));
+            const newSorted = [...sorted];
+            newSorted[index] = newValue;
+            const newArgs = { ...argsRef.current, cuts: newSorted };
+            setArgs(newArgs);
+            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
+        };
+        const commitAngle = (index: number, newCombinedAngleDeg: number) => {
+            const exploded: number[] = [];
+            for (let i = 0; i < sorted.length; i++) exploded.push(anglesList[i % anglesList.length] ?? 0);
+            exploded[index] = newCombinedAngleDeg - sliceAngleDeg;
+            const newArgs = { ...argsRef.current, cut_angles: exploded };
+            setArgs(newArgs);
+            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
+        };
+
+        return sorted.map((v, i) => {
+            const p = (v * 2 - 1) * rOuter;
+            const halfLen = Math.sqrt(Math.max(rOuter * rOuter - p * p, 0));
+            const combinedAngleRad = ((anglesList[i % anglesList.length] ?? 0) + sliceAngleDeg) * Math.PI / 180;
+            const cosA = Math.cos(combinedAngleRad), sinA = Math.sin(combinedAngleRad);
+            const rot = (lx: number, ly: number) => ({
+                x: lx * cosA - ly * sinA + anchorAbsX,
+                y: lx * sinA + ly * cosA + anchorAbsY,
+            });
+            const e1 = rot(halfLen, p);
+            const e2 = rot(-halfLen, p);
+            const mid = rot(0, p);
+            return {
+                key: `cut-${i}`,
+                index: i,
+                x1: e1.x, y1: e1.y, x2: e2.x, y2: e2.y, mx: mid.x, my: mid.y,
+                onDragAngle: (canvasX: number, canvasY: number) => {
+                    const dx = canvasX - anchorAbsX, dy = canvasY - anchorAbsY;
+                    const draggedAngle = Math.atan2(dy, dx);
+                    const originalLocalAngle = Math.atan2(p, halfLen);
+                    const newCombinedAngleDeg = (draggedAngle - originalLocalAngle) * 180 / Math.PI;
+                    commitAngle(i, newCombinedAngleDeg);
+                },
+                onDragPosition: (canvasX: number, canvasY: number) => {
+                    const dx = canvasX - anchorAbsX, dy = canvasY - anchorAbsY;
+                    // Inverse-rotate back into the pre-angle local frame; the local y-coordinate
+                    // there is the signed offset p this cut boundary sits at.
+                    const newP = -dx * sinA + dy * cosA;
+                    commitPosition(i, newP);
+                },
+            };
+        });
+        // fetchPreview/commitPosition/commitAngle intentionally omitted — same reasoning as
+        // offsetMarkers above: they only read refs at call time, so their identity doesn't affect
+        // what cutMarkers computes, and including them would recreate the "Maximum update depth
+        // exceeded" loop already documented there.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [args, rOuter]);
+
+    useEffect(() => {
+        onCutMarkersChange?.(cutMarkers);
+    }, [cutMarkers, onCutMarkersChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => () => { onCutMarkersChange?.(null); }, []);
 
     return (
         <ReactiveLayersContext.Provider value={{ imageLayers, shapeLayers }}>
@@ -1440,32 +1579,41 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             title="Save current configuration as preset">
                             <MdBookmarkAdd />
                         </Button>
-                        <Button variant="primary" size="sm" className="flex-grow-1"
-                            disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
-                            onClick={() => {
-                                const label = instanceName || selectedShape;
-                                onInsert(currentPolygons, label, false, selectedShape, args);
-                                // Refresh the suggestion right away so a second Insert in a row (same
-                                // shape/args, nothing else changed) gets "...N 2", not a stale "...N 1"
-                                // that would otherwise collide and get double-numbered on the next click.
-                                if (mode === 'insert') {
+                        {/* 'update' mode no longer needs an explicit Update click — any args change
+                            (including a canvas handle drag) auto-commits onto the shape as soon as
+                            its debounced preview resolves (see autoCommitIfUpdate in fetchPreview
+                            above); Ctrl+Z undoes an unwanted result instead of a manual confirm step.
+                            Only 'insert' mode still needs an explicit action to place a new shape. */}
+                        {mode === 'insert' && (
+                            <Button variant="primary" size="sm" className="flex-grow-1"
+                                disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
+                                onClick={() => {
+                                    const label = instanceName || selectedShape;
+                                    onInsert(currentPolygons, label, false, selectedShape, args);
+                                    // Refresh the suggestion right away so a second Insert in a row (same
+                                    // shape/args, nothing else changed) gets "...N 2", not a stale "...N 1"
+                                    // that would otherwise collide and get double-numbered on the next click.
                                     setInstanceName(nextShapeLabel(instanceLabelBase(selectedShape, args), [...existingLabels, label]));
-                                }
-                            }}>
-                            {mode === 'update' ? 'Update' : 'Insert'}
-                        </Button>
-                        <Button variant="outline-primary" size="sm" className="flex-grow-1"
-                            disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
-                            title={mode === 'update' ? 'Update as plain polygon, discarding smart connections' : 'Insert as plain polygon, discarding smart connections'}
-                            onClick={() => {
-                                const label = instanceName || selectedShape;
-                                onInsert(currentPolygons, toDumbLabel(label), true);
-                                if (mode === 'insert') {
+                                }}>
+                                Insert
+                            </Button>
+                        )}
+                        {/* 'Update Dumb' removed — redundant with ShapePropsPanel's "Convert to
+                            Dumb"/"Copy as Dumb" buttons, which already cover discarding smart
+                            connections for an already-placed shape. 'Insert Dumb' is kept since
+                            insert mode has no equivalent placed-shape panel yet to offer that. */}
+                        {mode === 'insert' && (
+                            <Button variant="outline-primary" size="sm" className="flex-grow-1"
+                                disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
+                                title="Insert as plain polygon, discarding smart connections"
+                                onClick={() => {
+                                    const label = instanceName || selectedShape;
+                                    onInsert(currentPolygons, toDumbLabel(label), true);
                                     setInstanceName(nextShapeLabel(instanceLabelBase(selectedShape, args), [...existingLabels, label]));
-                                }
-                            }}>
-                            {mode === 'update' ? 'Update Dumb' : 'Insert Dumb'}
-                        </Button>
+                                }}>
+                                Insert Dumb
+                            </Button>
+                        )}
                     </div>
                 </>
             )}
