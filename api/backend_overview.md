@@ -115,7 +115,300 @@ Not imported by `func_interface.py` at all. Its `create_spiral_hex_lattice(...)`
 
 ---
 
-## Remaining sections (not yet covered — `api.py`, `py_patterns/models/`, `py_patterns/smart_shapes/`, and the top-level `py_patterns/*.py` pipelines)
+## `py_patterns/` top-level pipeline modules
 
-Left for a follow-up pass — flagging honestly rather than guessing. The sections above
-(`geom_helpers/`, `lattices/`) are complete and verified against the actual codebase.
+### `__init__.py`
+Empty (package marker only).
+
+### `pattern_fill_value.py`
+Converts RGB color-distance into a 0-1 "pattern fill value" (perceptual color-distance → fill-density mapping). Standalone/experimental.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `calc_color_distance(rgb1, rgb2)` | Approximates perceptual color distance between two RGB tuples (weighted-Euclidean approximation). | No call sites found outside this file (internal to `rgb_to_pattern_fill_value`). |
+| `color_distance_to_pattern_fill_value(color_distance, transform, fill_val_floor, fill_val_ceil, plot)` | Maps a color distance to a 0-1 fill value via a sigmoid transform, clamped outside floor/ceiling. References `math.exp` but `math` is never imported (only `numpy.exp`) — a latent bug on some code paths. | No call sites found outside this file. |
+| `rgb_to_pattern_fill_value(rgb_pixel, rgb_compare, transform, fill_val_floor, fill_val_ceil, plot)` | Convenience wrapper combining the two functions above. | No call sites found. |
+
+### `create_pixel_fields.py`
+Experimental distance-field grid generator (from points/lines) for procedural pixel-art-style fields.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `dist_to_lines(px, py, p1, p2, segment=True)` | Vectorized point-to-line-segment (or infinite line) distance. | Internal to `create_distance_fields` only. |
+| `create_distance_fields(width, height, pixel_size, points, lines, line_segment_dist, default_value, lowerbound, upperbound, dist_metric, dist_decay, plot)` | Builds a 2D/3D pixel grid from distance-to-nearest-point/line, with decay + optional plot. | No call sites found. |
+| `add_noise_to_field(field, noise_function)` | Applies a noise function to a field array. | No call sites found. |
+
+### `test_physical_stress.py`
+Standalone script demonstrating `sectionproperties`-based structural stress analysis of a Shapely polygon — unrelated to the pattern-fill pipeline (imports a package not used elsewhere in the codebase).
+
+| Function | What it does | Used by |
+|---|---|---|
+| `shapely_to_section(polygon)` | Converts a Shapely `Polygon` (with holes) into a `sectionproperties` mesh-analysis `Geometry`. | Only called at module level in the same script. |
+
+### `pattern_3d_projection_pipeline.py`
+Standalone experimental pipeline (`pyrender`/`trimesh`/`cv2` — unused elsewhere) projecting a 2D pattern onto a 3D mesh via UV mapping and vectorizing the render back to 2D. Entirely self-contained CLI demo (`if __name__ == "__main__"` → `run_demo()`).
+
+All 16 functions here (`make_intrinsic`, `make_extrinsic`, `extrinsic_to_pyrender_pose`, `tag_faces_by_uv`, `tag_faces_by_color`, `apply_id_colors_to_mesh`, `render_id_image`, `render_with_ssaa`, `extract_mask_for_tag`, `mask_to_shapely`, `rescale_to_output_space`, `project_pattern_to_2d`, `make_demo_pattern`, `make_demo_face_tags`, `run_demo`, `export_to_svg`, `export_to_geojson`) have **no call sites outside this file** — the whole module is a self-contained demo, not wired into `api.py` or the frontend.
+
+### `geometry_avoidance.py`
+Standalone module (own `AvoidanceConfig` dataclass + demo `__main__`) that nudges a set of "g1" geometries to maintain a minimum gap from fixed "g2" repellers (erode/translate/disappear cost-minimization, optional convex decomposition). **Not imported anywhere else in the codebase.**
+
+| Function | What it does | Used by |
+|---|---|---|
+| `_is_convex`, `_hertel_mehlhorn`, `_decompose`, `_auto_search_bound`, `_needs_work`, `_erode`, `_translate_away`, `_gap_cost`, `_process_one` | Internal building blocks for the avoidance algorithm (convex decomposition, per-shape cost evaluation). | Internal to `avoid_geometries` only. |
+| `avoid_geometries(g1, g2, cfg)` | Public entry point: modifies each `g1` shape to satisfy clearance from `g2` (and optionally other `g1` shapes). | **No call sites anywhere** in `api/` or `react-with-flask/src/` — only self-referenced in its own `__main__` demo. |
+
+### `helpers.py`
+| Function | What it does | Used by |
+|---|---|---|
+| `flatten_n_times(nested_list, n)` | Flattens a nested list by exactly `n` levels. | No call sites found anywhere. |
+
+### `progress_easing.py`
+Library of progress/easing transformers (linear, quad, sine, exponential, step, power, bias, elastic, bell) mapping 0-1 progress into a range, collected in `PROGRESS_EASING_FUNCTIONS`. Powers `ReactiveInput` easing and the `/api/load-interface/progress-easing/*`/`/api/progress-easing/values` routes.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `linear_transformer`, `ease_in_quad`, `ease_out_quad`, `ease_in_out_sine`, `exponential_transformer`, `step_transformer`, `power_transformer`, `bias_transformer`, `elastic_transformer`, `bell_transformer` | Each maps `(progress, lowerbound, upperbound, ...)` to an eased value via its own curve shape. | Each registered in `PROGRESS_EASING_FUNCTIONS`; used by `ReactiveInput.realize()` (`models/inputs.py`) as the selectable `easing_fun`, and exposed via `api.py`'s progress-easing routes (see the per-function tooltip work done this session, `ReactivePicker.tsx`/`EasingPicker.tsx`). |
+| `relative_cumsum(vals, weights)` | Relative cumulative sum of `vals`, scaled by cycled `weights`. | No call sites found. |
+| `apply_rolling_weights(vals, weights)` | Element-wise multiply by a cycled `weights` array. | No call sites found. |
+
+### `pixel_transformer.py`
+Image/pixel-scoring utilities: RGB↔LAB, per-pixel color-distance scoring, zonal statistics (raster-mask aggregation over a Shapely geometry), average cell color, and `fit_colors`-style layer assignment. Central to reactive "pixel" inputs and pattern output-layer color fitting.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `resize_image`, `pixel_to_np_array` | Image loading/upscaling utilities. | No call sites found (likely interactive/notebook use). |
+| `rgb_to_lab(rgb_array)` | sRGB (0-1) → CIELAB. | `PatternModule.__init__`/`build()` (background & layer color conversion), `hex_to_lab`/`fit_colors_to_layers` internally; imported in `api.py` and `models/pattern_module.py`. |
+| `hex_to_lab(h)` | Hex color string → LAB. | Internal to `get_pixel_color_score`. |
+| `rgb_to_luminance(r, g, b)` | ITU BT.601 luminance (mirrors the frontend's `rgbToGray`). | `PatternModule._resolve_pixel_input()` for reactive pixel inputs. |
+| `get_pixel_color_score(img_np, colors, weights, default_sigma, add_noise)` | Per-pixel 0-1 match score against target colors via LAB distance (Gaussian decay). | Referenced by `PatternModule._evaluate_color_score()` — **but called there with an incompatible signature** (`geom`/`pixels=...` vs. the real `img_np`/`colors`/`weights`) — a real bug, only reachable via `OptimizingInput.optimize()`, likely unexercised in practice. |
+| `save_score_as_image`, `plot_comparison` | Debug/visualization helpers for the score map. | No call sites found. |
+| `_aggregate(vals, statistic)` | mean/sum/max/min/mode over an array. | Internal to `zonal_stats` only. |
+| `zonal_stats(geometries, pixels, anchor, resolution, statistic, strategy)` | Statistics of a pixel array within Shapely geometries via rasterio masking (any/all/majority/weighted sub-pixel strategies). | `PatternModule._resolve_pixel_input()`; imported in `api.py`. |
+| `calculate_cell_color(polygons, colors)` | Perceptually-correct (gamma-aware) area-weighted average color. | No call sites found. |
+| `fit_colors_to_layers(polygons, layer_colors_lab, background_lab, pixels_rgb, anchor, resolution, tile_size, aggregation, penalty_exponent)` | Assigns each polygon to the output layer whose LAB color best matches the underlying image region. | `PatternModule.build()` when `assigning_rule == 'fit_colors'`. |
+
+### `interpolate_poly.py`
+Polygon refinement/interpolation: collinear-point removal, densification, corner-preserving smoothing, skeleton-guess generation, and skeleton↔body morphing.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `remove_collinear_points_np` / `remove_collinear_points` | Vectorized / Shapely-polygon collinear-point cleanup. | `SHAPE_OPERATIONS['remove_collinear_points']`; internal to `densify_polygon`/`densify_smart`. |
+| `densify_polygon(poly, points_per_segment, sparse_bias, remove_collinear_first)` | Inserts interpolated points along each edge. | `SHAPE_OPERATIONS['densify_polygon']`; internal fallback for `generate_skeleton_guess`. |
+| `densify_smart(poly, iterations, curvature_influence, sharp_corner_threshold, sparse_bias, remove_collinear_first)` | Chaikin-style corner-rounding that preserves sharp corners below a threshold. | `SHAPE_OPERATIONS['densify_smart']`. |
+| `generate_skeleton_guess(body, progress, hole_bias, join_style, mitre_limit, resolution, simplify_tolerance, dist_factor)` | Erodes a body polygon inward to guess a "skeleton", with densification fallback if erosion breaks topology. | `SHAPE_OPERATIONS['generate_skeleton_guess']`/`'skeleton_of'`; `ShapeModule.bind_skeleton_guess()`; exposed via `/api/shapes/skeleton`. |
+| `interpolate_poly(body, skeleton, progress, join_style, ext_easing, int_easing, ext_max, int_max, silent)` | Morphs a skeleton toward a body polygon at a given progress (separate exterior-growth/interior-shrink handling). | `SHAPE_OPERATIONS['interpolate_poly']`; `ShapeModule.interpolate()`; exposed via `/api/line/post-process`. |
+
+### `param_preparation.py`
+Shared parameter-handling decorators used throughout `smart_shapes`/`models` — list cycling, arg coercion/validation, "map over all args" decorator, generic flattener.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `cycle_list(l, n, t)` | Extends/repeats a list (or wraps a scalar) cyclically to length `n`. | Used across all `smart_shapes/*.py`, `models/pattern_module.py` (`face_element_repetition`), `models/shape_operations.py`. |
+| `stretch_list(l, n)` | Extends a list to length `n`, distributing remainder across earlier items instead of pure cycling. | Imported in `smart_shapes/*.py` but **no direct call sites found in current logic** — imported but unused. |
+| `validate_input(func)` | Decorator validating/coercing args against type hints. | Imported in `smart_shapes/*.py` but only ever applied as a commented-out `# @validate_input` — currently disabled everywhere. |
+| `apply_on_params(func_to_apply)` | Decorator factory applying `func_to_apply` (typically `resolveRandomizer`) to every arg before the wrapped function runs. | `@apply_on_params(resolveRandomizer)` used extensively across `smart_shapes/*.py`, `models/shape_operations.py` (`ext_*`), `models/shape_module.py`, `models/smart_shape.py`, `interpolate_poly.py`. |
+| `flatten_input(items, is_leaf)` | Recursively flattens nested iterables to leaves (strings/bytes are leaves by default). | No call sites found. |
+
+### `detect_pattern.py`
+Standalone image-analysis pipeline (`cv2`/`scipy`/`skimage`) detecting a wallpaper/pattern image's repeating lattice via 2D FFT autocorrelation + harmonic filtering + lattice-type classification. Own `__main__` CLI demo. **Not wired into `api.py` or the frontend** — this is the draft referenced in the roadmap's low-priority "pattern-detection-from-image tool" item.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `preprocess_color_aware`, `get_subpixel_peak`, `extract_raw_vectors`, `filter_harmonics_and_twins`, `classify_lattice_type`, `generate_and_score_candidates` | Pipeline stages: denoise+edge-map → FFT autocorrelation peak extraction → harmonic collapsing → lattice-type classification → candidate scoring. | All internal to `run_lattice_pipeline` only. |
+| `run_lattice_pipeline(image_path)` | Orchestrates the full detection pipeline. | Only invoked from `__main__` — not called from `api.py`/frontend yet. |
+
+## `py_patterns/models/`
+
+### `__init__.py`
+Empty (package marker only).
+
+### `context.py`
+Defines `Context` — the mutable build-time state container (input lookups, prebuild cache, inputs, input groups, per-randomizer seed map) threaded through every `ShapeModule`/`SmartShape`/`PatternModule` build.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `Context.__init__` | Initializes the dict-like data attributes (`input_lookup`, `prebuild`, `inputs`, `input_groups`, `randomizer_id_to_seed`). | Instantiated in `PatternModule.__init__`, as the default in `ShapeModule.build()`/`SmartShape.build()`, and directly in `api.py`'s `/api/chain/execute`. |
+| `__getitem__`/`__setitem__`/`get`/`keys` | Dict-like accessors for backward compatibility with plain-dict-style code. | Used wherever `context[...]`/`context.get(...)` appears (`models/inputs.py`, `models/pattern_module.py`). |
+| `Context.copy()` | Shallow-copies each internal dict into a new `Context`. | `OptimizingInput.optimize()` actually uses stdlib `copy.copy(context)` instead — this method itself has no direct call sites. |
+
+### `inputs.py`
+Defines `InputLayer` (named pixel/geometry data layer), `ReactiveInput`/`OptimizingInput` (parameters computed from geometry/pixel/index context at build time, with easing), and `Calculation` (token-based expression evaluator), plus `SAFE_FUNCTIONS`.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `InputLayer.__init__` | Stores a named data layer (pixel array/geometry/function) with anchor/resolution. | Instantiated in `api.py`'s `/api/create-pattern` (`input_layers_py['main_image'] = InputLayer(...)`); consumed by `PatternModule.input_layers`. |
+| `ReactiveInput.__init__` | Configures a reactive param: relation type (pixel/index/coords/shape), subtype, easing, `start_val`/`factor` scaling. | Instantiated in `api.py` wherever a frontend param is marked reactive. |
+| `_get_identity_tuple`/`__hash__`/`__eq__`/`__repr__` | Serializable identity/equality so instances can be dict keys/deduplicated. | Used implicitly by `ShapeModule.build()`'s cache-key logic. |
+| `ReactiveInput.realize(input_path, context, func, kwarg)` | Looks up the pre-resolved zonal-stat value, applies `start_val + factor*easing_fun(...)`, coerces to the target param's type. | Called by `realize_stat` (below). |
+| `ReactiveInput.realize_stat(input_path, context, func, kwarg)` (staticmethod) | Safe wrapper passing non-`ReactiveInput` values through unchanged. | `ShapeModule.build()`, `SmartShape.build()`/`SelectShape.build()`. |
+| `ReactiveInput.use(realized_inputs)` (staticmethod) | Pops the next realized value from a list. | No call sites found. |
+| `OptimizingInput.optimize(full_key, pattern, context)` | Randomly samples candidate values within bounds, builds the face element per candidate, picks the one minimizing color-match score. | `PatternModule._resolve_input_group()` when a `ReactiveInput` is actually an `OptimizingInput`. |
+| `Calculation.evaluate(context)` | Builds and safely `eval`s an arithmetic expression from tokens, using only `SAFE_FUNCTIONS`. | `_resolve_value()` in `models/smart_shape.py` when a param is a `Calculation`. |
+| `resolve_token`/`build_expr`/`resolve_randomizer`/`resolve_reactive`/`resolve_sequence`/`resolve_nested` | Internal token-resolution helpers building the expression string; **`resolve_randomizer`/`resolve_reactive` are still literal placeholders** (`return 1`, `return context.get(str(rv), 0)`) — the open ❓ 0.8 sub-question #4 in ROADMAP.md. | Internal to `Calculation.evaluate` via `build_expr`. |
+
+### `randomizer.py`
+Defines `Randomizer` + subclasses (uniform/randint/normal/bool/choice/int-step) wrapping numpy RNG with optional deterministic seeding, plus `resolveRandomizer` — the recursive unwrapper used everywhere a param might be a `Randomizer`.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `handle_seed(seed)` | Normalizes/advances a seed (int, auto-incrementing `{'val':...,'bump':...}` dict, or cycling list). | `Randomizer.set_seed()`. |
+| `controlled_random_seed(seed)` | Sets the global numpy random seed directly. | No call sites found. |
+| `Randomizer.set_seed()` | Applies `self.seed` to numpy's global RNG. | `Randomizer.run()` fallback. |
+| `Randomizer.run(size, context)` | Seeds numpy then executes `self.fct`. Checks `hasattr(context, 'get_or_create_seed')` — **that method doesn't exist on `Context`**, so that branch is dead code, always falling through to `set_seed()`. | `resolveRandomizer()`. |
+| `Randomizer.subclass_creator()` | Empty stub. | No call sites found. |
+| `resolveRandomizer(val, context)` | Recursively unwraps `Randomizer` instances (running them) inside scalars/lists/tuples/dicts. | Used pervasively via `@apply_on_params(resolveRandomizer)`; also called directly in `models/smart_shape.py`'s `_resolve_value()`. |
+
+### `shape_operations.py`
+The `ext_*` wrapper functions around Shapely's affine/boolean ops (the sanctioned way to call Shapely per `api/CLAUDE.md`), plus `SHAPE_OPERATIONS` — the dispatch dict used by `ShapeModule.build()` and the frontend chain-op system.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `handle_origin(geom, origin)` | Resolves a named origin string (`'bl'`, `'tr'`, `'center'`, ...) to `(x,y)` relative to `geom`'s bounds. | Internal to `ext_rotate`/`ext_scale`/`ext_skew`/`ext_mirror`. |
+| `ext_rotate`/`ext_scale`/`ext_skew`/`ext_mirror` | Rotate/scale/skew/mirror a geometry around a resolved origin. | `SHAPE_OPERATIONS['rotate'/'scale'/'skew'/'mirror']`; `ext_rotate`/`ext_scale` also called directly in `api.py`'s `/api/shapes/transform`. |
+| `ext_translate(geom, xoff, yoff, zoff)` | Translates a geometry. | `SHAPE_OPERATIONS['translate']`; called directly in `/api/shapes/transform`. |
+| `ext_affine_transform(geom, matrix)` | Applies an arbitrary affine matrix. | Called directly in `api.py` (line-post-process pen-scale-y transform, and elsewhere). |
+| `ext_simplify`/`ext_buffer` | Simplify / buffer a geometry. | `SHAPE_OPERATIONS['simplify'/'buffer']`; called directly in `/api/shapes/transform`. |
+| `ext_unary_union(geoms, grid_size, axis, **kwargs)` (defined twice in the file — second definition wins) | Unions a list of geometries. | `SHAPE_OPERATIONS['unary_union']`; called extensively and directly throughout `api.py`. |
+| `ext_convex_hull`/`ext_envelope` | Convex hull / bbox envelope. | `SHAPE_OPERATIONS['convex_hull'/'envelope']`. |
+| `ext_intersection`/`ext_union`/`ext_difference`/`ext_symmetric_difference` | Pairwise boolean ops. | `SHAPE_OPERATIONS[...]`; `ext_difference` also called directly in `/api/subtract-hole`. |
+| `ext_buffer_steps`/`ext_buffered_envelope_steps` | Buffer (or buffer+envelope) at multiple distances, returning a list. | `SHAPE_OPERATIONS[...]`; imported in `api.py`. |
+| `ext_select_by_index(default_shape, alternative_shapes, index)` | Selects one of `[default, *alternatives]` by index (modulo-wrapped, index may be a `Randomizer`/`ReactiveInput`). | `SHAPE_OPERATIONS['select_by_index']`. |
+| `ext_MultiPolygon(geoms)` | Builds a flattened `MultiPolygon` (expanding nested `MultiPolygon`s). | `SHAPE_OPERATIONS['ext_MultiPolygon']`; called extensively and directly throughout `api.py`. |
+
+### `pattern_module.py`
+Defines `PatternModule` — the top-level orchestrator projecting face-element shapes into a lattice grid, resolving reactive inputs, per-cell random seeding, and (optionally) fitting output-layer colors to a source image.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `__init__(lattice, face_elements, face_element_repetition, output_layer_assignment, input_layers, proj_meth, args, kwargs, id, label, seed)` | Parses output-layer color config, flattens the lattice into `_cells_flat`, cycles face-element repetition, pre-builds static face elements + caches UV projections, computes the reactive-input hierarchy. | Instantiated in `api.py`'s `/api/create-pattern`. |
+| `_assign_face_element_paths()` | Writes a unique tree "path" onto each face element (for `exhibit_inputs`/`open_path`). | `__init__`; `group_paths_hierarchical_and_inputs()`. |
+| `_find_ref_cell(geom)` | Finds the lattice cell containing (or nearest to) a geometry's centroid — the UV-projection reference. | `__init__` for static/prebuilt face elements. |
+| `_cell_position_for_index(idx)` | (row, col-group, within-group) tuple for a flat cell index. | `_resolve_input_value()` for `rel == 'index'` inputs. |
+| `_input_group_fingerprint(inp)` | Dedup key for grouping same-config `ReactiveInput`s. | `group_paths_hierarchical_and_inputs()`. |
+| `group_paths_hierarchical_and_inputs()` | Scans all face elements for `ReactiveInput`s, groups into a resolution hierarchy ordered by `res_order`. | `__init__`; result consumed by `resolve_all_inputs()`. |
+| `_resolve_pixel_input(react_input, geom)` | Resolves a "pixel" input from an explicit color or `zonal_stats` against an input pixel layer. | `_resolve_input_value()`. |
+| `_resolve_input_value(react_input, geom, cell, cell_index, context)` | Dispatches reactive-input resolution by `rel` type. | `_resolve_input_group()`. |
+| `_resolve_input_group(react_input, keys, context)` | Resolves a batch of keys sharing one `ReactiveInput` config, handling `OptimizingInput` specially. | `resolve_all_inputs()`. |
+| `_evaluate_color_score(cell, geom, react_input)` | Scores a candidate geometry's color match for `OptimizingInput.optimize`. **Calls `get_pixel_color_score` with a mismatched signature** — see the note under `pixel_transformer.py` above; likely a real, currently-unexercised bug. | `OptimizingInput.optimize()`. |
+| `resolve_all_inputs(context)` | Iterates the input hierarchy, populates `context.input_lookup`. **This is the confirmed root cause (see ROADMAP ❓0.8) of "reactive values fall back to defaults"** — keys only by `(path, input_index)`, no cell index, so cells sharing a face-element template collide. | `build()`, at the start of every pattern build. |
+| `build(format, by_layer)` | Main build: resolves inputs, pre-generates per-cell seeds, builds every cell's face element, projects into cell coords, assembles flat or by-layer (with optional `fit_colors`). | `api.py`'s `/api/create-pattern`. |
+
+### `shape_module.py`
+Defines `ShapeModule` — the recursive operation-chain node (shape/sub-module + operation + args/kwargs), with path-addressing, cell binding, skeleton binding/interpolation, and the core `build()` dispatcher.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `__init__(shape, operation, args, kwargs, skeleton, path, id, label, cell, seed)` | Collects `ReactiveInput`s from args/kwargs, determines `is_dependent`/`is_random`, sets up a seed. | Instantiated in `api.py`'s chain-execution logic (`/api/chain/execute`); recursively by itself (`copy`, `return_as_shape_module`). |
+| `write_path(path, door)` | Recursively assigns a unique tuple path through the tree, for input addressing. | `PatternModule._assign_face_element_paths()`; recurses into nested modules. |
+| `open_path(path)` | Resolves a path tuple back to the sub-node it addresses. | `PatternModule._resolve_input_group()`. |
+| `exhibit_inputs(collected_inputs)` | Recursively collects all `ReactiveInput`s, keyed by path. | `PatternModule.group_paths_hierarchical_and_inputs()`. |
+| `check_for_random_dependency`/`check_for_input_dependency` | Recursively determine whether this node or descendants depend on a `Randomizer`/`ReactiveInput`. | `__init__` (sets `is_random`/`is_dependent`); recurse into nested modules. |
+| `random_shape(alternative_shape_list, rndmzr)` | Returns one of `[self, *alternatives]` by randomizer value. | No call sites found. |
+| `bind_to_cell(cell)` | Sets `self.cell`. | `resolve_cell()`; `PatternModule.__init__`; chain-op dispatch (`self.operation == 'bind_to_cell'`). |
+| `resolve_cell(context)` | Depth-first resolves any `bind_to_cell` op nodes without a full build. | `PatternModule.__init__`. |
+| `bind_skeleton(skeleton)` | Binds a skeleton shape for later interpolation. | Chain-op dispatch target. |
+| `bind_skeleton_guess(progress, hole_bias, join_style, mitre_limit, resolution, simplify_tolerance, dist_factor)` | Builds the input geometry and generates+binds a skeleton via `generate_skeleton_guess`. | `interpolate()` when no skeleton is bound yet; chain-op dispatch target. |
+| `interpolate(progress, join_style, ext_easing, int_easing, ext_max, int_max, context, silent)` | Builds the input geometry and morphs it from/to the bound skeleton. | Chain-op dispatch target. |
+| `to_uv(cell, context, proj_meth)` | Builds the shape and computes its UV representation relative to `cell`. | `PatternModule.build()` for random/reactive-per-cell face elements. |
+| `return_as_shape_module(obj)` | Wraps a raw geometry result in a passthrough `ShapeModule`. | `build()`; `SmartShape.build()`/`SelectShape.build()` when `return_type is ShapeModule`. |
+| `build(context, return_type)` | Core recursive build: resolves inputs, checks a build cache, resolves the inner shape, dispatches the operation, auto-fixes invalid geometry via `buffer(0)`. | `PatternModule.build()`/`__init__`/`_resolve_input_group()`; `SelectShape.build()`; `api.py`'s `/api/chain/execute`; recursively by itself. |
+| `build_components(context)` | Alternate partial-build path (pre-builds the inner shape/first arg once reactive inputs resolve). | No call sites found. |
+| `build_static(contex_dict)` | Builds the non-random/non-reactive parts immediately. | `PatternModule.__init__` for face-element pre-build. |
+
+### `smart_shape.py`
+Defines `SmartShape` (lazy wrapper around a registered smart-shape generator, mirrors `ShapeModule`'s interface) and `SelectShape` (selects one of N+1 shapes by index/selector without building the rest), plus module-level `Randomizer`/`ReactiveInput` detection helpers.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `_flatten_lattice_result(result)` | Flattens a nested-list lattice-function result into a flat polygon list. | `SmartShape.build()` when the generator returns a lattice-style result. |
+| `_contains_randomizer(v)`/`_contains_reactive(v)` | Recursively check for a `Randomizer`/`ReactiveInput` in a nested value. | `SmartShape.__init__`/`SelectShape.__init__`; `ShapeModule.check_for_random_dependency()`/`check_for_input_dependency()`. |
+| `_collect_reactive(v)` | Recursively collects all `ReactiveInput`s from a nested value. | `SmartShape.__init__`/`SelectShape.__init__`. |
+| `_resolve_value(v, context, inputs_iter)` | Resolves one arg value at build time: pops pre-resolved reactive values, runs randomizers, evaluates calculations, recurses into lists/dicts. | `SmartShape.build()`; `SelectShape._selected_index()`. |
+| `SmartShape.__init__(func, args, scale_xy, path, seed)` | Stores the generator key + args, detects random/reactive dependency, sets up a seed. | Instantiated in `api.py`'s smart-shapes generate/reroll/chain/create-pattern routes. |
+| `write_path`/`open_path` | Leaf-node path assignment/resolution (no sub-nodes). | `ShapeModule`/`PatternModule` path machinery. |
+| `exhibit_inputs(collected_inputs)` | Records this node's `ReactiveInput`s by path. | `PatternModule.group_paths_hierarchical_and_inputs()`/`ShapeModule.exhibit_inputs()`. |
+| `build(context, return_type)` | Looks up the generator via `get_smart_shapes_function_map()`, resolves inputs/randomizers/calculations, calls the function, flattens lattice-style results, applies optional post-scale, auto-fixes invalid geometry, optionally wraps in `ShapeModule`. | `ShapeModule.build()`; `PatternModule.__init__`/`build()`; `SelectShape.build()`; `api.py` routes directly. |
+| `build_static(context)` | Builds immediately if not random/reactive, else returns `self`. | `PatternModule.__init__`. |
+| `resolve_cell(context)` | No-op (no `bind_to_cell` chain ops on a leaf). | `PatternModule.__init__` (effectively only reached for `ShapeModule` per that call site's `isinstance` check). |
+| `split_to_output_layer(context, key)` | **Unfinished stub** — references undefined `layer_id`/`context.output_layers`, would raise `NameError` if called. | No call sites found. |
+| `SelectShape.__init__(default_shape, alternative_shapes, selector, seed)` | Stores shape options + selector, computes combined `is_random`/`is_dependent`. | Instantiated wherever a select-by-index face element is constructed (no direct instantiation confirmed by grep in currently-read `api.py` routes). |
+| `_selected_index(context, inputs_iter)` | Resolves the selector, returns `n % len(all_shapes)`. | `SelectShape.build()`. |
+| `build(context, return_type)` | Resolves the selector, builds only the selected shape. | `ShapeModule.build()`/`PatternModule` wherever a `SelectShape` is built. |
+| `build_static`/`write_path`/`open_path`/`exhibit_inputs`/`resolve_cell`/`bind_to_cell` | Same interface as `ShapeModule`, propagated across all option shapes. | Same call sites as the `ShapeModule`/`PatternModule` equivalents. |
+
+## `py_patterns/smart_shapes/`
+
+### `__init__.py`
+Empty (package marker only).
+
+### `circle_rays.py`
+| Function | What it does | Used by |
+|---|---|---|
+| `create_circle_rays(n, radius, rings, width, regularity, anchor_x, anchor_y, vanishing_point_x, vanishing_point_y, concentric_offset_x, concentric_offset_y, clip, wiggle_args, avoid_touch, n_segements, meld, seed, plot)` | Builds a radial-ray polygon/multipolygon: vectorized ray-corner geometry, optional wiggly-edge distortion with iterative anti-overlap "taming", ring-level clipping. Decorated `@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms`, `@apply_linear_cuts`. | Registered as `'Circle Rays'` in `func_interface.get_smart_shapes_function_map()`; instantiated via `SmartShape('Circle Rays', ...)` from `api.py`'s smart-shape generate/reroll/chain/create-pattern routes. |
+
+### `circle_sectors.py`
+| Function | What it does | Used by |
+|---|---|---|
+| `create_circle_sectors(n, radius, rings, every_nth, keep_nth, regularity, anchor_x, anchor_y, vanishing_point_x, vanishing_point_y, concentric_offset_x, concentric_offset_y, clip, wiggle_args, avoid_touch, n_segements, center_sector, meld, seed, plot)` | Pie-slice sectors with every-nth filtering, ring levels, wiggle distortion, and an explicit `n==1` full-circle edge case. Same decorator stack as `circle_rays`. | Registered as `'Circle Sectors'`; same instantiation pattern as above. |
+
+### `circle_segments.py`
+| Function | What it does | Used by |
+|---|---|---|
+| `create_circle_segments(radius, rings, cuts, cut_angles, slice_angle, n_segments, concentric_offset_x, concentric_offset_y, anchor_x, anchor_y, clip, meld, seed, plot)` | Radial-ring interpolation combined with its own built-in linear-cut stripe logic (not the shared `apply_linear_cuts` decorator), global slice rotation, anchor offset. Decorated `@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms`. | Registered as `'Circle Segments'`; same instantiation pattern. |
+
+### `ngon.py`
+| Function | What it does | Used by |
+|---|---|---|
+| `create_ngon(n, scale, rings, equiangular, angles, equilateral, side_lengths, parallel, cuts, cut_angles, keep_first, wiggle_args, avoid_touch, concentric_offset_x, concentric_offset_y, clip, anchor_x, anchor_y, scale_x, scale_y, seed, plot)` | Solves vertex angles/side-lengths per constraints (equiangular/equilateral/parallel), generates vertices (vectorized, optional wiggle+taming), ring-band cutouts, linear-cut slicing (own inline logic). Decorated `@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms` (its own `scale_x`/`scale_y` collide with the decorator's — decorator skips injecting those, per the collision-avoidance logic in `apply_geom_transforms`). | Registered as `'N-Sided Polygon'`; same instantiation pattern. |
+
+### `smart_shape_helpers.py`
+Shared decorators used by every smart-shape generator.
+
+| Function | What it does | Used by |
+|---|---|---|
+| `apply_geom_transforms(func)` | Adds `rotation`, `scale_x`/`scale_y`, `skew_x`/`skew_y`, `buffer`, per-transform origin params; applies skew→scale→rotate→buffer after the wrapped generator runs, skipping any param name already owned by the wrapped function. | Applied to `create_circle_rays`, `create_circle_sectors`, `create_circle_segments`, `create_ngon`. |
+| `apply_linear_cuts(func)` | Adds `cuts`/`cut_angles`; intersects the wrapped function's geometry with alternating solid/gap stripes using the shape's own bbox half-extent as the radius reference. | Applied to `create_circle_rays`, `create_circle_sectors` (not `circle_segments`/`ngon`, which implement cuts inline). |
+
+## `py_patterns/utils/__init__.py`
+Empty (package marker only).
+
+---
+
+## `api.py` — route layer
+
+Not yet covered in this pass (would need a dedicated read-through of all 22 `@app.route` handlers).
+Per `api/CLAUDE.md`, routes should be thin (parse → call into `py_patterns` → serialize); the tables
+above already capture what each route ultimately calls into. Worth a follow-up pass if a route-level
+index is specifically wanted (URL, method, one-line purpose, request/response shape).
+
+## Notable findings from this pass (worth a look, not acted on here)
+
+- **Dead/unwired modules**: `test_physical_stress.py`, `pattern_3d_projection_pipeline.py`,
+  `geometry_avoidance.py`, `detect_pattern.py`, `create_pixel_fields.py`, `pattern_fill_value.py`,
+  `helpers.py` — none imported by `api.py` or anything under `models/`/`smart_shapes/`; standalone
+  experiments parked in the package. `spiral_hex_lattice.py`/`einstein_tile.py` (lattices) likewise
+  unregistered — the latter matches the roadmap's own "lower priority" note.
+- **Real bugs found while documenting** (not yet fixed):
+  - `spiral_hex_lattice.py` imports `warp_point`/`rotate_point` (singular) from
+    `lattice_projections.py`, which only defines the plural forms — this module would raise
+    `ImportError` if ever loaded. Moot while it stays unregistered/dead.
+  - `PatternModule._evaluate_color_score()` calls `get_pixel_color_score(geom, pixels=...,
+    anchor=..., resolution=...)`, but that function's real signature is `(img_np, colors, weights,
+    default_sigma, add_noise)` — a signature mismatch that would raise `TypeError`, only reachable
+    via `OptimizingInput.optimize()`.
+  - `Randomizer.run()` checks `hasattr(context, 'get_or_create_seed')` — no such method exists on
+    `Context`, so that branch is dead code.
+  - `SmartShape.split_to_output_layer()` references undefined names (`layer_id`,
+    `context.output_layers`) — an unfinished stub, would raise `NameError` if called.
+  - `param_preparation.py`'s `stretch_list`/`validate_input` are imported across `smart_shapes/*.py`
+    but never actually used (`validate_input` only ever applied as a commented-out decorator).
+  - `quad_lattice.py`'s `get_global_shading_progress` and `lattice_projections.py`'s
+    `map_uv_to_world` have no call sites — dead code, each apparently superseded by a sibling
+    function (`get_shading_progress`, `_transform_pts`'s own dispatch).
+  - `octa_sq_lattice.py`'s entire "flow shading" helper family (`make_flow_stripe`,
+    `create_octa_sq_flow_uv`, `create_octa_sq_border_uv`, `make_straight_stripe`,
+    `transform_to_octosquare_cell_vec`, `create_polygon_uv`) has no call sites — an unused
+    alternate shading approach.
+  - `Calculation.resolve_randomizer`/`resolve_reactive` (`models/inputs.py`) are still literal
+    placeholders — this is the known, already-tracked open ❓ 0.8 sub-question #4 in ROADMAP.md.
