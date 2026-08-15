@@ -220,6 +220,12 @@ class Calculation:
         if mode == "reactive":
             return self.resolve_reactive(value, context)
 
+        if mode == "calc":
+            # value is a nested Calculation instance by this point (api.py's apply_classes()
+            # recurses into a token's own `value` field the same way it does everywhere else,
+            # so a {__calculation__: true, ...} dict here has already become a real Calculation).
+            return value.evaluate(context) if isinstance(value, Calculation) else value
+
         return value
 
     def build_expr(self, context):

@@ -1,3 +1,14 @@
+/* Nested Randomizer/Reactive/Calc editor modals (ParamEditorModal, ListItemEditorModal) —
+   stacked diagonally by nestLevel via the --nest-offset custom property so it's visually clear
+   you're editing a value nested inside another one, instead of two modals sitting dead-centered
+   exactly on top of each other. */
+.nested-modal-lvl-1, .nested-modal-lvl-2, .nested-modal-lvl-3, .nested-modal-lvl-4 {
+  transform: translate(var(--nest-offset, 0px), var(--nest-offset, 0px));
+}
+.nested-modal-backdrop {
+  background-color: transparent;
+}
+
 :root {
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;

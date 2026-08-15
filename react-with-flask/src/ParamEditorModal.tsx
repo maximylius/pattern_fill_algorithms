@@ -42,6 +42,12 @@ export type ParamEditorModalProps = {
     moduleName?: string;
     imageLayers?: LayerOption[];
     shapeLayers?: LayerOption[];
+    /** How many modals deep this one is (0 = top-level). Opening a Randomizer/Reactive/Calc
+     *  editor for a token *inside* this modal (e.g. a Calc token whose own value is itself a
+     *  Randomizer) passes nestLevel+1 so the stacked modal renders visibly offset — otherwise
+     *  two centered modals stack exactly on top of each other with no visual cue you're now
+     *  editing a nested value. */
+    nestLevel?: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -77,6 +83,7 @@ export default function ParamEditorModal({
     moduleName,
     imageLayers = [],
     shapeLayers = [],
+    nestLevel = 0,
 }: ParamEditorModalProps) {
     const randTypes = Object.keys(randomizersData);
     const hasRandomizers = randTypes.length > 0;
@@ -216,10 +223,22 @@ export default function ParamEditorModal({
 
     const hasExistingConfigs = configStore.configs.length > 0;
 
+    // Stack nested modals visibly offset diagonally instead of dead-centered on top of their
+    // parent — otherwise there's no visual cue you're editing a value nested inside another
+    // Randomizer/Reactive/Calc, and closing one is ambiguous about which layer you're in.
+    const nestOffset = nestLevel * 28;
+
     return (
-        <Modal show={show} onHide={onHide} size="sm" centered>
-            <Modal.Header closeButton style={{ padding: '8px 14px', borderBottom: '1px solid #dee2e6' }}>
+        <Modal show={show} onHide={onHide} size="sm" centered
+            dialogClassName={nestLevel > 0 ? `nested-modal-lvl-${Math.min(nestLevel, 4)}` : undefined}
+            style={nestLevel > 0 ? { '--nest-offset': `${nestOffset}px` } as React.CSSProperties : undefined}
+            backdropClassName={nestLevel > 0 ? 'nested-modal-backdrop' : undefined}>
+            <Modal.Header closeButton style={{
+                padding: '8px 14px', borderBottom: '1px solid #dee2e6',
+                ...(nestLevel > 0 ? { background: '#fff7ed', borderLeft: '3px solid #f59e0b' } : {}),
+            }}>
                 <Modal.Title style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+                    {nestLevel > 0 && <span style={{ fontSize: '0.65rem', color: '#b45309', fontWeight: 700, marginRight: 6 }}>NESTED ({nestLevel})</span>}
                     {title ?? (paramName ? `Set: ${paramName}` : 'Set Parameter')}
                 </Modal.Title>
             </Modal.Header>
@@ -317,7 +336,10 @@ export default function ParamEditorModal({
 
                 {/* ── Calculation form ─────────────────────────────────────── */}
                 {tab === 'calc' && (
-                    <CalcPicker value={calcValue} onChange={setCalcValue} />
+                    <CalcPicker value={calcValue} onChange={setCalcValue}
+                        randomizersData={randomizersData} paramInfo={paramInfo}
+                        moduleName={moduleName} imageLayers={resolvedImageLayers}
+                        shapeLayers={resolvedShapeLayers} nestLevel={nestLevel} />
                 )}
             </Modal.Body>
 
