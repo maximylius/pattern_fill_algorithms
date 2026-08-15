@@ -7,15 +7,15 @@ import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import type { Point } from './types';
 
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
-type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'custom';
 
 interface ShapePropsPanelProps {
   selectedCount: number;
   onCopy: () => void;
   onCut: () => void;
   onRotate: (angleDeg: number) => void;
-  onScale: (xfact: number, yfact: number, origin: TransformOrigin) => void;
-  onSkew: (xs: number, ys: number, origin: TransformOrigin) => void;
+  onScale: (xfact: number, yfact: number, origin: TransformOrigin | [number, number]) => void;
+  onSkew: (xs: number, ys: number, origin: TransformOrigin | [number, number]) => void;
   onBuffer: (distance: number) => void;
   onSimplify: (tolerance: number) => void;
   onSkeleton: (kwargs: { progress: number; hole_bias: number; join_style: number; mitre_limit: number; resolution: number; simplify_tolerance: number; dist_factor: number }) => void;
@@ -201,7 +201,15 @@ function ShapePropsPanel({
           <GiRollingDices style={{ marginRight: '3px' }} />Re-roll
         </Button>
       </div>
-      )}{/* Rotate */}
+      )}
+      {/* Rotate/Scale/Skew/Buffer — raw geometry transforms via backend ops, redundant with (and
+          not synced to) a smart shape's own Transform section args, which regenerates the shape
+          from scratch with the new rotation/scale_x/scale_y/skew_x/skew_y/buffer values instead
+          of just mutating rendered geometry. Hidden entirely when a single smart shape is
+          selected, per feedback ("we dont need any of this though") — still shown for dumb
+          shapes and multi-selections, where there's no args-based equivalent. */}
+      {!selectedSmartOrigin && (<>
+      {/* Rotate */}
       <div className="d-flex align-items-center gap-1 mb-1">
         <span style={labelStyle}>Rotate</span>
         <InputGroup size="sm" style={{ flex: 1 }}>
@@ -267,13 +275,36 @@ function ShapePropsPanel({
           style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
           <option value="center">Center</option>
           <option value="centroid">Centroid</option>
+          <option value="custom">Custom</option>
           <option value="bottom-left">Bot-L</option>
           <option value="bottom-right">Bot-R</option>
           <option value="top-left">Top-L</option>
           <option value="top-right">Top-R</option>
         </Form.Select>
-        {applyBtn(() => onScale(scaleX, scaleY, scaleOrigin))}
+        {applyBtn(() => onScale(scaleX, scaleY, scaleOrigin === 'custom' ? customRotCenter : scaleOrigin))}
       </div>
+      {scaleOrigin === 'custom' && (
+        <div className="d-flex align-items-center gap-1 mb-1 ms-1">
+          <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: '#888' }}>Center</span>
+          <InputGroup size="sm" style={{ flex: 1 }}>
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+            <Form.Control type="number" value={customRotCenter[0]} step="any"
+              onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+          <InputGroup size="sm" style={{ flex: 1 }}>
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+            <Form.Control type="number" value={customRotCenter[1]} step="any"
+              onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+          <Button size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
+            onClick={onStartPickCenter} title="Click a point on the canvas"
+            style={{ flexShrink: 0, padding: '1px 6px' }}>
+            <FaCrosshairs style={{ fontSize: '0.8rem' }} />
+          </Button>
+        </div>
+      )}
 
       {/* Skew */}
       <div className="d-flex align-items-center gap-1 mb-1">
@@ -298,13 +329,36 @@ function ShapePropsPanel({
           style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
           <option value="center">Center</option>
           <option value="centroid">Centroid</option>
+          <option value="custom">Custom</option>
           <option value="bottom-left">Bot-L</option>
           <option value="bottom-right">Bot-R</option>
           <option value="top-left">Top-L</option>
           <option value="top-right">Top-R</option>
         </Form.Select>
-        {applyBtn(() => onSkew(skewX, skewY, skewOrigin))}
+        {applyBtn(() => onSkew(skewX, skewY, skewOrigin === 'custom' ? customRotCenter : skewOrigin))}
       </div>
+      {skewOrigin === 'custom' && (
+        <div className="d-flex align-items-center gap-1 mb-1 ms-1">
+          <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: '#888' }}>Center</span>
+          <InputGroup size="sm" style={{ flex: 1 }}>
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+            <Form.Control type="number" value={customRotCenter[0]} step="any"
+              onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+          <InputGroup size="sm" style={{ flex: 1 }}>
+            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+            <Form.Control type="number" value={customRotCenter[1]} step="any"
+              onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
+              style={{ fontSize: '0.75rem' }} />
+          </InputGroup>
+          <Button size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
+            onClick={onStartPickCenter} title="Click a point on the canvas"
+            style={{ flexShrink: 0, padding: '1px 6px' }}>
+            <FaCrosshairs style={{ fontSize: '0.8rem' }} />
+          </Button>
+        </div>
+      )}
 
       {/* Buffer */}
       <div className="d-flex align-items-center gap-1 mb-1">
@@ -316,6 +370,7 @@ function ShapePropsPanel({
         </InputGroup>
         {applyBtn(() => onBuffer(bufferDist))}
       </div>
+      </>)}
 
       {/* More — collapsible */}
       <div className="border-top mt-1">

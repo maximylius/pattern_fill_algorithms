@@ -76,6 +76,22 @@ const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
     'Octa-Square: Square': 'Octagon Square Lattice',
 };
 
+/** Derives the underlying symmetry-lattice class (used to pick which wallpaper groups make
+ *  sense as a Repetition Pattern for a given lattice — see CreatePatternPanel's
+ *  WALLPAPER_GROUPS) from the API lattice display name (the same string handed to
+ *  handleInsertLatticeAsDumbShapes as `latticeName`). This is a coarse, name-based mapping —
+ *  good enough to gate the dropdown, not a rigorous symmetry classification (e.g. quad lattices
+ *  are always treated as 'rectangular' even when their generation params happen to make them
+ *  square). Cairo-Pentagon and Einstein tilings don't fit any of the 5 standard 2D crystal
+ *  systems cleanly, so they're mapped to 'other' (only p1/p2/custom offered). */
+function apiLatticeNameToSymmetryType(latticeName: string | undefined | null): 'rectangular' | 'square' | 'hexagonal' | 'other' {
+    const n = (latticeName || '').toLowerCase();
+    if (n.includes('octagon')) return 'square';
+    if (n.includes('quadrilateral')) return 'rectangular';
+    if (n.includes('hexagon') || n.includes('triangle')) return 'hexagonal';
+    return 'other';
+}
+
 /** Compute the translation needed to center pre-scaled polygon coords at viewBoxCenter.
  *  Polygons arriving from the API are already scaled by SHAPE_SCALE — no further
  *  scaling is applied here; only a centering translation. */
@@ -156,7 +172,8 @@ function rotatePointsAroundCentroid(points: Point[], angleDeg: number): Point[] 
     return rotatePointsAround(points, angleDeg, cx, cy);
 }
 
-function getOriginForPoints(points: Point[], origin: string): [number, number] {
+function getOriginForPoints(points: Point[], origin: string | [number, number]): [number, number] {
+    if (Array.isArray(origin)) return origin;
     if (points.length === 0) return [0, 0];
     const xs = points.map(([x]) => x);
     const ys = points.map(([, y]) => y);
@@ -563,6 +580,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // fields individually — adding one there means updating every one of those spots for a
     // feature only lattice inserts use).
     const latticeCellPositionsByShapeIdRef = useRef<Record<ShapeId, [number, number, number][]>>({});
+    // Underlying symmetry-lattice class per lattice-insert ShapeRecord id (see
+    // apiLatticeNameToSymmetryType above) -- lets CreatePatternPanel's Repetition Pattern
+    // dropdown offer only the wallpaper groups that make sense for the picked lattice's shape.
+    const latticeSymmetryByShapeIdRef = useRef<Record<ShapeId, 'rectangular' | 'square' | 'hexagonal' | 'other'>>({});
     const bboxDragRef = useRef<{ corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: {minX: number, maxX: number, minY: number, maxY: number} } | null>(null);
     const bboxOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
     const bboxRafIdRef = useRef<number | null>(null);
@@ -3992,6 +4013,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         if (toInsertPositions && toInsertPositions.length === combinedShapeRings.length) {
             latticeCellPositionsByShapeIdRef.current[id] = toInsertPositions;
         }
+        latticeSymmetryByShapeIdRef.current[id] = apiLatticeNameToSymmetryType(latticeName);
 
         const shapeObjArr: ShapeObjItem[] = [{
             shapeInstance,
@@ -5245,11 +5267,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         }
     }, [applyTransformToSelected, rotCenterMode, customRotCenter, selectedShapeIds, shapes]);
 
-    const handleScaleSelected = useCallback((xfact: number, yfact: number, origin: string = 'center') => {
+    const handleScaleSelected = useCallback((xfact: number, yfact: number, origin: string | [number, number] = 'center') => {
         applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); return pts.map(([x, y]) => [cx + (x - cx) * xfact, cy + (y - cy) * yfact]); });
     }, [applyTransformToSelected]);
 
-    const handleSkewSelected = useCallback((xs: number, ys: number, origin: string = 'center') => {
+    const handleSkewSelected = useCallback((xs: number, ys: number, origin: string | [number, number] = 'center') => {
         applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); const tanX = Math.tan((xs * Math.PI) / 180), tanY = Math.tan((ys * Math.PI) / 180); return pts.map(([x, y]) => [x + tanX * (y - cy), y + tanY * (x - cx)]); });
     }, [applyTransformToSelected]);
 
