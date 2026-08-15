@@ -67,6 +67,11 @@ Related reading:
 
 ---
 
+**Status update (this session): the go-ahead was given and the SQLite rewrite has started.** The
+three open items directly below are answered — persistence work is underway, not merely planned.
+See "## 5. Implementation status" (end of this file) for exactly what's built, tested, and still
+outstanding. Kept the original item text below verbatim for history/context.
+
 **Open roadmap items now tracked here instead of as loose `ROADMAP.md` rows** (quoted verbatim as
 they stood there; remove these rows from `ROADMAP.md` when this file is accepted as their new home):
 
@@ -422,3 +427,109 @@ Flagged for later, not investigated in depth here:
   portable/shareable, both become real "uploaded asset" persistence concerns (blob storage, or
   SQLite `BLOB` columns given the single-file-per-project model — not a new dependency), not just
   rows referencing existing in-memory data.
+
+---
+
+## 5. Implementation status
+
+First real persistence pass, per §0's design decisions. This is genuinely a multi-session effort —
+what follows is an honest accounting of what's done vs. still planned, not a claim of completeness.
+
+### Built and tested this session
+
+- **`api/db/` package** — new, follows `api/py_patterns/` module conventions:
+  - `connection.py` — `get_connection(db_path)` (plain sqlite3 connection, `PRAGMA foreign_keys=ON`,
+    `Row` factory) and `get_db(db_path)` (connection + migrations applied). `DEFAULT_DB_PATH` points
+    at `api/db/app.sqlite` (gitignored) — there's still no "project" concept (see §4), so for now
+    everything persisted lands in one shared dev database, not a per-project file. **This is the
+    biggest scope cut vs. the eventual design** — flagged as the top follow-up below.
+  - `migrations.py` — `run_migrations(conn)`: bootstraps `schema_migrations`, discovers
+    `api/db/migrations/NNNN_*.sql` files, applies any not-yet-applied version in ascending order
+    inside its own transaction, records it. Idempotent (safe to call on every request via `get_db`).
+  - `migrations/0001_init.sql` — first migration. Tables: `smart_shapes`, `shape_modules`,
+    `pattern_modules`, `dependencies` (+ their indexes), following §0's structural-columns / one-JSON-
+    bag-per-table split exactly. `Randomizer`/`ReactiveInput`/`Calculation` were deliberately NOT
+    given their own tables — they ride along embedded in whichever JSON param bag holds them
+    (`args_json`/`kwargs_json`/`face_elements_json`), per §0/§3's explicit instruction. No deviation
+    found that would justify breaking that decision.
+  - `persistence.py` — typed helper functions for the one vertical slice actually wired up (see
+    below): `save_pattern_module`/`get_pattern_module` (upsert + reload of a `pattern_modules` row),
+    `save_pattern_dependencies`/`get_dependencies` (edges into the `dependencies` table).
+  - `smart_shapes`/`shape_modules` tables exist (schema-ready, per the priority-2 ask to cover them in
+    the first migration) but have **no read/write helper functions yet** — no code path constructs a
+    standalone `smart_shapes`/`shape_modules` row this session. Only `pattern_modules` +
+    `dependencies` have working save/load code. This is real, not hidden: the tables are there so the
+    next session doesn't need a schema migration to start using them, but "PatternModule persistence"
+    is the only genuinely complete vertical slice today.
+  - Tests: `api/db/tests/test_persistence.py`, 7 tests, run via
+    `api/patterns/Scripts/python.exe api/db/tests/test_persistence.py -v` — all passing. Covers:
+    migrations apply cleanly to a fresh tempfile DB and create all 5 expected tables; migrations are
+    idempotent (second run applies nothing new); `schema_migrations` row count matches migration file
+    count; a full save→reload round trip for a `pattern_modules` row (every field, including JSON
+    columns) comes back byte-identical to what was saved; a missing pattern id returns `None`, not an
+    error; re-saving under the same id updates in place (no duplicate row) and replaces its
+    `dependencies` edges rather than accumulating stale ones; a `WITH RECURSIVE` query over
+    `dependencies` (the exact technique §0 specifies for fast nested-dependency loading) actually
+    returns the correct transitive closure on this schema. Every test uses an isolated `tempfile`
+    path, created and removed in `setUp`/`tearDown` — never touches `api/db/app.sqlite`.
+
+- **Vertical slice: `PatternModule` save + reload**, wired into `/api/api.py`:
+  - `POST /api/create-pattern` — after a pattern successfully builds, best-effort-persists (a
+    persistence exception is logged and swallowed, never breaks the actual build response) a
+    `pattern_modules` row keyed by `PatternModule.id` (the uuid that was already being generated per
+    §3's "highest-value near-term change" — now actually stored) plus `dependencies` edges (one per
+    unique face-element id, `dependency_type='pattern_module.face_element'`). Response now includes
+    `pattern_id` alongside the existing `geoms_by_layer`.
+  - `GET /api/patterns/<pattern_id>` — new route, reloads the stored recipe JSON + its dependency
+    edges. **Honest limitation, not hidden**: this returns the stored *request recipe* (lattice shape
+    id, face-element definitions, repetition order, output-layer assignment, proj method, seed, etc.)
+    for inspection/round-trip verification — it does NOT automatically re-run `PatternModule.build()`
+    end-to-end into fresh geometry yet. Why: `/api/create-pattern` itself only ever receives
+    already-built lattice cell geometry (a shape id pointing at pre-built polygons), never
+    lattice-generator name + params (§1.4 — there is no persisted "Lattice" object anywhere in this
+    codebase, backend or now-DB, today). Full geometry-from-scratch reload needs the frontend to also
+    send (and this table to also store) which lattice generator + params produced those cells — real
+    follow-up work, not a small gap.
+  - Not live-route-verified against the running dev server: curled `GET /api/patterns/<id>` on the
+    already-running dev Flask process (port 5000, not restarted, per standing instructions) and got
+    Flask's own generic 404 HTML page (not this route's JSON 404) — confirming the route genuinely
+    isn't loaded into the running process yet, i.e. needs a server restart to go live. Correctness was
+    instead verified via the `api/db/tests/` suite calling the same `persistence.py` functions
+    directly, plus a manual read of the route code against that suite's assertions.
+
+- **Frontend**: untouched, as instructed. `pattern_id` is now present in `/api/create-pattern`'s JSON
+  response but nothing in the frontend reads it yet — first genuinely trivial frontend hook (e.g.
+  logging/displaying the returned id in `CreatePatternPanel.tsx`) is left for a future session rather
+  than guessed at here.
+
+### Still in-memory-only (everything else from §1)
+
+Dumb shapes (1.1), `SmartShape` standalone (1.2 — schema exists, no save/load code yet), `ShapeModule`
+standalone (1.3 — same), lattices (1.4 — no persisted object, by design, until generator params are
+threaded through), `Randomizer`/`Calculation`/`ReactiveInput` (1.6-1.8 — intentionally embedded JSON,
+never separate rows, per §0), `InputLayer` (1.9), Layers (1.10), Presets (1.11 — still `localStorage`
+only), text shapes (1.13), line shapes (1.14 — deferred deliberately, mid-migration per §1.14). No
+`projects` concept exists (§4) — see below.
+
+### Prioritized next-session list
+
+1. **Projects container** (§4) — the biggest structural gap vs. the documented design: right now
+   everything lands in one shared `api/db/app.sqlite`, not "one file per project." Introducing even a
+   minimal `projects` table (id, name, db path or embedded) and switching `get_db()`/`get_connection()`
+   to take a project id instead of defaulting to one shared file is the highest-leverage next step —
+   every other table's design already assumes this exists.
+2. **`smart_shapes`/`shape_modules` read/write helpers** — the schema is ready; add
+   `save_smart_shape`/`get_smart_shape` and `save_shape_module`/`get_shape_module` (mirroring
+   `persistence.py`'s existing `pattern_modules` functions) plus dependency-edge recording for nested
+   `shape.shape`/`shape.skeleton`/`args`/`kwargs` references, so a `ShapeModule` tree can actually be
+   saved/reloaded independent of a pattern.
+3. **Thread lattice-generator params through `/api/create-pattern`** so `GET /api/patterns/<id>` can
+   do a full automatic rebuild-to-geometry, not just recipe inspection.
+4. **Wire a frontend read of `pattern_id`** — smallest possible hook (e.g. `CreatePatternPanel.tsx`
+   logging/storing the id from the response) to start actually exercising the reload route from the
+   UI, still without a broader frontend state rewrite.
+5. **Presets (1.11)** — flagged in §1 as the most natural "first candidate" `presets` table
+   (`id`, `name`, `shape_name`, `args_json`) once `smart_shapes` persistence helpers exist (item 2
+   above) — small, self-contained, currently `localStorage`-only.
+6. **Garbage collection sweep** (§0's mark-and-sweep from project roots) — not attempted this session;
+   meaningless before a real `projects` table exists to define "roots."

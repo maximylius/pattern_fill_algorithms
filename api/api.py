@@ -1774,12 +1774,71 @@ def create_pattern():
                 'cells': serialized_cells,
             }
 
+        # Persist the recipe this pattern was built from (§3/§5 of
+        # DATABASE_ROADMAP.md's highest-value near-term win: PatternModule.id was
+        # always assigned but never round-tripped anywhere — now it is). Best-effort:
+        # a persistence failure must never break the actual pattern-build response.
+        try:
+            from api.db.connection import get_db
+            from api.db.persistence import save_pattern_module, save_pattern_dependencies
+            _db_conn = get_db()
+            save_pattern_module(
+                _db_conn,
+                pattern_id=pm.id,
+                label=pm.label,
+                seed=seed,
+                proj_meth=proj_meth,
+                repetition_group=repetition_group,
+                lattice_ref={'lattice_shape_id': lattice_key},
+                face_elements={sid: shapes_dict.get(sid, {}) for sid in set(valid_ids)},
+                face_element_repetition=valid_ids,
+                output_layer_assignment=output_layer_assignment,
+                cell_positions=cell_positions,
+                custom_transforms=custom_transforms,
+                alternate=alternate,
+                alternate_axis=alternate_axis,
+            )
+            save_pattern_dependencies(_db_conn, pm.id, list(set(valid_ids)))
+            _db_conn.close()
+        except Exception as _persist_err:
+            print(f"[create-pattern] persistence error (non-fatal): {_persist_err}", flush=True)
+
         return jsonify({
+            'pattern_id': pm.id,
             'geoms_by_layer': by_layer_grouped,
         })
 
     except Exception as e:
         print("e",e,flush=True)
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/patterns/<pattern_id>', methods=['GET'])
+def get_pattern(pattern_id):
+    """
+    Reload a previously-saved PatternModule recipe by id (the id returned as
+    `pattern_id` from /api/create-pattern).
+
+    Returns the *stored recipe* JSON (lattice shape id, face elements, repetition,
+    output-layer assignment, etc.) plus its `dependencies` edges — NOT a rebuilt
+    geometry. See api/db/persistence.py's module docstring: full automatic
+    rebuild-to-geometry needs lattice-generator params threaded through from the
+    frontend, which /api/create-pattern doesn't receive today (it gets already-built
+    lattice cell geometry instead). That's a follow-up, not done in this pass.
+    """
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import get_pattern_module, get_dependencies
+        conn = get_db()
+        pattern = get_pattern_module(conn, pattern_id)
+        if pattern is None:
+            conn.close()
+            return jsonify({'error': 'Pattern not found.'}), 404
+        deps = get_dependencies(conn, pattern_id)
+        conn.close()
+        return jsonify({'pattern': pattern, 'dependencies': deps})
+    except Exception as e:
         return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
 
 

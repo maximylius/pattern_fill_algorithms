@@ -15,6 +15,7 @@ api/api_errors.log
 api/api_perf.log
 output/
 pattern_pngs/
+api/db/app.sqlite
 
 # Node / React
 node_modules/

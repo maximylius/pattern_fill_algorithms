@@ -1,5 +1,64 @@
 # Changelog
 
+Started the SQLite persistence rewrite (`ROADMAP.md`'s former ❓0.6/❓2.26, now answered per the
+user's explicit go-ahead recorded in `DATABASE_ROADMAP.md`) — an explicitly multi-session effort;
+this pass scoped to real, tested infrastructure plus one complete vertical slice, not broad shallow
+scaffolding across every data type.
+
+**New `api/db/` package**, following `api/py_patterns/`'s module conventions and `DATABASE_ROADMAP.md`
+§0's schema philosophy exactly: `connection.py` (`get_connection`/`get_db`, `PRAGMA foreign_keys=ON`),
+`migrations.py` (a hand-rolled `schema_migrations` table + numbered `migrations/NNNN_*.sql` files
+applied in order, idempotent — the same pattern Alembic/Flask-Migrate formalize, deliberately not
+pulling in that dependency at this scale), `migrations/0001_init.sql` (`smart_shapes`, `shape_modules`,
+`pattern_modules`, `dependencies` tables — structural columns as real typed SQL, generator-specific
+param bags as a single JSON column per table, per §0), `persistence.py` (typed save/load helpers for
+the one vertical slice actually wired up). `Randomizer`/`ReactiveInput`/`Calculation` were deliberately
+kept as embedded JSON on the owning row, not separate tables — no reason found mid-implementation to
+deviate from §0's decision on that.
+
+**Vertical slice: `PatternModule` save + reload.** `PatternModule.id` (a real uuid, generated on every
+build already, per `DATABASE_ROADMAP.md` §3's "single highest-value near-term change") is now actually
+persisted: `POST /api/create-pattern` best-effort-saves a `pattern_modules` row plus `dependencies`
+edges (one per face-element reference) after a successful build, and now returns `pattern_id` in its
+JSON response. New `GET /api/patterns/<pattern_id>` reloads the stored recipe (lattice shape id,
+face-element definitions, repetition order, output-layer assignment, proj method, seed, etc.) plus its
+dependency edges. Honest scope limit, documented in `persistence.py`'s module docstring and
+`DATABASE_ROADMAP.md` §5: this reloads the *request recipe* for inspection, not a full rebuild-to-
+geometry — `/api/create-pattern` only ever receives already-built lattice cell geometry today, never
+lattice-generator params, so there's nothing to rebuild the lattice from yet; threading those params
+through is flagged as the top follow-up.
+
+Both `smart_shapes` and `shape_modules` tables exist in the first migration (schema-ready, so the next
+session doesn't need a new migration to start using them) but have no save/load helper functions
+written yet — only `pattern_modules`/`dependencies` are a genuinely complete, tested vertical slice
+this session. Frontend untouched, as scoped: `pattern_id` rides along in the API response but nothing
+reads it yet.
+
+Verified: `api/db/tests/test_persistence.py` (7 tests, run via
+`api/patterns/Scripts/python.exe api/db/tests/test_persistence.py -v`, all passing) against isolated
+`tempfile` SQLite databases only — never touches the real `api/db/app.sqlite` dev database. Covers:
+migrations apply cleanly and create all 5 expected tables; migrations are idempotent; a full
+save→reload round trip for a `pattern_modules` row (every column, including all JSON fields) comes
+back exactly as saved; a missing pattern id returns `None` cleanly; re-saving under the same id updates
+in place (no duplicate rows) and replaces its `dependencies` edges instead of accumulating stale ones;
+a `WITH RECURSIVE` query over `dependencies` (§0's specified technique for fast nested-dependency
+loading) returns the correct transitive closure on this actual schema. Route-level: curled the new
+`GET /api/patterns/<id>` against the already-running dev Flask server (port 5000, not restarted, per
+standing instructions) and got Flask's own generic 404 HTML — confirms the new route genuinely isn't
+loaded into the running process, i.e. a restart is needed to exercise it live; correctness was instead
+verified via the test suite calling `persistence.py` directly plus a code read against those
+assertions, matching how prior sessions have handled new routes on the standing servers. No frontend
+files touched, so `npx tsc --noEmit` was not re-run (baseline unaffected).
+
+**Next session, prioritized** (full detail in `DATABASE_ROADMAP.md` §5): (1) a minimal `projects`
+container — right now everything lands in one shared `api/db/app.sqlite`, not one-file-per-project as
+designed, and every other table already assumes this exists; (2) `smart_shapes`/`shape_modules`
+save/load helpers (schema's ready, code isn't); (3) thread lattice-generator params through
+`/api/create-pattern` so pattern reload can do a full geometry rebuild, not just recipe inspection;
+(4) a trivial frontend hook to actually read/display the returned `pattern_id`; (5) a `presets` table
+(§1.11, `localStorage`-only today); (6) the mark-and-sweep GC sweep from §0 — meaningless before
+`projects` exists to define "roots."
+
 Wired `infer_stencil_layers.py` (K-means multi-layer graffiti-stencil pipeline) into the image layer, and assessed/extended `detect_pattern.py`'s existing integration there, per the roadmap item asking for both.
 
 **infer_stencil_layers.py — genuinely unwired before this pass** (no route, no frontend, confirmed by reading the file and grepping `api.py`/`UnifiedLayersPanel.tsx`). Read the whole file before touching anything, per instructions: `process_stencil_pipeline(image_path, num_colors, min_area_pixels, mode)` K-means-quantizes an image in LAB space into `num_colors` layers, sorts them darkest-to-lightest, and per layer runs `cv2.findContours(RETR_TREE)` + RDP simplification to produce a flat list of `{polygon_id, is_hole, points}` per layer (`is_hole` from contour-hierarchy nesting depth parity), plus `mode='overlap'` vs `'jigsaw'` boundary handling (overlap absorbs every later/lighter layer's mask into each earlier/darker layer's mask so background layers physically extend beneath foreground ones). Found and fixed a real bug while first-running it standalone: `sample_pixel_bgr = quantized_bgr[labels.flatten() == target_idx][0]` indexed the un-flattened `(h, w, 3)` array with a length-`h*w` boolean mask (`IndexError: boolean index did not match indexed array`) — crashed on every input, not just an edge case; fixed by reshaping to `(-1, 3)` first before the boolean-mask index. New `/api/image/infer-stencil-layers` route in `api/api.py`: since `process_stencil_pipeline` takes a file path (not touched, to keep this route purely additive rather than duplicating `detect_pattern.py`'s in-memory-array extension work), the route decodes the uploaded base64 image into a `tempfile.NamedTemporaryFile`, calls the pipeline with that path, and removes the temp file in a `finally` block either way. `opencv-python-headless`/`numpy` were already in `setup-py`'s pip list (added for `detect_pattern.py` in an earlier session) — no new packages needed.
