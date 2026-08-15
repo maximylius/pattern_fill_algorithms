@@ -34,6 +34,7 @@ def create_ngon(
     avoid_touch: Annotated[bool, "Prevent edge self-intersection"] = True,
     concentric_offset_x: Annotated[float, "Relative center offset x (factor of scale)"] = 0.,
     concentric_offset_y: Annotated[float, "Relative center offset y (factor of scale)"] = 0.,
+    clip: Annotated[bool, "Clip the result to the true outer polygon (the undistorted n-gon). When False, inner rings can extend beyond it if concentric_offset pushes their funnel point outside it -- same meaning as the circle-family shapes' clip argument"] = True,
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of scale), applied on top of everything else"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of scale)"] = 0.,
     scale_x: float = 1.0,
@@ -118,8 +119,9 @@ def create_ngon(
                     edges[i] = tame_curve(edges[i], 0.96**it - 0.01, 0.98**it * w_params[i])
         pts = np.array([p for e in edges for p in e[:-1]])
         
+    true_outer = Polygon(pts)
     if len(levels) == 0 or (len(levels) == 1 and (1 <= levels[0] or levels[0] <= 0)):
-        poly = Polygon(pts)
+        poly = true_outer
     else:
         (xmin, ymin), (xmax, ymax) = pts.min(axis=0), pts.max(axis=0)
         # center is the (x, y) tuple -- adding a scalar to the whole tuple broadcasts across BOTH
@@ -142,7 +144,9 @@ def create_ngon(
                 if not band.is_empty:
                     ring_geoms.append(band)
         poly = unary_union(ring_geoms) if ring_geoms else Polygon()
-        
+        if clip:
+            poly = poly.intersection(true_outer)
+
     # 4. Slicing Logic (Applied via Vectorized Bulk Unary Union Intersections)
     if cuts:
         cuts_list = sorted([cuts] if isinstance(cuts, (int, float)) else cuts, reverse=True)
