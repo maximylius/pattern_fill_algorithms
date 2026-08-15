@@ -1,3 +1,4 @@
+from typing import Annotated
 import numpy as np
 from shapely.geometry import Polygon
 from shapely.affinity import translate
@@ -126,20 +127,20 @@ def transform_spiral_cell(u0, u1, v0, v1, beta, n_edge=48):
 # ── Main function (mirrors create_quad_lattice) ────────────────────────────────────
 @apply_on_params(resolveRandomizer)
 def create_spiral_lattice(
-    q: float = 4.0,
-    n_levels: int = 4,
-    r_outer: float = 1.0,
-    n_radial:int   = 4,   
-    n_angular:int  = 16,
-    radial_weights: list = [1.0],
-    angular_weights: list = [1.0],
-    progress: list = [1.0],
-    rotation: float = 0.0,
-    anchor_x: float = 0.0,
-    anchor_y: float = 0.0,
-    n_edge_pts: int = 48,
-    plot: bool = False,
-    plot_cmap: str = 'viridis',
+    q: Annotated[float, "Scale factor per spiral turn (replaces quad_lattice's widths/heights units)"] = 4.0,
+    n_levels: Annotated[int, "Number of spiral turns inward (like nrows)"] = 4,
+    r_outer: Annotated[float, "Overall scale / outer radius"] = 1.0,
+    n_radial: Annotated[int, "Number of radial subdivisions per turn"] = 4,
+    n_angular: Annotated[int, "Number of angular subdivisions per revolution"] = 16,
+    radial_weights: Annotated[list, "Proportional ring sizes within one level (like heights)"] = [1.0],
+    angular_weights: Annotated[list, "Proportional sector sizes within one revolution (like widths)"] = [1.0],
+    progress: Annotated[list, "Per-cell shrink toward its centre (0=point, 1=full), cycled across cells"] = [1.0],
+    rotation: Annotated[float, "Rotate the whole spiral in degrees"] = 0.0,
+    anchor_x: Annotated[float, "Rigid whole-lattice offset x"] = 0.0,
+    anchor_y: Annotated[float, "Rigid whole-lattice offset y"] = 0.0,
+    n_edge_pts: Annotated[int, "Number of points used to approximate each cell's curved edges"] = 48,
+    plot: Annotated[bool, "Show a debug matplotlib plot of the result"] = False,
+    plot_cmap: Annotated[str, "Matplotlib colormap name used for the debug plot"] = 'viridis',
 ) -> list:
     """
     Creates a spiral (Escher–Lenstra) grid of polygons.

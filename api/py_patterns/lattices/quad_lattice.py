@@ -130,7 +130,7 @@ def create_quad_lattice(
     seed: Annotated[Optional[int], "Random seed"] = None,
     return_type: Annotated[Literal['list', 'array', 'multipolygon'], "Output format"] = 'list',
     plot: Annotated[bool, "Enable immediate visualization"] = False,
-    plot_range=None,
+    plot_range: Annotated[Optional[Tuple[float, float]], "X/Y axis limits for the debug plot when plot=True"] = None,
 ) -> Union[List[Polygon], np.ndarray, MultiPolygon]:
     """Generates a complex quad lattice with support for shading, curvature, and vertex permutation."""
 

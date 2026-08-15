@@ -37,10 +37,10 @@ def create_ngon(
     clip: Annotated[bool, "Clip the result to the true outer polygon (the undistorted n-gon). When False, inner rings can extend beyond it if concentric_offset pushes their funnel point outside it -- same meaning as the circle-family shapes' clip argument"] = True,
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of scale), applied on top of everything else"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of scale)"] = 0.,
-    scale_x: float = 1.0,
-    scale_y: float = 1.0,
+    scale_x: Annotated[float, "Per-vertex step scaling along x, applied while building the vertex list (distinct from the whole-shape scale_x added by apply_geom_transforms)"] = 1.0,
+    scale_y: Annotated[float, "Per-vertex step scaling along y (see scale_x)"] = 1.0,
     seed: Annotated[int, "Set seed to always realize the same geometry"] = None,
-    plot: bool = False,
+    plot: Annotated[bool, "Show a debug matplotlib plot of the result"] = False,
 ) -> Polygon:
     if isinstance(seed, (float, int)):
         np.random.seed(int(seed))

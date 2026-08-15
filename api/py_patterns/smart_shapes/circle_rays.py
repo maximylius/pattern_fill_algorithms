@@ -32,12 +32,12 @@ def create_circle_rays(
     concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of radius) — the outer boundary always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
     concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of radius)"] = 0.,
     clip: Annotated[bool, "Clip rays to the true outer circle. When False, rays can extend beyond it (e.g. with a large vanishing_point offset)"] = True,
-    wiggle_args: list = [],
-    avoid_touch: bool = True,
-    n_segements: Annotated[int, Ge(3)] = 360,
-    meld: bool = True,
-    seed: int = None,
-    plot: bool = False,
+    wiggle_args: Annotated[list, "Wiggly-edge parameter overrides, passed to make_wiggly_param_variants"] = [],
+    avoid_touch: Annotated[bool, "Shrink rays slightly so neighboring rays don't touch"] = True,
+    n_segements: Annotated[int, Ge(3), "Number of segments used to approximate each ray's curved edges"] = 360,
+    meld: Annotated[bool, "Merge all rays into a single unioned shape instead of a MultiPolygon"] = True,
+    seed: Annotated[int, "Random seed for wiggle/regularity randomization"] = None,
+    plot: Annotated[bool, "Show a debug matplotlib plot of the result"] = False,
 ) -> "Polygon | MultiPolygon":
     if isinstance(seed, (float, int)):
         np.random.seed(int(seed))
