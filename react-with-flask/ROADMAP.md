@@ -9,6 +9,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 
 
 - in input fields bool shall be represented as 0 and 1 instead of "true" and "false" (or "True" and "False"). the input fields value must then internally be converted to a bool. and the default value must interanlly be converted to int to display correclty here..
+- a long time ago i had a very concrete plan on how to easily introduce repetition styles for our pattern. Do you still find traces of that? its concerned with in which pattern our motif repeats (e.g. alternating between two motives, or rotating, mirrored). Ultimately this should cover all 17 wallpaper groups. Check what you can find here.
 - all inputs for the smart shapes need to keep their tooltips currently some are missing.
 - Improved handles for smart shapes — large multi-part request, first part started:
   1. **Bbox-handle resize → data sync: first pass done, not fully live-verified.** Corner/edge
@@ -24,8 +25,23 @@ not here. Numbering (`section.item`) never changes, even as items move between f
      new factor instead of 1/1. Approximate by design for organically-distorted shapes (wiggle
      etc.) where a true affine re-scale and a from-scratch regeneration at the new scale aren't
      pixel-identical, per your own "100% in sync is the goal, but it'll be a challenge" framing.
-  2. **Rotation/skew handle → data sync: not started.** Same idea, for the existing rotate/skew
-     transform handles.
+  2. **Rotation/skew handle → data sync: done, scoped, not live-verified.** On drag commit, syncs
+     into the smart shape's own `rotation`/`skew_x` args (+ forces `rotation_origin`/`skew_origin`
+     to `'centroid'`), same reasoning as the bbox-handle scale sync. Deliberately scoped to the
+     *default* pivot only — rotate: `rotCenterMode === 'shape'` (each shape around its own
+     centroid, the default); skew: no custom pivot marker dragged (`skewPivot` state still null).
+     Other pivot modes (group/origin/custom/corner) aren't reproducible via a plain
+     `rotation`/`skew_x` arg without a real custom-origin capability (still open, see the
+     `apply_geom_transforms` row above) — left SVG-only rather than guessed at. Undo/redo restore
+     the old/new `origin` snapshot too, not just geometry (a real gap the first bbox-scale pass
+     didn't need to handle, since that path doesn't carry an origin through undo either — worth a
+     follow-up check there). `tsc` clean. **Not live-verified**: hit the same
+     select-after-insert-in-this-test-harness difficulty noted for the bbox-scale sync (Playwright
+     couldn't reliably get real bbox/rotate handles to appear after inserting + clicking a shape in
+     this session, across several attempts) — reasoned through the logic instead, mirroring the
+     already-verified scale-sync pivot-delta approach. Worth a manual check: insert a shape, drag
+     the rotate handle, reselect, confirm the Transform section's rotation value updated; then
+     Ctrl+Z and confirm it reverts.
   3. **Not started**: rings visible in a distinct color when the shape is selected, draggable
      ring-radius repositioning (0=center, 1=true boundary, extendable beyond); tick marks on the
      anchor-to-concentric-offset line at each existing ring's radius; a "+" button (25% left, mid
@@ -207,6 +223,8 @@ From auditing `ReactiveInput`/`Randomizer`/`Calculation` in `inputs.py`. 3 of 4 
 4. **Still open** — see 0.8 in the table above.
 
 ## Data structures
+
+- this section can be moved to the ohter DATABASE_ROADMAP no?
 
 The current (not-yet-rewritten) shape data model, split across frontend and backend. Frontend types
 live in `src/types.ts`; backend in `api/py_patterns/models/`. This is a short primer — for the full

@@ -581,6 +581,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // pivots around one shared point for the whole selection: skewPivot if the user has dragged
     // it, otherwise the selection's own combined centroid (see resolvedSkewPivot below).
     const [skewPivot, setSkewPivot] = useState<[number, number] | null>(null);
+    // Distinct from resolvedSkewPivotRef below: that one always resolves to a real point (falls
+    // back to the selection's combined centroid), so it can't tell "using the default pivot"
+    // apart from "user explicitly dragged the marker to the default's exact position". This ref
+    // mirrors the raw `skewPivot` state (null = default, non-null = user-set) for that check.
+    const skewPivotRef = useRef(skewPivot);
+    useEffect(() => { skewPivotRef.current = skewPivot; }, [skewPivot]);
     const resolvedSkewPivotRef = useRef<[number, number] | null>(null);
     const resolvedRotatePivotRef = useRef<[number, number] | null>(null);
     // Which pivot marker (if any) is currently being dragged — separate from transformDragRef,
@@ -2666,6 +2672,66 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             label: shapesRef.current[id].label,
                         });
                     }
+                    // Sync into the smart shape's own rotation/skew_x args, not just the rendered
+                    // SVG -- same reasoning as the bbox-handle scale sync above. Scoped to the
+                    // default per-shape-centroid pivot only (rotCenterMode 'shape', and for skew,
+                    // only when no custom pivot marker has been dragged) -- that's the one case
+                    // that maps cleanly onto apply_geom_transforms' rotation_origin/skew_origin
+                    // ('centroid'), which pivots around the shape's OWN bbox center recomputed at
+                    // build time, not an arbitrary point. Other pivot modes (group/origin/custom/
+                    // corner) would need a real custom-origin capability (still open in ROADMAP)
+                    // to reproduce exactly, so those are left SVG-only rather than guessed at.
+                    const oldOriginSnapshot: Record<ShapeId, ShapeOriginData | undefined> = {};
+                    const newOriginSnapshot: Record<ShapeId, ShapeOriginData | undefined> = {};
+                    const svgElForRecompute = drawInstance.current?.node as SVGSVGElement | undefined;
+                    const lastMouse = transformLastMouseEventRef.current;
+                    if (svgElForRecompute && lastMouse) {
+                        const ctm2 = svgElForRecompute.getScreenCTM();
+                        if (ctm2) {
+                            const inv2 = ctm2.inverse();
+                            const toSvg2 = (clientX: number, clientY: number) => {
+                                const pt = svgElForRecompute.createSVGPoint();
+                                pt.x = clientX; pt.y = clientY;
+                                return pt.matrixTransform(inv2);
+                            };
+                            const start2 = toSvg2(transformDragRef.current!.startX, transformDragRef.current!.startY);
+                            const cur2 = toSvg2(lastMouse.clientX, lastMouse.clientY);
+                            if (kind === 'rotate' && rotCenterModeRef.current === 'shape') {
+                                const startAngle2 = Math.atan2(start2.y - transformDragRef.current!.centerY, start2.x - transformDragRef.current!.centerX);
+                                const curAngle2 = Math.atan2(cur2.y - transformDragRef.current!.centerY, cur2.x - transformDragRef.current!.centerX);
+                                const deltaDeg2 = ((curAngle2 - startAngle2) * 180) / Math.PI;
+                                if (Math.abs(deltaDeg2) > 1e-6) {
+                                    for (const id of ids) {
+                                        const shape = shapesRef.current[id];
+                                        const origin = shape?.origin;
+                                        if (origin?.type !== 'smart') continue;
+                                        oldOriginSnapshot[id] = origin;
+                                        const oldRot = typeof origin.args['rotation'] === 'number' ? origin.args['rotation'] as number : 0;
+                                        const newRot = ((oldRot + deltaDeg2) % 360 + 360) % 360;
+                                        const newOrigin: ShapeOriginData = { ...origin, args: { ...origin.args, rotation: newRot, rotation_origin: 'centroid' } };
+                                        shape.origin = newOrigin;
+                                        newOriginSnapshot[id] = newOrigin;
+                                    }
+                                }
+                            } else if (kind === 'skew' && !skewPivotRef.current) {
+                                const dx2 = cur2.x - start2.x;
+                                const skewDeg2 = Math.max(-80, Math.min(80, dx2 * 0.15));
+                                if (Math.abs(skewDeg2) > 1e-6) {
+                                    for (const id of ids) {
+                                        const shape = shapesRef.current[id];
+                                        const origin = shape?.origin;
+                                        if (origin?.type !== 'smart') continue;
+                                        oldOriginSnapshot[id] = origin;
+                                        const oldSkewX = typeof origin.args['skew_x'] === 'number' ? origin.args['skew_x'] as number : 0;
+                                        const newOrigin: ShapeOriginData = { ...origin, args: { ...origin.args, skew_x: oldSkewX + skewDeg2, skew_origin: 'centroid' } };
+                                        shape.origin = newOrigin;
+                                        newOriginSnapshot[id] = newOrigin;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Capture "old" rings BEFORE the live-preview mutation for undo — original
                     // capture already serves that purpose via transformOriginalRingsRef.
                     if (shapeUpdateArr.length > 0) {
@@ -2691,6 +2757,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                         if (id in updated && originalRingsSnapshot[id]) {
                                             updated[id].shapeInstance.plot(originalRingsSnapshot[id]);
                                             updated[id] = { ...updated[id] };
+                                            if (id in oldOriginSnapshot) {
+                                                updated[id].origin = oldOriginSnapshot[id];
+                                                shapesRef.current[id].origin = oldOriginSnapshot[id];
+                                            }
                                         }
                                     }
                                     return updated;
@@ -2703,6 +2773,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                         if (id in updated && newRingsSnapshot[id]) {
                                             updated[id].shapeInstance.plot(newRingsSnapshot[id]);
                                             updated[id] = { ...updated[id] };
+                                            if (id in newOriginSnapshot) {
+                                                updated[id].origin = newOriginSnapshot[id];
+                                                shapesRef.current[id].origin = newOriginSnapshot[id];
+                                            }
                                         }
                                     }
                                     return updated;
