@@ -2779,6 +2779,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
                 const isHorizontalEdge = corner === 'e' || corner === 'w';
                 const isVerticalEdge = corner === 'n' || corner === 's';
+                const effScaleX = isVerticalEdge ? 1 : scaleX;
+                const effScaleY = isHorizontalEdge ? 1 : scaleY;
+                const bboxCenterX = (startBbox.minX + startBbox.maxX) / 2;
+                const bboxCenterY = (startBbox.minY + startBbox.maxY) / 2;
 
                 setShapes(prev => {
                     const updated = { ...prev };
@@ -2826,7 +2830,44 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         }));
 
                         updated[shapeId].shapeInstance.plot(newRings);
-                        shapeUpdateArr.push({ id: shapeId, shapeInstance: updated[shapeId].shapeInstance, shapeClass: updated[shapeId].shapeClass, label: updated[shapeId].label });
+
+                        // Sync the smart shape's own data (scale_x/scale_y args), not just the
+                        // rendered SVG -- otherwise the resize is invisible to the SMART tab and
+                        // gets silently discarded the next time the shape is regenerated from its
+                        // args (e.g. tweaking an unrelated param). apply_geom_transforms scales
+                        // around scale_origin ('center' by default, the shape's own bbox center)
+                        // while this handle scales around a fixed drag corner -- the two pivots
+                        // differ by (corner - center) * (1 - scale), so that delta is folded into
+                        // anchor_x/anchor_y (already a factor of the shape's own radius/scale) to
+                        // compensate, keeping the backend-regenerated position matching this
+                        // handle-driven one. Approximate for organically-distorted shapes (wiggle
+                        // etc., where a true affine re-scale and a from-scratch regeneration at
+                        // the new scale aren't pixel-identical) -- acceptable, not exact by design.
+                        let origin = updated[shapeId].origin;
+                        if (origin?.type === 'smart') {
+                            const oldArgs = origin.args ?? {};
+                            const oldScaleX = typeof oldArgs.scale_x === 'number' ? oldArgs.scale_x : 1;
+                            const oldScaleY = typeof oldArgs.scale_y === 'number' ? oldArgs.scale_y : 1;
+                            const oldAnchorX = typeof oldArgs.anchor_x === 'number' ? oldArgs.anchor_x : 0;
+                            const oldAnchorY = typeof oldArgs.anchor_y === 'number' ? oldArgs.anchor_y : 0;
+                            const rOuter = (typeof oldArgs.radius === 'number' && oldArgs.radius !== 0) ? oldArgs.radius
+                                : (typeof oldArgs.scale === 'number' && oldArgs.scale !== 0) ? oldArgs.scale : 1;
+                            const dxAbs = (anchorX - bboxCenterX) * (1 - effScaleX);
+                            const dyAbs = (anchorY - bboxCenterY) * (1 - effScaleY);
+                            origin = {
+                                ...origin,
+                                args: {
+                                    ...oldArgs,
+                                    scale_x: oldScaleX * effScaleX,
+                                    scale_y: oldScaleY * effScaleY,
+                                    anchor_x: oldAnchorX + dxAbs / rOuter,
+                                    anchor_y: oldAnchorY + dyAbs / rOuter,
+                                },
+                            };
+                            updated[shapeId] = { ...updated[shapeId], origin };
+                        }
+
+                        shapeUpdateArr.push({ id: shapeId, shapeInstance: updated[shapeId].shapeInstance, shapeClass: updated[shapeId].shapeClass, label: updated[shapeId].label, origin });
                     }
                     sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
                     return updated;

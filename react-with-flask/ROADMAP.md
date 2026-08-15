@@ -15,7 +15,30 @@ not here. Numbering (`section.item`) never changes, even as items move between f
   the raw unscaled width sum instead of the actual scaled coordinate units, making curvature
   ~1500x too strong and collapsing the lattice to a point. Verified visually (all 5 types now
   render as a proper ring with `auto_curvature=True`) and numerically.
-- i want improved handles for smart shapes. first using the existing handles shall not only update the svg version of the smart shape but also the data version. so changing its scale x and or y should be reflected in the scale attribute of that smart shape (plus maybe a updated anchor coord.). same for rotation and skewness. i will be a challenge to keep it 100% in sync but thats the goal. Also the rings shall become visible in a different color when the shape is selected. and the usere should be allowed to reposition that ring by dragging it between the the ring center and the max radius allowed (so if concentric offset is 0,0 and we are in the circle family the user could drag the ring radius anywhere between 0 at the center and 1 at the circle boundary or beyond it. its a bit harder to understand for when the concentric offset is not 0,0 but well get to it.). Also dragging the concentric offset point the line from anchor to offset point should have tickmarks at the position where the rings that exists for this shapes have their centroids. also at a height half way between y height of the skewness handle and the bounding box on the 25% left mid there should be a plus with symbol for cuts to add new cuts and on the 75% right mid a plus with a symbol to add new rings. the cuts and rings will be added to the positon where currently the largest gap is (i.e. cuts or rings currenlty are [0,0.5,0.75] then new cut or ring is added ad 0.25). These cuts or rings can be hovered over and be dragged to the position where you want them to be. also you can adjust the cut axis and the cut end points at the outer boundary of the shape to adjust the cut angles.
+- Improved handles for smart shapes — large multi-part request, first part started:
+  1. **Bbox-handle resize → data sync: first pass done, not fully live-verified.** Corner/edge
+     resize now also updates the smart shape's own `scale_x`/`scale_y` args (not just the SVG),
+     with a compensating `anchor_x`/`anchor_y` shift since the handle scales around the drag
+     corner while `apply_geom_transforms` scales around `scale_origin` (`'center'` by default) —
+     the two pivots differ by `(corner - center) * (1 - scale)`, folded into the anchor factor so
+     the backend-regenerated position matches. `tsc` clean, math carefully derived from the same
+     pivot-delta approach already used elsewhere, but I couldn't reliably script the exact
+     select-then-resize-then-reopen-panel flow in Playwright to see the updated value on screen
+     (kept hitting an inline-rename text field instead of a selection click) — worth a quick manual
+     check: insert a shape, drag a bbox corner handle, reselect it, confirm the Scale row shows the
+     new factor instead of 1/1. Approximate by design for organically-distorted shapes (wiggle
+     etc.) where a true affine re-scale and a from-scratch regeneration at the new scale aren't
+     pixel-identical, per your own "100% in sync is the goal, but it'll be a challenge" framing.
+  2. **Rotation/skew handle → data sync: not started.** Same idea, for the existing rotate/skew
+     transform handles.
+  3. **Not started**: rings visible in a distinct color when the shape is selected, draggable
+     ring-radius repositioning (0=center, 1=true boundary, extendable beyond); tick marks on the
+     anchor-to-concentric-offset line at each existing ring's radius; a "+" button (25% left, mid
+     height between the skew handle and bbox) to add a new cut at the current largest gap, and
+     another (75% right, same height) to add a new ring the same way; hover-and-drag repositioning
+     for existing cuts/rings; draggable cut-axis endpoints at the shape's outer boundary. This is a
+     substantial, multi-session UI feature — flagging the full scope rather than attempting it in
+     one pass.
 
 | # | Item | Notes / what I need from you |
 |---|---|---|
