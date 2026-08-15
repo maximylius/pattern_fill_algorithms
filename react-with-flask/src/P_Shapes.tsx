@@ -398,6 +398,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [shapesPerLayer, setShapesPerLayer] = useState<Record<string, ShapesDict>>({});
     const [undoStack, setUndoStack] = useState<UndoableAction[]>([]);
     const [redoStack, setRedoStack] = useState<UndoableAction[]>([]);
+    // cleanRedoStack is called from many drawing-tool event handlers set up by useEffects whose
+    // dependency arrays omit it (mostly gated on shapeType alone) -- without this ref, a stale
+    // closure over `redoStack` from an earlier render could discard()/miss the wrong actions if
+    // the user did some undo/redo without the effect re-subscribing in between. Reading via ref
+    // makes cleanRedoStack's own identity irrelevant to staleness, matching the ref-read pattern
+    // already used throughout this file for the same reason (shapesRef, selectedShapeIdsRef, ...).
+    const redoStackRef = useRef(redoStack);
+    useEffect(() => { redoStackRef.current = redoStack; }, [redoStack]);
     const [shapeType, setShapeType] = useState<string>("freehand");
     // Visible fetch-error surface for P_Shapes' own API calls (buffer/simplify/skeleton/union/
     // difference/re-roll/create-pattern/...), mirroring SmartShapeForm.tsx's `error` state pattern
@@ -424,7 +432,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (prev === 'draw-line' || prev === 'click-line') return nextLine;
             return prev;
         });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [globalDragMode]);
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
     const drawingMenuRef = useRef<HTMLDivElement>(null);
@@ -602,7 +609,22 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const preVertexDragSnapshotRef = useRef<Record<ShapeId, ShapeRings>>({});
     /** Maps each SVG polygon node → its current owning ShapeId, updated on merge/ungroup. */
     const elementToShapeIdRef = useRef<WeakMap<object, ShapeId>>(new WeakMap());
-    /** Refs to current shapes/selection so drawing handlers can read them without re-registering */
+    /** Refs to current shapes/selection so drawing handlers can read them without re-registering.
+     *
+     *  eslint-disable-next-line exhaustive-deps audit note (applies to every such comment in this
+     *  file below): most of P_Shapes.tsx's drawing-tool useEffects intentionally omit helper
+     *  functions like createShapes/performHoleSubtraction/deleteShapes/updateShapes/
+     *  handleCopySelected from their dependency arrays — including them would tear down and
+     *  re-attach the effect's mouse-event listeners on every render (these functions are
+     *  redefined every render), which for a long-lived drag/click listener risks dropping an
+     *  in-progress interaction. This is safe ONLY because every one of those functions reads
+     *  mutable state via a ref (shapesRef.current, not `shapes`) or a functional setState updater
+     *  (setShapes(prev => ...), never the outer `shapes` by value) — so a stale closure over an
+     *  old render's version of the function still behaves identically to a fresh one. Verified
+     *  this holds for each function actually used this way; deleteShapes was the one exception
+     *  found (read `shapes[id]` directly) and was fixed to use shapesRef instead. If you add a new
+     *  helper to this list, it must follow the same ref/functional-setState-only rule or it will
+     *  reintroduce real stale-closure bugs. */
     const shapesRef = useRef<ShapesDict>({});
     const selectedShapeIdsRef = useRef<SelectedShapeEntry[]>([]);
     type ClipboardShape = { rings: ShapeRings; shapeClass: string; label?: string };
@@ -934,6 +956,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         };
         drawingArea.addEventListener('click', handler, { capture: true, once: true });
         return () => drawingArea.removeEventListener('click', handler, { capture: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [pickingForChain]);
 
     const onStartChainPicking = (onPicked: (id: string | null) => void) => {
@@ -969,7 +992,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     };
 
     const cleanRedoStack = () => {
-        for (const action of redoStack) {
+        for (const action of redoStackRef.current) {
             action.discard?.();
         }
         setRedoStack([]);
@@ -1350,7 +1373,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             svgEl.removeEventListener('mouseout', handleOut);
             svgEl.removeEventListener('click', handleClick);
         };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [svgIsReady]);
 
     // Register keydown listener ONCE — delegates to ref so handler is never stale
@@ -1898,6 +1920,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 window.removeEventListener('mouseup', handleMouseUp);
             };
         }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [shapeType, drawInstance, substractMode, shapesInteractable]);
 
     // Setup listeners to draw simple shapes
@@ -2059,6 +2082,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (anchorVisual) anchorVisual.remove();
             if (anchorLine) anchorLine.remove();
         };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [shapeType, drawInstance, substractMode, nSegmentsDump, rotationDumb]);
 
     // Setup listeners to draw lines
@@ -2226,6 +2250,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (tipPreviewCursor) tipPreviewCursor.remove();
             if (previewPath) previewPath.remove();
         };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [shapeType, isPanning, substractMode, linePenOptions, shapesInteractable]);
 
     // handle drag
@@ -3225,6 +3250,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 bboxRafIdRef.current = null;
             }
         };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [selectedShapeIds, drawInstance, shapesInteractable]);
 
     // Pan and zoom
@@ -3694,6 +3720,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 cursorCircle = null;
             }
         };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [shapeType, eraserMode, vertexRemovalRadius]);
 
     // Auto-collapse lattice panel when other panels open
@@ -4094,7 +4121,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 return newShapes;
             });
             if (originType === 'action') {
-                const shapeRecords = ids.map(id => shapes[id]);
+                // shapesRef.current, not `shapes` -- deleteShapes is called from event handlers
+                // set up by useEffects that don't always re-subscribe when `shapes` changes, so a
+                // stale closure reading `shapes` directly could build the undo record from an old
+                // snapshot (missing shapes added since, or resurrecting an already-stale instance
+                // on undo). The ref always reflects the latest shapes regardless of which render's
+                // closure is calling this.
+                const shapeRecords = ids.map(id => shapesRef.current[id]);
                 pushUndoableAction({
                     label: 'DELETE_SHAPES',
                     undo: () => {
@@ -4866,7 +4899,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
         drawInstance.current.node.appendChild(g);
         ghostGroupRef.current = g;
-    }, [ghostPolygons, ghostTextPathD, viewBoxCenter]);
+        // zoom is read above to compute targetSize -- was missing from deps, meaning the ghost
+        // preview's size didn't update live if you zoomed while it was showing (e.g. dragging a
+        // new text-shape preview). Real bug, not a stale-but-safe omission: fixed by adding it.
+    }, [ghostPolygons, ghostTextPathD, viewBoxCenter, zoom]);
 
     const renameShape = (id: string, newLabel: string) => {
         setShapes(prev => ({ ...prev, [id]: { ...prev[id], label: newLabel } }));
@@ -5087,6 +5123,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             undo: () => updateShapes(oldShapeArr, 'undo'),
             redo: () => updateShapes(shapeUpdateArr, 'redo'),
         });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [selectedShapeIds, shapes]);
 
     /** Apply a rings map (from API result) to shapes — label-preserving. */
@@ -5112,6 +5149,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             undo: () => updateShapes(oldShapeArr, 'undo'),
             redo: () => updateShapes(shapeUpdateArr, 'redo'),
         });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [shapes]);
 
     const handleCopySelected = useCallback(() => {
@@ -5129,6 +5167,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         handleCopySelected();
         deleteShapes(selectedShapeIds.map(([id]) => id));
         setSelectedShapeIds([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [selectedShapeIds, shapes]);
 
     const handleRotateSelected = useCallback((angleDeg: number) => {
@@ -5244,6 +5283,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             console.error('Skeleton failed:', err);
             setApiError(`Skeleton failed: ${err}`);
         }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [selectedShapeIds, shapes, drawInstance]);
 
     const rerollSmartShape = async () => {
@@ -5539,6 +5579,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             },
         });
         sendSvgToBackend([{ shapeInstance: shape.shapeInstance, shapeClass: shape.shapeClass, id, label: shape.label }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [selectedShapeIds]);
 
     /** Replace the currently selected shape module with newly computed polygons. */

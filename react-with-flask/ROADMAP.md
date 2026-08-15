@@ -7,6 +7,7 @@ trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is de
 short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
+- what is currently the problem with reactive values? why is it not working?
 - a long time ago i had a very concrete plan on how to easily introduce repetition styles for our pattern. Do you still find traces of that? its concerned with in which pattern our motif repeats (e.g. alternating between two motives, or rotating, mirrored). Ultimately this should cover all 17 wallpaper groups. Check what you can find here.
 - the stuff we currently do with the bounding box and smart shapes - that they work natively in the smart shapes world - i also want the same to be true for modules. Here they will be just chained to the end. and if multiple actions of the same type follow each other in a chain (roate +20deg, rotate +30 deg) they can be summarized (rotate+50deg). Implement as far as you can.
 - Improved handles for smart shapes — large multi-part request. Bbox-handle scale sync and
@@ -88,11 +89,6 @@ be a real issue (also in CHANGELOG). These are the genuine remaining items:
   to sibling `.ts` files. Medium-large — mechanical but touches widely-imported shared files
   (`ParameterRenderer`, `ReactivePicker`, `RandomizerConfigStore` are imported almost everywhere),
   higher blast radius than most items here, worth doing carefully/incrementally rather than in one pass.
-- **11 missing-dependency `useEffect`/`useCallback` warnings in `P_Shapes.tsx`** rely on an
-  unenforced, undocumented safety convention. Spot-checked 2 (safe today, read via `.current` refs,
-  write via functional `setState`), but nothing stops a future edit from reintroducing stale-closure
-  bugs, and most don't carry an explanatory `eslint-disable` comment. Fix: audit each of the 11,
-  annotate why it's safe. Medium — careful read per site, don't blindly fill in deps.
 - **Debounced-preview logic hand-rolled independently 3x** — `SmartShapeForm.tsx`,
   `ChainModulesPanel.tsx`, `CreatePatternPanel.tsx` each reimplement "debounce a live-preview fetch
   via setTimeout+useRef," already diverged (`CreatePatternPanel.tsx` has an `AbortController` +
