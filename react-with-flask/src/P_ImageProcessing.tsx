@@ -410,7 +410,10 @@ function P_ImageProcessing() {
     }
   };
 
-  const updateLayerProps = (id: string, props: Partial<Layer>) => {
+  // useCallback-wrapped (unlike previously) to match hooks/useImageLayers.ts's shared pattern —
+  // ESLint's exhaustive-deps flagged fitSelectedLayer's memoization as broken by this function
+  // being a fresh closure every render.
+  const updateLayerProps = useCallback((id: string, props: Partial<Layer>) => {
     const prev = layers.find(l => l.id === id);
     if (!prev) return;
     const prevSlice: Partial<Layer> = {};
@@ -419,7 +422,7 @@ function P_ImageProcessing() {
     }
     setLayers(ls => ls.map(l => l.id === id ? { ...l, ...props } : l));
     pushAction({ type: 'UPDATE_LAYER_PROPS', layerId: id, prev: prevSlice, next: props });
-  };
+  }, [layers, pushAction]);
 
   // ── Image loading ──────────────────────────────────────────────────────────
 

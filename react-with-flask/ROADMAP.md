@@ -118,10 +118,15 @@ Everything else from that audit is either fixed (see CHANGELOG) or re-investigat
 be a real issue (also in CHANGELOG). These are the genuine remaining items:
 
 - **`P_ImageProcessing.tsx` reimplements the same layer/undo machinery as `hooks/useImageLayers.ts`,
-  already drifted** — its own action-union/undo-stack instead of the shared hook;
-  `updateLayerProps` isn't `useCallback`-wrapped there (unlike the shared hook), which ESLint
-  confirms breaks `fitSelectedLayer`'s memoization. Medium — not a drop-in unify, `Layer` shapes
-  differ (`anchor`/`zoom` vs. `svgX/svgY/svgW/svgH`).
+  already drifted** — its own action-union/undo-stack instead of the shared hook. **Partial fix
+  done**: `updateLayerProps` is now `useCallback`-wrapped (deps `[layers, pushAction]`), matching
+  the shared hook's pattern and fixing the ESLint-confirmed `fitSelectedLayer` memoization break.
+  **Still open, deliberately not attempted this pass**: the fuller unification onto
+  `hooks/useImageLayers.ts` itself — `Layer` shapes differ (`anchor`/`zoom` vs.
+  `svgX/svgY/svgW/svgH`) and `P_ImageProcessing.tsx`'s action-union undo stack (`ImgAction`) isn't
+  a drop-in match for the shared hook's undo shape either, so a real merge needs a deliberate
+  design pass on reconciling both the layer geometry model and the undo action shape, not a
+  mechanical refactor — left as a follow-up rather than forced.
 - **Fast Refresh (HMR) broken in 7 files** — `CalcPicker.tsx`, `ParameterRenderer.tsx`,
   `RandomizerConfigStore.tsx`, `ReactivePicker.tsx`, `ShapeFooter.tsx`, `TextToolPanel.tsx`,
   `ZoomInput.tsx` mix non-component exports into component files (18+ ESLint
