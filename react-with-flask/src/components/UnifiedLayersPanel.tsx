@@ -33,6 +33,9 @@ interface Props {
   onMoveLayer: (id: string, dir: 'up' | 'down') => void;
   /** Sets the viewbox so this image layer fills the canvas. */
   onFitToLayer?: (id: string) => void;
+  /** Turns the JSON returned by /api/image/infer-stencil-layers into real shapes on the canvas,
+   * positioned/scaled to match this image layer's current svgX/svgY/svgW/svgH placement. */
+  onCreateShapesFromStencilLayers?: (layer: ImageLayerEntry, stencilData: StencilResult) => void;
 }
 
 type DetectCandidate = {
@@ -41,17 +44,63 @@ type DetectCandidate = {
   lattice_type: string; confidence_score: number;
 };
 
+type StencilResult = {
+  metadata: { canvas_width: number; canvas_height: number; mode_applied: string; total_layers: number };
+  layers: Array<{
+    layer_id: number; stack_order: number; hex_color: string;
+    polygons: Array<{ polygon_id: string; is_hole: boolean; points: [number, number][] }>;
+  }>;
+};
+
 export default function UnifiedLayersPanel({
   layers, activeId, allHidden,
   onSetActive, onAddShapesLayer, onAddImageLayer,
   onRemoveLayer, onDuplicateLayer, onToggleAllVisibility,
   onUpdateLayerProps, onExportLayer, onExportCombinedLayers, onMoveLayer, onFitToLayer,
+  onCreateShapesFromStencilLayers,
 }: Props) {
   const [editingId, setEditingId]     = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [detectingId, setDetectingId] = useState<string | null>(null);
   const [detectError, setDetectError] = useState<string | null>(null);
   const [detectResults, setDetectResults] = useState<Record<string, DetectCandidate[]>>({});
+  const [stencilingId, setStencilingId] = useState<string | null>(null);
+  const [stencilError, setStencilError] = useState<string | null>(null);
+  const [stencilInfo, setStencilInfo] = useState<Record<string, { total_layers: number; polygons: number }>>({});
+  const [stencilNumColors, setStencilNumColors] = useState(4);
+  const [stencilMinArea, setStencilMinArea] = useState(150);
+  const [stencilMode, setStencilMode] = useState<'overlap' | 'jigsaw'>('overlap');
+
+  const runInferStencilLayers = async (layer: ImageLayerEntry) => {
+    if (!layer.dataUrl) return;
+    setStencilingId(layer.id);
+    setStencilError(null);
+    try {
+      const res = await fetch('/api/image/infer-stencil-layers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: layer.dataUrl,
+          num_colors: stencilNumColors,
+          min_area_pixels: stencilMinArea,
+          mode: stencilMode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setStencilError(data.error ?? `Request failed (${res.status})`);
+      } else {
+        const stencilData = data as StencilResult;
+        const polyCount = stencilData.layers.reduce((n, l) => n + l.polygons.length, 0);
+        setStencilInfo(prev => ({ ...prev, [layer.id]: { total_layers: stencilData.metadata.total_layers, polygons: polyCount } }));
+        onCreateShapesFromStencilLayers?.(layer, stencilData);
+      }
+    } catch (e) {
+      setStencilError(String(e));
+    } finally {
+      setStencilingId(null);
+    }
+  };
 
   const runDetectPattern = async (layer: ImageLayerEntry) => {
     if (!layer.dataUrl) return;
@@ -363,6 +412,42 @@ export default function UnifiedLayersPanel({
                               ))}
                             </div>
                           )}
+                          <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #e5e5e5' }}>
+                            <div className="d-flex align-items-center gap-1 mb-1">
+                              <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Colors</span>
+                              <Form.Control size="sm" type="number" min={2} max={12}
+                                value={stencilNumColors}
+                                onChange={e => setStencilNumColors(Math.max(2, Math.min(12, Number(e.target.value) || 4)))}
+                                style={{ fontSize: '0.65rem' }} />
+                              <span style={{ fontSize: '0.65rem', color: '#666', width: '3.2rem', flexShrink: 0, marginLeft: '4px' }}>Min area</span>
+                              <Form.Control size="sm" type="number" min={0} step={10}
+                                value={stencilMinArea}
+                                onChange={e => setStencilMinArea(Math.max(0, Number(e.target.value) || 0))}
+                                style={{ fontSize: '0.65rem' }} />
+                            </div>
+                            <div className="d-flex align-items-center gap-1 mb-1">
+                              <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Mode</span>
+                              <Form.Select size="sm" value={stencilMode}
+                                onChange={e => setStencilMode(e.target.value as 'overlap' | 'jigsaw')}
+                                style={{ fontSize: '0.65rem' }}>
+                                <option value="overlap">Overlap</option>
+                                <option value="jigsaw">Jigsaw</option>
+                              </Form.Select>
+                            </div>
+                            <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%' }}
+                              disabled={stencilingId === layer.id}
+                              onClick={() => runInferStencilLayers(layer as ImageLayerEntry)}>
+                              {stencilingId === layer.id ? 'Extracting…' : 'Extract Stencil Layers'}
+                            </Button>
+                            {stencilError && stencilingId === null && (
+                              <div style={{ fontSize: '0.65rem', color: '#dc3545', marginTop: '2px' }}>{stencilError}</div>
+                            )}
+                            {stencilInfo[layer.id] && (
+                              <div style={{ fontSize: '0.65rem', color: '#666', marginTop: '2px' }}>
+                                Created {stencilInfo[layer.id].total_layers} layer(s), {stencilInfo[layer.id].polygons} shape(s).
+                              </div>
+                            )}
+                          </div>
                         </>
                       )}
                     </>

@@ -1,0 +1,194 @@
+import cv2
+import json
+import numpy as np
+
+
+def process_stencil_pipeline(
+    image_path, num_colors=4, min_area_pixels=150, mode="overlap"
+):
+    """Advanced image processing pipeline optimized for generating multi-layer
+
+    graffiti stencils with precise color grouping and structural vector paths.
+
+    Args:
+        image_path (str): Path to the target image file.
+        num_colors (int): Number of stencil layers (K) to extract.
+        min_area_pixels (int): Discards tiny loose speckles to prevent messy cuts.
+        mode (str): 'jigsaw' for perfectly interlocking boundaries.
+                    'overlap' for expanding underlying layers beneath foreground colors.
+
+    Returns:
+        str: Production-grade JSON string structured for React SVG maps.
+    """
+    # -------------------------------------------------------------------------
+    # STEP 1: Rigorous Image Load & Optimization
+    # -------------------------------------------------------------------------
+    img = cv2.imread(image_path)
+    if img is None:
+        raise FileNotFoundError(f"Cannot open or read image path: {image_path}")
+
+    h, w, _ = img.shape
+
+    # Downscale highly massive images to keep the interactive UI snappy in React
+    max_dimension = 1200
+    if max(h, w) > max_dimension:
+        scale = max_dimension / max(h, w)
+        img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+        h, w, _ = img.shape
+
+    # Convert to LAB space for accurate color-distance mapping
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    
+    # Aggressive Bilateral filter: Smudges out textures while freezing structural lines
+    smoothed = cv2.bilateralFilter(lab, d=11, sigmaColor=85, sigmaSpace=85)
+
+    # -------------------------------------------------------------------------
+    # STEP 2: Color Quantization (K-Means Clustering)
+    # -------------------------------------------------------------------------
+    pixels = smoothed.reshape((-1, 3)).astype(np.float32)
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5)
+    
+    # Run K-Means multiple times to find the optimal global color palette
+    _, labels, centers = cv2.kmeans(
+        pixels, num_colors, None, criteria, 10, cv2.KMEANS_PP_CENTERS
+    )
+    
+    centers = np.uint8(centers)
+    quantized_lab = centers[labels.flatten()].reshape(smoothed.shape)
+    quantized_bgr = cv2.cvtColor(quantized_lab, cv2.COLOR_LAB2BGR)
+
+    # Calculate color luminosity to sort layers from darkest to lightest automatically
+    # This ensures "Overlap Mode" prints the dark shadows over light colors naturally
+    luminosity = [0.2126*c[2] + 0.7152*c[1] + 0.0722*c[0] for c in cv2.cvtColor(centers.reshape(1, -1, 3), cv2.COLOR_LAB2BGR)[0]]
+    sorted_color_indices = np.argsort(luminosity)
+
+    stencil_layers = []
+
+    # -------------------------------------------------------------------------
+    # STEP 3: Layer Mask Generation & Structural Engineering
+    # -------------------------------------------------------------------------
+    for rank, target_idx in enumerate(sorted_color_indices):
+        center_color = centers[target_idx]
+        
+        # Base Jigsaw Mask: Selects exactly this color shade
+        mask = cv2.inRange(quantized_lab, center_color, center_color)
+
+        # OVERLAP MODE ENGINEERING:
+        # Instead of cutting exactly to the border, background layers expand
+        # underneath subsequent foreground layers to eliminate physical registration errors.
+        if mode == "overlap":
+            for forward_rank in range(rank + 1, len(sorted_color_indices)):
+                future_idx = sorted_color_indices[forward_rank]
+                future_color = centers[future_idx]
+                future_mask = cv2.inRange(quantized_lab, future_color, future_color)
+                # Absorb the future foreground layer into this background mask
+                mask = cv2.bitwise_or(mask, future_mask)
+
+        # Advanced Morphological Clean: Eradicate pixel artifacts and fuse micro-gaps
+        kernel_close = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        kernel_open = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+        
+        cleaned = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel_close)
+        cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel_open)
+
+        # -------------------------------------------------------------------------
+        # STEP 4: Advanced Contour Resolution & Validity Checks
+        # -------------------------------------------------------------------------
+        # RETR_TREE creates a fully nested structural tree of your vector shapes
+        contours, hierarchy = cv2.findContours(
+            cleaned, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE
+        )
+
+        layer_polygons = []
+
+        if contours and hierarchy is not None:
+            hierarchy_tree = hierarchy[0]  # Access inner Open CV array structure
+
+            for idx, contour in enumerate(contours):
+                # Safeguard 1: Area Filter
+                area = cv2.contourArea(contour)
+                if area < min_area_pixels:
+                    continue
+
+                # RDP Simplification Curve Fitting
+                perimeter = cv2.arcLength(contour, True)
+                epsilon = 0.0015 * perimeter
+                simplified = cv2.approxPolyDP(contour, epsilon, True)
+
+                # Safeguard 2: Eliminate invalid geometries (need at least a triangle)
+                if len(simplified) < 3:
+                    continue
+
+                # Format coordinates cleanly for React JSON processing
+                points = [[int(pt[0][0]), int(pt[0][1])] for pt in simplified]
+
+                # DEEP HIERARCHY EVALUATION:
+                # Find how deep an item is nested inside other paths.
+                # Even generations = solid positive shape. Odd generations = cutout hole.
+                depth = 0
+                parent_idx = hierarchy_tree[idx][3]
+                while parent_idx != -1:
+                    depth += 1
+                    parent_idx = hierarchy_tree[parent_idx][3]
+
+                is_hole = (depth % 2 != 0)
+
+                layer_polygons.append({
+                    "polygon_id": f"l{target_idx}-p{idx}",
+                    "is_hole": is_hole,
+                    "points": points
+                })
+
+        # Generate a clean BGR color pick representative of the current layer
+        # (quantized_bgr is (h, w, 3); flatten to (h*w, 3) to match labels.flatten()'s boolean mask
+        # -- indexing the unflattened array against a per-pixel mask raised an IndexError, since
+        # axis 0 there is only `h` rows deep, not h*w pixels)
+        sample_pixel_bgr = quantized_bgr.reshape(-1, 3)[labels.flatten() == target_idx][0]
+        hex_color = f"#{sample_pixel_bgr[2]:02x}{sample_pixel_bgr[1]:02x}{sample_pixel_bgr[0]:02x}"
+
+        stencil_layers.append({
+            "layer_id": int(target_idx),
+            "stack_order": int(rank),
+            "hex_color": hex_color,
+            "polygons": layer_polygons
+        })
+
+    # -------------------------------------------------------------------------
+    # STEP 5: Final Standardized Output Packaging
+    # -------------------------------------------------------------------------
+    payload = {
+        "metadata": {
+            "canvas_width": w,
+            "canvas_height": h,
+            "mode_applied": mode,
+            "total_layers": len(stencil_layers)
+        },
+        "layers": stencil_layers
+    }
+
+    return json.dumps(payload, indent=2)
+
+
+# --- Execution Sandbox Verification ---
+if __name__ == "__main__":
+    import os
+
+    # Generate a dummy test image if you don't have one handy to verify it runs flawlessly
+    test_img_path = "stencil_test_input.jpg"
+    dummy_img = np.zeros((400, 400, 3), dtype=np.uint8)
+    cv2.circle(dummy_img, (200, 200), 120, (0, 255, 0), -1)      # Green Circle
+    cv2.rectangle(dummy_img, (130, 130), 270, 270, (255, 0, 0), -1) # Blue Inner Square
+    cv2.imwrite(test_img_path, dummy_img)
+
+    try:
+        # Run execution pipeline using the overlapping physical stencil layer calculation
+        json_data = process_stencil_pipeline(test_img_path, num_colors=3, mode="overlap")
+        print(json_data)
+        
+        with open("validated_stencil_vectors.json", "w") as f:
+            f.write(json_data)
+            
+        print("\n[SUCCESS] Production vector file compiled successfully.")
+    finally:
+        if os.path.exists(test_img_path):
+            os.remove(test_img_path)

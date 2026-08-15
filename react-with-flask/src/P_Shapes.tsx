@@ -5219,6 +5219,44 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setGhostPolygons(null);
     };
 
+    /** Turns the JSON from /api/image/infer-stencil-layers into real shapes: one merged shape
+     *  per color layer, filled with that layer's hex_color, positioned/scaled to match the source
+     *  image layer's current svgX/svgY/svgW/svgH placement on the canvas.
+     *  Known simplification: the pipeline's `is_hole` polygons (cutout islands, e.g. a ring's
+     *  inner boundary) aren't re-nested as holes inside their parent exterior here -- there's no
+     *  parent/child link in the pipeline's flat polygon list to key off of -- so hole polygons are
+     *  dropped rather than rendered as solid (which would be visually wrong). Left open. */
+    const insertStencilLayers = (imgLayer: ImageLayerEntry, stencilData: {
+        metadata: { canvas_width: number; canvas_height: number };
+        layers: Array<{ stack_order: number; hex_color: string; polygons: Array<{ is_hole: boolean; points: [number, number][] }> }>;
+    }) => {
+        if (!drawInstance.current) return;
+        const { canvas_width, canvas_height } = stencilData.metadata;
+        if (!canvas_width || !canvas_height) return;
+        const scaleX = imgLayer.svgW / canvas_width;
+        const scaleY = imgLayer.svgH / canvas_height;
+        const targetLayerId = uniActiveIdRef.current;
+        const container = shapeLayerGroupsRef.current.get(targetLayerId) ?? getActiveContainer();
+
+        const sortedLayers = [...stencilData.layers].sort((a, b) => a.stack_order - b.stack_order);
+        for (const sl of sortedLayers) {
+            const rings = sl.polygons
+                .filter(p => !p.is_hole && p.points.length >= 3)
+                .map(p => ({
+                    exterior: p.points.map(([x, y]) => [imgLayer.svgX + x * scaleX, imgLayer.svgY + y * scaleY] as Point),
+                    holes: [] as Point[][],
+                }));
+            if (rings.length === 0) continue;
+
+            const inst = rings.length > 1 ? createSvgShapeGroup(container, rings) : createSvgShape(container, rings);
+            (inst.node as SVGElement).classList.add('dumb-shape');
+            (inst.node as SVGElement).setAttribute('fill', sl.hex_color);
+            (inst.node as SVGElement).setAttribute('fill-rule', 'nonzero');
+            const uniqueLabel = nextShapeLabel(`Stencil ${sl.hex_color}`, Object.values(shapesRef.current).map(s => s.label ?? ''));
+            createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'dumb-shape', id: '', label: uniqueLabel }], 'action', targetLayerId, true);
+        }
+    };
+
     /** Insert a pattern as a two-level nested SVG group: one outer <g id="patternId"> containing
      *  one <g id="cellId"> per cell. Ungrouping the outer group yields per-cell shapes. */
     const insertPatternGrouped = (patternId: string, cells: { cell_id: string; polygons: number[][][][] }[], targetLayerId?: string) => {
@@ -6732,6 +6770,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             }}
                             onExportLayer={uniExportLayer}
                             onExportCombinedLayers={uniExportCombinedLayers}
+                            onCreateShapesFromStencilLayers={insertStencilLayers}
                             onMoveLayer={(id, dir) => {
                                 setUniLayers(ls => {
                                     const idx = ls.findIndex(l => l.id === id);

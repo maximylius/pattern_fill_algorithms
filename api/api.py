@@ -351,6 +351,47 @@ def detect_pattern_route():
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
 
+@app.route('/api/image/infer-stencil-layers', methods=['POST'])
+def infer_stencil_layers_route():
+    """Wires up py_patterns/infer_stencil_layers.py (K-means multi-layer graffiti-stencil
+    pipeline) -- existed on disk but was never reachable from the frontend until this route.
+    Unlike detect-pattern's underlying functions (which were extended to accept an in-memory
+    decoded array), process_stencil_pipeline() only takes a file path, and wasn't touched here
+    to keep this route additive -- so the decoded upload is written to a NamedTemporaryFile and
+    the path handed in, then the file is removed in a finally block either way."""
+    import base64 as _b64
+    import tempfile as _tempfile
+    try:
+        from py_patterns.infer_stencil_layers import process_stencil_pipeline
+
+        data = request.get_json()
+        image_b64 = data.get('image', '')
+        if not image_b64:
+            return jsonify({'error': 'Missing image'}), 400
+
+        num_colors = int(data.get('num_colors', 4))
+        min_area_pixels = int(data.get('min_area_pixels', 150))
+        mode = data.get('mode', 'overlap')
+
+        raw = _b64.b64decode(image_b64.split(',')[-1])
+        tmp_path = None
+        try:
+            with _tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tmp:
+                tmp.write(raw)
+                tmp_path = tmp.name
+            payload_json = process_stencil_pipeline(
+                tmp_path, num_colors=num_colors, min_area_pixels=min_area_pixels, mode=mode,
+            )
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+        return jsonify(json.loads(payload_json))
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
+
 @app.route('/api/image/pixel-color-score', methods=['POST'])
 def pixel_color_score():
     import base64 as _b64
