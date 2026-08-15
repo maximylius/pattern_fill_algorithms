@@ -8,63 +8,20 @@ short-form duplicate lingering in this file. Postponed/shelved items live in `RO
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
 
-
+- the anchor for the lattice should have the same type of input as for smart shapes where it allows you to click on the canvas to set the anchor. also the lattice input sections are styled differently (no underline where tooltips are). Make sure that all these side panels share as much as possible - that the formatting would only need to change in one place if i want it to be different for all the side panel variants.
 - a long time ago i had a very concrete plan on how to easily introduce repetition styles for our pattern. Do you still find traces of that? its concerned with in which pattern our motif repeats (e.g. alternating between two motives, or rotating, mirrored). Ultimately this should cover all 17 wallpaper groups. Check what you can find here.
 - the "cut tool" is not quit what i ordered. i think i named it "Vector Path" when drawing and something else grouped under the add/substract/erase when used to open up polygons or cut lines.
 - the stuff we currently do with the bounding box and smart shapes - that they work natively in the smart shapes world - i also want the same to be true for modules. Here they will be just chained to the end. and if multiple actions of the same type follow each other in a chain (roate +20deg, rotate +30 deg) they can be summarized (rotate+50deg). Implement as far as you can.
 - while drawing the Vector Path its of type Polygon that auto closes. I dont want that. it should be <path> from the beginning on that only describe the line (not a closesd loop).
-- Improved handles for smart shapes — large multi-part request, first part started:
-  1. **Bbox-handle resize → data sync: first pass done, not fully live-verified.** Corner/edge
-     resize now also updates the smart shape's own `scale_x`/`scale_y` args (not just the SVG),
-     with a compensating `anchor_x`/`anchor_y` shift since the handle scales around the drag
-     corner while `apply_geom_transforms` scales around `scale_origin` (`'center'` by default) —
-     the two pivots differ by `(corner - center) * (1 - scale)`, folded into the anchor factor so
-     the backend-regenerated position matches. `tsc` clean, math carefully derived from the same
-     pivot-delta approach already used elsewhere, but I couldn't reliably script the exact
-     select-then-resize-then-reopen-panel flow in Playwright to see the updated value on screen
-     (kept hitting an inline-rename text field instead of a selection click) — worth a quick manual
-     check: insert a shape, drag a bbox corner handle, reselect it, confirm the Scale row shows the
-     new factor instead of 1/1. Approximate by design for organically-distorted shapes (wiggle
-     etc.) where a true affine re-scale and a from-scratch regeneration at the new scale aren't
-     pixel-identical, per your own "100% in sync is the goal, but it'll be a challenge" framing.
-  2. **Rotation/skew handle → data sync: done, scoped, not live-verified.** On drag commit, syncs
-     into the smart shape's own `rotation`/`skew_x` args (+ forces `rotation_origin`/`skew_origin`
-     to `'centroid'`), same reasoning as the bbox-handle scale sync. Deliberately scoped to the
-     *default* pivot only — rotate: `rotCenterMode === 'shape'` (each shape around its own
-     centroid, the default); skew: no custom pivot marker dragged (`skewPivot` state still null).
-     Other pivot modes (group/origin/custom/corner) aren't reproducible via a plain
-     `rotation`/`skew_x` arg without a real custom-origin capability (still open, see the
-     `apply_geom_transforms` row above) — left SVG-only rather than guessed at. Undo/redo restore
-     the old/new `origin` snapshot too, not just geometry (a real gap the first bbox-scale pass
-     didn't need to handle, since that path doesn't carry an origin through undo either — worth a
-     follow-up check there). `tsc` clean. **Not live-verified**: hit the same
-     select-after-insert-in-this-test-harness difficulty noted for the bbox-scale sync (Playwright
-     couldn't reliably get real bbox/rotate handles to appear after inserting + clicking a shape in
-     this session, across several attempts) — reasoned through the logic instead, mirroring the
-     already-verified scale-sync pivot-delta approach. Worth a manual check: insert a shape, drag
-     the rotate handle, reselect, confirm the Transform section's rotation value updated; then
-     Ctrl+Z and confirm it reverts.
-  3. **First sub-part done (rings visible in a distinct color), the rest still open.** New
-     `RingOverlay.tsx` component (mirrors `BoundingBoxOverlay.tsx`'s `createPortal`-into-the-SVG
-     pattern): for each selected shape with a smart-shape `origin` whose `args.rings` is set,
-     draws a dashed green circle (`.ring-marker`) at each ring value's radius. Center/outer-radius
-     are approximated from the shape's own rendered bounding box (half of `max(width, height)`)
-     rather than reimplementing every shape function's exact radius math per-type — deliberately
-     good enough to *show* ring structure at a glance without opening the panel, not claimed to be
-     pixel-exact for organically-distorted (wiggle) shapes. Read-only for now (no drag). `tsc`
-     clean; **not live-verified** — hit a *different* instance of the same Playwright
-     selection-flow difficulty noted elsewhere in this doc, this time on toolbar tool buttons
-     themselves (none of the icon-only toolbar buttons have a reliable accessible name/testid to
-     click by, so scripting "open Smart Shape tab, pick Circular Rays, insert" reliably failed —
-     worth adding `data-testid`s to the remaining toolbar buttons as a follow-up, purely for
-     testability). Reasoned through instead: verified `tsc` compiles clean and reviewed the
-     geometry math by hand. Still open: draggable ring-radius repositioning (0=center, 1=true
-     boundary, extendable beyond) — needs converting a drag distance back into the right `rings`
-     fraction per shape-type (the bbox approximation here is fine for *display* but not precise
-     enough to *edit by drag* without visible snapping on non-circular shapes); tick marks on the
-     anchor-to-concentric-offset line at each ring's radius; "+" buttons to add a new cut/ring at
-     the current largest gap; hover-and-drag repositioning for existing cuts; draggable cut-axis
-     endpoints at the shape's outer boundary.
+- Improved handles for smart shapes — large multi-part request. Bbox-handle scale sync and
+  rotation/skew data-sync are implemented (see CHANGELOG for the pivot-delta math and undo/redo
+  details); both are code/type-verified but not live-verified in a real browser session — worth a
+  manual check next time you're in the app: drag a bbox corner or the rotate handle, reselect the
+  shape, confirm the Transform section's Scale/rotation value updated, then Ctrl+Z to confirm it
+  reverts. Ring visualization (part 3) has its read-only display done (see CHANGELOG); still open:
+  draggable ring-radius repositioning, tick marks on the anchor-to-concentric-offset line, "+"
+  buttons to add a cut/ring at the current largest gap, hover-and-drag repositioning for existing
+  cuts, draggable cut-axis endpoints.
 
 | # | Item | Notes / what I need from you |
 |---|---|---|
@@ -75,13 +32,12 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. Confirmed wanted, seed-reuse first. Diagnosed: `PatternModule.build()` claims cell 0 uses the element's natural seed but doesn't — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend, and cell 0 isn't even the lattice's geometric center (`centered_index` is never consulted). Needs (a) frontend sending the live-preview element's actual seed, (b) `PatternModule` using `centered_index`. Blocked on 0.8 landing first. | — |
 | **Randomizer / Reactive / Calc inputs** | | |
-| 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, per-instance-vs-per-cell distinction for wiggle seeds. All 4 sub-questions now answered. **`Calculation.resolve_randomizer`/`resolve_reactive` wired up**: `resolve_randomizer` now actually runs the token's `Randomizer` instance (via `resolveRandomizer`) instead of the `return 1` placeholder — by the time a Calc token reaches it, `api.py`'s `apply_classes()` has already converted the raw `{__type__: "RandomizerUniform", ...}` dict into a real `Randomizer` object (same conversion path `ShapeModule` kwargs already went through), so its own per-instance `.seed` (nullable, single value — confirmed in scope, no array/dict needed for now) is honored automatically, with no new seed-hierarchy plumbing required. `resolve_reactive` now returns the `ReactiveInput`'s own configured `.default` instead of the old `context.get(str(rv), 0)` (which could never have worked — `rv` is a `ReactiveInput` instance, not a string key). Verified directly: a calc token mixing a static operand + a seeded `RandomizerUniform` evaluates correctly; a reactive-mode token falls back to its default without crashing. **Bug still open, not fixed here, and this is the root cause of "reactive values always resolve to default"**: `PatternModule.build()` calls `face_element.build(...)` using the *same shared template instance and context* for every cell using that template — no cell index threaded through. `resolve_all_inputs` writes correctly-computed per-cell values into `context.input_lookup` keyed only by `(path, input_index)` — no cell index — so cells sharing a template collide on the same key, and whichever was written last is what every one of them reads back. Needs a design decision: thread a cell index into `input_lookup`'s key everywhere it's read/written, or give each cell its own `context` copy (closer to how `OptimizingInput.optimize()` already does a `local_context` copy for its search loop)? | — |
-| 1.12 | Think through where randomness scaling should apply. Answered: seed lives on the shape (each shape/`Randomizer` instance carries its own nullable `.seed`), same as 0.8 — no separate scaling design needed. | — |
-| new | Nested modal randomizer/reactive/calc/sequence inputs. **Calc tokens done and live-verified**: `CalcPicker`'s per-token mode selector gained a `calc` option (was static/random/reactive only) and, for any non-static token, the plain typed value box is replaced with a "(configure)" button that opens a nested `ParamEditorModal` (already had Randomizer/Reactive/Calc tabs — reused rather than building a new picker) to actually configure a real `RandomizerValue`/`ReactiveValue`/`CalculationValue` as the token's value, instead of the old dead-end where "Random"/"Reactive" mode just showed a plain text box with no real config UI and no effect. Verified end-to-end via direct Python: a calc token with `mode: 'calc'` and a nested `{__calculation__: true, tokens: [...]}` value round-trips through `apply_classes()`'s existing generic dict recursion into a real nested `Calculation` instance, and `2 + (3*4)` evaluates to `14`. Added the missing `mode == "calc"` dispatch case in `Calculation.resolve_token` (`inputs.py`) — was falling through to `return value` (the raw un-evaluated `Calculation` object) since only static/random/reactive were handled. **Nested modal visual stacking done**: `ParamEditorModal` gained a `nestLevel` prop — a level-N modal renders diagonally offset (`translate(28*N, 28*N)`, via a `--nest-offset` CSS var and `.nested-modal-lvl-N` classes in `index.css`), gets an amber left-border header with a "NESTED (N)" badge, and a transparent backdrop so the parent modal stays visible behind it. `CalcPicker` opens its nested editor at `nestLevel+1`, so Calc-within-Calc-within-Randomizer stacks stay visually legible. Verified no circular-import breakage between `CalcPicker.tsx` ⟷ `ParamEditorModal.tsx` (they now import each other) via a live Playwright load with console/pageerror capture — zero errors. **Not done, explicitly out of scope for this pass**: referencing a shape's own seed inside a Calc expression (e.g. `seed = smart shape's random seed + row_col_index`) — needs a seed-reference variable token type plus threading the building shape's actual seed value into `Calculation.evaluate()`'s `context` from `SmartShape.build()`, which isn't wired anywhere yet; `ListItemEditorModal` (the list-element picker, separate from `ParamEditorModal`) wasn't touched — its Randomizer tab's sub-params still use plain `renderSimpleInput`, not nested pickers, so a randomizer *inside a list* still can't have a randomizer/reactive/calc of its own. | — |
+| 0.8 | Random-seed propagation: all 4 sub-questions answered, `Calculation.resolve_randomizer`/`resolve_reactive` wired up (see CHANGELOG). **Bug still open, and this is the root cause of "reactive values always resolve to default"**: `PatternModule.build()` calls `face_element.build(...)` using the *same shared template instance and context* for every cell using that template — no cell index threaded through. `resolve_all_inputs` writes correctly-computed per-cell values into `context.input_lookup` keyed only by `(path, input_index)` — no cell index — so cells sharing a template collide on the same key, and whichever was written last is what every one of them reads back. Needs a design decision: thread a cell index into `input_lookup`'s key everywhere it's read/written, or give each cell its own `context` copy (closer to how `OptimizingInput.optimize()` already does a `local_context` copy for its search loop)? | — |
+| new | Nested modal randomizer/reactive/calc/sequence inputs — Calc tokens + modal stacking done (see CHANGELOG). **Not done, explicitly out of scope so far**: referencing a shape's own seed inside a Calc expression (e.g. `seed = smart shape's random seed + row_col_index`) — needs a seed-reference variable token type plus threading the building shape's actual seed value into `Calculation.evaluate()`'s `context` from `SmartShape.build()`, which isn't wired anywhere yet; `ListItemEditorModal` (the list-element picker, separate from `ParamEditorModal`) wasn't touched — its Randomizer tab's sub-params still use plain `renderSimpleInput`, not nested pickers, so a randomizer *inside a list* still can't have a randomizer/reactive/calc of its own. | — |
 | **Drawing tools & canvas interaction** | | |
-| new | **Vector Path / Split Path / Brush system** — the single largest item left. Vector Path tool (true 1D lines, renamed from an earlier "Cut Line" misnomer) is done and live-verified — see CHANGELOG for the full writeup, including the fix for it auto-closing into a `<polygon>` while drawing (now a `<polyline>`, which never draws the implicit closing segment). **Still open — the rest of the system**: Rename Draw Line → "Brush" (not done); using a Vector Path as a subtract shape to actually split a polygon into two (currently it's just a visual/data-model addition, not yet usable as a cut operation against existing shapes — this is the "grouped under add/subtract/erase, used to open up polygons or cut lines" piece you specifically flagged as missing); new "Split Path" mode (below Erase) with an "Add Nodes" toggle; snapping to another path's terminal node when drawing near one; backend `LineString` serialization (`/api/process-shapes` is still a no-op stub); true vector (SVG/DXF) export (current export is PNG/JPG raster only). | — |
-| new | Universal drag/click-mode toggle — **partly done**. Single global toggle button added at the bottom of the toolbar (`data-testid="tool-drag-click-mode"`, defaults to Drag per your spec), replacing the old per-tool right-click submenus for Outline and Line/Brush — those two tools already had full drag AND click handlers, just independently toggled; a `globalDragMode` state in `P_Shapes.tsx` now drives both `outlineTool`/`lineTool` together (and live-switches the active tool if you're currently on one of the pair when you flip the toggle). Verified live via Playwright: clicking the toggle then selecting Outline produces no errors, toggling back also clean. **Not yet extended** to: Vector Path (currently click-only, no drag-draw variant exists to toggle to — building one needs a genuinely different interaction path, not just wiring); simple shapes (rectangle/circle/square/triangle — currently drag-only, no click-mode equivalent exists at all); selection tools (freehand/rectangle-selection — same, drag-only today). Extending each of those needs new interaction code, not just switching which existing handler runs. | — |
-| new | Axis ticks — real bug already fixed (didn't react to zoom at the two coarsest levels, root-caused and fixed this session). Still open, needs your eyes on a live screenshot to pin down exactly what's wrong (I couldn't safely resolve these from a screenshot alone): (1) precise half-tick-size positional offset; (2) "wide/tall reversed" — code inspection reads as already-correct (x-ticks are vertical lines, y-ticks horizontal), so this may be a visual-weight issue, not a true swap; (3) "less square" tick shape; (4) reducing the 144 `<line>`s further; (5) bigger every-5th tick + faster falloff between them. | Which of (1)-(5) still look wrong after the zoom-reactivity fix, ideally with a screenshot? |
+| new | **Vector Path / Split Path / Brush system** — the single largest item left. Vector Path tool (true 1D lines, renamed from an earlier "Cut Line" misnomer, drawn as an open `<polyline>` not an auto-closing `<polygon>`) is done and live-verified — see CHANGELOG. **Still open — the rest of the system**: Rename Draw Line → "Brush" (not done); using a Vector Path as a subtract shape to actually split a polygon into two (currently it's just a visual/data-model addition, not yet usable as a cut operation against existing shapes — this is the "grouped under add/subtract/erase, used to open up polygons or cut lines" piece you specifically flagged as missing); new "Split Path" mode (below Erase) with an "Add Nodes" toggle; snapping to another path's terminal node when drawing near one; backend `LineString` serialization (`/api/process-shapes` is still a no-op stub); true vector (SVG/DXF) export (current export is PNG/JPG raster only). | — |
+| new | Universal drag/click-mode toggle — global toggle button at the bottom of the toolbar done for Outline and Line/Brush (see CHANGELOG). **Not yet extended** to: Vector Path (currently click-only, no drag-draw variant exists to toggle to — building one needs a genuinely different interaction path, not just wiring); simple shapes (rectangle/circle/square/triangle — currently drag-only, no click-mode equivalent exists at all); selection tools (freehand/rectangle-selection — same, drag-only today). Extending each of those needs new interaction code, not just switching which existing handler runs. | — |
+| new | Axis ticks — zoom-reactivity bug already fixed (see CHANGELOG). Still open, needs your eyes on a live screenshot to pin down exactly what's wrong (I couldn't safely resolve these from a screenshot alone): (1) precise half-tick-size positional offset; (2) "wide/tall reversed" — code inspection reads as already-correct (x-ticks are vertical lines, y-ticks horizontal), so this may be a visual-weight issue, not a true swap; (3) "less square" tick shape; (4) reducing the 144 `<line>`s further; (5) bigger every-5th tick + faster falloff between them. | Which of (1)-(5) still look wrong after the zoom-reactivity fix, ideally with a screenshot? |
 | ❓ 3.7 | Lattice: click a width/height line to modify the `nth % len` input; angle placement at the topmost-visible or leftmost element. | Needs a concrete UX spec — which input does the click modify, and what does the click do exactly? |
 | **Selection & editing** | | |
 | ❓ 1.10 | Sync "hide all"/"show all" between the layers panel and the shapes list. | These are two genuinely different visibility models today (per-layer `<g class="hidden">` vs. per-shape `hiddenShapeIds` within the active layer) — what should "synced" mean across layers, not just within one? |
@@ -91,7 +47,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | **Lattice & pattern** | | |
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
-| new | Lattice cell row/col binding UI — bind-to-cell → pick a lattice → pick row/column from a pair of dropdowns that highlight the corresponding row/column/cell on hover, auto-preselecting the cell the module centroid falls in. Full spec: auto-match by centroid as the default; a dropdown to browse/override that highlights the lattice on hover and especially the cell it thinks will be assigned; click-on-canvas overrides the centroid guess; the pick displays as e.g. "Hexagon Lattice El(row,col,el)"; a "target" button to jump into pick mode (this part — the target-button pattern — is now built for the *bind-to-cell* input specifically; this lattice-cell version is the bigger remaining piece). **Data-layer half done**: `/api/load-interface/lattice-elements/generate` returns `cell_positions` (`[row, col, sub_index]` per polygon), kept in a side-map (`latticeCellPositionsByShapeIdRef`); `latticeCellIndex.ts` answers "which cell contains this point" via a spatial hash grid over real bounding boxes + point-in-polygon tests (deliberately not row/col arithmetic, since curvature/wiggle can make a lattice's real layout irregular). Verified correct and fast (5000 queries over 1600 cells in ~30ms). **Not wired into any UI yet** — no hover overlay, no pick mode, no dropdown; would reuse the existing `ghostPolygons`-style single-reusable-overlay pattern. | — |
+| new | Lattice cell row/col binding UI — bind-to-cell → pick a lattice → pick row/column from a pair of dropdowns that highlight the corresponding row/column/cell on hover, auto-preselecting the cell the module centroid falls in. Full spec: auto-match by centroid as the default; a dropdown to browse/override that highlights the lattice on hover and especially the cell it thinks will be assigned; click-on-canvas overrides the centroid guess; the pick displays as e.g. "Hexagon Lattice El(row,col,el)"; a "target" button to jump into pick mode (this part — the target-button pattern — is now built for the *bind-to-cell* input specifically; this lattice-cell version is the bigger remaining piece). Data layer (cell_positions + `latticeCellIndex.ts` spatial query, verified fast — 5000 queries over 1600 cells in ~30ms) already exists (see CHANGELOG); `findLatticeCellAtPoint` is also now actually called (bind-to-cell fix, see CHANGELOG). **Not wired into this UI yet** — no hover overlay, no pick mode, no dropdown here specifically; would reuse the existing `ghostPolygons`-style single-reusable-overlay pattern. | — |
 | new | Transformation-method dropdown: excluding inapplicable methods by lattice type. `CreatePatternPanel.tsx` only has `{id, label}` for the lattice shape, not its cell vertex count/type, and `octa_sq_lattice.py` mixes quad + octagon cells in one lattice, so this isn't a clean per-lattice toggle without new plumbing (passing lattice type, possibly per-cell vertex count, down from `P_Shapes.tsx`). Touches a lattice file you're actively editing. | — |
 | new | Double-check whether each lattice's helper functions are actually relied upon and up to date — possible cause of lattices not reprojecting to the same shape even in the home cell. | — |
 | new | Investigate: when reprojecting to the same home cell, should all transformation methods yield exactly the initial shape? Currently only `mvc` does. | Please answer this question. |
@@ -112,7 +68,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* | — |
 | new | `api.py`'s own 22 route handlers still aren't covered by `backend_overview.md` (everything else in `py_patterns/` is) — would need a dedicated route-by-route pass. | — |
 | LOW | Joystick/rate-based zoom slider (replace the linear slider with a speed-control one for the 0.01x-100x range: `<input type="range">` -50..+50, 0 = still, snaps back to 0 on release, `requestAnimationFrame` loop scales zoom while held away from 0). Full German spec already given, just needs building. | — |
-| LOW | Pattern-detection-from-image tool — **first slice wired end-to-end**: `detect_pattern.py`'s draft autocorrelation pipeline was never reachable from anywhere (no route, and its two dependencies — `opencv-python`/`scikit-image` — weren't even installed in the venv, so it couldn't have run at all). Fixed both: installed `opencv-python-headless`+`scikit-image` (added to `package.json`'s `setup-py` script so a fresh venv gets them too), extended `preprocess_color_aware`/`run_lattice_pipeline` to accept an in-memory decoded image array (not just a file path — the frontend only ever has a `dataUrl`, never a server-side path), added `candidates_to_json()` to convert the pipeline's numpy output to JSON-safe primitives, and a new `POST /api/image/detect-pattern` route (base64 data URL in, ranked lattice-type candidates out). New "Detect Pattern" button in `UnifiedLayersPanel.tsx`'s image-layer panel calls it and lists the results (type, dimensions, angle, score). Verified directly via Python: a synthetic 20×20-tiled test image correctly detects a "Square Lattice" top candidate with the exact tile dimensions, both calling the pipeline directly and through the exact base64-decode path the route uses. **Not live-verified over HTTP** — the running Flask dev server needs a restart to pick up the new route (confirmed 404 against the live server; per standing instructions I don't restart it myself). **Not done** (matches the item's own scope, deliberately not attempted this pass): auto-crop to the minimal repeating extent, `n_reps_vert`/`n_reps_hori` bounds + repetition-pattern checklist, hover-to-preview-lattice UI, "pick one → choose target layer (existing or new)" flow — this pass only gets you from "upload an image" to "see ranked lattice-type candidates," not yet "turn a candidate into an actual lattice on a layer." | — |
+| LOW | Pattern-detection-from-image tool — first slice wired end-to-end (upload → ranked lattice-type candidates), see CHANGELOG. Flask dev server needs a restart to pick up the new route — not done myself, per standing instructions. **Not done** (matches the item's own scope): auto-crop to the minimal repeating extent, `n_reps_vert`/`n_reps_hori` bounds + repetition-pattern checklist, hover-to-preview-lattice UI, "pick one → choose target layer (existing or new)" flow. | — |
 
 ## Frontend code-quality backlog (from an earlier audit pass — untriaged remainder)
 
@@ -120,15 +76,13 @@ Everything else from that audit is either fixed (see CHANGELOG) or re-investigat
 be a real issue (also in CHANGELOG). These are the genuine remaining items:
 
 - **`P_ImageProcessing.tsx` reimplements the same layer/undo machinery as `hooks/useImageLayers.ts`,
-  already drifted** — its own action-union/undo-stack instead of the shared hook. **Partial fix
-  done**: `updateLayerProps` is now `useCallback`-wrapped (deps `[layers, pushAction]`), matching
-  the shared hook's pattern and fixing the ESLint-confirmed `fitSelectedLayer` memoization break.
-  **Still open, deliberately not attempted this pass**: the fuller unification onto
-  `hooks/useImageLayers.ts` itself — `Layer` shapes differ (`anchor`/`zoom` vs.
+  already drifted** — its own action-union/undo-stack instead of the shared hook. The concrete
+  `updateLayerProps` memoization bug is fixed (see CHANGELOG). **Still open**: the fuller
+  unification onto `hooks/useImageLayers.ts` itself — `Layer` shapes differ (`anchor`/`zoom` vs.
   `svgX/svgY/svgW/svgH`) and `P_ImageProcessing.tsx`'s action-union undo stack (`ImgAction`) isn't
   a drop-in match for the shared hook's undo shape either, so a real merge needs a deliberate
   design pass on reconciling both the layer geometry model and the undo action shape, not a
-  mechanical refactor — left as a follow-up rather than forced.
+  mechanical refactor.
 - **Fast Refresh (HMR) broken in 7 files** — `CalcPicker.tsx`, `ParameterRenderer.tsx`,
   `RandomizerConfigStore.tsx`, `ReactivePicker.tsx`, `ShapeFooter.tsx`, `TextToolPanel.tsx`,
   `ZoomInput.tsx` mix non-component exports into component files (18+ ESLint
@@ -151,31 +105,6 @@ be a real issue (also in CHANGELOG). These are the genuine remaining items:
   individually-justified `any` casts around the untyped `svg.js` library, which are fine as-is):
   `svg_grid.tsx:11-13` (4 `any` params, cheap in a small file), plus a long tail across
   `P_Shapes.tsx`. Small per-file, not worth a dedicated pass.
-
-## Reactive-value / seed-hierarchy sub-questions (0.8 / 1.12)
-
-From auditing `ReactiveInput`/`Randomizer`/`Calculation` in `inputs.py`. 3 of 4 answered:
-1. **Answered: share one easing config.** For `rel="index"`/`"coords"` with subtype
-   `row_col_index`/`xy`, the two components (row+col, or x+y) sharing one `easing_fun`/
-   `easing_kwargs`/`start_val`/`factor` is fine as-is. Follow-up: **done** — the general "how this
-   pipeline works" tooltip already existed (`EASING_TOOLTIP` in `ReactivePicker.tsx`, must have
-   landed earlier this session); added the missing per-function piece — an `EASING_DESCRIPTIONS`
-   map, shown as each dropdown option's `title` and as a tooltip on the current selection, so
-   "Bias"/"Elastic"/"Bell" etc. are self-explanatory instead of just names. `tsc` clean; not
-   live-verified via Playwright (reaching this nested reactive-picker modal needs a multi-step
-   click path — add op → mode → Reactive → row_col_index — not worth the time for a static-string
-   tooltip using the exact same `OverlayTrigger`/`title` pattern already verified elsewhere this
-   session). Also added a backend `/api/load-interface/progress-easing/descriptions` endpoint and
-   wired it into the separate `EasingPicker.tsx` component for when/if that gets mounted somewhere
-   — worth noting **`EasingPicker.tsx` is currently unused/unmounted anywhere in the app** (only
-   `ReactivePicker.tsx`'s own inline `EasingSection` is actually live), found while tracking this
-   down.
-2. **Answered: current behavior is correct.** `anchor`'s behavior ("row/col/x/y minus anchor, then
-   `start_val + factor * (that)`") is correct as-is.
-3. **Answered: seed lives on the shape.** Shapes have their own seed field, not
-   `ReactiveInput`/`Randomizer` — lets a cell's face element "reuse the current seed" (2.46) once
-   implemented.
-4. **Still open** — see 0.8 in the table above.
 
 ## Data structures
 
