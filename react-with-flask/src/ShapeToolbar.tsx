@@ -138,20 +138,10 @@ interface ShapeToolbarProps {
     shapes: ShapesDict;
     autoMergeOnDraw: boolean;
     setAutoMergeOnDraw: (v: boolean) => void;
-}
-
-/** A two-option segmented control switching a tool between drag-drawing and click-drawing. */
-function DragClickToggle({ isClickMode, onChange }: { isClickMode: boolean; onChange: (clickMode: boolean) => void }) {
-    const optStyle = (active: boolean) => ({
-        flex: 1, textAlign: 'center' as const, padding: '3px 0', fontSize: '0.7rem', cursor: 'pointer' as const,
-        background: active ? '#0d6efd' : '#fff', color: active ? '#fff' : '#555', border: 'none',
-    });
-    return (
-        <div style={{ display: 'flex', border: '1px solid #dee2e6', borderRadius: '3px', overflow: 'hidden' }}>
-            <button onClick={() => onChange(false)} style={optStyle(!isClickMode)}>Drag</button>
-            <button onClick={() => onChange(true)} style={optStyle(isClickMode)}>Click</button>
-        </div>
-    );
+    /** Single global drag/click-mode toggle for every tool that supports both interaction
+     *  styles — replaces the old per-tool (Outline/Line) right-click submenu toggle. */
+    globalDragMode: boolean;
+    setGlobalDragMode: (v: boolean) => void;
 }
 
 export default function ShapeToolbar({
@@ -178,6 +168,7 @@ export default function ShapeToolbar({
     linePenOptions, setLinePenOptions,
     shapes,
     autoMergeOnDraw, setAutoMergeOnDraw,
+    globalDragMode, setGlobalDragMode,
 }: ShapeToolbarProps) {
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
     const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection';
@@ -248,42 +239,27 @@ export default function ShapeToolbar({
                 )}
             </div>
 
-            {/* Outline tool split button (Draw / Click, toggled via Drag/Click switch) */}
-            <div ref={drawingMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
-                <OverlayTrigger placement="right" overlay={
-                    <Tooltip>{endingClickOutline ? 'End Polygon' : (outlineTool === 'click-poly' ? 'Click Outline' : 'Draw Outline')}</Tooltip>
-                }>
-                    <Button variant="link"
-                        onClick={endingClickOutline ? onEndClickPolygon : () => setShapeType(outlineTool)}
-                        onContextMenu={e => { e.preventDefault(); setDrawingMenuOpen(v => !v); }}
-                        data-testid="tool-drawing"
-                        style={{
-                            flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                            color: outlineActive ? '#0d6efd' : '#555',
-                            background: outlineActive ? 'rgba(13,110,253,0.12)' : 'transparent',
-                        }}>
-                        {endingClickOutline ? <RxDrawingPinFilled /> : (outlineTool === 'click-poly' ? <RxDrawingPin /> : <FaPen />)}
-                    </Button>
-                </OverlayTrigger>
-                <button onClick={() => setDrawingMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
-                {drawingMenuOpen && (
-                    <div style={{ ...dropdownStyle, minWidth: '140px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
-                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Outline</span>
-                        <DragClickToggle
-                            isClickMode={outlineTool === 'click-poly'}
-                            onChange={clickMode => {
-                                const next = clickMode ? 'click-poly' : 'freehand';
-                                setOutlineTool(next);
-                                setShapeType(next);
-                            }}
-                        />
-                    </div>
-                )}
-            </div>
+            {/* Outline tool (Draw / Click, driven by the global Drag/Click toggle at the bottom
+                of the toolbar) */}
+            <OverlayTrigger placement="right" overlay={
+                <Tooltip>{endingClickOutline ? 'End Polygon' : (outlineTool === 'click-poly' ? 'Click Outline' : 'Draw Outline')}</Tooltip>
+            }>
+                <Button variant="link"
+                    onClick={endingClickOutline ? onEndClickPolygon : () => setShapeType(outlineTool)}
+                    data-testid="tool-drawing"
+                    style={{
+                        width: '2.25rem', height: '2.25rem', borderRadius: '4px',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                        color: outlineActive ? '#0d6efd' : '#555',
+                        background: outlineActive ? 'rgba(13,110,253,0.12)' : 'transparent',
+                    }}>
+                    {endingClickOutline ? <RxDrawingPinFilled /> : (outlineTool === 'click-poly' ? <RxDrawingPin /> : <FaPen />)}
+                </Button>
+            </OverlayTrigger>
 
-            {/* Line tool split button (Draw / Click, toggled via Drag/Click switch) */}
+            {/* Line/Brush tool split button (Draw / Click driven by the global toggle; the
+                arrow still opens a menu for brush width/tip config) */}
             <div ref={lineMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={
                     <Tooltip>{endingClickLine ? 'End Line' : (lineTool === 'click-line' ? 'Click Line' : 'Draw Line')}</Tooltip>
@@ -306,14 +282,7 @@ export default function ShapeToolbar({
                 {lineMenuOpen && (
                     <div style={{ ...dropdownStyle, minWidth: '160px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
                         <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Line</span>
-                        <DragClickToggle
-                            isClickMode={lineTool === 'click-line'}
-                            onChange={clickMode => {
-                                const next = clickMode ? 'click-line' : 'draw-line';
-                                setLineTool(next);
-                                setShapeType(next);
-                            }}
-                        />
+                        <div style={{ fontSize: '0.68rem', color: '#888' }}>Draw/Click mode is now set via the toggle at the bottom of the toolbar.</div>
                         <hr style={{ margin: '2px 0', opacity: 0.2 }} />
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Width (px)</label>
@@ -718,6 +687,26 @@ export default function ShapeToolbar({
                         <circle cx="6" cy="8" r="5" fill="none" stroke="currentColor" strokeWidth="1.2" />
                         <circle cx="10" cy="8" r="5" fill="currentColor" fillOpacity="0.25" stroke="currentColor" strokeWidth="1.2" />
                     </svg>
+                </button>
+            </OverlayTrigger>
+
+            <ToolSep />
+
+            {/* Global Drag/Click-mode toggle — controls every tool that supports both
+                interaction styles (currently Outline + Line/Brush; see globalDragMode in
+                P_Shapes.tsx). Replaces the old per-tool right-click submenu toggle. Default is
+                Drag mode. A single icon button (not the two-option DragClickToggle row — that
+                control is sized for a wide dropdown, too cramped for this narrow vertical
+                toolbar) that flips mode on click and shows which mode is active via its icon. */}
+            <OverlayTrigger placement="right" overlay={<Tooltip>Drawing mode: {globalDragMode ? 'Drag' : 'Click'} (click to switch)</Tooltip>}>
+                <button data-testid="tool-drag-click-mode"
+                    onClick={() => setGlobalDragMode(!globalDragMode)}
+                    style={{
+                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
+                        color: '#0d6efd', background: 'rgba(13,110,253,0.12)',
+                    }}>
+                    {globalDragMode ? <FaPaintBrush /> : <RxDrawingPin />}
                 </button>
             </OverlayTrigger>
 
