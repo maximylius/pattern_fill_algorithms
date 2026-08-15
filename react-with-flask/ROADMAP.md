@@ -92,7 +92,17 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |
 | 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* | — |
-| new | Write `backend_overview.md`: table of every backend function, what it does, where it's used. | — |
+| — | **Done, mostly.** `api/backend_overview.md` now covers every function in `py_patterns/`
+  (`geom_helpers/`, `lattices/`, `models/`, `smart_shapes/`, and the top-level pipeline modules) —
+  what each does and every real call site found, with dead/unused functions and modules called out
+  explicitly rather than omitted. Found several real bugs in the process (documented in the file's
+  own "Notable findings" section, not fixed): `PatternModule._evaluate_color_score()`'s signature
+  mismatch with `get_pixel_color_score`, `spiral_hex_lattice.py`'s broken import (references
+  singular `warp_point`/`rotate_point`, which don't exist), `Randomizer.run()`'s dead `hasattr`
+  branch, `SmartShape.split_to_output_layer()`'s undefined-name stub, and several confirmed-unused
+  helpers (`stretch_list`, `validate_input`, `octa_sq_lattice.py`'s whole unused "flow shading"
+  helper family). **Not covered**: `api.py`'s own 22 route handlers (would need a dedicated pass —
+  the tables already capture what each route calls into, just not a route-by-route index). | — |
 | — | **Decided (delegated to my judgment): not splitting `api.py` right now.** 1617 lines, 22
   routes, 47 functions total — sizable but not unreasonable for one file, and it already follows
   its own documented "thin route layer" discipline (`api/CLAUDE.md`: business logic belongs in
