@@ -488,6 +488,19 @@ svg.selected-bbox {
   background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 1);
 }
 
+.shape-list-item.line-shape {
+  background-color: rgb(220 53 69 / 0.15);
+}
+.shape-list-item.line-shape.hovered {
+  background-color: rgb(220 53 69 / 0.3);
+}
+.shape-list-item.line-shape.selected {
+  background-color: rgb(220 53 69 / 0.45);
+}
+.shape-list-item.line-shape.selected.hovered {
+  background-color: rgb(220 53 69 / 0.6);
+}
+
 .shape-list-item.lattice-shape {
   background-color: rgb(var(--layer-color-lattice, var(--default-lattice-color)) / 0.5);
 }

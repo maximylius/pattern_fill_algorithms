@@ -336,6 +336,7 @@ function getAllInstances(record: ShapeRecord): SvgShape[] {
 function toShapeClass(toolType: string): string {
     if (toolType === 'smart-shape') return 'smart-shape';
     if (toolType.includes('selection')) return 'selection';
+    if (toolType === 'line-cut') return 'line-shape';
     return 'dumb-shape';
 }
 
@@ -346,6 +347,7 @@ function toDefaultLabel(toolType: string): string {
         case 'click-poly':          return 'Click';
         case 'draw-line':           return 'Line';
         case 'click-line':          return 'Line';
+        case 'line-cut':            return 'Cut Line';
         case 'rectangle':           return 'Rectangle';
         case 'square':              return 'Square';
         case 'circle':              return 'Circle';
@@ -1029,7 +1031,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     // Use native DOM removal — svg.js remove() may silently fail after draw('stop')
                     // detaches the element from svg.js's internal parent tracking.
                     (drawPoly.node as unknown as Element).remove();
-                    finalInstance = createSvgShape(getActiveContainer(),ringsFromExterior(pts));
+                    finalInstance = createSvgShape(getActiveContainer(), ringsFromExterior(pts), shapeClass === 'line-shape');
                     cssClasses.forEach(cls => (finalInstance.node as SVGElement).classList.add(cls));
                 } else {
                     finalInstance = shapeInstance as SvgShape;
@@ -1590,7 +1592,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             return () => drawingArea.removeEventListener('click', handleClick);
         } 
         
-        if (shapeType === 'click-poly') {
+        if (shapeType === 'click-poly' || shapeType === 'line-cut') {
+            const isLineCut = shapeType === 'line-cut';
+            const minPoints = isLineCut ? 2 : 3;
             let poly: SvgPolygon | null = null;
             let points: Point[] = [];
 
@@ -1600,12 +1604,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     console.log("drawingArea", drawingArea)
                     drawingArea.style.setProperty('pointer-events', 'none');
                 }
-                    
+
                 console.log("Click for click-poly");
                 points.push(getCoords(e));
                 if (!poly) {
                     poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
                     poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
+                    if (isLineCut) {
+                        poly.node.style.setProperty('fill', 'none');
+                        poly.node.style.setProperty('stroke', 'red');
+                        poly.node.style.setProperty('stroke-dasharray', '6 4');
+                        poly.node.style.setProperty('stroke-width', '2');
+                    }
                     console.log("new poly:", poly);
                 }
                 poly.plot(points);
@@ -1619,8 +1629,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             const handleRightClick = (e: MouseEvent) => {
                 if (points.length > 0) {
                     e.preventDefault();
-                    if (points.length >= 3) {
-                        if (substractMode) {
+                    if (points.length >= minPoints) {
+                        if (substractMode && !isLineCut) {
                             const pathBounds = getPathBoundingBox(points);
                             const affectedShapeIds: ShapeId[] = [];
                             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
@@ -1641,7 +1651,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                         }
                     }
-                    if (!substractMode || points.length < 3) stopDrawing(poly);
+                    if (isLineCut || !substractMode || points.length < minPoints) stopDrawing(poly);
                     poly = null;
                     points = [];
                 } else {
@@ -3604,6 +3614,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     //    first (a hidden lattice shape is still skipped even then; hidden always wins).
     const isShapeExemptFromSubtractErase = (shapeId: ShapeId, shapeRecord: ShapeRecord): boolean => {
         if (hiddenShapeIdsRef.current.has(shapeId)) return true;
+        // 1D LineString shapes are open paths, not areas — never a valid subtract/erase target.
+        if (shapeRecord.shapeInstance.isLine) return true;
         if (!(shapeRecord.shapeInstance.node as Element).classList.contains('lattice-shape')) return false;
         return !selectedShapeIdsRef.current.some(([id]) => id === shapeId);
     };

@@ -22,6 +22,8 @@ export type ShapeRings = PolygonRings[];
  */
 export interface SvgShape {
   rings: ShapeRings;
+  /** True for a 1D LineString shape (open polyline, laser-cutting cut line, no fill). */
+  readonly isLine?: boolean;
   readonly node: Element;
   plot(rings: ShapeRings): void;
   show(): void;

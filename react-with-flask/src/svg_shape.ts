@@ -1,24 +1,31 @@
 import type { G, Path, Svg } from '@svgdotjs/svg.js';
 import type { Point, PolygonRings, ShapeRings } from './types';
 
-/** Convert ShapeRings to an SVG path `d` string (fill-rule: evenodd). */
-export function ringsToPathD(rings: ShapeRings): string {
+/** Convert ShapeRings to an SVG path `d` string (fill-rule: evenodd).
+ *  When `open` is true, the exterior ring is rendered as an unclosed polyline (no 'Z', no
+ *  holes) — used for true 1D LineString shapes (laser-cutting cut lines) rather than filled
+ *  polygons. */
+export function ringsToPathD(rings: ShapeRings, open: boolean = false): string {
+    if (open) {
+        const exterior = rings[0]?.exterior ?? [];
+        return exterior.length >= 2 ? _ringToSubpath(exterior, false) : 'M 0 0';
+    }
     const parts: string[] = [];
     for (const { exterior, holes } of rings) {
         if (exterior.length < 2) continue;
-        parts.push(_ringToSubpath(exterior));
+        parts.push(_ringToSubpath(exterior, true));
         for (const hole of holes) {
-            if (hole.length >= 2) parts.push(_ringToSubpath(hole));
+            if (hole.length >= 2) parts.push(_ringToSubpath(hole, true));
         }
     }
     return parts.join(' ') || 'M 0 0 Z';
 }
 
-function _ringToSubpath(ring: Point[]): string {
+function _ringToSubpath(ring: Point[], closed: boolean): string {
     const [first, ...rest] = ring;
     return `M ${first[0]},${first[1]}` +
         (rest.length ? ' L ' + rest.map(([x, y]) => `${x},${y}`).join(' L ') : '') +
-        ' Z';
+        (closed ? ' Z' : '');
 }
 
 /** All exterior points across all polygon parts — used for hit-testing and centroid. */
@@ -45,13 +52,29 @@ export function transformRings(rings: ShapeRings, fn: (pt: Point) => Point): Sha
  */
 export class SvgPathShape {
     rings: ShapeRings;
+    /** True for a 1D LineString shape (open polyline, laser-cutting cut line) — no fill,
+     *  exterior ring rendered unclosed instead of as a filled/closed polygon. */
+    readonly isLine: boolean;
     private _path: Path;
 
-    constructor(path: Path, rings: ShapeRings) {
+    constructor(path: Path, rings: ShapeRings, isLine: boolean = false) {
         this._path = path;
         this.rings = rings;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (path as any).attr('fill-rule', 'evenodd');
+        this.isLine = isLine;
+        if (isLine) {
+            // Inline style (not just the `fill`/`fill-rule` presentation attrs) so this always
+            // renders as a bare dashed stroke regardless of any layer-color CSS class rules
+            // that would otherwise fill it (inline style beats external stylesheet rules).
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const node = (path as any).node as SVGPathElement;
+            node.style.fill = 'none';
+            node.style.stroke = 'red';
+            node.style.strokeDasharray = '6 4';
+            node.style.strokeWidth = '2';
+        } else {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (path as any).attr('fill-rule', 'evenodd');
+        }
     }
 
     get node(): SVGPathElement {
@@ -62,7 +85,7 @@ export class SvgPathShape {
     plot(rings: ShapeRings): void {
         this.rings = rings;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (this._path as any).plot(ringsToPathD(rings));
+        (this._path as any).plot(ringsToPathD(rings, this.isLine));
     }
 
     show(): void { (this._path as any).show(); }    // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -85,12 +108,14 @@ export class SvgPathShape {
     }
 }
 
-/** Create a new SvgPathShape in the given svg.js drawing context (Svg or G). */
+/** Create a new SvgPathShape in the given svg.js drawing context (Svg or G).
+ *  `isLine` creates a true 1D LineString shape (open polyline, no fill) instead of a
+ *  closed/filled polygon. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createSvgShape(drawInst: Svg | any, rings: ShapeRings): SvgPathShape {
+export function createSvgShape(drawInst: Svg | any, rings: ShapeRings, isLine: boolean = false): SvgPathShape {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const path = (drawInst as any).path(ringsToPathD(rings)) as Path;
-    return new SvgPathShape(path, rings);
+    const path = (drawInst as any).path(ringsToPathD(rings, isLine)) as Path;
+    return new SvgPathShape(path, rings, isLine);
 }
 
 export function isSvgPathShape(inst: unknown): inst is SvgPathShape {
