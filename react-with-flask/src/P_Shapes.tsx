@@ -25,6 +25,7 @@ import SvgGrid from './svg_grid';
 import SvgPoints from './svg_points';
 import BoundingBoxOverlay from './BoundingBoxOverlay';
 import RingOverlay from './RingOverlay';
+import { findLatticeCellAtPoint } from './latticeCellIndex';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
 import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
@@ -849,6 +850,35 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 const shapeId = elementToShapeIdRef.current.get(el);
                 if (shapeId) { pickedId = shapeId; break; }
                 el = el.parentElement;
+            }
+            // A "background lattice" hit (the merged multi-cell 'lattice-shape' inserted by the
+            // Lattice tab / TEMP DEV auto-insert) resolves the WHOLE merged shape by the walk
+            // above — for "bind to cell", the user wants the single cell they hovered/clicked,
+            // not every cell in the lattice. Resolve the exact cell via the same point-in-polygon
+            // spatial index used for hover elsewhere (findLatticeCellAtPoint), then split just
+            // that cell out into its own real shape (so it has an id usable as a chain input) and
+            // pick THAT instead. This was previously dead code — findLatticeCellAtPoint was
+            // exported but never actually called anywhere, which is exactly why "hover and click
+            // a background lattice element" silently did nothing useful before this fix.
+            if (pickedId) {
+                const positions = latticeCellPositionsByShapeIdRef.current[pickedId];
+                const record = shapesRef.current[pickedId];
+                if (positions && record && (record.shapeInstance.node as Element).classList.contains('lattice-shape')) {
+                    const svgEl = drawInstance.current!.node as SVGSVGElement;
+                    const pt = svgEl.createSVGPoint();
+                    pt.x = e.clientX; pt.y = e.clientY;
+                    const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
+                    const rings = record.shapeInstance.rings;
+                    const cellPos = findLatticeCellAtPoint(rings, positions, [svgP.x, svgP.y]);
+                    if (cellPos) {
+                        const cellIdx = positions.findIndex(p => p[0] === cellPos[0] && p[1] === cellPos[1] && p[2] === cellPos[2]);
+                        if (cellIdx >= 0 && rings[cellIdx]) {
+                            const cellRing = rings[cellIdx];
+                            const cellPolygon: number[][][] = [cellRing.exterior, ...cellRing.holes];
+                            pickedId = handleInsertLatticeAsDumbShapes([cellPolygon], `${record.label ?? 'Lattice'} Cell`, false, [cellPos]) ?? null;
+                        }
+                    }
+                }
             }
             chainPickCallbackRef.current?.(pickedId);
             chainPickCallbackRef.current = null;
@@ -3832,6 +3862,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (centerOnly) setLastLatticeCenterId(id);
             else setLastLatticeId(id);
         }
+        return id;
     };
 
     // TEMP DEV CONVENIENCE — remove before shipping. Auto-inserts the Hexagon center

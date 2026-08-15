@@ -9,8 +9,8 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 
 - a feature i requested is that all tool have a click and drag mode. and that the toggle for between those modes should be a toggle button at the bottom of the toolbar. Default shall be the drag mode.
 - a long time ago i had a very concrete plan on how to easily introduce repetition styles for our pattern. Do you still find traces of that? its concerned with in which pattern our motif repeats (e.g. alternating between two motives, or rotating, mirrored). Ultimately this should cover all 17 wallpaper groups. Check what you can find here.
+- the "cut tool" is not quit what i ordered. i think i named it "Vector Path" when drawing and something else grouped under the add/substract/erase when used to open up polygons or cut lines.
 - the stuff we currently do with the bounding box and smart shapes - that they work natively in the smart shapes world - i also want the same to be true for modules. Here they will be just chained to the end. and if multiple actions of the same type follow each other in a chain (roate +20deg, rotate +30 deg) they can be summarized (rotate+50deg). Implement as far as you can.
-- the bind to cell functionality does not seem to work yet (the new approach where i hover and click a background lattice element.).
 - Improved handles for smart shapes — large multi-part request, first part started:
   1. **Bbox-handle resize → data sync: first pass done, not fully live-verified.** Corner/edge
      resize now also updates the smart shape's own `scale_x`/`scale_y` args (not just the SVG),
