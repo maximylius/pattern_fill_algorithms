@@ -650,8 +650,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [selectedShape, setSelectedShape] = useState('');
     const [args, setArgs] = useState<Record<string, unknown>>({});
     const [modes, setModes] = useState<Record<string, ParamMode>>({});
-    const [scale, setScale] = useState<[number, number]>([0, 0]);
-    const [scaleMode, setScaleMode] = useState<ParamMode>('static');
     const [presets, setPresets] = useState<Preset[]>(loadPresets);
     const [currentPolygons, setCurrentPolygons] = useState<number[][][][]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -664,7 +662,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const onPreviewUpdateRef = useRef(onPreviewUpdate);
     const argsRef = useRef(args);
     const selectedShapeRef = useRef(selectedShape);
-    const scaleRef = useRef(scale);
     /** AbortController for any in-flight preview fetch */
     const previewAbortRef = useRef<AbortController | null>(null);
     /** Cache key (serialised body) of the last completed preview */
@@ -712,13 +709,12 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     useEffect(() => { onPreviewUpdateRef.current = onPreviewUpdate; }, [onPreviewUpdate]);
     useEffect(() => { argsRef.current = args; }, [args]);
     useEffect(() => { selectedShapeRef.current = selectedShape; }, [selectedShape]);
-    useEffect(() => { scaleRef.current = scale; }, [scale]);
 
     // Persist insert-mode form state
     useEffect(() => {
         if (mode !== 'insert' || !selectedShape) return;
-        localStorage.setItem(SSF_KEY, JSON.stringify({ selectedShape, args, modes, scale, scaleMode }));
-    }, [mode, selectedShape, args, modes, scale, scaleMode]);
+        localStorage.setItem(SSF_KEY, JSON.stringify({ selectedShape, args, modes }));
+    }, [mode, selectedShape, args, modes]);
 
     // Auto-update instance name when shape selection changes (and, for create_ngon, when the
     // side count changes — "n" defines what shape this fundamentally is, so re-suggesting the
@@ -743,8 +739,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         sv.args as Record<string, unknown> | undefined,
                         sv.modes as Record<string, ParamMode> | undefined,
                     );
-                    if (Array.isArray(sv.scale) && sv.scale.length === 2) setScale(sv.scale as [number, number]);
-                    if (typeof sv.scaleMode === 'string') setScaleMode(sv.scaleMode as ParamMode);
                     return;
                 }
             }
@@ -788,13 +782,19 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
-    const fetchPreview = useCallback((shapeName: string, currentArgs: Record<string, unknown>, currentScale: [number, number] = [1, 1]) => {
+    const fetchPreview = useCallback((shapeName: string, currentArgs: Record<string, unknown>) => {
         if (!shapeName) return;
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(async () => {
             // Serialise body — key doubles as the fetch body string
             let key: string;
-            const bodyObj = { shape_name: shapeName, args: prepareArgsForApi(currentArgs), scale: currentScale };
+            // No separate `scale` field anymore -- SmartShapeForm used to carry its own
+            // [scaleX, scaleY] tuple sent alongside args, which the backend applied as a second,
+            // independent post-generation shapely.affinity.scale() call. That was pure redundancy
+            // with apply_geom_transforms' scale_x/scale_y (which does the same thing, more
+            // flexibly, with a configurable origin, as a real arg synced into the shape's own
+            // data) -- removed per user feedback ("don't want scale twice").
+            const bodyObj = { shape_name: shapeName, args: prepareArgsForApi(currentArgs) };
             try { key = JSON.stringify(bodyObj); } catch { key = ''; }
 
             // ── Cache hit ─────────────────────────────────────────────────────
@@ -891,18 +891,16 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         }
         setArgs(newArgs);
         setModes(newModes);
-        setScale([1, 1]);
-        setScaleMode('static');
         const newShapeParams = (data[name] ?? []).filter(p => !isFuncRepr(p.default) && p.name !== 'plot');
         const newInvalid = computeInvalidParams(newShapeParams, newArgs, newModes);
-        if (newInvalid.size === 0) fetchPreview(name, newArgs, [1, 1]);
+        if (newInvalid.size === 0) fetchPreview(name, newArgs);
     };
 
     const handleArgChange = (key: string, val: unknown) => {
         const newArgs = { ...args, [key]: val };
         setArgs(newArgs);
         const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
-        if (newInvalid.size === 0) fetchPreview(selectedShape, newArgs, scale);
+        if (newInvalid.size === 0) fetchPreview(selectedShape, newArgs);
     };
 
     const handleModeChange = (paramName: string, newMode: ParamMode) => {
@@ -936,7 +934,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         } else if (newMode === 'reactive' || newMode === 'calc') {
             // No arg change — check validity with updated modes and fetch if valid
             const newInvalid = computeInvalidParams(visibleParams, args, newModes);
-            if (newInvalid.size === 0) fetchPreview(selectedShape, args, scale);
+            if (newInvalid.size === 0) fetchPreview(selectedShape, args);
         }
     };
 
@@ -963,6 +961,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         : presets;
 
     const [collapsed, setCollapsed] = useState(false);
+    const [transformExpanded, setTransformExpanded] = useState(false);
     const [instanceName, setInstanceName] = useState('');
     const shapeParams = selectedShape ? (shapesData[selectedShape] ?? EMPTY_PARAMS) : EMPTY_PARAMS;
     // Memoized: an unmemoized .filter() here produced a fresh array every render, which fed
@@ -987,8 +986,14 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // rotation_origin is folded into rotation's own row (single value, not an x/y pair) rather
     // than getting the AXIS_PAIRS treatment.
     const hasRotationOrigin = visibleParams.some(p => p.name === 'rotation_origin');
+    // rotation/buffer, alongside the scale/skew axis pairs above, all move into the collapsed-by-
+    // default "Transform" section below instead of the main param list — these are the
+    // apply_geom_transforms-injected post-hoc affine params, conceptually a distinct group from a
+    // shape's own generation params.
+    const TRANSFORM_SOLO_NAMES = new Set(['rotation', 'buffer', 'rotation_origin']);
+    const hasTransformSection = visibleParams.some(p => TRANSFORM_SOLO_NAMES.has(p.name)) || presentAxisPairs.length > 0;
     const renderableParams = visibleParams.filter(p =>
-        !offsetTripleParamNames.has(p.name) && !axisPairParamNames.has(p.name) && p.name !== 'rotation_origin'
+        !offsetTripleParamNames.has(p.name) && !axisPairParamNames.has(p.name) && !TRANSFORM_SOLO_NAMES.has(p.name)
     );
     const ORIGIN_OPTIONS = ['center', 'centroid'] as const;
     const renderOriginSelect = (key: string) => (
@@ -1016,7 +1021,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         const newArgs = { ...argsRef.current, [xKey]: relX, [yKey]: relY };
         setArgs(newArgs);
         const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
-        if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs, scaleRef.current);
+        if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
     };
 
     // Draggable on-canvas markers for the present offset triples — reported up to the canvas-
@@ -1095,7 +1100,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                     // For linked randomizers, clearRealizations propagates via ConfigStore.
                                     const clearedArgs = clearRealizations(args, configStore);
                                     setArgs(clearedArgs);
-                                    fetchPreview(selectedShape, clearedArgs, scale);
+                                    fetchPreview(selectedShape, clearedArgs);
                                 }}
                                 style={{ lineHeight: 1, padding: '1px 6px', color: hasRandomParams ? undefined : '#ccc' }}>
                                 <GiRollingDices />
@@ -1204,32 +1209,78 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         );
                     })}
 
-                    {/* Axis pairs (scale_x/scale_y, skew_x/skew_y) — one row each instead of two,
-                        with the matching *_origin pivot selector attached to the same row. */}
-                    {presentAxisPairs.map((pair, pi) => {
-                        const xKey = `${pair.key}_x`, yKey = `${pair.key}_y`;
-                        const originKey = `${pair.key}_origin`;
-                        const hasOrigin = visibleParams.some(p => p.name === originKey);
-                        const xInfo = visibleParams.find(p => p.name === xKey)!;
-                        const yInfo = visibleParams.find(p => p.name === yKey)!;
-                        const rowBg = (renderableParams.length + pi) % 2 === 0 ? '#f4f4f4' : 'transparent';
-                        return (
-                            <Form.Group key={pair.key} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
-                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
-                                    <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>{pair.label}</span>
+                    {/* Transform section — rotation, scale_x/scale_y, skew_x/skew_y, buffer, each
+                        with its own pivot-origin selector. Collapsed by default: these are the
+                        apply_geom_transforms-injected post-hoc affine params, a distinct group
+                        from a shape's own generation params, not needed for every edit. */}
+                    {hasTransformSection && (
+                        <div className="border-top mt-1 pt-1">
+                            <div className="d-flex align-items-center gap-1 px-1" style={{ cursor: 'pointer' }}
+                                onClick={() => setTransformExpanded(x => !x)}>
+                                <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Transform</span>
+                                <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{transformExpanded ? '−' : '+'}</span>
+                            </div>
+                            {transformExpanded && (
+                                <div className="mt-1">
+                                    {visibleParams.some(p => p.name === 'rotation') && (() => {
+                                        const p = visibleParams.find(p => p.name === 'rotation')!;
+                                        const mode = modes['rotation'] ?? 'static';
+                                        return (
+                                            <Form.Group className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: '#f4f4f4', borderRadius: '3px' }}>
+                                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                                                    <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>rotation</span>
+                                                </div>
+                                                <div className="flex-grow-1 d-flex align-items-center gap-1" style={invalidParams.has('rotation') ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                                    <div className="flex-grow-1">
+                                                        {renderInput('rotation', p, args['rotation'], v => handleArgChange('rotation', v), mode, m => handleModeChange('rotation', m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                    </div>
+                                                    {hasRotationOrigin && renderOriginSelect('rotation_origin')}
+                                                </div>
+                                            </Form.Group>
+                                        );
+                                    })()}
+                                    {presentAxisPairs.map((pair, pi) => {
+                                        const xKey = `${pair.key}_x`, yKey = `${pair.key}_y`;
+                                        const originKey = `${pair.key}_origin`;
+                                        const hasOrigin = visibleParams.some(p => p.name === originKey);
+                                        const xInfo = visibleParams.find(p => p.name === xKey)!;
+                                        const yInfo = visibleParams.find(p => p.name === yKey)!;
+                                        const rowBg = pi % 2 === 0 ? 'transparent' : '#f4f4f4';
+                                        return (
+                                            <Form.Group key={pair.key} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
+                                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                                                    <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>{pair.label}</span>
+                                                </div>
+                                                <div className="flex-grow-1 d-flex align-items-center gap-2">
+                                                    <div className="flex-grow-1" style={invalidParams.has(xKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                                        {renderInput(xKey, xInfo, args[xKey], v => handleArgChange(xKey, v), modes[xKey] ?? 'static', m => handleModeChange(xKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                    </div>
+                                                    <div className="flex-grow-1" style={invalidParams.has(yKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                                        {renderInput(yKey, yInfo, args[yKey], v => handleArgChange(yKey, v), modes[yKey] ?? 'static', m => handleModeChange(yKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                    </div>
+                                                    {hasOrigin && renderOriginSelect(originKey)}
+                                                </div>
+                                            </Form.Group>
+                                        );
+                                    })}
+                                    {visibleParams.some(p => p.name === 'buffer') && (() => {
+                                        const p = visibleParams.find(p => p.name === 'buffer')!;
+                                        const mode = modes['buffer'] ?? 'static';
+                                        return (
+                                            <Form.Group className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: presentAxisPairs.length % 2 === 0 ? 'transparent' : '#f4f4f4', borderRadius: '3px' }}>
+                                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                                                    <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>buffer</span>
+                                                </div>
+                                                <div className="flex-grow-1" style={invalidParams.has('buffer') ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                                    {renderInput('buffer', p, args['buffer'], v => handleArgChange('buffer', v), mode, m => handleModeChange('buffer', m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                </div>
+                                            </Form.Group>
+                                        );
+                                    })()}
                                 </div>
-                                <div className="flex-grow-1 d-flex align-items-center gap-2">
-                                    <div className="flex-grow-1" style={invalidParams.has(xKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
-                                        {renderInput(xKey, xInfo, args[xKey], v => handleArgChange(xKey, v), modes[xKey] ?? 'static', m => handleModeChange(xKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
-                                    </div>
-                                    <div className="flex-grow-1" style={invalidParams.has(yKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
-                                        {renderInput(yKey, yInfo, args[yKey], v => handleArgChange(yKey, v), modes[yKey] ?? 'static', m => handleModeChange(yKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
-                                    </div>
-                                    {hasOrigin && renderOriginSelect(originKey)}
-                                </div>
-                            </Form.Group>
-                        );
-                    })}
+                            )}
+                        </div>
+                    )}
 
                     {/* Center-offset widgets — anchor / vanishing_point / concentric_offset, each
                         its own x,y pair (replaces the old single-pair + center_mode-dropdown
@@ -1311,33 +1362,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             </Form.Group>
                         );
                     })}
-
-                    {/* Scale Parameter */}
-                    <Form.Group className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: visibleParams.length % 2 === 0 ? '#f4f4f4' : 'transparent', borderRadius: '3px' }}>
-                        <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
-                            <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>scale</span>
-                            <div className="d-flex align-items-center gap-1 mt-1">
-                                <ModeSelect mode={scaleMode} onChange={setScaleMode} />
-                                <Badge bg="secondary" style={{ fontSize: '0.6rem' }}>tuple</Badge>
-                            </div>
-                        </div>
-                        <div className="flex-grow-1">
-                            <div className="d-flex gap-1">
-                                <Form.Control size="sm" type="number" step={1}
-                                    value={scale[0]}
-                                    onChange={e => { const newScale: [number, number] = [parseFloat(e.target.value) || 1, scale[1]]; setScale(newScale); if (isFormValid) fetchPreview(selectedShape, args, newScale); }}
-                                    style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                                    placeholder="Scale X"
-                                />
-                                <Form.Control size="sm" type="number" step={1}
-                                    value={scale[1]}
-                                    onChange={e => { const newScale: [number, number] = [scale[0], parseFloat(e.target.value) || 1]; setScale(newScale); if (isFormValid) fetchPreview(selectedShape, args, newScale); }}
-                                    style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                                    placeholder="Scale Y"
-                                />
-                            </div>
-                        </div>
-                    </Form.Group>
                 </div>
             )}
 

@@ -7,6 +7,8 @@ trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is de
 short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
+
+- in input fields bool shall be represented as 0 and 1 instead of "true" and "false" (or "True" and "False"). the input fields value must then internally be converted to a bool. and the default value must interanlly be converted to int to display correclty here..
 - all inputs for the smart shapes need to keep their tooltips currently some are missing.
 - Improved handles for smart shapes — large multi-part request, first part started:
   1. **Bbox-handle resize → data sync: first pass done, not fully live-verified.** Corner/edge
@@ -53,7 +55,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. Confirmed wanted, seed-reuse first. Diagnosed: `PatternModule.build()` claims cell 0 uses the element's natural seed but doesn't — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend, and cell 0 isn't even the lattice's geometric center (`centered_index` is never consulted). Needs (a) frontend sending the live-preview element's actual seed, (b) `PatternModule` using `centered_index`. Blocked on 0.8 landing first. | — |
 | **Randomizer / Reactive / Calc inputs** | | |
-| ❓ 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, per-instance-vs-per-cell distinction for wiggle seeds. 3 of 4 sub-questions answered (see below). **Bug diagnosed, not fixed, and this is the root cause of "reactive values always resolve to default"**: `PatternModule.build()` calls `face_element.build(...)` using the *same shared template instance and context* for every cell using that template — no cell index threaded through. `resolve_all_inputs` writes correctly-computed per-cell values into `context.input_lookup` keyed only by `(path, input_index)` — no cell index — so cells sharing a template collide on the same key, and whichever was written last is what every one of them reads back. Needs a design decision on threading per-cell identity through a build pipeline that currently reuses one shared instance. | Only sub-question #4 open: `Calculation.resolve_randomizer`/`resolve_reactive` in `inputs.py` are still literal placeholders (`return 1`, `return context.get(str(rv), 0)`) — is wiring those up in scope for the seed-hierarchy work, or a separate follow-up? |
+| ❓ 0.8 | Random-seed propagation strategy across pattern → module → smart-shape → input levels, per-instance-vs-per-cell distinction for wiggle seeds. 3 of 4 sub-questions answered (see below). **Bug diagnosed, not fixed, and this is the root cause of "reactive values always resolve to default"**: `PatternModule.build()` calls `face_element.build(...)` using the *same shared template instance and context* for every cell using that template — no cell index threaded through. `resolve_all_inputs` writes correctly-computed per-cell values into `context.input_lookup` keyed only by `(path, input_index)` — no cell index — so cells sharing a template collide on the same key, and whichever was written last is what every one of them reads back. Needs a design decision on threading per-cell identity through a build pipeline that currently reuses one shared instance. | Only sub-question #4 open: `Calculation.resolve_randomizer`/`resolve_reactive` in `inputs.py` are still literal placeholders (`return 1`, `return context.get(str(rv), 0)`) — is wiring those up in scope for the seed-hierarchy work, or a separate follow-up? I am not quite sure what subquestion #4 refers to. So for starters each shape shall have its own random seed set correct? Maybe we later realize that we need an array or dict of seeds here but for now 1 random seed, that could also be None is set per shape. |
 | ❓ 1.12 | Think through where randomness scaling should apply. | Same discussion as 0.8 — your "seed lives on the shape" answer covers this too. |
 | new | Nested modal randomizer/reactive/calc/sequence inputs: their own inputs should again be able to be randomizer/reactive/calc. In `calc`, be able to reference a shape's own seed (e.g. seed = smart shape's random seed + row_col_index). Nested modals should visually offset/stack so it's clear you're in a nested modal. **Blocked on 0.8's sub-question #4 above** (`Calculation.resolve_randomizer`/`resolve_reactive` scope) — flagging, not implementing yet. | — |
 | **Drawing tools & canvas interaction** | | |
@@ -82,7 +84,25 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | LOW | `einstein_tile.py` as a lattice. | — |
 | **Style & visuals** | | |
 | ❓ 2.20 | Expandable "Style" section (lattice element config + ShapePropsPanel): cmap/color/edgecolor/linewidth/linestyle/opacity, apply-to-selected vs. apply-to-more (current/future/dumb/smart/module checkboxes), CSS override so specified colors win over defaults. | Touches creation defaults, per-shape styling, and the CSS variable scheme — worth mapping out together before starting, rather than guessing the cascade rules. |
-| new | `apply_geom_transforms` (backend) has no pivot-point support — add it. Once it does: a collapsed-by-default "Transform" section at the bottom of smart-shape inputs (rotate, scale x/y, skew x/y, buffer), origin selectable from a dropdown in the props panel with a "Custom" option (click-on-canvas or manual coordinates, independently settable per rotation/scale/skew), same Custom option added to the props panel too. Per your answer: only show Scale X/Y once per smart shape (not duplicated for shapes like `ngon` that already declare their own). | — |
+| — | `apply_geom_transforms` pivot support + collapsed Transform section: **core done, custom
+  pivot still open.** `rotation_origin`/`scale_origin`/`skew_origin` already existed (each
+  independently defaulting to `'center'`, per this session's earlier `origin`-fallback removal).
+  `SmartShapeForm.tsx` now has a collapsed-by-default "Transform" section at the bottom holding
+  rotation (+ its origin selector), grouped Scale X/Y and Skew X/Y rows (+ their origin
+  selectors), and buffer — verified live (collapsed shows none of these, expanding shows all 4).
+  **Also fixed a real duplicate-scale bug found while doing this**: `SmartShapeForm.tsx` had its
+  own separate `[scale, setScale]` tuple UI/state, sent as a distinct `scale` field alongside
+  `args`, which the backend (`SmartShape.build()`) applied as a *second*, independent
+  `shapely.affinity.scale()` call — functionally redundant with `apply_geom_transforms`'s
+  `scale_x`/`scale_y` (same effect, less flexible: always center-pivoted, not a real synced arg).
+  Removed the whole parallel mechanism (state, its UI row, the `scale` field in preview/insert
+  requests) rather than picking one arbitrarily — `scale_x`/`scale_y` is the more complete,
+  already-undo-synced path. Backend `SmartShape.scale_xy`/`self.scale_xy` param left in place
+  (defaults to `[1,1]`, harmless, low-risk to leave vs. touching `api.py`'s route signatures for a
+  purely-dead-weight cleanup). **Not done**: the origin dropdown only offers `'center'`/`'centroid'`
+  today — no "Custom" (click-on-canvas or manual coordinates) option yet, and no equivalent
+  section added to the props panel (ShapePropsPanel) for editing an already-placed shape's
+  transform after the fact. | — |
 | **Data model & architecture (large, deferred)** | | |
 | ❓ 0.6 | Rework the JS shape data structure. | Paired with 2.26 below — tackle the backend rewrite first, or the frontend types independently? |
 | ❓ 2.26 | Full Pydantic/SQLite data-model rewrite (`BaseShape`, dependency graph, SQLite `shapes`/`dependencies` tables, project management). | Confirm you want to start this, and whether now or after other work lands — it's a multi-session undertaking, not attempting without explicit go-ahead. |
