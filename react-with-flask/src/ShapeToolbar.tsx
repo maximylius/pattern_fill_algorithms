@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { MdOutlineRectangle, MdOutlineSquare, MdPanTool, MdOutlineTabUnselected, MdAdd, MdRemove, MdPolyline, MdOutlineContentCut } from 'react-icons/md';
+import { MdOutlineRectangle, MdOutlineSquare, MdPanTool, MdOutlineTabUnselected, MdAdd, MdRemove, MdPolyline, MdShowChart } from 'react-icons/md';
 import { FaPen, FaMousePointer, FaPaintBrush } from 'react-icons/fa';
 import { TbGeometry } from 'react-icons/tb';
 import { RxDrawingPin, RxDrawingPinFilled } from 'react-icons/rx';
@@ -502,8 +502,8 @@ export default function ShapeToolbar({
                 )}
             </div>
 
-            <ToolBtn tip="Cut Line (open path, laser-cutting)" active={shapeType === 'line-cut'} onClick={() => setShapeType('line-cut')} testId="tool-line-cut">
-                <MdOutlineContentCut />
+            <ToolBtn tip="Vector Path (1D line)" active={shapeType === 'vector-path'} onClick={() => setShapeType('vector-path')} testId="tool-vector-path">
+                <MdShowChart />
             </ToolBtn>
 
             {/* Dumb Shape split button */}

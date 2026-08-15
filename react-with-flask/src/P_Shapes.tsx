@@ -38,6 +38,7 @@ import type { ShapeRings, SvgShape } from './types';
 import { getPreparedTip, drawStyledLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import { perfFetch } from './utils/perf';
+import { extractApiErrorMessage } from './utils/apiError';
 import { nextShapeLabel } from './utils/shapeLabels';
 import type {
     Point,
@@ -338,7 +339,7 @@ function getAllInstances(record: ShapeRecord): SvgShape[] {
 function toShapeClass(toolType: string): string {
     if (toolType === 'smart-shape') return 'smart-shape';
     if (toolType.includes('selection')) return 'selection';
-    if (toolType === 'line-cut') return 'line-shape';
+    if (toolType === 'vector-path') return 'line-shape';
     return 'dumb-shape';
 }
 
@@ -349,7 +350,7 @@ function toDefaultLabel(toolType: string): string {
         case 'click-poly':          return 'Click';
         case 'draw-line':           return 'Line';
         case 'click-line':          return 'Line';
-        case 'line-cut':            return 'Cut Line';
+        case 'vector-path':         return 'Vector Path';
         case 'rectangle':           return 'Rectangle';
         case 'square':              return 'Square';
         case 'circle':              return 'Circle';
@@ -398,6 +399,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [undoStack, setUndoStack] = useState<UndoableAction[]>([]);
     const [redoStack, setRedoStack] = useState<UndoableAction[]>([]);
     const [shapeType, setShapeType] = useState<string>("freehand");
+    // Visible fetch-error surface for P_Shapes' own API calls (buffer/simplify/skeleton/union/
+    // difference/re-roll/create-pattern/...), mirroring SmartShapeForm.tsx's `error` state pattern
+    // instead of the previous console.error-and-silently-return behavior.
+    const [apiError, setApiError] = useState<string | null>(null);
     const [outlineTool, setOutlineTool] = useState<'freehand' | 'click-poly'>('freehand');
     const [lineTool, setLineTool] = useState<'draw-line' | 'click-line'>('draw-line');
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
@@ -1623,9 +1628,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             return () => drawingArea.removeEventListener('click', handleClick);
         } 
         
-        if (shapeType === 'click-poly' || shapeType === 'line-cut') {
-            const isLineCut = shapeType === 'line-cut';
-            const minPoints = isLineCut ? 2 : 3;
+        if (shapeType === 'click-poly' || shapeType === 'vector-path') {
+            const isVectorPath = shapeType === 'vector-path';
+            const minPoints = isVectorPath ? 2 : 3;
             let poly: SvgPolygon | null = null;
             let points: Point[] = [];
 
@@ -1641,7 +1646,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 if (!poly) {
                     poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
                     poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
-                    if (isLineCut) {
+                    if (isVectorPath) {
                         poly.node.style.setProperty('fill', 'none');
                         poly.node.style.setProperty('stroke', 'red');
                         poly.node.style.setProperty('stroke-dasharray', '6 4');
@@ -1661,7 +1666,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 if (points.length > 0) {
                     e.preventDefault();
                     if (points.length >= minPoints) {
-                        if (substractMode && !isLineCut) {
+                        if (substractMode && !isVectorPath) {
                             const pathBounds = getPathBoundingBox(points);
                             const affectedShapeIds: ShapeId[] = [];
                             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
@@ -1682,7 +1687,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                         }
                     }
-                    if (isLineCut || !substractMode || points.length < minPoints) stopDrawing(poly);
+                    if (isVectorPath || !substractMode || points.length < minPoints) stopDrawing(poly);
                     poly = null;
                     points = [];
                 } else {
@@ -3279,13 +3284,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             });
 
             if (!response.ok) {
-                console.error('Hole subtraction failed:', response.status);
+                setApiError(`Hole subtraction failed: ${await extractApiErrorMessage(response)}`);
                 return;
             }
 
             const data = await response.json();
             if (data.error) {
-                console.error('Hole subtraction error:', data.error);
+                setApiError(`Hole subtraction error: ${data.error}`);
                 return;
             }
 
@@ -3374,6 +3379,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             }
         } catch (error) {
             console.error('Hole subtraction fetch error:', error);
+            setApiError(`Hole subtraction failed: ${error}`);
         }
     };
 
@@ -4449,7 +4455,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 body: JSON.stringify({ pos: posData, subtract: subtractData }),
             });
             const data = await response.json();
-            if (data.error) { console.error('Difference failed:', data.error); return; }
+            if (data.error) { setApiError(`Difference failed: ${data.error}`); return; }
             // Fully consumed (nothing left of pos) — leave everything untouched rather than
             // silently deleting the base shape out from under the user.
             if (!data.polygons || data.polygons.length === 0) return;
@@ -4489,6 +4495,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             setSelectedShapeIds([[pos_id, [], []]]);
         } catch (err) {
             console.error('Difference failed:', err);
+            setApiError(`Difference failed: ${err}`);
         }
     };
 
@@ -4507,7 +4514,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ shapes: shapesData }),
             });
+            if (!response.ok) { setApiError(`Union failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
+            if (data.error) { setApiError(`Union failed: ${data.error}`); return; }
             if (!data.polygons || data.polygons.length === 0) return;
 
             const primaryRecord = shapes[allIds[0]];
@@ -4560,6 +4569,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             setSelectedShapeIds([[newId, [], []]]);
         } catch (err) {
             console.error('Union failed:', err);
+            setApiError(`Union failed: ${err}`);
         }
     };
 
@@ -5095,11 +5105,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ operation: 'buffer', shapes: shapesData, kwargs: { distance } }),
             });
+            if (!response.ok) { setApiError(`Buffer failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
             const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
             applyRingsMapToShapes(ringsMap);
         } catch (err) {
             console.error('Buffer failed:', err);
+            setApiError(`Buffer failed: ${err}`);
         }
     }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
     useEffect(() => { handleBufferSelectedRef.current = handleBufferSelected; }, [handleBufferSelected]);
@@ -5113,11 +5125,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ operation: 'simplify', shapes: shapesData, kwargs: { tolerance } }),
             });
+            if (!response.ok) { setApiError(`Simplify failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
             const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
             applyRingsMapToShapes(ringsMap);
         } catch (err) {
             console.error('Simplify failed:', err);
+            setApiError(`Simplify failed: ${err}`);
         }
     }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
 
@@ -5131,6 +5145,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ shapes: shapesData, kwargs }),
             });
+            if (!response.ok) { setApiError(`Skeleton failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
             cleanRedoStack();
             const allExistingLabels = () => Object.values(shapes).map(s => s.label ?? '');
@@ -5166,6 +5181,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             }
         } catch (err) {
             console.error('Skeleton failed:', err);
+            setApiError(`Skeleton failed: ${err}`);
         }
     }, [selectedShapeIds, shapes, drawInstance]);
 
@@ -5182,9 +5198,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ shape_name: shapeName, args: prepareArgsForApi(args as Record<string, unknown>) }),
             });
-            if (!res.ok) return;
+            if (!res.ok) { setApiError(`Re-roll failed: ${await extractApiErrorMessage(res)}`); return; }
             const data = await res.json();
-            if (data.error || !data.polygons?.length) return;
+            if (data.error) { setApiError(`Re-roll failed: ${data.error}`); return; }
+            if (!data.polygons?.length) return;
             const polygons: number[][][][] = data.polygons;
             const cls = shape.shapeClass;
             const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
@@ -5230,6 +5247,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             setSelectedShapeIds([[newId, [], []]]);
         } catch (e) {
             console.error('Re-roll failed:', e);
+            setApiError(`Re-roll failed: ${e}`);
         }
     };
 
@@ -5256,7 +5274,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     })),
                 }),
             });
-            if (!res.ok) return;
+            if (!res.ok) { setApiError(`Module re-roll failed: ${await extractApiErrorMessage(res)}`); return; }
             const data = await res.json();
             const results: { id: string; polygons?: number[][][][]; realizations?: Record<string, unknown>; error?: string }[] = data.results ?? [];
 
@@ -5308,6 +5326,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             });
         } catch (e) {
             console.error('Module re-roll failed:', e);
+            setApiError(`Module re-roll failed: ${e}`);
         }
     };
 
@@ -5763,6 +5782,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     <small className="text-muted fw-semibold">{isImageMode ? 'Image Processing' : 'Drawing Area'}</small>
                     <small className="text-muted">{get_discrete_zoom_class(zoom)}</small>
                 </div>
+                {apiError && (
+                    <div className="alert alert-danger alert-dismissible py-1 px-2 mb-0" role="alert" style={{ fontSize: '0.8rem', whiteSpace: 'pre-wrap', maxHeight: '8rem', overflowY: 'auto', flexShrink: 0 }}>
+                        {apiError}
+                        <button type="button" className="btn-close" style={{ fontSize: '0.65rem' }} aria-label="Close" onClick={() => setApiError(null)}></button>
+                    </div>
+                )}
                 {/* Canvas */}
                 <div ref={drawingAreaRef} id="drawing-area" data-testid="shapes-canvas" className={get_discrete_zoom_class(zoom)} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom, cursor: isPanning ? 'grabbing' : (shapeType === 'pan' ? 'grab' : undefined) } as React.CSSProperties}>
                     {svgIsReady && drawInstance.current && (
