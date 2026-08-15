@@ -68,6 +68,89 @@ export function withSkeleton(
 }
 
 // ---------------------------------------------------------------------------
+// Chain-op append/merge — used by bbox/rotate/skew handle drags on module
+// shapes ("chained to the end", per ROADMAP), mirroring how the same drags
+// write straight into a smart shape's own args instead of only transforming
+// the built polygon. Only genuinely additive operations are eligible for
+// merging with an immediately-preceding op of the same type (e.g. two
+// rotate-handle drag ticks in a row become one rotate node, not two) — ops
+// like union/intersection/buffer are never merged, just appended.
+// ---------------------------------------------------------------------------
+
+/**
+ * Per-operation combiner: given the previous op's params and the new op's
+ * params (both already using the same `origin`), return the merged params.
+ * Only registered for ops where "apply A then B" is equivalent to a single
+ * op with combined params — not true in general (e.g. buffer, simplify).
+ */
+const ADDITIVE_OP_MERGERS: Record<string, (prev: Record<string, unknown>, next: Record<string, unknown>) => Record<string, unknown>> = {
+    rotate: (prev, next) => ({
+        ...prev,
+        angle: numOr(prev.angle, 0) + numOr(next.angle, 0),
+    }),
+    scale: (prev, next) => ({
+        ...prev,
+        xfact: numOr(prev.xfact, 1) * numOr(next.xfact, 1),
+        yfact: numOr(prev.yfact, 1) * numOr(next.yfact, 1),
+    }),
+    skew: (prev, next) => ({
+        ...prev,
+        xs: numOr(prev.xs, 0) + numOr(next.xs, 0),
+        ys: numOr(prev.ys, 0) + numOr(next.ys, 0),
+    }),
+    translate: (prev, next) => ({
+        ...prev,
+        xoff: numOr(prev.xoff, 0) + numOr(next.xoff, 0),
+        yoff: numOr(prev.yoff, 0) + numOr(next.yoff, 0),
+        zoff: numOr(prev.zoff, 0) + numOr(next.zoff, 0),
+    }),
+};
+
+function numOr(v: unknown, fallback: number): number {
+    return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/** Ops for which same-type consecutive merging is mathematically meaningful. */
+export function isAdditiveChainOp(operation: string): boolean {
+    return operation in ADDITIVE_OP_MERGERS;
+}
+
+/** Build a fresh, empty ChainNodeOpData for `operation`/`params` (no secondary input). */
+function makeChainOp(operation: string, params: Record<string, unknown>): ChainNodeOpData {
+    return {
+        id: Math.random().toString(36).slice(2),
+        operation,
+        params,
+        paramModes: {},
+        secondaryInput: { id: Math.random().toString(36).slice(2), shapes: [], ops: [] },
+        collapsed: false,
+    };
+}
+
+/**
+ * Append `operation(params)` to the end of `chain`'s op list — unless the last
+ * existing op is the SAME operation and both use the same `origin` (so the
+ * merge is pivoting around the same point), in which case the two are folded
+ * into one op node with combined ("summarized") params instead of growing the
+ * chain by one node per call. Non-additive operations (anything not in
+ * `ADDITIVE_OP_MERGERS`, e.g. union/intersection/buffer) are always appended.
+ */
+export function appendOrMergeChainOp(
+    chain: ChainNodeData,
+    operation: string,
+    params: Record<string, unknown>,
+): ChainNodeData {
+    const merger = ADDITIVE_OP_MERGERS[operation];
+    const lastOp = chain.ops[chain.ops.length - 1];
+    const sameOrigin = lastOp && JSON.stringify(lastOp.params.origin ?? null) === JSON.stringify(params.origin ?? null);
+    if (merger && lastOp && lastOp.operation === operation && sameOrigin) {
+        const mergedOp: ChainNodeOpData = { ...lastOp, params: merger(lastOp.params, params) };
+        return { ...chain, ops: [...chain.ops.slice(0, -1), mergedOp] };
+    }
+    return { ...chain, ops: [...chain.ops, makeChainOp(operation, params)] };
+}
+
+// ---------------------------------------------------------------------------
 // Type guard
 // ---------------------------------------------------------------------------
 

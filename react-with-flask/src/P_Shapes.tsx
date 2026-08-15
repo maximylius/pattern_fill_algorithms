@@ -42,6 +42,7 @@ import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import { perfFetch } from './utils/perf';
 import { extractApiErrorMessage } from './utils/apiError';
 import { nextShapeLabel } from './utils/shapeLabels';
+import { appendOrMergeChainOp, chainNodeToShapeModule } from './shapeModule';
 import type {
     Point,
     ShapeId,
@@ -367,8 +368,8 @@ function toDefaultLabel(toolType: string): string {
     switch (toolType) {
         case 'freehand':            return 'Freehand';
         case 'click-poly':          return 'Click';
-        case 'draw-line':           return 'Line';
-        case 'click-line':          return 'Line';
+        case 'draw-brush':          return 'Brush';
+        case 'click-brush':         return 'Brush';
         case 'vector-path':         return 'Vector Path';
         case 'draw-vector-path':    return 'Vector Path';
         case 'rectangle':           return 'Rectangle';
@@ -432,35 +433,35 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // instead of the previous console.error-and-silently-return behavior.
     const [apiError, setApiError] = useState<string | null>(null);
     const [outlineTool, setOutlineTool] = useState<'freehand' | 'click-poly'>('freehand');
-    const [lineTool, setLineTool] = useState<'draw-line' | 'click-line'>('draw-line');
+    const [brushTool, setBrushTool] = useState<'draw-brush' | 'click-brush'>('draw-brush');
     const [vectorPathTool, setVectorPathTool] = useState<'draw-vector-path' | 'vector-path'>('draw-vector-path');
     // Single global drag/click-mode toggle for every tool that supports both interaction styles
-    // (replaces the old per-tool right-click submenu toggle for Outline/Line — those still exist
-    // as separate `outlineTool`/`lineTool` state internally since each tool's handlers key off
+    // (replaces the old per-tool right-click submenu toggle for Outline/Brush — those still exist
+    // as separate `outlineTool`/`brushTool` state internally since each tool's handlers key off
     // their own specific mode strings, but are now driven FROM this one global switch instead of
     // being set independently per-tool). Default true (drag mode), per request.
     const [globalDragMode, setGlobalDragMode] = useState(true);
     useEffect(() => {
         const nextOutline = globalDragMode ? 'freehand' : 'click-poly';
-        const nextLine = globalDragMode ? 'draw-line' : 'click-line';
+        const nextBrush = globalDragMode ? 'draw-brush' : 'click-brush';
         const nextVectorPath = globalDragMode ? 'draw-vector-path' : 'vector-path';
         setOutlineTool(nextOutline);
-        setLineTool(nextLine);
+        setBrushTool(nextBrush);
         setVectorPathTool(nextVectorPath);
         // If the currently active tool is one of the pairs this toggle controls, switch it live
         // too -- otherwise toggling Drag/Click while "Click Outline" is active would silently
         // leave you on a tool the toolbar no longer highlights as the current outline/line choice.
         setShapeType(prev => {
             if (prev === 'freehand' || prev === 'click-poly') return nextOutline;
-            if (prev === 'draw-line' || prev === 'click-line') return nextLine;
+            if (prev === 'draw-brush' || prev === 'click-brush') return nextBrush;
             if (prev === 'draw-vector-path' || prev === 'vector-path') return nextVectorPath;
             return prev;
         });
     }, [globalDragMode]);
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
     const drawingMenuRef = useRef<HTMLDivElement>(null);
-    const [lineMenuOpen, setLineMenuOpen] = useState(false);
-    const lineMenuRef = useRef<HTMLDivElement>(null);
+    const [brushMenuOpen, setBrushMenuOpen] = useState(false);
+    const brushMenuRef = useRef<HTMLDivElement>(null);
     const [dumbShapeType, setDumbShapeType] = useState<DumbShapeKind>('circle');
     const [nSegmentsDump, setnSegmentsDump] = useState<number>(64);
     const [rotationDumb, setRotationDumb] = useState<number>(0);
@@ -527,6 +528,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
     const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
     const [substractMode, setSubstractMode] = useState(false);
+    /** Split Path mode -- a dedicated 4th toggle alongside Add/Substract/Erase (not a variant of
+     *  Substract). When active, a finalized Vector Path always runs performPathSplit() against
+     *  every shape it crosses, regardless of whether Substract is also on. Previously splitting
+     *  only happened by drawing a Vector Path while Substract was toggled on; this gives it its
+     *  own explicit mode per the roadmap ask. */
+    const [splitPathMode, setSplitPathMode] = useState(false);
     /** Toolbar toggle: newly drawn dumb shapes that intersect existing ones auto-merge via a
      *  backend union. Only ever consulted from the "add shapes" drawing-tool finish handlers
      *  (createShapes' allowAutoMerge param) — never applies to substract/erase/paste/lattice-insert. */
@@ -616,6 +623,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // change, so it must call through a ref kept in sync with the latest version rather than
     // closing over a possibly-stale one directly.
     const handleBufferSelectedRef = useRef<((distance: number) => void) | null>(null);
+    // Same reasoning as handleBufferSelectedRef, for rebuildModuleShapeWithOp (defined later,
+    // depends on shapesDataForPattern) — called from the same long-lived bbox/rotate/skew-drag
+    // finalize effect.
+    const rebuildModuleShapeWithOpRef = useRef<((id: ShapeId, operation: 'rotate' | 'scale' | 'skew', params: Record<string, unknown>) => void) | null>(null);
     const [activeTab, setActiveTab] = useState('lattice'); // 'props', 'text', 'smart', 'module', 'lattice', 'pattern'
     // Clear the shared ghost/preview state whenever the active tab changes — the panels that
     // populate it (SmartShapeForm, ChainModulesPanel, LatticeElementForm, CreatePatternPanel,
@@ -801,7 +812,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         });
     };
 
-    // When a Module (ShapeModule/chain result), a draw-line, or a smart shape is selected, open
+    // When a Module (ShapeModule/chain result), a draw-brush, or a smart shape is selected, open
     // the Shapes Properties panel -- was module-only; roadmap asked for the same on line/smart
     // shapes too, so their respective auto-expanding sections (ShapePropsPanel's editLineExpanded/
     // editSmartExpanded) are actually visible without an extra manual tab click.
@@ -1706,7 +1717,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     useEffect(() => {
         if (svgIsReady && drawInstance.current) {
             // const interactable = (
-            //     shapesInteractable && !(['freehand','click-poly','draw-line', 'click-line'].includes(shapeType))
+            //     shapesInteractable && !(['freehand','click-poly','draw-brush', 'click-brush'].includes(shapeType))
             // )
             drawInstance.current.node.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
         }
@@ -1719,7 +1730,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         if (['pan', 
             'eraser', 
             'rectangle', 'circle', 'ellipse', 'square', 'triangle-eq', 'triangle-right',
-            'draw-line', 'click-line'].includes(shapeType)) return;
+            'draw-brush', 'click-brush'].includes(shapeType)) return;
 
             const getCoords = (e: MouseEvent): Point => {
             const svgEl = drawInstance.current!.node as SVGSVGElement;
@@ -1766,7 +1777,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     poly = (isVectorPath
                         ? drawInstance.current!.polyline(points)
                         : drawInstance.current!.polygon(points)) as unknown as SvgPolygon;
-                    poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
+                    poly.node.classList.add((substractMode || (splitPathMode && isVectorPath)) ? 'substract-shape' : toShapeClass(shapeType));
                     if (isVectorPath) {
                         poly.node.style.setProperty('fill', 'none');
                         poly.node.style.setProperty('stroke', 'red');
@@ -1861,7 +1872,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 e.stopPropagation();
                 points = [getCoords(e)];
                 poly = drawInstance.current!.polyline(points) as unknown as SvgPolygon;
-                poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
+                poly.node.classList.add((substractMode || splitPathMode) ? 'substract-shape' : toShapeClass(shapeType));
                 poly.node.style.setProperty('fill', 'none');
                 poly.node.style.setProperty('stroke', 'red');
                 poly.node.style.setProperty('stroke-dasharray', '6 4');
@@ -2048,7 +2059,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             };
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
-    }, [shapeType, drawInstance, substractMode, shapesInteractable]);
+    }, [shapeType, drawInstance, substractMode, splitPathMode, shapesInteractable]);
 
     // Setup listeners to draw simple shapes
     useEffect(() => {
@@ -2214,7 +2225,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
     // Setup listeners to draw lines
     useEffect(() => {
-        if (shapeType !== 'draw-line' && shapeType !== 'click-line') return;
+        if (shapeType !== 'draw-brush' && shapeType !== 'click-brush') return;
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
 
@@ -2249,7 +2260,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
             // Zeichnungs-Vorschau
             if (previewPath && points.length > 0) {
-                const currentPts = (shapeType === 'click-line') ? [...points, pt] : points;
+                const currentPts = (shapeType === 'click-brush') ? [...points, pt] : points;
                 const poly = drawStyledLine(currentPts, timestamps, opts, tipCacheRef);
                 const validPolys = poly.filter(p => p.length >= 3);
                 if (validPolys.length > 0) {
@@ -2258,7 +2269,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 }
             }
             
-            if (shapeType === 'draw-line' && previewPath) {
+            if (shapeType === 'draw-brush' && previewPath) {
                 const last = points[points.length - 1];
                 if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) > 3) {
                     points.push(pt);
@@ -2268,7 +2279,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         };
 
         const handleMouseDown = (e: MouseEvent) => {
-            if (shapeType !== 'draw-line' || e.button !== 0 || isPanning) return;
+            if (shapeType !== 'draw-brush' || e.button !== 0 || isPanning) return;
             console.log("Start drawing line.");
             drawingArea.style.setProperty('pointer-events', 'none');
 
@@ -2279,7 +2290,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         };
 
         const handleClick = (e: MouseEvent) => {
-            if (shapeType !== 'click-line' || e.button !== 0 || isPanning) return;
+            if (shapeType !== 'click-brush' || e.button !== 0 || isPanning) return;
             if (points.length === 0) {
                 drawingArea.style.setProperty('pointer-events', 'none');
                 t0 = Date.now();
@@ -2307,7 +2318,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (opts.smoothOnCreate) {
                 try {
                     const width = opts.penScaleX * 2;
-                    const res = await perfFetch('draw-line', '/api/line/post-process', {
+                    const res = await perfFetch('draw-brush', '/api/line/post-process', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -2363,8 +2374,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         drawingArea.addEventListener('mousedown', handleMouseDown);
         drawingArea.addEventListener('click', handleClick);
         window.addEventListener('mousemove', handleMouseMove);
-        const handleMouseUp = (e: MouseEvent) => { if (shapeType === 'draw-line') handleFinish(e); };
-        const handleContextMenu = (e: MouseEvent) => { e.preventDefault(); if (shapeType === 'click-line') handleFinish(e); };
+        const handleMouseUp = (e: MouseEvent) => { if (shapeType === 'draw-brush') handleFinish(e); };
+        const handleContextMenu = (e: MouseEvent) => { e.preventDefault(); if (shapeType === 'click-brush') handleFinish(e); };
         window.addEventListener('mouseup', handleMouseUp);
         drawingArea.addEventListener('contextmenu', handleContextMenu);
 
@@ -2963,6 +2974,19 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                     for (const id of ids) {
                                         const shape = shapesRef.current[id];
                                         const origin = shape?.origin;
+                                        if (origin?.type === 'module') {
+                                            // Module shapes: append/merge a `rotate` op onto the
+                                            // chain instead of writing args — see
+                                            // rebuildModuleShapeWithOp. Pivot around the same
+                                            // point the live-preview .plot() above already used
+                                            // (the transform handle's own center), as an absolute
+                                            // origin so repeated drags merge cleanly.
+                                            rebuildModuleShapeWithOpRef.current?.(id, 'rotate', {
+                                                angle: deltaDeg2,
+                                                origin: [transformDragRef.current!.centerX, transformDragRef.current!.centerY],
+                                            });
+                                            continue;
+                                        }
                                         if (origin?.type !== 'smart') continue;
                                         oldOriginSnapshot[id] = origin;
                                         const oldRot = typeof origin.args['rotation'] === 'number' ? origin.args['rotation'] as number : 0;
@@ -2979,6 +3003,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                     for (const id of ids) {
                                         const shape = shapesRef.current[id];
                                         const origin = shape?.origin;
+                                        if (origin?.type === 'module') {
+                                            rebuildModuleShapeWithOpRef.current?.(id, 'skew', {
+                                                xs: skewDeg2,
+                                                ys: 0,
+                                                origin: [transformDragRef.current!.centerX, transformDragRef.current!.centerY],
+                                            });
+                                            continue;
+                                        }
                                         if (origin?.type !== 'smart') continue;
                                         oldOriginSnapshot[id] = origin;
                                         const oldSkewX = typeof origin.args['skew_x'] === 'number' ? origin.args['skew_x'] as number : 0;
@@ -3070,6 +3102,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 // Store old shapes for undo
                 const oldShapeArr: ShapeRecord[] = [];
                 const shapeUpdateArr: ShapeObjItem[] = [];
+                const moduleOpsToApply: { shapeId: ShapeId; params: Record<string, unknown> }[] = [];
 
                 // Calculate scale factors
                 const oldW = startBbox.maxX - startBbox.minX;
@@ -3198,6 +3231,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 },
                             };
                             updated[shapeId] = { ...updated[shapeId], origin };
+                        } else if (origin?.type === 'module') {
+                            // Module shapes don't have their own args to write scale into — per
+                            // ROADMAP, they instead get the equivalent `scale` op appended (or
+                            // merged with the last op, if it's also a same-origin scale) to the
+                            // end of their own chain; queued here and rebuilt via
+                            // /api/chain/execute right after this setShapes commits (see
+                            // moduleOpsToApply below) rather than inside this updater, which must
+                            // stay side-effect-free.
+                            moduleOpsToApply.push({ shapeId, params: { xfact: effScaleX, yfact: effScaleY, origin: [anchorX, anchorY] } });
                         }
 
                         shapeUpdateArr.push({ id: shapeId, shapeInstance: updated[shapeId].shapeInstance, shapeClass: updated[shapeId].shapeClass, label: updated[shapeId].label, origin });
@@ -3205,6 +3247,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
                     return updated;
                 });
+                for (const { shapeId, params } of moduleOpsToApply) rebuildModuleShapeWithOpRef.current?.(shapeId, 'scale', params);
 
                 // Add to undo stack
                 cleanRedoStack();
@@ -4086,13 +4129,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
     // Close line-tool dropdown on outside click
     useEffect(() => {
-        if (!lineMenuOpen) return;
+        if (!brushMenuOpen) return;
         const handler = (e: MouseEvent) => {
-            if (!lineMenuRef.current?.contains(e.target as Node)) setLineMenuOpen(false);
+            if (!brushMenuRef.current?.contains(e.target as Node)) setBrushMenuOpen(false);
         };
         document.addEventListener('mousedown', handler);
         return () => document.removeEventListener('mousedown', handler);
-    }, [lineMenuOpen]);
+    }, [brushMenuOpen]);
 
     // Close dumb-shape dropdown on outside click
     useEffect(() => {
@@ -5821,7 +5864,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         shape.shapeInstance.plot(newRings);
     }, [selectedShapeIds]);
 
-    /** Re-render the selected draw-line shape's polygon from its stored skeleton (raw drag path +
+    /** Re-render the selected draw-brush shape's polygon from its stored skeleton (raw drag path +
      *  timestamps) using new pen params — an in-place geometry update, not a new shape/id, since
      *  the underlying stroke topology is unchanged. Applies the same buffer(0)/unary_union/smooth
      *  cleanup the original draw-a-line flow (finishDrawing) applies, via the same
@@ -5845,7 +5888,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         if (newParams.smoothOnCreate) {
             try {
                 const width = newParams.penScaleX * 2;
-                const res = await perfFetch('draw-line', '/api/line/post-process', {
+                const res = await perfFetch('draw-brush', '/api/line/post-process', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -5896,6 +5939,72 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         sendSvgToBackend([{ shapeInstance: shape.shapeInstance, shapeClass: shape.shapeClass, id, label: shape.label }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [selectedShapeIds]);
+
+    /** Append (or merge-with-last, see `appendOrMergeChainOp`) a `rotate`/`scale`/`skew` operation
+     *  onto a Module shape's own chain and rebuild it via `/api/chain/execute` — the module
+     *  equivalent of how a smart shape's bbox/rotate/skew handle drag writes straight into
+     *  `origin.args` and regenerates from its own recipe (see the smart-shape branches in the
+     *  bbox-drag and rotate/skew-drag finalize blocks above) instead of only transforming the
+     *  already-built polygon. Fire-and-forget: the raw affine transform already applied to the
+     *  live SVG by the caller stays as the immediate visual result; this replaces it with the
+     *  authoritative backend-rebuilt geometry (and the updated chain/module recipe) once the
+     *  round-trip resolves. No-ops silently if the shape's origin isn't `type: 'module'` by then
+     *  (e.g. selection changed mid-flight) or the rebuild fails.
+     *  Note: only rotate/scale/skew/translate are additive (see ADDITIVE_OP_MERGERS in
+     *  shapeModule.ts) — this helper is only ever called with those operation kinds. */
+    const rebuildModuleShapeWithOp = useCallback(async (
+        id: ShapeId,
+        operation: 'rotate' | 'scale' | 'skew',
+        params: Record<string, unknown>,
+    ) => {
+        const shape = shapesRef.current[id];
+        const origin = shape?.origin;
+        if (!shape || origin?.type !== 'module') return;
+        const newChainNode = appendOrMergeChainOp(origin.chainNode, operation, params);
+        try {
+            const res = await fetch('/api/chain/execute', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ chain: newChainNode, shapes: shapesDataForPattern }),
+            });
+            if (!res.ok) { console.error('Module chain rebuild failed:', await extractApiErrorMessage(res)); return; }
+            const data = await res.json();
+            if (data.error || !data.polygons?.length) { console.error('Module chain rebuild failed:', data.error); return; }
+
+            const curShape = shapesRef.current[id];
+            if (!curShape || curShape.origin?.type !== 'module') return; // selection/shape changed mid-flight
+            const oldRings = cloneRings(curShape.shapeInstance.rings);
+            const oldOrigin = curShape.origin;
+            const newRings = backendPolygonsToRings(data.polygons);
+            const newOrigin: ShapeOriginData = { type: 'module', module: chainNodeToShapeModule(newChainNode), chainNode: newChainNode };
+
+            curShape.shapeInstance.plot(newRings);
+            cleanRedoStack();
+            setShapes(prev => (id in prev ? { ...prev, [id]: { ...prev[id], origin: newOrigin } } : prev));
+            pushUndoableAction({
+                label: 'UPDATE_SHAPES',
+                undo: () => {
+                    setShapes(prev => {
+                        if (!(id in prev)) return prev;
+                        prev[id].shapeInstance.plot(oldRings);
+                        return { ...prev, [id]: { ...prev[id], origin: oldOrigin } };
+                    });
+                },
+                redo: () => {
+                    setShapes(prev => {
+                        if (!(id in prev)) return prev;
+                        prev[id].shapeInstance.plot(newRings);
+                        return { ...prev, [id]: { ...prev[id], origin: newOrigin } };
+                    });
+                },
+            });
+            sendSvgToBackend([{ shapeInstance: curShape.shapeInstance, shapeClass: curShape.shapeClass, id, label: curShape.label }]);
+        } catch (err) {
+            console.error('Module chain rebuild failed:', err);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, [shapesDataForPattern]);
+    useEffect(() => { rebuildModuleShapeWithOpRef.current = rebuildModuleShapeWithOp; }, [rebuildModuleShapeWithOp]);
 
     /** Replace the currently selected shape module with newly computed polygons. */
     const updateModuleShape = (polygons: number[][][][], _label: string, dumb = false, module?: ShapeModuleData, chainNode?: ChainNodeData) => {
@@ -6165,13 +6274,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 shapeType={shapeType} setShapeType={setShapeType}
                 currentShape={currentShape}
                 outlineTool={outlineTool} setOutlineTool={setOutlineTool}
-                lineTool={lineTool} setLineTool={setLineTool}
+                brushTool={brushTool} setBrushTool={setBrushTool}
                 globalDragMode={globalDragMode} setGlobalDragMode={setGlobalDragMode}
                 vectorPathTool={vectorPathTool}
                 drawingMenuOpen={drawingMenuOpen} setDrawingMenuOpen={setDrawingMenuOpen}
                 drawingMenuRef={drawingMenuRef}
-                lineMenuOpen={lineMenuOpen} setLineMenuOpen={setLineMenuOpen}
-                lineMenuRef={lineMenuRef}
+                brushMenuOpen={brushMenuOpen} setBrushMenuOpen={setBrushMenuOpen}
+                brushMenuRef={brushMenuRef}
                 dumbShapeType={dumbShapeType} setDumbShapeType={setDumbShapeType}
                 nSegmentsDump={nSegmentsDump} setnSegmentsDump={setnSegmentsDump}
                 rotationDumb={rotationDumb} setRotationDumb={setRotationDumb}
@@ -6191,6 +6300,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 eraserMode={eraserMode} setEraserMode={setEraserMode}
                 vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
                 substractMode={substractMode} setSubstractMode={setSubstractMode}
+                splitPathMode={splitPathMode} setSplitPathMode={setSplitPathMode}
                 linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
                 shapes={shapes}
                 autoMergeOnDraw={autoMergeOnDraw} setAutoMergeOnDraw={setAutoMergeOnDraw}
