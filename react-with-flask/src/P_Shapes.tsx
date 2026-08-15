@@ -405,6 +405,27 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [apiError, setApiError] = useState<string | null>(null);
     const [outlineTool, setOutlineTool] = useState<'freehand' | 'click-poly'>('freehand');
     const [lineTool, setLineTool] = useState<'draw-line' | 'click-line'>('draw-line');
+    // Single global drag/click-mode toggle for every tool that supports both interaction styles
+    // (replaces the old per-tool right-click submenu toggle for Outline/Line — those still exist
+    // as separate `outlineTool`/`lineTool` state internally since each tool's handlers key off
+    // their own specific mode strings, but are now driven FROM this one global switch instead of
+    // being set independently per-tool). Default true (drag mode), per request.
+    const [globalDragMode, setGlobalDragMode] = useState(true);
+    useEffect(() => {
+        const nextOutline = globalDragMode ? 'freehand' : 'click-poly';
+        const nextLine = globalDragMode ? 'draw-line' : 'click-line';
+        setOutlineTool(nextOutline);
+        setLineTool(nextLine);
+        // If the currently active tool is one of the pairs this toggle controls, switch it live
+        // too -- otherwise toggling Drag/Click while "Click Outline" is active would silently
+        // leave you on a tool the toolbar no longer highlights as the current outline/line choice.
+        setShapeType(prev => {
+            if (prev === 'freehand' || prev === 'click-poly') return nextOutline;
+            if (prev === 'draw-line' || prev === 'click-line') return nextLine;
+            return prev;
+        });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [globalDragMode]);
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
     const drawingMenuRef = useRef<HTMLDivElement>(null);
     const [lineMenuOpen, setLineMenuOpen] = useState(false);
@@ -628,13 +649,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 : [],
         }));
         try {
-            await fetch('/api/process-shapes', {
+            const response = await fetch('/api/process-shapes', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ operation: 'CREATE_SHAPES', shapes: shapesToSend }),
             });
+            if (!response.ok) {
+                setApiError(`Shape sync failed: ${await extractApiErrorMessage(response)}`);
+            }
         } catch (error) {
             console.error('Fehler beim Senden:', error);
+            setApiError(`Shape sync failed: ${error}`);
         }
     };
 
@@ -648,10 +673,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     operation: 'DELETE_SHAPES',
                 }),
             });
+            if (!response.ok) {
+                setApiError(`Shape delete sync failed: ${await extractApiErrorMessage(response)}`);
+                return;
+            }
             const data = await response.json();
             console.log('Del response:', data);
         } catch (error) {
             console.error('Fehler beim Senden:', error);
+            setApiError(`Shape delete sync failed: ${error}`);
         }
     };
 
@@ -714,11 +744,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
     // Prefetch smart shape data on mount so panels open instantly
     useEffect(() => {
-        cachedFetch<SmartShapesData>('/api/load-interface/smart-shapes').then(setPreloadedShapesData).catch(console.error);
-        cachedFetch<RandomizersData>('/api/load-interface/randomizers').then(setPreloadedRandomizersData).catch(console.error);
-        cachedFetch<ShapeParams>('/api/load-interface/wiggle-params').then(setPreloadedWiggleDefaults).catch(console.error);
+        cachedFetch<SmartShapesData>('/api/load-interface/smart-shapes').then(setPreloadedShapesData)
+            .catch(e => { console.error(e); setApiError(`Failed to load smart shapes: ${e}`); });
+        cachedFetch<RandomizersData>('/api/load-interface/randomizers').then(setPreloadedRandomizersData)
+            .catch(e => { console.error(e); setApiError(`Failed to load randomizers: ${e}`); });
+        cachedFetch<ShapeParams>('/api/load-interface/wiggle-params').then(setPreloadedWiggleDefaults)
+            .catch(e => { console.error(e); setApiError(`Failed to load wiggle defaults: ${e}`); });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        cachedFetch<Record<string, any>>('/api/load-interface/lattice-elements').then(setPreloadedLatticesData).catch(console.error);
+        cachedFetch<Record<string, any>>('/api/load-interface/lattice-elements').then(setPreloadedLatticesData)
+            .catch(e => { console.error(e); setApiError(`Failed to load lattice elements: ${e}`); });
 
         // Fetch lattice geometries for all types with default configurations — sequentially, not
         // via Promise.all. Firing all 5 concurrently on every single app load was the actual
@@ -742,6 +776,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     }
                 } catch (e) {
                     console.error(`Failed to fetch ${name}:`, e);
+                    setApiError(`Failed to pre-load ${name}: ${e}`);
                 }
             }
         })();
@@ -990,6 +1025,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 currentPolys = data.polygons;
                 absorbed.push(candidate);
             } catch (err) {
+                // Deliberately not surfaced via setApiError: this is a best-effort background
+                // auto-merge tried against every nearby overlapping shape after an insert, not a
+                // user-initiated action — a single candidate failing to union just means that pair
+                // stays unmerged (skipped below) and the loop tries the next candidate; it isn't a
+                // failure of the insert itself.
                 console.error('Auto-merge union failed:', err);
                 skipped.add(candidate.id);
             }
@@ -1408,6 +1448,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     img.src = data.image;
                 }
             })
+            // Deliberately silent: dev-convenience auto-load of a hardcoded local machine path,
+            // not a user-initiated action — most machines won't have this file, and that's expected.
             .catch(() => {/* silently ignore */});
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [svgIsReady]);
@@ -2275,6 +2317,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     }
                     if (minX !== Infinity) setBboxDragPreview({ minX, maxX, minY, maxY });
                 })
+                // Deliberately not surfaced via setApiError: this fires on every drag-throttle
+                // tick during a live buffer-handle drag (up to 5x/sec), not a discrete user action —
+                // a transient failure just means the ghost preview doesn't update for that tick;
+                // the drag itself isn't blocked and the next tick retries.
                 .catch(err => console.error('Buffer preview failed:', err))
                 .finally(() => { bufferPreviewInFlight = false; });
         };
@@ -5749,6 +5795,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 currentShape={currentShape}
                 outlineTool={outlineTool} setOutlineTool={setOutlineTool}
                 lineTool={lineTool} setLineTool={setLineTool}
+                globalDragMode={globalDragMode} setGlobalDragMode={setGlobalDragMode}
                 drawingMenuOpen={drawingMenuOpen} setDrawingMenuOpen={setDrawingMenuOpen}
                 drawingMenuRef={drawingMenuRef}
                 lineMenuOpen={lineMenuOpen} setLineMenuOpen={setLineMenuOpen}
