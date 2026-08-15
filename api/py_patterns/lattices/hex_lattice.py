@@ -123,11 +123,14 @@ def create_hex_lattice(
         curvature = (2 * np.pi) / (ncols * 1.5 * scale)
 
     if curvature != 0:
-        x = edge_pts[..., 0]
-        y = edge_pts[..., 1]
-        r = np.sqrt(x**2 + y**2)
-        theta = np.arctan2(y, x) + curvature * r
-        edge_pts = np.stack([r * np.cos(theta), r * np.sin(theta)], axis=-1)
+        # Must go through the shared warp_points helper (bends a flat strip into a circular arc)
+        # rather than a from-scratch polar formula: `theta = atan2(y, x) + curvature * r` rotates
+        # each point by an amount proportional to its OWN distance from the origin -- a
+        # logarithmic-spiral formula, not a circular bend -- so the lattice spiraled outward
+        # instead of closing into a circle. Same bug already fixed in quad_lattice.py; see that
+        # file's comment for the full diagnosis.
+        orig_shape = edge_pts.shape
+        edge_pts = warp_points(edge_pts.reshape(-1, 2), curvature).reshape(orig_shape)
 
     if anchor_x != 0. or anchor_y != 0.:
         edge_pts = edge_pts + np.array([anchor_x, anchor_y])

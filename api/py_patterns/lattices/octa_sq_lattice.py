@@ -179,20 +179,17 @@ def create_octa_sq_lattice(
         octas = (octas - centers_o[..., np.newaxis, :]) @ rot_m.T + centers_o[..., np.newaxis, :]
         squares = (squares - centers_q[..., np.newaxis, :]) @ rot_m.T + centers_q[..., np.newaxis, :]
 
-    # Global projection curvature warping rule (warp_points behavior)
+    # Global projection curvature warping rule -- must actually go through warp_points (bends a
+    # flat strip into a circular arc). The previous inline formula (theta = atan2(y,x) +
+    # curvature*r) rotates each point by an amount proportional to its OWN distance from the
+    # origin -- a logarithmic-spiral formula, not a circular bend -- see quad_lattice.py's comment
+    # for the full diagnosis of the same bug there.
     anchor_offset = np.array([anchor_x, anchor_y])
     if curvature != 0:
-        # Wrap octagons coordinates
-        x_o, y_o = octas[..., 0], octas[..., 1]
-        r_o = np.sqrt(x_o**2 + y_o**2)
-        th_o = np.arctan2(y_o, x_o) + curvature * r_o
-        octas = np.stack([r_o * np.cos(th_o), r_o * np.sin(th_o)], axis=-1)
-
-        # Wrap squares coordinates
-        x_q, y_q = squares[..., 0], squares[..., 1]
-        r_q = np.sqrt(x_q**2 + y_q**2)
-        th_q = np.arctan2(y_q, x_q) + curvature * r_q
-        squares = np.stack([r_q * np.cos(th_q), r_q * np.sin(th_q)], axis=-1)
+        o_shape = octas.shape
+        octas = warp_points(octas.reshape(-1, 2), curvature).reshape(o_shape)
+        q_shape = squares.shape
+        squares = warp_points(squares.reshape(-1, 2), curvature).reshape(q_shape)
 
     # Inject static anchor offsets
     octas += anchor_offset

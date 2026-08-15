@@ -178,16 +178,11 @@ def create_kairo_lattice(
         )
 
     if curvature != 0:
-        x = edge_pts[..., 0]
-        y = edge_pts[..., 1]
-
-        r = np.sqrt(x * x + y * y)
-        theta = np.arctan2(y, x) + curvature * r
-
-        edge_pts = np.stack([
-            r * np.cos(theta),
-            r * np.sin(theta)
-        ], axis=-1)
+        # warp_points bends a flat strip into a circular arc; a from-scratch polar formula
+        # (theta = atan2(y,x) + curvature*r) spirals instead of closing into a circle -- see
+        # quad_lattice.py's comment for the full diagnosis.
+        orig_shape = edge_pts.shape
+        edge_pts = warp_points(edge_pts.reshape(-1, 2), curvature).reshape(orig_shape)
 
     if anchor_x != 0. or anchor_y != 0.:
         edge_pts += np.array([

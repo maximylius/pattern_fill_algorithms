@@ -115,13 +115,12 @@ def create_trgl_lattice(
             rot = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
             trgls = (trgls - centers) @ rot.T + centers
 
-        # Curvature Warp
+        # Curvature Warp -- must go through warp_points (bends a flat strip into a circular arc),
+        # not a from-scratch polar formula (see quad_lattice.py's comment for the full diagnosis
+        # of why atan2(y,x)+curvature*r spirals instead of closing into a circle).
         if curvature != 0:
-            x = trgls[..., 0]
-            y = trgls[..., 1]
-            r = np.sqrt(x**2 + y**2)
-            theta = np.arctan2(y, x) + curvature * r
-            trgls = np.stack([r * np.cos(theta), r * np.sin(theta)], axis=-1)
+            orig_shape = trgls.shape
+            trgls = warp_points(trgls.reshape(-1, 2), curvature).reshape(orig_shape)
 
         # Anchor Translation
         if anchor_x != 0. or anchor_y != 0.:
@@ -165,10 +164,7 @@ def create_trgl_lattice(
                     if len(world_pts) >= 3:
                         # Krümmung und Anchor direkt in den World-Points verarbeiten, wenn vorhanden
                         if curvature != 0:
-                            x, y = world_pts[:, 0], world_pts[:, 1]
-                            r_coords = np.sqrt(x**2 + y**2)
-                            theta_coords = np.arctan2(y, x) + curvature * r_coords
-                            world_pts = np.column_stack([r_coords * np.cos(theta_coords), r_coords * np.sin(theta_coords)])
+                            world_pts = warp_points(world_pts, curvature)
                         if anchor_x != 0. or anchor_y != 0.:
                             world_pts += np.array([anchor_x, anchor_y])
                         polys.append(Polygon(world_pts))

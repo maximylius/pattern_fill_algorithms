@@ -145,8 +145,14 @@ def create_quad_lattice(
     widths = cycle_list(widths, ncols)
     progress = cycle_list(progress, (nrows * ncols))
     
-    if auto_curvature: 
-        curvature = (2 * np.pi) / np.sum(widths)
+    if auto_curvature:
+        # warp_points treats x as arc-length in the SAME units as the actual node coordinates
+        # (scaled_nodes = grid_nodes * scale * aspect_ratio below) -- np.sum(widths) alone is the
+        # raw, unscaled total width, missing that factor entirely. With the default scale=1500,
+        # that made curvature ~1500x too strong, collapsing the lattice to a point instead of a
+        # circle (reproduced directly: bounding box shrank to a few thousand units instead of
+        # spanning tens of thousands, and the shape rendered as a near-degenerate diamond).
+        curvature = (2 * np.pi) / (np.sum(widths) * scale * aspect_ratio)
     
     # 2. GENERATE FLAT NODES (FULLY VECTORIZED)
     grid_nodes = np.zeros((nrows + 1, ncols + 1, 2))
