@@ -18,6 +18,7 @@ from py_patterns.lattices.trgl_lattice import create_trgl_lattice
 from py_patterns.lattices.cairo_lattice import create_cairo_lattice
 from py_patterns.lattices.octa_sq_lattice import create_octa_sq_lattice
 from py_patterns.lattices.spiral_quad_lattice import create_spiral_lattice
+from py_patterns.lattices.einstein_tile import create_einstein_tile_lattice
 from py_patterns.geom_helpers.curve_modifications import make_wiggly, make_wiggly_param_variants
 
 # Ensure "." is used as decimal separator everywhere
@@ -378,6 +379,7 @@ _SMART_SHAPE_DISPLAY_NAMES = {
     'create_cairo_lattice': 'Cairo-Pentagon Lattice',
     'create_octa_sq_lattice': 'Octagon Square Lattice',
     'create_spiral_lattice': 'Spiral Lattice',
+    'create_einstein_tile_lattice': 'Hat Tile Lattice (periodic approximation)',
 }
 
 _SMART_SHAPE_FUNCS = [
@@ -389,6 +391,7 @@ _SMART_SHAPE_FUNCS = [
 _LATTICE_FUNCS = [
     create_quad_lattice, create_hex_lattice, create_cairo_lattice,
     create_octa_sq_lattice, create_trgl_lattice, create_spiral_lattice,
+    create_einstein_tile_lattice,
 ]
 
 
