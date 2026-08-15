@@ -46,11 +46,19 @@ lingering in this file.
   commit), so it's either from further back than what's diffable, or a specific parameter
   combination that used to look different. Need: which `shading_mode`/settings looked cooler
   before, or an old export/screenshot to compare against.
-- Edit Line section (PROPS panel, roadmap 2.48) needs more work: expose all of `LinePenOptions`,
-  not just the current few; apply changes live on every slider drag instead of needing the Apply
-  button (batch/condense undo entries so dragging a slider doesn't flood the undo stack — not sure
-  of the best approach yet); and apply the same buffer(0) cleanup step the original draw-a-line flow
-  applies at the end, since regenerating from the stored skeleton should get the same treatment. implement it then.
+- Edit Line section (PROPS panel, roadmap 2.48) rework: **done.** Split the update path into
+  `handlePreviewLineParams` (cheap replot on every slider tick, no undo, no backend) and
+  `handleCommitLineParams` (fires on drag end — pointer up — pushes exactly one undo entry against
+  the state captured at drag start, per your "one entry per drag session" answer, matching how
+  bbox-handle resize/rotate already batches). `handleCommitLineParams` now also round-trips through
+  `/api/line/post-process` (buffer(0) + unary_union + optional smoothing) when `smoothOnCreate` is
+  on, the same cleanup step the original draw-a-line flow (`finishDrawing`) applies — regenerating
+  from the stored skeleton was skipping this before. Exposed the remaining `LinePenOptions` fields:
+  Pressure Dynamics, Taper Start/End, the Smooth toggle + its Simplify/Buffer sliders (shown only
+  when Smooth is on). `lineStyle` (the dash-pattern editor) not exposed here — it's a bigger nested
+  editor, not a simple slider, left for a separate pass if wanted. Verified live via Playwright:
+  dragging the width slider live-updates the shape and fires exactly one `post-process` call on
+  release (200 OK), shape stays the same DOM element (in-place update, no new shape/id).
 - **Lattice cell row/col binding UI** — bind-to-cell → pick a lattice → pick row/column from a pair
   of dropdowns that highlight the corresponding row/column/cell on hover, auto-preselecting the cell
   the module centroid falls in, instead of manually clicking insert-center-element. Full spec (your

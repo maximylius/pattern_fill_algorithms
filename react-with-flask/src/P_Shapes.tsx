@@ -5205,19 +5205,75 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setGhostPolygons(null);
     };
 
+    /** Baseline snapshot captured at the start of an Edit Line drag session -- lets a whole
+     *  mousedown-to-mouseup slider drag collapse into a single undo entry (matching how bbox-handle
+     *  resize/rotate already batches undo elsewhere), instead of one entry per tick. Set on the
+     *  first preview call after a commit, cleared once that commit lands. */
+    const lineDragBaselineRef = useRef<{ id: ShapeId; rings: ShapeRings; origin: ShapeOriginData } | null>(null);
+
+    /** Cheap live-preview while dragging an Edit Line slider — just replots the shape from its
+     *  stored skeleton with the in-progress params, no undo entry, no backend round-trip. Call
+     *  handleCommitLineParams on drag end (pointer up) to actually persist the change. */
+    const handlePreviewLineParams = useCallback((newParams: LinePenOptions) => {
+        if (selectedShapeIds.length !== 1) return;
+        const id = selectedShapeIds[0][0];
+        const shape = shapesRef.current[id];
+        if (!shape || !shape.skeleton || shape.origin?.type !== 'line') return;
+        if (!lineDragBaselineRef.current || lineDragBaselineRef.current.id !== id) {
+            lineDragBaselineRef.current = { id, rings: cloneRings(shape.shapeInstance.rings), origin: shape.origin };
+        }
+        const polyPts = drawStyledLine(shape.skeleton.path, shape.skeleton.timestamps, newParams, tipCacheRef);
+        const newRings: ShapeRings = polyPts.map(pts => ({ exterior: pts, holes: [] as Point[][] }));
+        shape.shapeInstance.plot(newRings);
+    }, [selectedShapeIds]);
+
     /** Re-render the selected draw-line shape's polygon from its stored skeleton (raw drag path +
      *  timestamps) using new pen params — an in-place geometry update, not a new shape/id, since
-     *  the underlying stroke topology is unchanged. Undo-tracked like the bbox rotate/skew handles. */
-    const handleUpdateLineParams = useCallback((newParams: LinePenOptions) => {
+     *  the underlying stroke topology is unchanged. Applies the same buffer(0)/unary_union/smooth
+     *  cleanup the original draw-a-line flow (finishDrawing) applies, via the same
+     *  /api/line/post-process round-trip, since regenerating from the stored skeleton deserves the
+     *  same treatment. Undo-tracked as a single entry against the drag-session baseline captured by
+     *  handlePreviewLineParams above (or the current state if called without a preceding preview,
+     *  e.g. a plain click on a non-slider control). */
+    const handleCommitLineParams = useCallback(async (newParams: LinePenOptions) => {
         if (selectedShapeIds.length !== 1) return;
         const id = selectedShapeIds[0][0];
         const shape = shapesRef.current[id];
         if (!shape || !shape.skeleton || shape.origin?.type !== 'line') return;
 
-        const oldRings = cloneRings(shape.shapeInstance.rings);
-        const oldOrigin = shape.origin;
+        const baseline = (lineDragBaselineRef.current && lineDragBaselineRef.current.id === id)
+            ? lineDragBaselineRef.current
+            : { id, rings: cloneRings(shape.shapeInstance.rings), origin: shape.origin };
+        lineDragBaselineRef.current = null;
+
         const polyPts = drawStyledLine(shape.skeleton.path, shape.skeleton.timestamps, newParams, tipCacheRef);
-        const newRings: ShapeRings = polyPts.map(pts => ({ exterior: pts, holes: [] as Point[][] }));
+        let rings: ShapeRings = polyPts.map(pts => ({ exterior: pts, holes: [] as Point[][] }));
+        if (newParams.smoothOnCreate) {
+            try {
+                const width = newParams.penScaleX * 2;
+                const res = await perfFetch('draw-line', '/api/line/post-process', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        rings: rings.map(r => [r.exterior, ...r.holes]),
+                        smooth: newParams.smoothOnCreate,
+                        simplify_tolerance: (newParams.smoothSimplifyTolerance / 100) * width,
+                        buffer_distance: (newParams.smoothBufferDistance / 100) * width,
+                        pen_scale_y: newParams.penScaleX * (newParams.penScaleYPercent / 100), tip_rotation: newParams.tipRotation,
+                    }),
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.polygons?.length > 0) rings = backendPolygonsToRings(data.polygons);
+                }
+            } catch {
+                // Smoothing fetch failed — fall back to the un-smoothed rings already computed above.
+            }
+        }
+
+        const oldRings = baseline.rings;
+        const oldOrigin = baseline.origin;
+        const newRings = rings;
         shape.shapeInstance.plot(newRings);
         const newOrigin: ShapeOriginData = { type: 'line', lineParams: { ...newParams } };
 
@@ -5883,7 +5939,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                                     const rec = shapes[selectedShapeIds[0][0]];
                                                     return rec?.origin?.type === 'line' ? { lineParams: rec.origin.lineParams, skeleton: rec.skeleton } : undefined;
                                                 })()}
-                                                onUpdateLineParams={handleUpdateLineParams}
+                                                onPreviewLineParams={handlePreviewLineParams}
+                                                onCommitLineParams={handleCommitLineParams}
                                                 isTextShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'text'}
                                                 onEditText={() => {
                                                     if (selectedShapeIds.length !== 1) return;

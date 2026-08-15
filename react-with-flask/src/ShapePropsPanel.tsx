@@ -34,7 +34,11 @@ interface ShapePropsPanelProps {
   onDeselect: () => void;
   selectedSmartOrigin?: { shapeName: string; args: Record<string, unknown> };
   selectedLineOrigin?: { lineParams: Record<string, unknown>; skeleton?: { path: Point[]; timestamps: number[] } };
-  onUpdateLineParams?: (params: LinePenOptions) => void;
+  /** Cheap live-preview while dragging a slider -- replots the shape, no undo entry. */
+  onPreviewLineParams?: (params: LinePenOptions) => void;
+  /** Commits the current drag session as a single undo entry, and applies the same
+   *  buffer(0)/smoothing cleanup the original draw-a-line flow applies. Call on drag end. */
+  onCommitLineParams?: (params: LinePenOptions) => void;
   onReroll?: () => void;
   isTextShape?: boolean;
   onEditText?: () => void;
@@ -72,7 +76,8 @@ function ShapePropsPanel({
   onDeselect,
   selectedSmartOrigin,
   selectedLineOrigin,
-  onUpdateLineParams,
+  onPreviewLineParams,
+  onCommitLineParams,
   onReroll,
   isTextShape,
   onEditText,
@@ -478,8 +483,25 @@ function ShapePropsPanel({
         </div>
       )}
 
-      {/* Edit Line — collapsible, only when a single draw-line shape is selected */}
-      {selectedLineOrigin && lineDraft && (
+      {/* Edit Line — collapsible, only when a single draw-line shape is selected. Every slider
+          live-previews on each tick (onPreviewLineParams, no undo) and commits once as a single
+          undo entry when the drag ends (onCommitLineParams, on mouseUp/blur) -- matches how
+          bbox-handle resize/rotate batches its own drag into one undo entry. */}
+      {selectedLineOrigin && lineDraft && (() => {
+        const commit = () => onCommitLineParams?.(lineDraft);
+        const preview = (patch: Partial<LinePenOptions>) => {
+          const next = { ...lineDraft, ...patch };
+          setLineDraft(next);
+          onPreviewLineParams?.(next);
+        };
+        // For range inputs: live-preview on every tick, commit on release. For discrete controls
+        // (select/checkbox) there's no drag session -- commit immediately.
+        const commitPatch = (patch: Partial<LinePenOptions>) => {
+          const next = { ...lineDraft, ...patch };
+          setLineDraft(next);
+          onCommitLineParams?.(next);
+        };
+        return (
         <div className="border-top mt-2 pt-1">
           <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
             onClick={() => setEditLineExpanded(x => !x)}>
@@ -491,20 +513,22 @@ function ShapePropsPanel({
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Width (px)</label>
                 <input type="range" min="1" max="200" value={lineDraft.penScaleX}
-                  onChange={e => setLineDraft({ ...lineDraft, penScaleX: Number(e.target.value) })}
+                  onChange={e => preview({ penScaleX: Number(e.target.value) })}
+                  onMouseUp={commit} onTouchEnd={commit}
                   style={{ width: '100%' }} />
                 <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{lineDraft.penScaleX}px</div>
               </div>
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Y Scale: {Math.round(lineDraft.penScaleYPercent)}% of width</label>
                 <input type="range" min="10" max="300" step="1" value={Math.round(lineDraft.penScaleYPercent)}
-                  onChange={e => setLineDraft({ ...lineDraft, penScaleYPercent: Number(e.target.value) })}
+                  onChange={e => preview({ penScaleYPercent: Number(e.target.value) })}
+                  onMouseUp={commit} onTouchEnd={commit}
                   style={{ width: '100%' }} />
               </div>
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Tip Shape</label>
                 <select value={lineDraft.tipShape !== 'custom' ? lineDraft.tipShape : 'circle'}
-                  onChange={e => setLineDraft({ ...lineDraft, tipShape: e.target.value as LinePenOptions['tipShape'], tipShapePoints: undefined, tipShapeLabel: undefined })}
+                  onChange={e => commitPatch({ tipShape: e.target.value as LinePenOptions['tipShape'], tipShapePoints: undefined, tipShapeLabel: undefined })}
                   style={{ fontSize: '0.75rem', width: '100%', padding: '2px 4px', border: '1px solid #ced4da', borderRadius: '3px' }}>
                   <option value="circle">● Circle</option>
                   <option value="square">■ Square</option>
@@ -514,15 +538,61 @@ function ShapePropsPanel({
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Rotation</label>
                 <input type="range" min="0" max="360" value={lineDraft.tipRotation}
-                  onChange={e => setLineDraft({ ...lineDraft, tipRotation: Number(e.target.value) })}
+                  onChange={e => preview({ tipRotation: Number(e.target.value) })}
+                  onMouseUp={commit} onTouchEnd={commit}
                   style={{ width: '100%' }} />
                 <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{lineDraft.tipRotation}°</div>
               </div>
-              {applyBtn(() => onUpdateLineParams?.(lineDraft))}
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Pressure Dynamics: {lineDraft.pressureDynamics.toFixed(2)}</label>
+                <input type="range" min="0" max="1" step="0.01" value={lineDraft.pressureDynamics}
+                  onChange={e => preview({ pressureDynamics: Number(e.target.value) })}
+                  onMouseUp={commit} onTouchEnd={commit}
+                  style={{ width: '100%' }} />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Taper Start: {lineDraft.taperStart.toFixed(2)}</label>
+                <input type="range" min="0" max="1" step="0.01" value={lineDraft.taperStart}
+                  onChange={e => preview({ taperStart: Number(e.target.value) })}
+                  onMouseUp={commit} onTouchEnd={commit}
+                  style={{ width: '100%' }} />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Taper End: {lineDraft.taperEnd.toFixed(2)}</label>
+                <input type="range" min="0" max="1" step="0.01" value={lineDraft.taperEnd}
+                  onChange={e => preview({ taperEnd: Number(e.target.value) })}
+                  onMouseUp={commit} onTouchEnd={commit}
+                  style={{ width: '100%' }} />
+              </div>
+              <div className="d-flex align-items-center gap-1 pt-1 border-top">
+                <Form.Check type="switch" id="edit-line-smooth"
+                  checked={lineDraft.smoothOnCreate}
+                  onChange={e => commitPatch({ smoothOnCreate: e.target.checked })}
+                  label={<span style={{ fontSize: '0.72rem' }}>Smooth (buffer/simplify cleanup)</span>} />
+              </div>
+              {lineDraft.smoothOnCreate && (
+                <>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Smooth Simplify: {lineDraft.smoothSimplifyTolerance}</label>
+                    <input type="range" min="0" max="20" step="0.5" value={lineDraft.smoothSimplifyTolerance}
+                      onChange={e => preview({ smoothSimplifyTolerance: Number(e.target.value) })}
+                      onMouseUp={commit} onTouchEnd={commit}
+                      style={{ width: '100%' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Smooth Buffer: {lineDraft.smoothBufferDistance}</label>
+                    <input type="range" min="0" max="30" step="0.5" value={lineDraft.smoothBufferDistance}
+                      onChange={e => preview({ smoothBufferDistance: Number(e.target.value) })}
+                      onMouseUp={commit} onTouchEnd={commit}
+                      style={{ width: '100%' }} />
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
       </>}
     </div>
   );
