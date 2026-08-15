@@ -345,6 +345,79 @@ export default function UnifiedLayersPanel({
                 </Button>
               </div>
 
+              {/* Detect Pattern / Extract Stencil Layers — always visible for the active image
+                  layer, regardless of collapsed state or whether an image has been loaded yet
+                  (the click handlers themselves still no-op without a dataUrl). */}
+              {isActive && isImg && (
+                <div className="px-2 pb-2" onClick={e => e.stopPropagation()}>
+                  <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%', marginTop: '4px' }}
+                    disabled={detectingId === layer.id}
+                    onClick={() => runDetectPattern(layer as ImageLayerEntry)}>
+                    {detectingId === layer.id ? 'Detecting…' : 'Detect Pattern'}
+                  </Button>
+                  {detectError && detectingId === null && (
+                    <div style={{ fontSize: '0.65rem', color: '#dc3545', marginTop: '2px' }}>{detectError}</div>
+                  )}
+                  {detectResults[layer.id] && (
+                    <div style={{ marginTop: '4px', border: '1px solid #e5e5e5', borderRadius: '4px', padding: '4px', maxHeight: '160px', overflowY: 'auto' }}>
+                      {detectResults[layer.id].length === 0 && (
+                        <div style={{ fontSize: '0.65rem', color: '#888' }}>No repeating lattice detected.</div>
+                      )}
+                      {detectResults[layer.id].map((c, i) => (
+                        <div key={i} style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults[layer.id].length - 1 ? '1px solid #f0f0f0' : undefined, display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'space-between' }}>
+                          <span>
+                            <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
+                            <span style={{ color: '#999' }}> (score {c.confidence_score.toExponential(1)})</span>
+                          </span>
+                          {onUseDetectedCandidate && (
+                            <Button size="sm" variant="outline-primary" style={{ fontSize: '0.6rem', padding: '1px 5px', flexShrink: 0 }}
+                              onClick={() => onUseDetectedCandidate(c)}>
+                              Use
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #e5e5e5' }}>
+                    <div className="d-flex align-items-center gap-1 mb-1">
+                      <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Colors</span>
+                      <Form.Control size="sm" type="number" min={2} max={12}
+                        value={stencilNumColors}
+                        onChange={e => setStencilNumColors(Math.max(2, Math.min(12, Number(e.target.value) || 4)))}
+                        style={{ fontSize: '0.65rem' }} />
+                      <span style={{ fontSize: '0.65rem', color: '#666', width: '3.2rem', flexShrink: 0, marginLeft: '4px' }}>Min area</span>
+                      <Form.Control size="sm" type="number" min={0} step={10}
+                        value={stencilMinArea}
+                        onChange={e => setStencilMinArea(Math.max(0, Number(e.target.value) || 0))}
+                        style={{ fontSize: '0.65rem' }} />
+                    </div>
+                    <div className="d-flex align-items-center gap-1 mb-1">
+                      <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Mode</span>
+                      <Form.Select size="sm" value={stencilMode}
+                        onChange={e => setStencilMode(e.target.value as 'overlap' | 'jigsaw')}
+                        style={{ fontSize: '0.65rem' }}>
+                        <option value="overlap">Overlap</option>
+                        <option value="jigsaw">Jigsaw</option>
+                      </Form.Select>
+                    </div>
+                    <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%' }}
+                      disabled={stencilingId === layer.id}
+                      onClick={() => runInferStencilLayers(layer as ImageLayerEntry)}>
+                      {stencilingId === layer.id ? 'Extracting…' : 'Extract Stencil Layers'}
+                    </Button>
+                    {stencilError && stencilingId === null && (
+                      <div style={{ fontSize: '0.65rem', color: '#dc3545', marginTop: '2px' }}>{stencilError}</div>
+                    )}
+                    {stencilInfo[layer.id] && (
+                      <div style={{ fontSize: '0.65rem', color: '#666', marginTop: '2px' }}>
+                        Created {stencilInfo[layer.id].total_layers} layer(s), {stencilInfo[layer.id].polygons} shape(s).
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* ── Expanded controls ── */}
               {isActive && !layer.collapsed && (
                 <div className="px-2 pb-2" onClick={e => e.stopPropagation()}>
@@ -392,75 +465,6 @@ export default function UnifiedLayersPanel({
                           <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flex: 1 }}
                             onClick={() => onExportLayer(layer, 'jpg')}>JPG</Button>
                         </div>
-                      )}
-                      {(layer as ImageLayerEntry).dataUrl && (
-                        <>
-                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%', marginTop: '4px' }}
-                            disabled={detectingId === layer.id}
-                            onClick={() => runDetectPattern(layer as ImageLayerEntry)}>
-                            {detectingId === layer.id ? 'Detecting…' : 'Detect Pattern'}
-                          </Button>
-                          {detectError && detectingId === null && (
-                            <div style={{ fontSize: '0.65rem', color: '#dc3545', marginTop: '2px' }}>{detectError}</div>
-                          )}
-                          {detectResults[layer.id] && (
-                            <div style={{ marginTop: '4px', border: '1px solid #e5e5e5', borderRadius: '4px', padding: '4px', maxHeight: '160px', overflowY: 'auto' }}>
-                              {detectResults[layer.id].length === 0 && (
-                                <div style={{ fontSize: '0.65rem', color: '#888' }}>No repeating lattice detected.</div>
-                              )}
-                              {detectResults[layer.id].map((c, i) => (
-                                <div key={i} style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults[layer.id].length - 1 ? '1px solid #f0f0f0' : undefined, display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'space-between' }}>
-                                  <span>
-                                    <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
-                                    <span style={{ color: '#999' }}> (score {c.confidence_score.toExponential(1)})</span>
-                                  </span>
-                                  {onUseDetectedCandidate && (
-                                    <Button size="sm" variant="outline-primary" style={{ fontSize: '0.6rem', padding: '1px 5px', flexShrink: 0 }}
-                                      onClick={() => onUseDetectedCandidate(c)}>
-                                      Use
-                                    </Button>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #e5e5e5' }}>
-                            <div className="d-flex align-items-center gap-1 mb-1">
-                              <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Colors</span>
-                              <Form.Control size="sm" type="number" min={2} max={12}
-                                value={stencilNumColors}
-                                onChange={e => setStencilNumColors(Math.max(2, Math.min(12, Number(e.target.value) || 4)))}
-                                style={{ fontSize: '0.65rem' }} />
-                              <span style={{ fontSize: '0.65rem', color: '#666', width: '3.2rem', flexShrink: 0, marginLeft: '4px' }}>Min area</span>
-                              <Form.Control size="sm" type="number" min={0} step={10}
-                                value={stencilMinArea}
-                                onChange={e => setStencilMinArea(Math.max(0, Number(e.target.value) || 0))}
-                                style={{ fontSize: '0.65rem' }} />
-                            </div>
-                            <div className="d-flex align-items-center gap-1 mb-1">
-                              <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Mode</span>
-                              <Form.Select size="sm" value={stencilMode}
-                                onChange={e => setStencilMode(e.target.value as 'overlap' | 'jigsaw')}
-                                style={{ fontSize: '0.65rem' }}>
-                                <option value="overlap">Overlap</option>
-                                <option value="jigsaw">Jigsaw</option>
-                              </Form.Select>
-                            </div>
-                            <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%' }}
-                              disabled={stencilingId === layer.id}
-                              onClick={() => runInferStencilLayers(layer as ImageLayerEntry)}>
-                              {stencilingId === layer.id ? 'Extracting…' : 'Extract Stencil Layers'}
-                            </Button>
-                            {stencilError && stencilingId === null && (
-                              <div style={{ fontSize: '0.65rem', color: '#dc3545', marginTop: '2px' }}>{stencilError}</div>
-                            )}
-                            {stencilInfo[layer.id] && (
-                              <div style={{ fontSize: '0.65rem', color: '#666', marginTop: '2px' }}>
-                                Created {stencilInfo[layer.id].total_layers} layer(s), {stencilInfo[layer.id].polygons} shape(s).
-                              </div>
-                            )}
-                          </div>
-                        </>
                       )}
                     </>
                   )}
