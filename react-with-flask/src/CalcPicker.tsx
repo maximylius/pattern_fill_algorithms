@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
-import type { RandomizerValue, RandomizersData, ParamInfo } from './ParameterRenderer';
-import { isRandomizerValue } from './ParameterRenderer';
+import type { RandomizerValue, RandomizersData, ParamInfo } from './parameterHelpers';
+import { isRandomizerValue } from './parameterHelpers';
 import type { ReactiveValue, LayerOption } from './reactiveHelpers';
 import { isReactiveValue } from './reactiveHelpers';
 import ParamEditorModal from './ParamEditorModal';

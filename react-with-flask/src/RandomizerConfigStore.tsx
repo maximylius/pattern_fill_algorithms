@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useMemo } from 'react';
-import type { RandomizerValue, SeqItem } from './ParameterRenderer';
+import type { RandomizerValue, SeqItem } from './parameterHelpers';
 import type { ReactiveValue } from './reactiveHelpers';
 import type { CalculationValue } from './calcHelpers';
 

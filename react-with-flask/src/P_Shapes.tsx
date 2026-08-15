@@ -6,7 +6,7 @@ import '@svgdotjs/svg.draw.js';
 import { Col } from 'react-bootstrap';
 import { CgSmartphoneChip } from 'react-icons/cg';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker } from './SmartShapeForm';
-import { prepareArgsForApi } from './ParameterRenderer';
+import { prepareArgsForApi } from './parameterHelpers';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
 import ShapeModulePanel from './ChainModulesPanel';
 import ShapePropsPanel from './ShapePropsPanel';

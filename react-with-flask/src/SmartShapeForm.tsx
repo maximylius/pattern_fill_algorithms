@@ -4,7 +4,8 @@ import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-boo
 import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
-import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, NumericInput, TooltipLabel, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
+import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, NumericInput, TooltipLabel, SimpleInput } from './ParameterRenderer';
+import { prepareArgsForApi, isRandomizerValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './parameterHelpers';
 import { ReactivePicker } from './ReactivePicker';
 import { ReactiveLayersContext, type LayerOption } from './reactiveHelpers';
 import ParamEditorModal from './ParamEditorModal';
@@ -322,7 +323,7 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
                         return (
                             <div key={p.name} className="d-flex align-items-center gap-1 mb-1">
                                 <span style={{ minWidth: '3.5rem', fontSize: '0.7rem', color: '#555' }}>{p.name}</span>
-                                {renderSimpleInput(p, rv?.[p.name] ?? p.default, v => updateParam(p.name, v))}
+                                <SimpleInput info={p} val={rv?.[p.name] ?? p.default} onChange={v => updateParam(p.name, v)} />
                             </div>
                         );
                     })}

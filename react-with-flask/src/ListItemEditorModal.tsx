@@ -1,5 +1,6 @@
 import { useState, useEffect, useContext } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
+import { SimpleInput } from './ParameterRenderer';
 import {
     type SeqItem,
     type RandomizerValue,
@@ -8,9 +9,8 @@ import {
     isSeqItem,
     isRandomizerValue,
     flattenListItems,
-    renderSimpleInput,
     pickBestRandomizer,
-} from './ParameterRenderer';
+} from './parameterHelpers';
 import { ReactivePicker } from './ReactivePicker';
 import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './reactiveHelpers';
 import { ConfigStoreContext, generateConfigLabel } from './RandomizerConfigStore';
@@ -407,11 +407,11 @@ export default function ListItemEditorModal({
                         {randomizersData[randValue.__type__]?.filter(p => p.name !== 'size').map(p => (
                             <div key={p.name} className="d-flex align-items-center gap-2 mb-2">
                                 <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>{p.name}</span>
-                                {renderSimpleInput(
-                                    p,
-                                    randValue[p.name] ?? p.default,
-                                    v => setRandValue(prev => prev ? { ...prev, [p.name]: v } : prev),
-                                )}
+                                <SimpleInput
+                                    info={p}
+                                    val={randValue[p.name] ?? p.default}
+                                    onChange={v => setRandValue(prev => prev ? { ...prev, [p.name]: v } : prev)}
+                                />
                             </div>
                         ))}
                         {/* Size — how many copies to insert */}

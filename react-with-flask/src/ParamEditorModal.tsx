@@ -7,7 +7,7 @@ import {
     isRandomizerValue,
     isSeqItem,
     pickBestRandomizer,
-} from './ParameterRenderer';
+} from './parameterHelpers';
 import { RandomizerPicker } from './SmartShapeForm';
 import { ReactivePicker } from './ReactivePicker';
 import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './reactiveHelpers';

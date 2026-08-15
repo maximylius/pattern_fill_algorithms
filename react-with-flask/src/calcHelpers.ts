@@ -2,8 +2,8 @@
 // Calculation token helpers — split out of CalcPicker.tsx (not exported from
 // there) so that file only exports the component, keeping Fast Refresh working.
 // ---------------------------------------------------------------------------
-import type { RandomizerValue } from './ParameterRenderer';
-import { isRandomizerValue } from './ParameterRenderer';
+import type { RandomizerValue } from './parameterHelpers';
+import { isRandomizerValue } from './parameterHelpers';
 import type { ReactiveValue } from './reactiveHelpers';
 import { isReactiveValue } from './reactiveHelpers';
 

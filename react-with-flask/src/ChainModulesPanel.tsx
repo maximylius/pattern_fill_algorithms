@@ -5,7 +5,7 @@ import { Form, Button } from 'react-bootstrap';
 import { GiRollingDices } from 'react-icons/gi';
 import { TbRotateClockwise2, TbChecks, TbTarget } from 'react-icons/tb';
 import { MdOutlineOpenWith } from 'react-icons/md';
-import { type ParamMode, isRandomizerValue, stripConfigIds } from './ParameterRenderer';
+import { type ParamMode, isRandomizerValue, stripConfigIds } from './parameterHelpers';
 import { type RandomizersData, RandomizerPicker } from './SmartShapeForm';
 import { ReactivePicker } from './ReactivePicker';
 import { defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from './reactiveHelpers';
