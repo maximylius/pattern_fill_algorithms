@@ -995,8 +995,18 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // owning parent via onOffsetMarkersChange. vanishing_point/concentric_offset are anchor-
     // relative (same math as the "pick point on canvas" fix above); the anchor marker itself
     // needs no such adjustment, it defines that origin.
+    //
+    // World-space origin is plain (0,0), NOT viewBoxCenter: the actual committed/previewed
+    // geometry (insertSmartShape/updateSmartShape in P_Shapes.tsx, and the smart-shape ghost
+    // preview) is placed at the backend's raw local coordinates with no viewBoxCenter translation
+    // applied anywhere -- anchor_x/anchor_y=0 always means world (0,0), regardless of pan. An
+    // earlier version of this formula added viewBoxCenter.x/y here, which made the markers track
+    // the live pan position instead of the shape's actual fixed location -- confirmed directly via
+    // Playwright: after panning, the shape's own SVG getBBox() stayed at world (0,0) while a
+    // marker computed with the old formula jumped to (850, 510). That's exactly the "circle
+    // points don't stay fixed on the canvas, just get dragged along while panning" bug.
     const offsetMarkers = useMemo<OffsetMarker[] | null>(() => {
-        if (!viewBoxCenter || presentOffsetTriples.length === 0) return null;
+        if (presentOffsetTriples.length === 0) return null;
         const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
         const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
         const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
@@ -1009,11 +1019,11 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             return {
                 key: t.key,
                 label: t.label,
-                x: viewBoxCenter.x + ox * rOuter + baseX,
-                y: viewBoxCenter.y + oy * rOuter + baseY,
+                x: ox * rOuter + baseX,
+                y: oy * rOuter + baseY,
                 onDrag: (canvasX: number, canvasY: number) => {
-                    const relX = (canvasX - viewBoxCenter.x - baseX) / rOuter;
-                    const relY = (canvasY - viewBoxCenter.y - baseY) / rOuter;
+                    const relX = (canvasX - baseX) / rOuter;
+                    const relY = (canvasY - baseY) / rOuter;
                     updateOffsetFactor(t.key, relX, relY);
                 },
             };
@@ -1030,7 +1040,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         // CALL time, so any render's closure behaves identically — its identity doesn't affect
         // what offsetMarkers computes, only which (behaviorally-equivalent) closure gets embedded.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [presentOffsetTriples, args, rOuter, viewBoxCenter]);
+    }, [presentOffsetTriples, args, rOuter]);
 
     useEffect(() => {
         onOffsetMarkersChange?.(offsetMarkers);

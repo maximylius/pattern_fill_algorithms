@@ -127,7 +127,15 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                             cx={m.x}
                             cy={m.y}
                             r="calc(45px / var(--zoom, 1))"
-                            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); startDrag(m); }}
+                            onMouseDown={e => {
+                                // Left button only -- a middle-click pan gesture that happens to
+                                // start on top of a marker (e.g. the anchor marker sitting at
+                                // world (0,0), a common shape-insert spot) must fall through to
+                                // the canvas's own pan handler instead of being hijacked into a
+                                // marker drag.
+                                if (e.button !== 0) return;
+                                e.preventDefault(); e.stopPropagation(); startDrag(m);
+                            }}
                             style={{ pointerEvents: 'auto', cursor: 'pointer' }}
                         />
                     ))}
