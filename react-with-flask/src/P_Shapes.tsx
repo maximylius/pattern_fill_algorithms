@@ -24,6 +24,7 @@ import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 import SvgGrid from './svg_grid';
 import SvgPoints from './svg_points';
 import BoundingBoxOverlay from './BoundingBoxOverlay';
+import RingOverlay from './RingOverlay';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
 import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
@@ -5955,6 +5956,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         <CurvatureHandleOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             handle={curvatureHandle}
+                        />
+                    )}
+                    {/* Ring-radius visualization for selected smart shapes with a `rings` arg —
+                        first part of the interactive ring/cut editing feature (read-only for now). */}
+                    {svgIsReady && drawInstance.current && selectedShapeIds.length >= 1 && (
+                        <RingOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            selectedShapeIds={selectedShapeIds}
+                            shapes={shapes}
                         />
                     )}
                 </div>

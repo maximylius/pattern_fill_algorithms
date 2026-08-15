@@ -42,14 +42,27 @@ not here. Numbering (`section.item`) never changes, even as items move between f
      already-verified scale-sync pivot-delta approach. Worth a manual check: insert a shape, drag
      the rotate handle, reselect, confirm the Transform section's rotation value updated; then
      Ctrl+Z and confirm it reverts.
-  3. **Not started**: rings visible in a distinct color when the shape is selected, draggable
-     ring-radius repositioning (0=center, 1=true boundary, extendable beyond); tick marks on the
-     anchor-to-concentric-offset line at each existing ring's radius; a "+" button (25% left, mid
-     height between the skew handle and bbox) to add a new cut at the current largest gap, and
-     another (75% right, same height) to add a new ring the same way; hover-and-drag repositioning
-     for existing cuts/rings; draggable cut-axis endpoints at the shape's outer boundary. This is a
-     substantial, multi-session UI feature — flagging the full scope rather than attempting it in
-     one pass.
+  3. **First sub-part done (rings visible in a distinct color), the rest still open.** New
+     `RingOverlay.tsx` component (mirrors `BoundingBoxOverlay.tsx`'s `createPortal`-into-the-SVG
+     pattern): for each selected shape with a smart-shape `origin` whose `args.rings` is set,
+     draws a dashed green circle (`.ring-marker`) at each ring value's radius. Center/outer-radius
+     are approximated from the shape's own rendered bounding box (half of `max(width, height)`)
+     rather than reimplementing every shape function's exact radius math per-type — deliberately
+     good enough to *show* ring structure at a glance without opening the panel, not claimed to be
+     pixel-exact for organically-distorted (wiggle) shapes. Read-only for now (no drag). `tsc`
+     clean; **not live-verified** — hit a *different* instance of the same Playwright
+     selection-flow difficulty noted elsewhere in this doc, this time on toolbar tool buttons
+     themselves (none of the icon-only toolbar buttons have a reliable accessible name/testid to
+     click by, so scripting "open Smart Shape tab, pick Circular Rays, insert" reliably failed —
+     worth adding `data-testid`s to the remaining toolbar buttons as a follow-up, purely for
+     testability). Reasoned through instead: verified `tsc` compiles clean and reviewed the
+     geometry math by hand. Still open: draggable ring-radius repositioning (0=center, 1=true
+     boundary, extendable beyond) — needs converting a drag distance back into the right `rings`
+     fraction per shape-type (the bbox approximation here is fine for *display* but not precise
+     enough to *edit by drag* without visible snapping on non-circular shapes); tick marks on the
+     anchor-to-concentric-offset line at each ring's radius; "+" buttons to add a new cut/ring at
+     the current largest gap; hover-and-drag repositioning for existing cuts; draggable cut-axis
+     endpoints at the shape's outer boundary.
 
 | # | Item | Notes / what I need from you |
 |---|---|---|

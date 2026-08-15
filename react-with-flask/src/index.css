@@ -316,6 +316,14 @@ button:focus-visible {
     &.bbox-rect-old { stroke: #999; }
   }
 
+  & .ring-marker {
+    fill: none;
+    stroke: #16a34a;
+    stroke-dasharray: 3, 5;
+    stroke-width: calc(4px / var(--zoom, 1));
+    opacity: 0.85;
+  }
+
   & .bbox-handle {
     fill: white;
     stroke: black;
