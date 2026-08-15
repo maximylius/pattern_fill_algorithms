@@ -721,6 +721,23 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         localStorage.setItem(SSF_KEY, JSON.stringify({ selectedShape, args, modes }));
     }, [mode, selectedShape, args, modes]);
 
+    // Re-sync `args` when the shape's underlying data changes out from under an OPEN edit panel
+    // (mode='update', ShapePropsPanel) -- e.g. dragging a bbox/rotate/skew/buffer handle on the
+    // canvas updates the shape's origin.args directly (P_Shapes.tsx), but this form's own `args`
+    // state was previously only ever seeded once from `initialArgs` at mount, in the "Load
+    // shapes + randomizers" effect below. That meant none of those handle-driven changes were
+    // visible here until the whole panel was closed and reopened (remounting resets state and
+    // re-reads the now-current initialArgs). Skipped on the very first render (mount already
+    // seeds correctly via applySelection) and skipped entirely outside update mode, since insert
+    // mode has no external shape to go stale against.
+    const initialArgsMountedRef = useRef(false);
+    useEffect(() => {
+        if (mode !== 'update') return;
+        if (!initialArgsMountedRef.current) { initialArgsMountedRef.current = true; return; }
+        if (initialArgs) setArgs(initialArgs);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [initialArgs, mode]);
+
     // Auto-update instance name when shape selection changes (and, for create_ngon, when the
     // side count changes — "n" defines what shape this fundamentally is, so re-suggesting the
     // name here follows the same rule as reselecting a different shape entirely).
@@ -1227,8 +1244,12 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         <div className="border-top mt-1 pt-1">
                             <div className="d-flex align-items-center gap-1 px-1" style={{ cursor: 'pointer' }}
                                 onClick={() => setTransformExpanded(x => !x)}>
+                                <span style={{
+                                    fontSize: '0.65rem', color: '#888', display: 'inline-block',
+                                    transform: transformExpanded ? 'rotate(90deg)' : 'none',
+                                    transition: 'transform 0.15s',
+                                }}>▶</span>
                                 <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Transform</span>
-                                <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{transformExpanded ? '−' : '+'}</span>
                             </div>
                             {transformExpanded && (
                                 <div className="mt-1">
