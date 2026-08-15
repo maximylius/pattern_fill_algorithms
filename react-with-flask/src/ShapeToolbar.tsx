@@ -21,13 +21,13 @@ const DUMB_SHAPES: { kind: DumbShapeKind; label: string; icon: React.ReactNode }
     { kind: 'triangle-right', label: '90° Triangle',   icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="1,1 9,9 1,9" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
 ];
 
-type LatticeElementType = 'Square' | 'Hexagon' | 'Triangle' | 'Kairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | '';
+type LatticeElementType = 'Square' | 'Hexagon' | 'Triangle' | 'Cairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | '';
 
 const LATTICE_ELEMENTS: { kind: LatticeElementType; label: string; icon: React.ReactNode }[] = [
     { kind: 'Square', label: 'Quadrilateral', icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><rect x="1" y="1" width="3" height="3" fill="none" stroke="currentColor" strokeWidth="0.5"/><rect x="5" y="1" width="3" height="3" fill="none" stroke="currentColor" strokeWidth="0.5"/><rect x="1" y="5" width="3" height="3" fill="none" stroke="currentColor" strokeWidth="0.5"/><rect x="5" y="5" width="3" height="3" fill="none" stroke="currentColor" strokeWidth="0.5"/></svg> },
     { kind: 'Hexagon', label: 'Hexagon', icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 8,3 8,7 5,9 2,7 2,3" fill="none" stroke="currentColor" strokeWidth="0.6"/></svg> },
     { kind: 'Triangle', label: 'Triangle', icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 9,8 1,8" fill="none" stroke="currentColor" strokeWidth="0.6"/></svg> },
-    { kind: 'Kairo Pentagon', label: 'Kairo Pentagon', icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 8,4 7,8 3,8 2,4" fill="none" stroke="currentColor" strokeWidth="0.6"/></svg> },
+    { kind: 'Cairo Pentagon', label: 'Cairo Pentagon', icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 8,4 7,8 3,8 2,4" fill="none" stroke="currentColor" strokeWidth="0.6"/></svg> },
     { kind: 'Octa-Square: Octagon', label: 'Octa-Square (Octagon)', icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="3,1 7,1 9,3 9,7 7,9 3,9 1,7 1,3" fill="none" stroke="currentColor" strokeWidth="0.6"/></svg> },
     { kind: 'Octa-Square: Square', label: 'Octa-Square (Square)', icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><rect x="1" y="1" width="8" height="8" fill="none" stroke="currentColor" strokeWidth="0.6"/></svg> },
 ];

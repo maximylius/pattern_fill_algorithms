@@ -67,7 +67,7 @@ const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
     'Square': 'Quadrilateral Lattice',
     'Hexagon': 'Hexagon Lattice',
     'Triangle': 'Triangle Lattice',
-    'Kairo Pentagon': 'Kairo-Pentagon Lattice',
+    'Cairo Pentagon': 'Cairo-Pentagon Lattice',
     'Octa-Square: Octagon': 'Octagon Square Lattice',
     'Octa-Square: Square': 'Octagon Square Lattice',
 };
@@ -543,7 +543,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
          
     }, [activeTab]);
     const [latticePanelCollapsed, setLatticePanelCollapsed] = useState<boolean>(false);
-    const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Kairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
+    const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Cairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
     const [latticeElementParams, setLatticeElementParams] = useState<Record<string, any>>({});
     const [preGeneratedLattices, setPreGeneratedLattices] = useState<Record<string, { polygons: number[][][][]; centered_index: number }>>({});
     /** Grouped dumb shapes whose parts should all move together on body-drag */
@@ -712,7 +712,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         // computing, so a burst of concurrent CPU-bound requests just thrashes the GIL instead of
         // running any faster in parallel. One at a time is both more correct and, per each type
         // becoming available as soon as its own request finishes, no worse for perceived speed.
-        const latticeTypes = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Triangle Lattice', 'Kairo-Pentagon Lattice', 'Octagon Square Lattice'];
+        const latticeTypes = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Triangle Lattice', 'Cairo-Pentagon Lattice', 'Octagon Square Lattice'];
         (async () => {
             for (const name of latticeTypes) {
                 try {
@@ -3878,7 +3878,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     paths.push(`M ${cx - triSize / 2},${y + (triSize * Math.sqrt(3)) / 3} L ${cx + triSize / 2},${y + (triSize * Math.sqrt(3)) / 3} L ${cx},${y - (2 * triSize * Math.sqrt(3)) / 3} Z`);
                 }
             }
-        } else if (type === 'Kairo Pentagon' || type === 'Octa-Square: Octagon' || type === 'Octa-Square: Square') {
+        } else if (type === 'Cairo Pentagon' || type === 'Octa-Square: Octagon' || type === 'Octa-Square: Square') {
             // Simple grid representation
             for (let x = minX; x <= maxX; x += cellSize) {
                 paths.push(`M ${x} ${minY} L ${x} ${maxY}`);

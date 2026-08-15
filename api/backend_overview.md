@@ -89,10 +89,10 @@ Shared geometry-projection library: maps geometries between lattice cells (world
 | `create_trgl_lattice(...)` | Triangular-grid generator with shading stripes (fast vectorized path, or per-cell loop when shading is on), vertex jitter, shear/rotation, curvature warp. | Same registration/route pattern. |
 | `transform_to_triangle_cell_vec`, `create_triangle_shading_uv` | UV→world triangle mapping / inset shading-ring UV generation. | Called by `create_trgl_lattice`'s shading loop only. |
 
-### `kairo_lattice.py` — registered as **"Kairo-Pentagon Lattice"**
+### `kairo_lattice.py` — registered as **"Cairo-Pentagon Lattice"**
 | Function | What it does | Used by |
 |---|---|---|
-| `create_kairo_lattice(...)` | Cairo-pentagon tiling: 4 rotated pentagon templates tiled, shared-vertex jitter, apex deformation, per-cell progress, row shear, rotation, curvature warp. | Same registration/route pattern. |
+| `create_cairo_lattice(...)` | Cairo-pentagon tiling: 4 rotated pentagon templates tiled, shared-vertex jitter, apex deformation, per-cell progress, row shear, rotation, curvature warp. | Same registration/route pattern. |
 | `transform_to_pentagon_cell`, `create_pentagon_uv` | Per-point pentagon UV→world mapping / pentagon UV boundary generator. | No call sites found (dead). `transform_to_pentagon_cell` also references an undefined `warp_point` (singular) name in a `globals()` check — harmless (always falls through) but worth cleaning up. |
 
 ### `octa_sq_lattice.py` — registered as **"Octagon Square Lattice"**

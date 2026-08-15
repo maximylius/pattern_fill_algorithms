@@ -15,7 +15,7 @@ from py_patterns.smart_shapes.ngon import create_ngon
 from py_patterns.lattices.quad_lattice import create_quad_lattice
 from py_patterns.lattices.hex_lattice import create_hex_lattice
 from py_patterns.lattices.trgl_lattice import create_trgl_lattice
-from py_patterns.lattices.kairo_lattice import create_kairo_lattice
+from py_patterns.lattices.cairo_lattice import create_cairo_lattice
 from py_patterns.lattices.octa_sq_lattice import create_octa_sq_lattice
 from py_patterns.lattices.spiral_quad_lattice import create_spiral_lattice
 from py_patterns.geom_helpers.curve_modifications import make_wiggly, make_wiggly_param_variants
@@ -375,7 +375,7 @@ _SMART_SHAPE_DISPLAY_NAMES = {
     'create_quad_lattice': 'Quadrilateral Lattice',
     'create_hex_lattice': 'Hexagon Lattice',
     'create_trgl_lattice': 'Triangle Lattice',
-    'create_kairo_lattice': 'Kairo-Pentagon Lattice',
+    'create_cairo_lattice': 'Cairo-Pentagon Lattice',
     'create_octa_sq_lattice': 'Octagon Square Lattice',
     'create_spiral_lattice': 'Spiral Lattice',
 }
@@ -383,11 +383,11 @@ _SMART_SHAPE_DISPLAY_NAMES = {
 _SMART_SHAPE_FUNCS = [
     create_circle_rays, create_circle_sectors, create_circle_segments, create_ngon,
     create_quad_lattice, create_hex_lattice, create_trgl_lattice,
-    create_kairo_lattice, create_octa_sq_lattice,
+    create_cairo_lattice, create_octa_sq_lattice,
 ]
 
 _LATTICE_FUNCS = [
-    create_quad_lattice, create_hex_lattice, create_kairo_lattice,
+    create_quad_lattice, create_hex_lattice, create_cairo_lattice,
     create_octa_sq_lattice, create_trgl_lattice, create_spiral_lattice,
 ]
 
@@ -424,7 +424,7 @@ def get_smart_shapes_function_map():
         'Quadrilateral Lattice': create_quad_lattice,
         'Hexagon Lattice': create_hex_lattice,
         'Triangle Lattice': create_trgl_lattice,
-        'Kairo-Pentagon Lattice': create_kairo_lattice,
+        'Cairo-Pentagon Lattice': create_cairo_lattice,
         'Octagon Square Lattice': create_octa_sq_lattice,
         'Spiral Lattice': create_spiral_lattice,
     }

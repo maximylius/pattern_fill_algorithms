@@ -261,7 +261,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     }
 
     const selectedParams = latticesData[selectedLattice] ?? [];
-    const elIndexMax = selectedLattice === 'Kairo-Pentagon Lattice' ? 3
+    const elIndexMax = selectedLattice === 'Cairo-Pentagon Lattice' ? 3
         : selectedLattice === 'Octagon Square Lattice' ? 1
         : null;
 

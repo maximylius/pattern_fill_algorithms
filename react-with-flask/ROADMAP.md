@@ -7,6 +7,7 @@ trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is de
 short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
+- all inputs for the smart shapes need to keep their tooltips currently some are missing.
 - Improved handles for smart shapes — large multi-part request, first part started:
   1. **Bbox-handle resize → data sync: first pass done, not fully live-verified.** Corner/edge
      resize now also updates the smart shape's own `scale_x`/`scale_y` args (not just the SVG),
@@ -86,7 +87,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | ❓ 0.6 | Rework the JS shape data structure. | Paired with 2.26 below — tackle the backend rewrite first, or the frontend types independently? |
 | ❓ 2.26 | Full Pydantic/SQLite data-model rewrite (`BaseShape`, dependency graph, SQLite `shapes`/`dependencies` tables, project management). | Confirm you want to start this, and whether now or after other work lands — it's a multi-session undertaking, not attempting without explicit go-ahead. |
 | ❓ 0.1 | New "Create Module" page: build/load/modify a module (shape exposing slider inputs). Two bundled proposals: (1) rename "Shape Module"/Chain Module → "Shape Chain" everywhere; (2) a new "Module" concept — a shape with named, semantically-typed input channels (e.g. a 0-100% progress channel controlling thickness). | You said you're not sure anymore — parked as-is, ping whenever it's clearer. |
-| new | Draft the pattern data infrastructure as far as possible: load a pattern by specifying rows/columns + distortion (similar to the lattice input group), with multiple channels for reactive-value input. Individual tile geometry saved as a unit cell (unit-square, unit-regular-hexagon, unit-regular-triangle, or unit-regular-kairo-tile). Also: try to store each data type in its own database, following best practice. LOW priority, related to 0.6/2.26. | — |
+| new | Draft the pattern data infrastructure as far as possible: load a pattern by specifying rows/columns + distortion (similar to the lattice input group), with multiple channels for reactive-value input. Individual tile geometry saved as a unit cell (unit-square, unit-regular-hexagon, unit-regular-triangle, or unit-regular-cairo-tile). Also: try to store each data type in its own database, following best practice. LOW priority, related to 0.6/2.26. | — |
 | **Process / testing / infra** | | |
 | new | App sometimes gets slow/unresponsive. **Instrumentation landed** (see CHANGELOG) — lattice load, create-pattern, and draw-a-line log round-trip + server-compute time to the browser console (`[perf] ...`) and `api/api_perf.log`. Needs a Flask restart to pick up the backend half. Once live, use the app normally and check the logs next time it feels slow. | — |
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |

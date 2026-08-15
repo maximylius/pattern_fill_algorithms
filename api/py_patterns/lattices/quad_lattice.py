@@ -242,7 +242,7 @@ def create_quad_lattice(
             quads = (quads - centers) @ rot.T + centers
 
         # Apply projection curvature warping curves. Must go through the shared warp_points
-        # helper (same one hex/kairo lattices use) rather than a from-scratch polar formula:
+        # helper (same one hex/cairo lattices use) rather than a from-scratch polar formula:
         # `theta = atan2(y, x) + curvature * r` rotates each point by an amount proportional to
         # its OWN distance from the origin, which is a logarithmic-spiral formula, not "bend a
         # flat strip into a circular arc" -- points further along a row (larger x) AND points in

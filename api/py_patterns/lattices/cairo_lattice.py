@@ -1,10 +1,5 @@
-from shapely.geometry import Polygon, MultiPolygon, Point
-from shapely.affinity import translate, rotate
-from matplotlib.pyplot import subplots
-from geopandas import GeoSeries
 from py_patterns.param_preparation import cycle_list, apply_on_params
 from ..models.randomizer import resolveRandomizer
-from numpy import empty, array, clip
 # from .module_hex import gen_hex
 import numpy as np
 from ..models.randomizer import resolveRandomizer
@@ -12,16 +7,11 @@ from ..param_preparation import apply_on_params, validate_input, cycle_list, str
 from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval
-import numpy as np
-from typing import Annotated, Literal
-from annotated_types import Gt, Ge
 from shapely.geometry import Polygon, MultiPolygon
-from .lattice_projections import warp_points, rotate_points
-from py_patterns.param_preparation import cycle_list, apply_on_params
 import shapely
 
 @apply_on_params(resolveRandomizer)
-def create_kairo_lattice(
+def create_cairo_lattice(
     ncols: Annotated[int, Ge(1), "Number of columns"] = 20,
     nrows: Annotated[int, Ge(1), "Number of rows"] = 20,
     scale: Annotated[float, Gt(0), "Base scale of the Cairo pentagons"] = 250.0,

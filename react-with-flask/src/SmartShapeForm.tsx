@@ -1121,7 +1121,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                     <div className="border rounded bg-white shadow"
                         style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200, maxHeight: '200px', overflowY: 'auto' }}>
                         {(() => {
-                            const latticeNames = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Kairo-Pentagon Lattice', 'Octagon Square Lattice', 'Triangle Lattice', 'Spiral Lattice'];
+                            const latticeNames = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Cairo-Pentagon Lattice', 'Octagon Square Lattice', 'Triangle Lattice', 'Spiral Lattice'];
                             const functionNames = filteredShapeNames.filter(n => !latticeNames.includes(n));
                             const filteredLattices = filteredShapeNames.filter(n => latticeNames.includes(n));
                             return (

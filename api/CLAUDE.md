@@ -10,7 +10,7 @@ Key routes: `/api/load-interface/smart-shapes/generate` (build one smart shape),
 ## py_patterns/ — the actual pattern-generation library
 - `models/` — core data model: `SmartShape`, `ShapeModule` (operation chains), `PatternModule` (lattice projection), `Context`, `Randomizer`, `ReactiveInput`, `shape_operations.py` (Shapely op wrappers, `ext_*` functions — always go through these, not raw Shapely, so behavior stays consistent with the frontend contract).
 - `smart_shapes/` — individual parametric shape generators (circle_rays, ngon, circle_sectors, circle_segments, ...). Each is registered via `func_interface.get_smart_shapes_function_map()` — a new shape module must be added there to be reachable from the frontend.
-- `lattices/` — lattice/grid generators (hex, quad, triangle, kairo, octa_sq, spiral variants). Registered via `func_interface.get_lattice_function_map()`.
+- `lattices/` — lattice/grid generators (hex, quad, triangle, cairo, octa_sq, spiral variants). Registered via `func_interface.get_lattice_function_map()`.
 - `geom_helpers/` — shared geometry utilities (smoothing, scaling, validation, curve mods) used across smart_shapes/lattices — check for an existing helper before writing new geometry math.
 - `pixel_transformer.py`, `interpolate_poly.py`, `progress_easing.py`, `pattern_fill_value.py`, `pattern_3d_projection_pipeline.py` — standalone, mostly independent pipelines (image scoring, polygon resampling, easing curves).
 

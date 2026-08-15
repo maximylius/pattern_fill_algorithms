@@ -864,7 +864,7 @@ for low certainty of being what's wanted).
     Lattice always 500'd with `unexpected keyword argument 'return_type'`. Fixed by checking
     `'return_type' in inspect.signature(func).parameters` first, same guard `clean_function_args`
     already uses for `'plot'`.
-  - `create_kairo_lattice`'s `x_grid += shear_offsets[:, np.newaxis]` is an in-place add. If
+  - `create_cairo_lattice`'s `x_grid += shear_offsets[:, np.newaxis]` is an in-place add. If
     `scale`/`aspect_ratio` arrive as whole-number JSON integers (very plausible — JSON keeps `6`
     as a Python `int`, it doesn't get promoted to `float` just because the param is typed
     `float`), `size_w`/`size_h` end up as Python `int`s too, making `x_grid` an `int64` array —
