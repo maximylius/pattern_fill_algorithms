@@ -1020,17 +1020,36 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const renderableParams = visibleParams.filter(p =>
         !offsetTripleParamNames.has(p.name) && !axisPairParamNames.has(p.name) && !TRANSFORM_SOLO_NAMES.has(p.name)
     );
-    const ORIGIN_OPTIONS = ['center', 'centroid'] as const;
-    const renderOriginSelect = (key: string) => (
-        <select
-            value={(args[key] as string) ?? 'center'}
-            onChange={e => handleArgChange(key, e.target.value)}
-            style={{ fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px', flexShrink: 0 }}
-            title="Pivot point"
-        >
-            {ORIGIN_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-        </select>
-    );
+    const ORIGIN_OPTIONS = ['center', 'centroid', 'custom'] as const;
+    const renderOriginSelect = (key: string) => {
+        const raw = args[key];
+        const isCustom = Array.isArray(raw) && raw.length === 2;
+        const custom: [number, number] = isCustom ? raw as [number, number] : [0, 0];
+        return (
+            <span className="d-flex align-items-center gap-1">
+                <select
+                    value={isCustom ? 'custom' : (raw as string) ?? 'center'}
+                    onChange={e => handleArgChange(key, e.target.value === 'custom' ? [0, 0] : e.target.value)}
+                    style={{ fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px', flexShrink: 0 }}
+                    title="Pivot point"
+                >
+                    {ORIGIN_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                </select>
+                {isCustom && (
+                    <>
+                        <input type="number" step="any" value={custom[0]}
+                            onChange={e => handleArgChange(key, [parseFloat(e.target.value) || 0, custom[1]])}
+                            style={{ width: '3.2rem', fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }}
+                            title="Pivot x" />
+                        <input type="number" step="any" value={custom[1]}
+                            onChange={e => handleArgChange(key, [custom[0], parseFloat(e.target.value) || 0])}
+                            style={{ width: '3.2rem', fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }}
+                            title="Pivot y" />
+                    </>
+                )}
+            </span>
+        );
+    };
     const hasRandomParams = Object.values(modes).some(m => m === 'random');
     const invalidParams = computeInvalidParams(visibleParams, args, modes);
     const isFormValid = invalidParams.size === 0;
