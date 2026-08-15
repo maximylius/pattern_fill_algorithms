@@ -1052,6 +1052,14 @@ whichever cell's value was written last.
 Roadmap 2.22 is underway — `react-with-flask/tests/` (Playwright, `npm run test:e2e`) covers
 canvas load, draw+undo, and multi-shape draw. A foundation, not full coverage yet.
 
+Added `data-testid`s (`tool-smart-shape`, `tool-shape-module`, `tool-text`, `tool-create-pattern`,
+`tool-lattice`) to the remaining icon-only toolbar buttons in `ShapeToolbar.tsx` that didn't have
+one — every ad-hoc verification probe this session that needed to open a specific tool/tab had to
+guess at DOM structure (icon SVG shape, button index by position) because these buttons have no
+reliable accessible name for Playwright to target, and guessing wrong repeatedly burned a lot of
+back-and-forth. Verified the new `tool-smart-shape` testid resolves and clicks instantly where the
+old position-based guess previously required trial and error.
+
 ## Temporary, marked for removal before shipping
 
 The app currently auto-inserts a Hexagon center element + background lattice on load

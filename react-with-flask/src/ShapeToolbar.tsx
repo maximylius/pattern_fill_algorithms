@@ -637,17 +637,17 @@ export default function ShapeToolbar({
 
             <ToolSep />
 
-            <ToolBtn tip="Smart Shape" active={activeTab=='smart'}
+            <ToolBtn tip="Smart Shape" testId="tool-smart-shape" active={activeTab=='smart'}
                 onClick={() => { setActiveTab('smart'); setSelectedShapeIds([]); }}>
                 <TbGeometry />
             </ToolBtn>
 
-            <ToolBtn tip="Shape Module" active={activeTab=='module'}
+            <ToolBtn tip="Shape Module" testId="tool-shape-module" active={activeTab=='module'}
                 onClick={() => { setActiveTab('module'); setSelectedShapeIds([]); }}>
                 <SiJfrogpipelines />
             </ToolBtn>
 
-            <ToolBtn tip="Text" active={false} onClick={onOpenTextTool}>
+            <ToolBtn tip="Text" testId="tool-text" active={false} onClick={onOpenTextTool}>
                 <span style={{ fontWeight: 700, fontSize: '1rem', lineHeight: 1, fontFamily: 'serif' }}>T</span>
             </ToolBtn>
 
@@ -657,6 +657,7 @@ export default function ShapeToolbar({
             <div ref={latticeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={<Tooltip>{LATTICE_ELEMENTS.find(e => e.kind === latticeElementType)?.label ?? 'Lattice'}</Tooltip>}>
                     <Button variant="link" onClick={() => setActiveTab('lattice')}
+                        data-testid="tool-lattice"
                         onContextMenu={e => { e.preventDefault(); setLatticeMenuOpen(v => !v); }} style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -695,7 +696,7 @@ export default function ShapeToolbar({
 
             <ToolSep />
 
-            <ToolBtn tip="Create Pattern" active={activeTab==='pattern'}
+            <ToolBtn tip="Create Pattern" testId="tool-create-pattern" active={activeTab==='pattern'}
                 onClick={() => setActiveTab('pattern')}>
                 <MdPattern />
             </ToolBtn>
