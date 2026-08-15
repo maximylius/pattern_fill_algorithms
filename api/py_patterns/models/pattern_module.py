@@ -1,4 +1,5 @@
 from shapely.geometry import Polygon, MultiPolygon
+from shapely.affinity import scale as _affine_scale
 from py_patterns.param_preparation import cycle_list, apply_on_params
 import numpy as np
 from typing import Union, List, Any, Callable, Literal 
@@ -6,6 +7,7 @@ from .context import Context
 from .inputs import InputLayer, ReactiveInput, OptimizingInput
 from .smart_shape import SmartShape, SelectShape
 from .shape_module import ShapeModule
+from .shape_operations import ext_rotate, ext_mirror
 from ..pixel_transformer import zonal_stats, get_pixel_color_score, save_score_as_image, rgb_to_lab, rgb_to_luminance, fit_colors_to_layers
 from typing import Union, List, Any, Callable, Literal
 from py_patterns.lattices.lattice_projections import geom_to_uv, uv_to_geom
@@ -45,6 +47,11 @@ class PatternModule:
             id=None,
             label: str = '_Pattern_',
             seed: Union[int, None] = None,
+            alternate: bool = False,
+            alternate_axis: Literal['rows', 'columns'] = 'rows',
+            cell_positions: Union[List[tuple], None] = None,
+            repetition_group: str = 'p1',
+            custom_transforms: Union[dict, None] = None,
             ):
         import uuid
 
@@ -101,6 +108,41 @@ class PatternModule:
         # Cycle the repetition list to cover every cell
         self.face_element_repetition = cycle_list(face_element_repetition, self.size)
         self.proj_meth = proj_meth
+
+        # ── Alternate repetition mode ───────────────────────────────────────
+        # When enabled, every other row (or column) gets its face element
+        # mirrored left-right in UV space before projection, so a single face
+        # element produces an alternating (checkerboard-like) look without
+        # requiring a second shape input. `cell_positions`, when supplied
+        # (typically the frontend's already-computed [row, col, sub] metadata
+        # for the lattice shape -- see latticeCellIndex.ts / cell_positions on
+        # the lattice-generate response), takes precedence over
+        # self._cell_positions because create_pattern() flattens the lattice
+        # into a single [[cells]] group (see api.py), which collapses every
+        # cell's (row, col-group) to (0, 0) and makes self._cell_positions
+        # useless for row/column alternation in that call path.
+        self.alternate = bool(alternate)
+        self.alternate_axis = alternate_axis if alternate_axis in ('rows', 'columns') else 'rows'
+        self.cell_positions = cell_positions
+        self._mirrored_uv_cache: dict = {}
+
+        # ── Wallpaper-group repetition ──────────────────────────────────────
+        # `repetition_group` selects a simplified per-cell rotation/reflection
+        # rule (see _group_transform_for_cell), applied in UV space (around
+        # (0.5, 0.5)) via ext_rotate/ext_mirror before projection into the
+        # cell. Only a handful of the 17 wallpaper groups are implemented so
+        # far (p1 = no-op/default, p2 = 180° rotation alternating on
+        # (row+col) parity, pm = mirror reflection alternating by row/column
+        # parity — this subsumes the older `alternate` flag's behavior but
+        # `alternate` is kept working standalone for backward compatibility;
+        # the two stack if both are set). Any other group name (including
+        # the not-yet-implemented p3/p4/p6-family groups) falls back to a
+        # p1 no-op rather than silently aliasing to something incorrect.
+        # `custom_transforms` implements the "custom" option: a dict keyed
+        # by cell index (as a string), or by "row,col", mapping to
+        # {"rotation": degrees, "reflect": bool} overrides for that cell.
+        self.repetition_group = repetition_group or 'p1'
+        self.custom_transforms = custom_transforms or {}
         self.uv_to_geom = uv_to_geom
         self.geom_to_uv  = geom_to_uv
 
@@ -206,6 +248,101 @@ class PatternModule:
 
     def _cell_position_for_index(self, idx: int):
         return self._cell_positions[idx] if 0 <= idx < len(self._cell_positions) else (None, None, None)
+
+    def _alternate_flip(self, n: int) -> bool:
+        """True if cell n falls on an 'odd' row/column and should get the mirrored variant."""
+        if not self.alternate:
+            return False
+        row = col = None
+        if self.cell_positions is not None and 0 <= n < len(self.cell_positions):
+            pos = self.cell_positions[n]
+            if pos is not None:
+                row, col = pos[0], pos[1]
+        if row is None:
+            row, col, _ = self._cell_position_for_index(n)
+        idx = row if self.alternate_axis == 'rows' else col
+        return bool(idx is not None and int(idx) % 2 == 1)
+
+    def _group_cell_position(self, n: int):
+        """Best-effort (row, col) for cell n — prefers the frontend-supplied
+        cell_positions (see _alternate_flip's docstring for why)."""
+        row = col = None
+        if self.cell_positions is not None and 0 <= n < len(self.cell_positions):
+            pos = self.cell_positions[n]
+            if pos is not None:
+                row, col = pos[0], pos[1]
+        if row is None:
+            row, col, _ = self._cell_position_for_index(n)
+        return row, col
+
+    def _group_transform_for_cell(self, n: int):
+        """Return (rotation_deg, mirror_axis_deg_or_None) for cell n under
+        self.repetition_group. Unimplemented / unknown groups return the
+        p1 no-op (0.0, None) rather than faking a transform."""
+        group = self.repetition_group
+
+        if group == 'custom':
+            key_candidates = [str(n)]
+            row, col = self._group_cell_position(n)
+            if row is not None and col is not None:
+                key_candidates.append(f"{int(row)},{int(col)}")
+            t = None
+            for k in key_candidates:
+                if k in self.custom_transforms:
+                    t = self.custom_transforms[k]
+                    break
+            if not t:
+                return (0.0, None)
+            rot = float(t.get('rotation', 0) or 0)
+            mirror_axis = 90.0 if t.get('reflect') else None
+            return (rot, mirror_axis)
+
+        row, col = self._group_cell_position(n)
+        if row is None or col is None:
+            return (0.0, None)
+        row, col = int(row), int(col)
+
+        if group == 'p2':
+            # Simplified p2: 180° rotation on every other cell in a
+            # checkerboard pattern (a practical stand-in for p2's three
+            # distinct half-turn centers, not a full orbifold construction).
+            return (180.0 if (row + col) % 2 == 1 else 0.0, None)
+
+        if group == 'pm':
+            # Mirror reflection alternating by column parity (vertical
+            # mirror axis through the cell center).
+            return (0.0, 90.0 if col % 2 == 1 else None)
+
+        # 'p1' and anything else not yet implemented (pg, cm, pmm, pmg, pgg,
+        # cmm, p4, p4m, p4g, p3, p3m1, p31m, p6, p6m) — no-op. See
+        # CHANGELOG.md for which groups are implemented; the frontend
+        # dropdown greys out the rest so this branch should only be hit for
+        # 'p1' itself or old saved values.
+        return (0.0, None)
+
+    def _apply_group_transform(self, uv_geom, n: int):
+        if uv_geom is None:
+            return uv_geom
+        rot, mirror_axis = self._group_transform_for_cell(n)
+        if rot:
+            uv_geom = ext_rotate(uv_geom, rot, origin=(0.5, 0.5))
+        if mirror_axis is not None:
+            uv_geom = ext_mirror(uv_geom, mode='axis', angle=mirror_axis, origin=(0.5, 0.5))
+        return uv_geom
+
+    @staticmethod
+    def _mirror_uv(uv_geom):
+        """Mirror a UV-space ([0,1]^2) geometry left-right about u=0.5."""
+        if uv_geom is None:
+            return uv_geom
+        return _affine_scale(uv_geom, xfact=-1, yfact=1, origin=(0.5, 0.5))
+
+    def _cached_mirrored_uv(self, fe_id, uv_geom):
+        cached = self._mirrored_uv_cache.get(fe_id)
+        if cached is None:
+            cached = self._mirror_uv(uv_geom)
+            self._mirrored_uv_cache[fe_id] = cached
+        return cached
 
     def _input_group_fingerprint(self, inp: ReactiveInput):
         return (
@@ -474,12 +611,18 @@ class PatternModule:
                             uv_element = build_element.to_uv(context=self.context)
                             if n<1: print("uv_element",type(uv_element),flush=True)
                             if n<1: print("uv_element.uv.area",uv_element.uv.area,flush=True)
-                            finalbuild[n] = (None, cell_uuid, uv_to_geom(uv_element.uv, cell, proj_meth=self.proj_meth))
+                            uv_src = self._mirror_uv(uv_element.uv) if self._alternate_flip(n) else uv_element.uv
+                            uv_src = self._apply_group_transform(uv_src, n)
+                            finalbuild[n] = (None, cell_uuid, uv_to_geom(uv_src, cell, proj_meth=self.proj_meth))
                             if n<1: print("finalbuild[n]",type(finalbuild[n]),flush=True)
                             if n<1: print("types",type(face_element),type(build_element),type(uv_element),flush=True)
                         else:
-                            # Static element — use cached UV
-                            finalbuild[n] = (None, cell_uuid, uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth))
+                            # Static element — use cached UV (mirrored copy cached too, on demand)
+                            static_uv = self._prebuild_uv[fe_id]
+                            if self._alternate_flip(n):
+                                static_uv = self._cached_mirrored_uv(fe_id, static_uv)
+                            static_uv = self._apply_group_transform(static_uv, n)
+                            finalbuild[n] = (None, cell_uuid, uv_to_geom(static_uv, cell, proj_meth=self.proj_meth))
                             if n<1: print("cell.area",cell.area,flush=True)
                             if n<1: print("self._prebuild_uv[fe_id].area",self._prebuild_uv[fe_id].area,flush=True)
                             if n<1: print("uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area",uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area,flush=True)

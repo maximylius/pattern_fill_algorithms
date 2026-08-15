@@ -1463,6 +1463,20 @@ def create_pattern():
         face_element_repetition: ordered list of shape IDs (with repetitions)
         proj_meth:Literal['auto', 'homography', 'radial', 'mvc', 'prefer_radial']
         shapes: dict[id, {id, label, shapeClass, geom?:rings, origin?:ShapeOriginData}]
+        alternate: bool, default False — mirror the face element left-right in every other
+            row (or column) for a checkerboard-like alternating look.
+        alternate_axis: 'rows' (default) | 'columns' — which axis to alternate on.
+        cell_positions: optional [[row, col, sub], ...] matching the lattice's cell order
+            (e.g. from the lattice-generate response) — required for `alternate` to know
+            each cell's row/col, since PatternModule is built here from a single flattened
+            [[cells]] group and can't derive row/col on its own.
+        repetition_group: wallpaper-group repetition mode — 'p1' (default, no-op), 'p2'
+            (180° rotation on checkerboard-parity cells), 'pm' (mirror reflection
+            alternating by column parity), or 'custom' (see custom_transforms). Any other
+            value (including the other 14 named wallpaper groups) currently falls back to
+            the p1 no-op — see PatternModule._group_transform_for_cell.
+        custom_transforms: for repetition_group='custom' — dict keyed by cell index
+            (stringified) or "row,col", mapping to {"rotation": degrees, "reflect": bool}.
     Returns:
         polygons: list of polygon ring lists
     """
@@ -1476,6 +1490,13 @@ def create_pattern():
         if seed is not None:
             try: seed = int(seed)
             except (TypeError, ValueError): seed = None
+        alternate = bool(data.get('alternate', False))
+        alternate_axis = data.get('alternate_axis', 'rows')
+        if alternate_axis not in ('rows', 'columns'):
+            alternate_axis = 'rows'
+        cell_positions = data.get('cell_positions')
+        repetition_group = data.get('repetition_group') or 'p1'
+        custom_transforms = data.get('custom_transforms') or {}
         print("proj_meth",proj_meth,flush=True)
         shapes_dict: dict = data.get('shapes', {})
         if lattice_key == 'Background Lattice':
@@ -1588,6 +1609,11 @@ def create_pattern():
             output_layer_assignment=output_layer_assignment,
             input_layers=input_layers_py,
             seed=seed,
+            alternate=alternate,
+            alternate_axis=alternate_axis,
+            cell_positions=cell_positions,
+            repetition_group=repetition_group,
+            custom_transforms=custom_transforms,
         )
         geoms_by_layer = pm.build(format='flat', by_layer=True)
 

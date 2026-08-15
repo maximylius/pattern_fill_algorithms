@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdClose, MdAdd, MdDragHandle } from 'react-icons/md';
 import type { ShapeOriginData, ShapeModuleData } from './types';
@@ -47,7 +47,63 @@ export interface CreatePatternParams {
     output_layer_assignment: OutputLayerAssignment;
     /** Global RNG seed. null = unique realizations per run/cell. */
     seed: number | null;
+    /** Mirror the face element left-right in every other row/column for an alternating look. */
+    alternate: boolean;
+    /** Which axis `alternate` counts parity on. */
+    alternate_axis: 'rows' | 'columns';
+    /** Wallpaper-group-based repetition mode (see WALLPAPER_GROUPS below). Only a subset of
+     *  the 17 groups is actually implemented server-side (PatternModule._group_transform_for_cell)
+     *  — everything else falls back to 'p1' (no-op) rather than faking a transform. */
+    repetition_group: WallpaperGroupId;
+    /** For repetition_group='custom' — per-cell rotation/reflection overrides, keyed by cell
+     *  index (stringified) or "row,col". */
+    custom_transforms: Record<string, { rotation: number; reflect: boolean }>;
 }
+
+/** Underlying symmetry-lattice class a wallpaper group requires — coarse-grained (5 of the
+ *  standard 2D crystal systems), used only to grey out groups that don't apply to the picked
+ *  lattice. 'any' groups (p1, p2) work regardless of the lattice's underlying shape. */
+export type LatticeSymmetryType = 'rectangular' | 'square' | 'hexagonal' | 'rhombic' | 'other';
+
+export type WallpaperGroupId =
+    | 'p1' | 'p2' | 'pm' | 'pg' | 'cm' | 'pmm' | 'pmg' | 'pgg' | 'cmm'
+    | 'p4' | 'p4m' | 'p4g' | 'p3' | 'p3m1' | 'p31m' | 'p6' | 'p6m' | 'custom';
+
+interface WallpaperGroupMeta {
+    id: WallpaperGroupId;
+    label: string;
+    /** Which of the 5 underlying lattice shapes this group requires; 'any' = works everywhere. */
+    underlying: LatticeSymmetryType | 'any';
+    /** True if PatternModule actually implements this group's transform today. */
+    implemented: boolean;
+    hint: string;
+}
+
+/** The 17 wallpaper groups (IUC notation) as a picklist for "Repetition Pattern", plus the
+ *  'custom' per-cell-override option. Only p1/p2/pm are implemented server-side as of this pass
+ *  (see CHANGELOG) — the rest are listed (so the full picture is visible / not hidden) but
+ *  disabled in the dropdown with a "(not yet implemented)" suffix rather than silently aliasing
+ *  to p1's no-op behavior. */
+const WALLPAPER_GROUPS: WallpaperGroupMeta[] = [
+    { id: 'p1',   label: 'p1 — translations only',                         underlying: 'any',         implemented: true,  hint: 'No rotation/reflection — the plain default repetition (translations only).' },
+    { id: 'p2',   label: 'p2 — 180° rotations',                            underlying: 'any',         implemented: true,  hint: 'Every other cell (checkerboard parity of row+col) is rotated 180°.' },
+    { id: 'pm',   label: 'pm — parallel reflections',                      underlying: 'rectangular', implemented: true,  hint: 'Mirror reflection alternating by column parity.' },
+    { id: 'pg',   label: 'pg — glide reflections',                         underlying: 'rectangular', implemented: false, hint: 'Not yet implemented — needs a sub-cell translation offset in addition to reflection.' },
+    { id: 'cm',   label: 'cm — reflections + glide (centered)',            underlying: 'rhombic', implemented: false, hint: 'Not yet implemented — needs a centered/rhombic lattice model.' },
+    { id: 'pmm',  label: 'pmm — perpendicular reflections',                underlying: 'rectangular', implemented: false, hint: 'Not yet implemented.' },
+    { id: 'pmg',  label: 'pmg — reflections + perpendicular glide + 180°', underlying: 'rectangular', implemented: false, hint: 'Not yet implemented.' },
+    { id: 'pgg',  label: 'pgg — perpendicular glide reflections + 180°',   underlying: 'rectangular', implemented: false, hint: 'Not yet implemented.' },
+    { id: 'cmm',  label: 'cmm — perpendicular reflections + 180° (centered)', underlying: 'rhombic', implemented: false, hint: 'Not yet implemented.' },
+    { id: 'p4',   label: 'p4 — 90° rotations',                             underlying: 'square',      implemented: false, hint: 'Not yet implemented.' },
+    { id: 'p4m',  label: 'p4m — 90° rotations + reflections at 45°',       underlying: 'square',      implemented: false, hint: 'Not yet implemented.' },
+    { id: 'p4g',  label: 'p4g — 90° rotations + reflections + glide',      underlying: 'square',      implemented: false, hint: 'Not yet implemented.' },
+    { id: 'p3',   label: 'p3 — 120° rotations',                            underlying: 'hexagonal',   implemented: false, hint: 'Not yet implemented — needs genuine hexagonal-lattice rotation-center math.' },
+    { id: 'p3m1', label: 'p3m1 — 120° rotations + reflections (all centers)', underlying: 'hexagonal', implemented: false, hint: 'Not yet implemented.' },
+    { id: 'p31m', label: 'p31m — 120° rotations + reflections (not all centers)', underlying: 'hexagonal', implemented: false, hint: 'Not yet implemented.' },
+    { id: 'p6',   label: 'p6 — 60° rotations',                             underlying: 'hexagonal',   implemented: false, hint: 'Not yet implemented.' },
+    { id: 'p6m',  label: 'p6m — 60° rotations + reflections at 30°',       underlying: 'hexagonal',   implemented: false, hint: 'Not yet implemented.' },
+    { id: 'custom', label: 'Custom — per-cell rotation/reflection override', underlying: 'any', implemented: true, hint: 'Pick a reference cell (e.g. "#1") and add a per-cell rotation (deg) + reflect override.' },
+];
 
 export interface ShapeLayerOption {
     id: string;
@@ -87,6 +143,10 @@ interface CreatePatternPanelProps {
      *  range (rows/cols/cell count) for `rel: 'index'` reactive inputs on the pattern's face
      *  elements, shown as a hint once a real lattice is picked. */
     getLatticeCellPositions?: (id: string) => [number, number, number][] | undefined;
+    /** Returns the underlying symmetry-lattice class (rectangular/square/hexagonal/rhombic/other)
+     *  for an inserted lattice shape id (only set for shapes inserted via the Lattice tab) —
+     *  used to grey out wallpaper groups that don't apply to the picked lattice's shape. */
+    getLatticeSymmetryType?: (id: string) => LatticeSymmetryType | undefined;
     /** Default selected lattice shape ID */
     defaultLattice?: string | null;
     /** Default selected face-element shape ID */
@@ -182,6 +242,7 @@ export default function CreatePatternPanel({
     shapeEntries,
     shapesData,
     getLatticeCellPositions,
+    getLatticeSymmetryType,
     defaultLattice,
     defaultModuleLabel,
     shapeLayers = [],
@@ -261,6 +322,25 @@ export default function CreatePatternPanel({
         const sv = lsGetCP().seed;
         return (typeof sv === 'number') ? sv : null;
     });
+    const [alternate, setAlternate] = useState<boolean>(() =>
+        (lsGetCP().alternate as boolean) ?? false
+    );
+    const [alternateAxis, setAlternateAxis] = useState<'rows' | 'columns'>(() =>
+        (lsGetCP().alternateAxis as 'rows' | 'columns') ?? 'rows'
+    );
+    const [repetitionGroup, setRepetitionGroup] = useState<WallpaperGroupId>(() =>
+        (lsGetCP().repetitionGroup as WallpaperGroupId) ?? 'p1'
+    );
+    /** Custom per-cell overrides, keyed by cell ref string ("#<index>" or "row,col") typed by
+     *  the user -- deliberately a lightweight list editor rather than reusing the full
+     *  bind-to-cell pick-mode UI (that infrastructure targets picking a *shape* to bind an
+     *  input to; here we need to reference an already-placed lattice *cell index*, which
+     *  latticeCellPositionsByShapeIdRef/cell_positions already expose via the same "#1"-style
+     *  labeling used elsewhere in this panel's reactive-input hints). */
+    const [customTransforms, setCustomTransforms] = useState<Array<{ cellRef: string; rotation: number; reflect: boolean }>>(() => {
+        const sv = lsGetCP().customTransforms;
+        return Array.isArray(sv) ? sv as Array<{ cellRef: string; rotation: number; reflect: boolean }> : [];
+    });
     const [previewing, setPreviewing] = useState(false);
     /** Surfaces a failed auto-preview request the same way a failed "Create Pattern" run does —
      *  previously the preview fetch discarded any error response entirely (just returned null),
@@ -276,9 +356,21 @@ export default function CreatePatternPanel({
         localStorage.setItem(CP_KEY, JSON.stringify({
             lattice, repetition, proj_meth, outputLayers,
             splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId,
-            tileSize, colorAggregation, penaltyExponent, seed,
+            tileSize, colorAggregation, penaltyExponent, seed, alternate, alternateAxis,
+            repetitionGroup, customTransforms,
         }));
-    }, [lattice, repetition, proj_meth, outputLayers, splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId, tileSize, colorAggregation, penaltyExponent, seed]);
+    }, [lattice, repetition, proj_meth, outputLayers, splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId, tileSize, colorAggregation, penaltyExponent, seed, alternate, alternateAxis, repetitionGroup, customTransforms]);
+
+    /** {cellRef: {rotation, reflect}} sent to the backend for repetition_group='custom'. */
+    const buildCustomTransformsPayload = useCallback((): Record<string, { rotation: number; reflect: boolean }> => {
+        const out: Record<string, { rotation: number; reflect: boolean }> = {};
+        for (const t of customTransforms) {
+            const ref = t.cellRef.trim().replace(/^#/, '');
+            if (!ref) continue;
+            out[ref] = { rotation: Number(t.rotation) || 0, reflect: !!t.reflect };
+        }
+        return out;
+    }, [customTransforms]);
     /** Key (JSON body string) of the last successfully completed preview */
     const lastCacheKeyRef = useRef<string | null>(null);
     /** Polygons from the last successfully completed preview */
@@ -308,7 +400,13 @@ export default function CreatePatternPanel({
             }
 
             // Build the API body (no nonce — backend ignores it anyway, but keep clean)
-            const body = { lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData };
+            const body = {
+                lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData,
+                alternate, alternate_axis: alternateAxis,
+                repetition_group: repetitionGroup,
+                custom_transforms: repetitionGroup === 'custom' ? buildCustomTransformsPayload() : undefined,
+                cell_positions: (alternate || repetitionGroup !== 'p1') ? getLatticeCellPositions?.(lattice) : undefined,
+            };
             // Cache key includes nonce so Re-roll always busts it
             let key: string;
             try {
@@ -397,7 +495,7 @@ export default function CreatePatternPanel({
         }, 400);
 
         return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-    }, [lattice, repetition, proj_meth, seed, rerollNonce, shapesData, onPreviewUpdate]);
+    }, [lattice, repetition, proj_meth, seed, rerollNonce, shapesData, onPreviewUpdate, alternate, alternateAxis, getLatticeCellPositions, repetitionGroup, customTransforms, buildCustomTransformsPayload]);
 
     // Clear preview on unmount
     useEffect(() => {
@@ -452,6 +550,10 @@ export default function CreatePatternPanel({
             face_element_repetition: repetition,
             proj_meth,
             seed,
+            alternate,
+            alternate_axis: alternateAxis,
+            repetition_group: repetitionGroup,
+            custom_transforms: repetitionGroup === 'custom' ? buildCustomTransformsPayload() : {},
             output_layer_assignment: {
                 layers: outputLayers,
                 split_multipolygons: splitMultipolygons,
@@ -470,7 +572,13 @@ export default function CreatePatternPanel({
         // If the preview cache is current, pass the result so the parent can skip the API call
         let cached: number[][][][] | undefined;
         try {
-            const key = JSON.stringify({ lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData, rerollNonce });
+            const key = JSON.stringify({
+                lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData, rerollNonce,
+                alternate, alternate_axis: alternateAxis,
+                repetition_group: repetitionGroup,
+                custom_transforms: repetitionGroup === 'custom' ? buildCustomTransformsPayload() : undefined,
+                cell_positions: (alternate || repetitionGroup !== 'p1') ? getLatticeCellPositions?.(lattice) : undefined,
+            });
             if (key && key === lastCacheKeyRef.current && lastResultRef.current) {
                 cached = lastResultRef.current;
             }
@@ -629,6 +737,142 @@ export default function CreatePatternPanel({
                         ))}
                     </select>
                 </OverlayTrigger>
+            </div>
+
+            {/* Alternate repetition */}
+            <div style={sectionStyle}>
+                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                    Repetition
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <OverlayTrigger placement="top" overlay={<Tooltip>Mirrors the face element left-right in every other row (or column), so a single shape alternates between its normal and mirrored orientation across the pattern.</Tooltip>}>
+                        <div>
+                            <Form.Check
+                                type="checkbox"
+                                id="alternate-repetition"
+                                checked={alternate}
+                                onChange={e => setAlternate(e.target.checked)}
+                                label="Alternate"
+                                style={{ fontSize: '0.82rem', margin: 0 }}
+                            />
+                        </div>
+                    </OverlayTrigger>
+                    {alternate && (
+                        <select
+                            value={alternateAxis}
+                            onChange={e => setAlternateAxis(e.target.value as 'rows' | 'columns')}
+                            style={{
+                                padding: '3px 8px', border: '1px solid #ced4da',
+                                borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
+                                background: 'white', color: '#555',
+                            }}
+                        >
+                            <option value="rows">Rows</option>
+                            <option value="columns">Columns</option>
+                        </select>
+                    )}
+                </div>
+                {alternate && !getLatticeCellPositions?.(lattice) && lattice !== BACKGROUND_LATTICE && (
+                    <div style={{ fontSize: '0.7rem', color: '#b45309', marginTop: '4px' }}>
+                        No row/column metadata for this lattice — Alternate has no effect. Insert the lattice via the Lattice tab to get cell positions.
+                    </div>
+                )}
+            </div>
+
+            {/* Wallpaper-group repetition pattern */}
+            <div style={sectionStyle}>
+                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                    Repetition Pattern
+                </label>
+                {(() => {
+                    const symType = getLatticeSymmetryType?.(lattice);
+                    return (
+                        <>
+                            <select
+                                value={repetitionGroup}
+                                onChange={e => setRepetitionGroup(e.target.value as WallpaperGroupId)}
+                                style={{
+                                    width: '100%', padding: '4px 8px', border: '1px solid #ced4da',
+                                    borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
+                                    background: 'white', color: '#555',
+                                }}
+                            >
+                                {WALLPAPER_GROUPS.map(g => {
+                                    const applies = g.underlying === 'any' || !symType || g.underlying === symType;
+                                    const disabled = !g.implemented || !applies;
+                                    const suffix = !g.implemented ? ' (not yet implemented)' : (!applies ? ` (needs ${g.underlying} lattice)` : '');
+                                    return (
+                                        <option key={g.id} value={g.id} disabled={disabled} title={g.hint}>
+                                            {g.label}{suffix}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                            <div style={{ fontSize: '0.7rem', color: '#777', marginTop: '4px' }}>
+                                {WALLPAPER_GROUPS.find(g => g.id === repetitionGroup)?.hint}
+                            </div>
+                            {(repetitionGroup === 'p2' || repetitionGroup === 'pm' || repetitionGroup === 'custom')
+                                && !getLatticeCellPositions?.(lattice) && lattice !== BACKGROUND_LATTICE && (
+                                <div style={{ fontSize: '0.7rem', color: '#b45309', marginTop: '4px' }}>
+                                    No row/column metadata for this lattice — this repetition pattern has no effect. Insert the lattice via the Lattice tab to get cell positions.
+                                </div>
+                            )}
+                        </>
+                    );
+                })()}
+
+                {repetitionGroup === 'custom' && (
+                    <div style={{ marginTop: '8px' }}>
+                        <div style={{ fontSize: '0.7rem', color: '#777', marginBottom: '6px' }}>
+                            Reference a cell by its index (e.g. <code>#1</code>) or <code>row,col</code> (from the
+                            lattice's cell_positions) and give it a rotation (degrees) and/or a left-right reflection.
+                            Cells not listed here use the face element unmodified.
+                        </div>
+                        {customTransforms.map((t, idx) => (
+                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                                <input
+                                    type="text"
+                                    placeholder="#1 or row,col"
+                                    value={t.cellRef}
+                                    onChange={e => setCustomTransforms(prev => prev.map((v, i) => i === idx ? { ...v, cellRef: e.target.value } : v))}
+                                    style={{ width: '90px', padding: '2px 6px', fontSize: '0.75rem', border: '1px solid #ced4da', borderRadius: '4px' }}
+                                />
+                                <input
+                                    type="number"
+                                    value={t.rotation}
+                                    onChange={e => setCustomTransforms(prev => prev.map((v, i) => i === idx ? { ...v, rotation: Number(e.target.value) } : v))}
+                                    style={{ width: '64px', padding: '2px 6px', fontSize: '0.75rem', border: '1px solid #ced4da', borderRadius: '4px' }}
+                                    title="Rotation (degrees)"
+                                />
+                                <span style={{ fontSize: '0.72rem', color: '#777' }}>deg</span>
+                                <Form.Check
+                                    type="checkbox"
+                                    id={`custom-reflect-${idx}`}
+                                    checked={t.reflect}
+                                    onChange={e => setCustomTransforms(prev => prev.map((v, i) => i === idx ? { ...v, reflect: e.target.checked } : v))}
+                                    label="Reflect"
+                                    style={{ fontSize: '0.75rem', margin: 0 }}
+                                />
+                                <Button
+                                    variant="link"
+                                    size="sm"
+                                    onClick={() => setCustomTransforms(prev => prev.filter((_, i) => i !== idx))}
+                                    style={{ padding: '0 4px', color: '#c00' }}
+                                >
+                                    <MdClose />
+                                </Button>
+                            </div>
+                        ))}
+                        <Button
+                            variant="outline-secondary"
+                            size="sm"
+                            onClick={() => setCustomTransforms(prev => [...prev, { cellRef: `#${prev.length + 1}`, rotation: 0, reflect: false }])}
+                            style={{ fontSize: '0.75rem' }}
+                        >
+                            <MdAdd /> Add cell override
+                        </Button>
+                    </div>
+                )}
             </div>
 
             {/* Seed */}
