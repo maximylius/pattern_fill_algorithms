@@ -35,7 +35,18 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | # | Item | Notes / what I need from you |
 |---|---|---|
 | **Smart shapes** | | |
-| new | `circle_segments` currently collapses to 0° instead of supporting a full 360° segment — fix that, then reconsider removing it now that `circle_sectors` also has cuts (kept for now — gives a "single sector circle" `circle_sectors` can't cleanly express). | — |
+| — | Investigated "`circle_segments` collapses to 0° instead of full 360°" — **couldn't reproduce as
+  described** with current code: default (no cuts), `cuts=[0,1]`, and `cuts=[0, 0.999999]` all
+  produce the expected full-circle/full-annulus area, matching `π·r²` analytically. May already be
+  fixed by the pending WIP checkpointed earlier this session, or may need a more specific repro
+  (exact params that trigger it) — flagging rather than guessing further. **Did find and fix a
+  real adjacent crash while testing**: a genuinely degenerate cut (`cuts=[0.5, 0.5]`, zero-width)
+  made the ring/slice intersection collapse to a bare `LineString` instead of a
+  `GeometryCollection`, and `.geoms` on that crashed with `AttributeError`. Guarded with a
+  `hasattr(result_geom, 'geoms')` check, falls back to empty geometry. Verified: no crash, default
+  behavior unchanged, all 10 smart shapes still build cleanly. `circle_sectors` cut-logic question
+  otherwise resolved (kept for now, tracked as the circle_segments-removal blocker). | Does a
+  specific param combination reproduce the actual "0° instead of 360°" symptom you saw? |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. Cut lines visible when smart shape is selected, endpoints adjustable (angle + cut position), full cut line draggable along the cut axis. | — |
 | **Chain modules & shape operations** | | |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |

@@ -128,10 +128,14 @@ def create_circle_segments(
 
     if plot:
         GeoSeries([result_geom]).plot(cmap='viridis', edgecolor='white', lw=0.5)
-    # clean non Polygons 
+    # clean non Polygons -- a degenerate cuts/rings config (e.g. two equal cut boundaries) can
+    # make the ring/slice intersection collapse to a bare LineString or Point instead of a
+    # GeometryCollection, which has no .geoms and crashed here.
     if isinstance(result_geom, (MultiPolygon, Polygon)):
         result = result_geom
+    elif hasattr(result_geom, 'geoms'):
+        result = [g for g in result_geom.geoms if isinstance(g, (MultiPolygon, Polygon))]
     else:
-        result = [g for g in result_geom.geoms if isinstance(g,(MultiPolygon, Polygon))] 
-     
+        result = []
+
     return unary_union(result) if meld else MultiPolygon(result)
