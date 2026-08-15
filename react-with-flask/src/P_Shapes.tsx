@@ -5754,6 +5754,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             isImageMode={isImageMode}
                             onSelectLayer={uniSetActive}
                             onMoveLayer={(id, x, y) => uniUpdateLayerProps(id, { svgX: x, svgY: y })}
+                            onResizeLayer={(id, x, y, w, h) => uniUpdateLayerProps(id, { svgX: x, svgY: y, svgW: w, svgH: h })}
+                            onRotateLayer={(id, rotation) => uniUpdateLayerProps(id, { rotation })}
                         />
                         {selectVertices && (
                             <SvgPoints

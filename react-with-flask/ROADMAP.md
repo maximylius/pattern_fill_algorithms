@@ -7,7 +7,7 @@ trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is de
 short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
-
+- a feature i requested is that all tool have a click and drag mode. and that the toggle for between those modes should be a toggle button at the bottom of the toolbar. Default shall be the drag mode.
 - a long time ago i had a very concrete plan on how to easily introduce repetition styles for our pattern. Do you still find traces of that? its concerned with in which pattern our motif repeats (e.g. alternating between two motives, or rotating, mirrored). Ultimately this should cover all 17 wallpaper groups. Check what you can find here.
 - the stuff we currently do with the bounding box and smart shapes - that they work natively in the smart shapes world - i also want the same to be true for modules. Here they will be just chained to the end. and if multiple actions of the same type follow each other in a chain (roate +20deg, rotate +30 deg) they can be summarized (rotate+50deg). Implement as far as you can.
 - the bind to cell functionality does not seem to work yet (the new approach where i hover and click a background lattice element.).
@@ -99,7 +99,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | new | Edit Line (PROPS panel) further work: expose `lineStyle` (the dash-pattern editor) in the same panel — not done in this session's rework (bigger nested editor, not a simple slider). | — |
 | **Layers & image processing** | | |
 | 1.7 | Image Processing page: per-layer default toggle for "display SVG on top of picture". | — |
-| new | Bounding-box handles for image layers — dynamic resize + rotation, reusing the existing shape bbox-handle system. | — |
+| — | Bounding-box handles for image layers — **done**. `SvgImageLayers.tsx` (not the shape bbox-handle system — that's tightly coupled to `ShapesDict`/`SelectedShapeEntry`; built a parallel handle set local to this component instead, same visual language) gained 4 corner resize handles + a rotate handle/stick above the top edge, shown whenever the selected image layer is in image-edit mode. Resize math un-rotates the live drag point around the *fixed opposite corner* (computed once at drag-start by rotating that corner into world space) so dragging a corner on an already-rotated image layer still resizes correctly instead of skewing; rotate math is a plain `atan2` delta from the layer's center. Both wire straight into the existing `uniUpdateLayerProps(id, {svgX,svgY,svgW,svgH})`/`{rotation}` — no new state plumbing needed, `ImageLayerEntry` already had all four fields. `tsc` clean; live-verified only that the app loads/renders with zero console errors after the change — actually dragging a handle needs an image loaded into image-edit mode first, which wasn't reachable in the time available this pass; reviewed the corner/rotation math by hand instead. | — |
 | **Lattice & pattern** | | |
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |

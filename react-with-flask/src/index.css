@@ -402,6 +402,18 @@ button:focus-visible {
     opacity: 0.8;
   }
 
+  & .image-layer-handle {
+    fill: white;
+    stroke: #0d6efd;
+    stroke-width: 2;
+  }
+
+  & .image-layer-rotate-stick {
+    stroke: #0d6efd;
+    stroke-width: 2;
+    stroke-dasharray: 3, 3;
+  }
+
   & .offset-ring-preview-circle {
     fill: none;
     stroke: #16a34a;
