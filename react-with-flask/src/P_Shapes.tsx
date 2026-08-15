@@ -31,7 +31,7 @@ import OffsetPointsOverlay from './OffsetPointsOverlay';
 import CutOverlay from './CutOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
 import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
-import UnifiedLayersPanel from './components/UnifiedLayersPanel';
+import UnifiedLayersPanel, { type DetectCandidate } from './components/UnifiedLayersPanel';
 import { useUnifiedLayers, type ImageLayerEntry } from './hooks/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
 import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
@@ -640,6 +640,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [latticePanelCollapsed, setLatticePanelCollapsed] = useState<boolean>(false);
     const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Cairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
     const [latticeElementParams, setLatticeElementParams] = useState<Record<string, any>>({});
+    // One-shot request to pre-select a lattice type (+ args) in LatticeElementForm, e.g. from
+    // Detect Pattern's "Use this candidate" action -- see handleUseDetectedCandidate below.
+    const [pendingLatticeSelection, setPendingLatticeSelection] = useState<{ name: string; args?: Record<string, unknown> } | null>(null);
     const [preGeneratedLattices, setPreGeneratedLattices] = useState<Record<string, { polygons: number[][][][]; centered_index: number }>>({});
     /** Grouped dumb shapes whose parts should all move together on body-drag */
     const [unlockedGroupIds, setUnlockedGroupIds] = useState<Set<ShapeId>>(new Set());
@@ -5296,13 +5299,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     /** Turns the JSON from /api/image/infer-stencil-layers into real shapes: one merged shape
      *  per color layer, filled with that layer's hex_color, positioned/scaled to match the source
      *  image layer's current svgX/svgY/svgW/svgH placement on the canvas.
-     *  Known simplification: the pipeline's `is_hole` polygons (cutout islands, e.g. a ring's
-     *  inner boundary) aren't re-nested as holes inside their parent exterior here -- there's no
-     *  parent/child link in the pipeline's flat polygon list to key off of -- so hole polygons are
-     *  dropped rather than rendered as solid (which would be visually wrong). Left open. */
+     *  Holes: the pipeline now emits `parent_id` on every `is_hole` polygon (the polygon_id of its
+     *  direct-parent contour, from OpenCV's RETR_TREE hierarchy) -- exteriors are turned into rings
+     *  first, then each hole polygon is nested under the ring whose polygon_id it references. A
+     *  hole whose parent_id doesn't match any exterior in this layer (e.g. the parent contour got
+     *  filtered out by the pipeline's min-area safeguard) is dropped rather than guessed at. */
     const insertStencilLayers = (imgLayer: ImageLayerEntry, stencilData: {
         metadata: { canvas_width: number; canvas_height: number };
-        layers: Array<{ stack_order: number; hex_color: string; polygons: Array<{ is_hole: boolean; points: [number, number][] }> }>;
+        layers: Array<{ stack_order: number; hex_color: string; polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }> }>;
     }) => {
         if (!drawInstance.current) return;
         const { canvas_width, canvas_height } = stencilData.metadata;
@@ -5314,12 +5318,23 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
         const sortedLayers = [...stencilData.layers].sort((a, b) => a.stack_order - b.stack_order);
         for (const sl of sortedLayers) {
-            const rings = sl.polygons
-                .filter(p => !p.is_hole && p.points.length >= 3)
-                .map(p => ({
-                    exterior: p.points.map(([x, y]) => [imgLayer.svgX + x * scaleX, imgLayer.svgY + y * scaleY] as Point),
-                    holes: [] as Point[][],
-                }));
+            const toCanvasPoints = (points: [number, number][]) =>
+                points.map(([x, y]) => [imgLayer.svgX + x * scaleX, imgLayer.svgY + y * scaleY] as Point);
+
+            const exteriors = sl.polygons.filter(p => !p.is_hole && p.points.length >= 3);
+            const rings = exteriors.map(p => ({
+                id: p.polygon_id,
+                exterior: toCanvasPoints(p.points),
+                holes: [] as Point[][],
+            }));
+            const ringById = new Map(rings.map(r => [r.id, r]));
+
+            for (const hole of sl.polygons) {
+                if (!hole.is_hole || hole.points.length < 3) continue;
+                const parent = hole.parent_id ? ringById.get(hole.parent_id) : undefined;
+                if (!parent) continue; // parent contour was filtered out upstream -- drop rather than guess
+                parent.holes.push(toCanvasPoints(hole.points));
+            }
             if (rings.length === 0) continue;
 
             const inst = rings.length > 1 ? createSvgShapeGroup(container, rings) : createSvgShape(container, rings);
@@ -5329,6 +5344,37 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             const uniqueLabel = nextShapeLabel(`Stencil ${sl.hex_color}`, Object.values(shapesRef.current).map(s => s.label ?? ''));
             createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'dumb-shape', id: '', label: uniqueLabel }], 'action', targetLayerId, true);
         }
+    };
+
+    /** Detect Pattern's "Use this candidate" action: maps a ranked lattice candidate (v1/v2
+     *  vectors, side lengths, interior angle, classified `lattice_type` string -- see
+     *  `detect_pattern.py`'s `candidates_to_json`) onto a lattice-insert-panel pre-fill and opens
+     *  the Lattice tab. `detect_pattern.py` only gives a generalized parallelogram (two edge
+     *  vectors), which every non-hexagonal lattice_type classification ("Square"/"Rectangular"/
+     *  "Rhombic (Diamond)"/"Oblique (Skewed Parallelogram) Lattice") is actually a special case
+     *  of, so those all map onto 'Quadrilateral Lattice' with computed widths/heights/angles/
+     *  scale/rotation args -- a real, usable pre-fill, not just the type. "Hexagonal (Honeycomb)
+     *  Lattice" maps onto 'Hexagon Lattice' by name only: that generator's params (rings/radius
+     *  based, not edge-vector based) don't correspond to v1/v2 in any direct way, so only the
+     *  TYPE is pre-selected there and cell size is left for the user to dial in manually. */
+    const handleUseDetectedCandidate = (candidate: DetectCandidate) => {
+        const rotation = Math.atan2(candidate.v1[1], candidate.v1[0]) * 180 / Math.PI;
+        const isHex = candidate.lattice_type.startsWith('Hexagonal');
+        setPendingLatticeSelection(isHex
+            ? { name: 'Hexagon Lattice' }
+            : {
+                name: 'Quadrilateral Lattice',
+                args: {
+                    widths: [1.0],
+                    heights: [candidate.length_v2 / Math.max(candidate.length_v1, 1e-6)],
+                    angles: [90 - candidate.angle], // shear from orthogonal, degrees
+                    angle_row: true,
+                    shifts: [0.0],
+                    scale: candidate.length_v1,
+                    rotation,
+                },
+            });
+        setActiveTab('lattice');
     };
 
     /** Insert a pattern as a two-level nested SVG group: one outer <g id="patternId"> containing
@@ -6814,6 +6860,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                         onInsertLattice={handleInsertLatticeCb}
                                         onCurvatureHandleChange={setCurvatureHandle}
                                         onStartAnchorPick={onStartAnchorPick}
+                                        externalSelection={pendingLatticeSelection}
+                                        onExternalSelectionApplied={() => setPendingLatticeSelection(null)}
                                     />
                             )}
 
@@ -6912,6 +6960,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             onExportLayer={uniExportLayer}
                             onExportCombinedLayers={uniExportCombinedLayers}
                             onCreateShapesFromStencilLayers={insertStencilLayers}
+                            onUseDetectedCandidate={handleUseDetectedCandidate}
                             onMoveLayer={(id, dir) => {
                                 setUniLayers(ls => {
                                     const idx = ls.findIndex(l => l.id === id);

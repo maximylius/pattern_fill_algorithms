@@ -36,9 +36,13 @@ interface Props {
   /** Turns the JSON returned by /api/image/infer-stencil-layers into real shapes on the canvas,
    * positioned/scaled to match this image layer's current svgX/svgY/svgW/svgH placement. */
   onCreateShapesFromStencilLayers?: (layer: ImageLayerEntry, stencilData: StencilResult) => void;
+  /** "Use this candidate" on a Detect Pattern result -- opens the existing lattice-insert flow
+   * pre-filled from the candidate's detected geometry (see P_Shapes.tsx's
+   * `handleUseDetectedCandidate`/`candidateToLatticeSelection` for exactly what's mapped). */
+  onUseDetectedCandidate?: (candidate: DetectCandidate) => void;
 }
 
-type DetectCandidate = {
+export type DetectCandidate = {
   v1: [number, number]; v2: [number, number];
   length_v1: number; length_v2: number; angle: number;
   lattice_type: string; confidence_score: number;
@@ -48,7 +52,7 @@ type StencilResult = {
   metadata: { canvas_width: number; canvas_height: number; mode_applied: string; total_layers: number };
   layers: Array<{
     layer_id: number; stack_order: number; hex_color: string;
-    polygons: Array<{ polygon_id: string; is_hole: boolean; points: [number, number][] }>;
+    polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }>;
   }>;
 };
 
@@ -57,7 +61,7 @@ export default function UnifiedLayersPanel({
   onSetActive, onAddShapesLayer, onAddImageLayer,
   onRemoveLayer, onDuplicateLayer, onToggleAllVisibility,
   onUpdateLayerProps, onExportLayer, onExportCombinedLayers, onMoveLayer, onFitToLayer,
-  onCreateShapesFromStencilLayers,
+  onCreateShapesFromStencilLayers, onUseDetectedCandidate,
 }: Props) {
   const [editingId, setEditingId]     = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
@@ -405,9 +409,17 @@ export default function UnifiedLayersPanel({
                                 <div style={{ fontSize: '0.65rem', color: '#888' }}>No repeating lattice detected.</div>
                               )}
                               {detectResults[layer.id].map((c, i) => (
-                                <div key={i} style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults[layer.id].length - 1 ? '1px solid #f0f0f0' : undefined }}>
-                                  <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
-                                  <span style={{ color: '#999' }}> (score {c.confidence_score.toExponential(1)})</span>
+                                <div key={i} style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults[layer.id].length - 1 ? '1px solid #f0f0f0' : undefined, display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'space-between' }}>
+                                  <span>
+                                    <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
+                                    <span style={{ color: '#999' }}> (score {c.confidence_score.toExponential(1)})</span>
+                                  </span>
+                                  {onUseDetectedCandidate && (
+                                    <Button size="sm" variant="outline-primary" style={{ fontSize: '0.6rem', padding: '1px 5px', flexShrink: 0 }}
+                                      onClick={() => onUseDetectedCandidate(c)}>
+                                      Use
+                                    </Button>
+                                  )}
                                 </div>
                               ))}
                             </div>

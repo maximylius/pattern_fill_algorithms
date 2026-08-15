@@ -133,9 +133,22 @@ def process_stencil_pipeline(
 
                 is_hole = (depth % 2 != 0)
 
+                # Direct parent contour index (hierarchy_tree[idx] = [next, prev, first_child, parent]).
+                # polygon_id always embeds the raw contour idx (not a post-filter counter), so this
+                # reference stays valid even if the parent contour itself got filtered out above
+                # (e.g. by the area safeguard) -- the frontend/consumer should treat a dangling
+                # parent_id as "no matching exterior found" rather than crash.
+                direct_parent_idx = hierarchy_tree[idx][3]
+                parent_id = (
+                    f"l{target_idx}-p{direct_parent_idx}"
+                    if is_hole and direct_parent_idx != -1
+                    else None
+                )
+
                 layer_polygons.append({
                     "polygon_id": f"l{target_idx}-p{idx}",
                     "is_hole": is_hole,
+                    "parent_id": parent_id,
                     "points": points
                 })
 

@@ -24,6 +24,12 @@ type LatticeElementFormProps = {
      *  canvas units already (no radius-factor scaling, unlike the smart-shape offset triples),
      *  so a clicked point maps straight through with no conversion. */
     onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
+    /** External request to select a lattice type (+ optional pre-filled args), e.g. from Detect
+     *  Pattern's "Use this candidate" action. Applied once when it changes to a non-null value
+     *  (matched against `latticesData`'s keys), then `onExternalSelectionApplied` fires so the
+     *  caller can clear it -- this is a one-shot trigger, not a controlled prop. */
+    externalSelection?: { name: string; args?: Record<string, unknown> } | null;
+    onExternalSelectionApplied?: () => void;
 };
 
 /** A draggable on-canvas handle for a lattice's curvature param — horizontal drag distance
@@ -52,7 +58,7 @@ function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
 }
 
-export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick }: LatticeElementFormProps) {
+export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
     const [anchorPickPending, setAnchorPickPending] = useState(false);
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
@@ -166,6 +172,36 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
         setSearch('');
         setDropdownOpen(false);
     };
+
+    // Apply an external selection request (e.g. Detect Pattern's "Use this candidate") once
+    // latticesData is loaded and the requested lattice name actually exists in it.
+    useEffect(() => {
+        if (!externalSelection || !(externalSelection.name in latticesData)) return;
+        const { name, args: incomingArgs } = externalSelection;
+        setSelectedLattice(name);
+        const params = latticesData[name] ?? [];
+        const newArgs: Record<string, unknown> = {};
+        params.forEach(p => { newArgs[p.name] = p.default; });
+        // Merge in only args that are actually valid params of this lattice type, so a mapping
+        // built for e.g. "Quadrilateral Lattice" can't accidentally leak stray keys onto some
+        // other lattice type's arg set.
+        if (incomingArgs) {
+            const validNames = new Set(params.map(p => p.name));
+            for (const [k, v] of Object.entries(incomingArgs)) {
+                if (validNames.has(k)) newArgs[k] = v;
+            }
+        }
+        setArgs(newArgs);
+        const nrows = typeof newArgs['nrows'] === 'number' ? (newArgs['nrows'] as number) : 10;
+        const ncols = typeof newArgs['ncols'] === 'number' ? (newArgs['ncols'] as number) : 10;
+        setRowIndex(Math.floor(nrows / 2));
+        setColIndex(Math.floor(ncols / 2));
+        setElIndex(0);
+        setSearch('');
+        setDropdownOpen(false);
+        onExternalSelectionApplied?.();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [externalSelection, latticesData]);
 
     const handleUpdate = () => {
         if (!selectedLattice) return;
