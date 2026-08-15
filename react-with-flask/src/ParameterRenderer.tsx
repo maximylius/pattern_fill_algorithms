@@ -248,7 +248,11 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
 
     const commitDraft = () => {
         if (!draft.trim()) return;
-        onChange([...items, ...draft.split(',').map(s => s.trim()).filter(Boolean).map(parseToken)]);
+        const tokens = draft.split(',').map(s => s.trim()).filter(Boolean);
+        const parsed = elementType === 'bool'
+            ? tokens.map(t => t === '1' || t.toLowerCase() === 'true')
+            : tokens.map(parseToken);
+        onChange([...items, ...parsed]);
         setDraft('');
     };
 
@@ -332,7 +336,19 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
                                     onClick={e => { e.stopPropagation(); openModal('seq', i, item); }}>
                                     Seq
                                 </span>
-                                : String(item ?? '')}
+                                : elementType === 'bool'
+                                    ? <span
+                                        title="Click to toggle"
+                                        style={{ cursor: 'pointer' }}
+                                        onClick={e => {
+                                            e.stopPropagation();
+                                            const next = [...items];
+                                            next[i] = !item;
+                                            onChange(next);
+                                        }}>
+                                        {item ? '1' : '0'}
+                                    </span>
+                                    : String(item ?? '')}
                         <button
                             onMouseDown={e => { e.stopPropagation(); e.preventDefault(); removeItem(i); }}
                             style={{ background: 'none', border: 'none', padding: 0, lineHeight: 1, cursor: 'pointer', color: '#888', fontSize: '0.7rem' }}>

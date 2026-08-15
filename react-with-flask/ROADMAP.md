@@ -8,7 +8,6 @@ short-form duplicate lingering in this file. Postponed/shelved items live in `RO
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
 
-- in input fields bool shall be represented as 0 and 1 instead of "true" and "false" (or "True" and "False"). the input fields value must then internally be converted to a bool. and the default value must interanlly be converted to int to display correclty here..
 - a long time ago i had a very concrete plan on how to easily introduce repetition styles for our pattern. Do you still find traces of that? its concerned with in which pattern our motif repeats (e.g. alternating between two motives, or rotating, mirrored). Ultimately this should cover all 17 wallpaper groups. Check what you can find here.
 - the stuff we currently do with the bounding box and smart shapes - that they work natively in the smart shapes world - i also want the same to be true for modules. Here they will be just chained to the end. and if multiple actions of the same type follow each other in a chain (roate +20deg, rotate +30 deg) they can be summarized (rotate+50deg). Implement as far as you can.
 - Improved handles for smart shapes — large multi-part request, first part started:
