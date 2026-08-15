@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdClose, MdAdd, MdDragHandle } from 'react-icons/md';
-import type { ShapeOriginData } from './types';
+import type { ShapeOriginData, ShapeModuleData } from './types';
+import { isReactiveValue, type ReactiveValue } from './ReactivePicker';
 import { perfFetch } from './utils/perf';
 import { extractApiErrorMessage } from './utils/apiError';
 
@@ -81,6 +82,11 @@ interface CreatePatternPanelProps {
     shapeEntries: { id: string; label: string }[];
     /** Full reduced shape data keyed by ID, used for the preview API call */
     shapesData: Record<string, PatternShapeEntry>;
+    /** Returns the [row, col, sub][] cell-position metadata for an inserted lattice shape id
+     *  (only set for shapes inserted via the Lattice tab) — used to compute the valid index
+     *  range (rows/cols/cell count) for `rel: 'index'` reactive inputs on the pattern's face
+     *  elements, shown as a hint once a real lattice is picked. */
+    getLatticeCellPositions?: (id: string) => [number, number, number][] | undefined;
     /** Default selected lattice shape ID */
     defaultLattice?: string | null;
     /** Default selected face-element shape ID */
@@ -115,6 +121,53 @@ function rgbStringToHex(rgb: string): string {
 
 const BACKGROUND_LATTICE = 'Background Lattice';
 
+/** Recursively walk any value (dict/list/nested ShapeModuleData args+kwargs) collecting
+ *  ReactiveValues with rel === 'index' — used to show a valid-range hint once a lattice is
+ *  picked, since `subtype` (row_index/col_index/cell_index/row_col_index) determines what the
+ *  raw resolved value's actual range is (0..nrows-1, 0..ncols-1, or the product of both). */
+function findIndexReactiveValues(value: unknown, out: ReactiveValue[] = []): ReactiveValue[] {
+    if (value == null) return out;
+    if (isReactiveValue(value)) {
+        if (value.rel === 'index') out.push(value);
+        return out;
+    }
+    if (Array.isArray(value)) {
+        for (const v of value) findIndexReactiveValues(v, out);
+        return out;
+    }
+    if (typeof value === 'object') {
+        for (const v of Object.values(value as Record<string, unknown>)) findIndexReactiveValues(v, out);
+    }
+    return out;
+}
+
+function findIndexReactiveValuesInOrigin(origin: ShapeOriginData | undefined, out: ReactiveValue[] = []): ReactiveValue[] {
+    if (!origin) return out;
+    if (origin.type === 'smart') {
+        findIndexReactiveValues(origin.args, out);
+    } else if (origin.type === 'module') {
+        const walkModule = (m: ShapeModuleData | string | undefined) => {
+            if (!m || typeof m === 'string') return;
+            findIndexReactiveValues(m.args, out);
+            findIndexReactiveValues(m.kwargs, out);
+            if (m.shape && typeof m.shape !== 'string') walkModule(m.shape);
+        };
+        walkModule(origin.module);
+    }
+    return out;
+}
+
+/** row/col dimensions available for the picked lattice, from its own cell_positions metadata. */
+function latticeDims(cellPositions: [number, number, number][] | undefined): { nrows: number; ncols: number } | null {
+    if (!cellPositions || cellPositions.length === 0) return null;
+    let maxRow = 0, maxCol = 0;
+    for (const [r, c] of cellPositions) {
+        if (r > maxRow) maxRow = r;
+        if (c > maxCol) maxCol = c;
+    }
+    return { nrows: maxRow + 1, ncols: maxCol + 1 };
+}
+
 const CP_KEY = 'create-pattern-panel-last';
 function lsGetCP(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(CP_KEY) ?? 'null') ?? {}; } catch { return {}; }
@@ -128,6 +181,7 @@ const sectionStyle: React.CSSProperties = {
 export default function CreatePatternPanel({
     shapeEntries,
     shapesData,
+    getLatticeCellPositions,
     defaultLattice,
     defaultModuleLabel,
     shapeLayers = [],
@@ -463,6 +517,42 @@ export default function CreatePatternPanel({
                         Select a shape as lattice to enable preview
                     </div>
                 )}
+                {/* Valid-range hint for any rel:'index' reactive input used by the face elements in
+                    this pattern, now that a real lattice (with real dimensions) is picked — the
+                    row/col/cell index range isn't knowable earlier, while editing the shape itself,
+                    since which lattice it'll end up in isn't decided yet at that point. */}
+                {lattice !== BACKGROUND_LATTICE && (() => {
+                    const dims = latticeDims(getLatticeCellPositions?.(lattice));
+                    if (!dims) return null;
+                    const found: ReactiveValue[] = [];
+                    for (const id of repetition) {
+                        const entry = shapesData[id];
+                        if (entry && 'origin' in entry) findIndexReactiveValuesInOrigin(entry.origin, found);
+                    }
+                    if (found.length === 0) return null;
+                    const subtypes = new Set(found.map(v => (v.subtype as string) ?? 'row_col_index'));
+                    // row_col_index resolves to a (row, col) TUPLE, not a scalar -- no single
+                    // lb/ub range applies to it (its two components each have their own range,
+                    // shown separately below); only scalar subtypes get a flat range hint.
+                    const rangeFor = (subtype: string): string | null => {
+                        if (subtype === 'row_index') return `0 to ${dims.nrows - 1}`;
+                        if (subtype === 'col_index') return `0 to ${dims.ncols - 1}`;
+                        if (subtype === 'cell_index') return `0 to ${dims.nrows * dims.ncols - 1}`;
+                        return null;
+                    };
+                    const parts = [...subtypes].map(st => {
+                        if (st === 'row_col_index') return `row_col_index → row 0 to ${dims.nrows - 1}, col 0 to ${dims.ncols - 1}`;
+                        const r = rangeFor(st);
+                        return r ? `${st} ${r}` : null;
+                    }).filter((s): s is string => s !== null);
+                    if (parts.length === 0) return null;
+                    return (
+                        <div style={{ fontSize: '0.7rem', color: '#0f766e', marginTop: '4px', background: '#f0fdf4', borderRadius: '3px', padding: '3px 6px' }}>
+                            Lattice is {dims.nrows}×{dims.ncols} ({dims.nrows * dims.ncols} cells). Index-based reactive input range{parts.length > 1 ? 's' : ''}:{' '}
+                            {parts.join('; ')} — set easing lb/ub to match.
+                        </div>
+                    );
+                })()}
             </div>
 
             {/* Face Elements */}

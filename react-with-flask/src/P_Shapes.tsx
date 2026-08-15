@@ -6351,6 +6351,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 <CreatePatternPanel
                                     shapeEntries={shapeEntries}
                                     shapesData={shapesDataForPattern}
+                                    getLatticeCellPositions={(id: string) => latticeCellPositionsByShapeIdRef.current[id]}
                                     defaultLattice={lastLatticeId}
                                     defaultModuleLabel={lastModuleId}
                                     shapeLayers={shapesLayerOptions}

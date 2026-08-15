@@ -244,9 +244,8 @@ function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v
     };
 
     return (
-        <>  
-        <StartValueFactorForm value={value} onChange={onChange} />
-        <div className="border-top pt-2 mt-1">
+        <>
+        <div>
             <div className="d-flex align-items-center gap-2 mb-2">
                 <span style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                     Easing function
@@ -300,6 +299,12 @@ function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v
                         style={{ fontSize: '0.73rem', width: '5rem' }} />
                 </div>
             ))}
+        </div>
+        {/* Start value / Factor last — matches the actual pipeline order (output = start_val +
+            factor * eased_result), so they visually sit downstream of the lb/ub + easing choice
+            they depend on, instead of appearing to be an independent, earlier step. */}
+        <div className="border-top pt-2 mt-1">
+            <StartValueFactorForm value={value} onChange={onChange} />
         </div>
         </>
     );

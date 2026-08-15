@@ -7,7 +7,8 @@ trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is de
 short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
-- ❓ Reactive-input easing: how does the user know a reactive value's actual min/max range to set sensible easing bounds (e.g. is a "color difference penalty" min 0 / max 763, or something else)? Right now nothing surfaces the real range per `rel`/`subtype`/`metric` combination — asking the user to guess/measure it themselves is too much. Needs either an auto-computed range shown in the UI, or documented typical ranges per reactive-input type.
+- ❓ new | Found while building the range hint below: raw reactive values (row_index, rgb distance, etc.) are fed straight into easing functions as `progress` — but every `progress_easing.py` function (`linear_transformer`, `ease_in_quad`, ...) assumes its input is already in `[0,1]` (e.g. `progress ** 2`, `floor(progress * steps)`). There's no normalization step converting a raw value like row_index=17 into a 0–1 progress before easing runs, so today `lb`/`ub` only rescale the *output* of the eased curve, not the *input* — a raw index outside [0,1] would blow up any non-linear easing function's shape. Is this intentional (user is expected to pre-normalize via lb/ub some other way I'm missing), or a real gap that needs a normalization step added before `easing_fun(zonal_stat, ...)`? | Is there an existing normalization step I'm missing, or does raw-value-to-[0,1] normalization need to be added to the pipeline? |
+- new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.
 - a long time ago i had a very concrete plan on how to easily introduce repetition styles for our pattern. Do you still find traces of that? its concerned with in which pattern our motif repeats (e.g. alternating between two motives, or rotating, mirrored). Ultimately this should cover all 17 wallpaper groups. Check what you can find here.
 - the stuff we currently do with the bounding box and smart shapes - that they work natively in the smart shapes world - i also want the same to be true for modules. Here they will be just chained to the end. and if multiple actions of the same type follow each other in a chain (roate +20deg, rotate +30 deg) they can be summarized (rotate+50deg). Implement as far as you can.
 - Improved handles for smart shapes — large multi-part request. Bbox-handle scale sync and
@@ -19,6 +20,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
   draggable ring-radius repositioning, tick marks on the anchor-to-concentric-offset line, "+"
   buttons to add a cut/ring at the current largest gap, hover-and-drag repositioning for existing
   cuts, draggable cut-axis endpoints.
+- the transfrom group shall be move to the bottom of the smart shapes input group. Also it misses a small arrow to indicate that its expandable/collapsable 
 
 | # | Item | Notes / what I need from you |
 |---|---|---|
