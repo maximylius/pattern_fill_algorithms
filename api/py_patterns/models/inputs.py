@@ -215,7 +215,7 @@ class Calculation:
             return value
 
         if mode == "random":
-            return self.resolve_randomizer(value)
+            return self.resolve_randomizer(value, context)
 
         if mode == "reactive":
             return self.resolve_reactive(value, context)
@@ -235,14 +235,25 @@ class Calculation:
         return expr
 
     # ---------------------
-    # RESOLVERS (PLACEHOLDER BUT CORRECT SHAPE)
+    # RESOLVERS
     # ---------------------
-    def resolve_randomizer(self, rv):
-        # rv is RandomizerValue
-        return 1  # TODO integrate your backend
+    def resolve_randomizer(self, rv, context=None):
+        # By the time a Calc token reaches here, api.py's apply_classes() has already turned
+        # the raw {__type__: "RandomizerUniform", ...} dict into a real Randomizer instance
+        # (same conversion ShapeModule kwargs go through). Just run it — its own .seed (set
+        # per-instance, e.g. "shape's own random seed") is honored by Randomizer.run/set_seed.
+        from .randomizer import resolveRandomizer
+        return resolveRandomizer(rv, context=context)
 
     def resolve_reactive(self, rv, context):
-        return context.get(str(rv), 0)
+        # rv is a real ReactiveInput instance by this point (see resolve_randomizer's note).
+        # Proper resolution needs a per-cell input_path (path, input_index) that Calculation
+        # doesn't currently receive — same gap as PatternModule's per-cell collision bug
+        # (roadmap 0.8). Falls back to the ReactiveInput's own configured default rather than
+        # crashing or silently returning 0.
+        if isinstance(rv, ReactiveInput):
+            return rv.default
+        return context.get(str(rv), 0) if hasattr(context, 'get') else 0
 
     def resolve_sequence(self, seq):
         return np.array(seq)
