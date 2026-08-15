@@ -104,10 +104,15 @@ not here. Numbering (`section.item`) never changes, even as items move between f
   section added to the props panel (ShapePropsPanel) for editing an already-placed shape's
   transform after the fact. | — |
 | **Data model & architecture (large, deferred)** | | |
-| ❓ 0.6 | Rework the JS shape data structure. | Paired with 2.26 below — tackle the backend rewrite first, or the frontend types independently? |
-| ❓ 2.26 | Full Pydantic/SQLite data-model rewrite (`BaseShape`, dependency graph, SQLite `shapes`/`dependencies` tables, project management). | Confirm you want to start this, and whether now or after other work lands — it's a multi-session undertaking, not attempting without explicit go-ahead. |
+| — | **Data-model/database planning moved to `DATABASE_ROADMAP.md`.** That file now tracks what
+  used to be rows 0.6 ("rework the JS shape data structure"), 2.26 ("full Pydantic/SQLite
+  data-model rewrite"), and the "draft the pattern data infrastructure... store each data type in
+  its own database" item — a background research pass enumerated 15 data types (dumb/smart shapes,
+  modules, lattices, patterns, randomizers, calc, reactive inputs, layers, presets, text/line
+  shapes, ...), their fields, relationships, and persistence status today, plus a "Projects"
+  future-type footnote per your own suggestion. Answer/act on those two ❓s there instead of here
+  once you've had a look. | — |
 | ❓ 0.1 | New "Create Module" page: build/load/modify a module (shape exposing slider inputs). Two bundled proposals: (1) rename "Shape Module"/Chain Module → "Shape Chain" everywhere; (2) a new "Module" concept — a shape with named, semantically-typed input channels (e.g. a 0-100% progress channel controlling thickness). | You said you're not sure anymore — parked as-is, ping whenever it's clearer. |
-| new | Draft the pattern data infrastructure as far as possible: load a pattern by specifying rows/columns + distortion (similar to the lattice input group), with multiple channels for reactive-value input. Individual tile geometry saved as a unit cell (unit-square, unit-regular-hexagon, unit-regular-triangle, or unit-regular-cairo-tile). Also: try to store each data type in its own database, following best practice. LOW priority, related to 0.6/2.26. | — |
 | **Process / testing / infra** | | |
 | new | App sometimes gets slow/unresponsive. **Instrumentation landed** (see CHANGELOG) — lattice load, create-pattern, and draw-a-line log round-trip + server-compute time to the browser console (`[perf] ...`) and `api/api_perf.log`. Needs a Flask restart to pick up the backend half. Once live, use the app normally and check the logs next time it feels slow. | — |
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |
@@ -203,8 +208,10 @@ From auditing `ReactiveInput`/`Randomizer`/`Calculation` in `inputs.py`. 3 of 4 
 
 ## Data structures
 
-The current (not-yet-rewritten — see 0.6/2.26) shape data model, split across frontend and backend.
-Frontend types live in `src/types.ts`; backend in `api/py_patterns/models/`.
+The current (not-yet-rewritten) shape data model, split across frontend and backend. Frontend types
+live in `src/types.ts`; backend in `api/py_patterns/models/`. This is a short primer — for the full
+persistence-focused deep-dive (every data type, fields, relationships, what a DB schema would need),
+see `DATABASE_ROADMAP.md`.
 
 **Frontend — one shape as drawn on the canvas:**
 - `ShapeRecord` (`types.ts`) — `{ id, shapeClass, shapeInstance, label?, layerId?, origin?, skeleton? }`.
