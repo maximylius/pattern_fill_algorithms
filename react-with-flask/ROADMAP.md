@@ -7,8 +7,15 @@ trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is de
 short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
-- curvature seems still broken (spiral instead of circle) for octa-sq lattice, hex lattice, trgl lattice, cairo lattice.  auto curvature is still broken for all incl quad - lattice.
-- i want improved handles for smart shapes. first using the existing handles shall not only update the svg version of the smart shape but also the data version. so changing its scale x and or y should be reflected in the scale attribute of that smart shape (plus maybe a updated anchor coord.) 
+- ~~curvature seems still broken (spiral instead of circle)~~ **Fixed.** hex/trgl/kairo/octa_sq
+  lattices each had their own inline curvature-warp formula (`theta = atan2(y,x) + curvature*r`)
+  instead of reusing the shared `warp_points` helper `quad_lattice.py` already used — that formula
+  spirals (rotates each point proportional to its own distance from the origin) rather than
+  bending into a circle. Also fixed `quad_lattice.py`'s `auto_curvature` formula, which divided by
+  the raw unscaled width sum instead of the actual scaled coordinate units, making curvature
+  ~1500x too strong and collapsing the lattice to a point. Verified visually (all 5 types now
+  render as a proper ring with `auto_curvature=True`) and numerically.
+- i want improved handles for smart shapes. first using the existing handles shall not only update the svg version of the smart shape but also the data version. so changing its scale x and or y should be reflected in the scale attribute of that smart shape (plus maybe a updated anchor coord.). same for rotation and skewness. i will be a challenge to keep it 100% in sync but thats the goal. Also the rings shall become visible in a different color when the shape is selected. and the usere should be allowed to reposition that ring by dragging it between the the ring center and the max radius allowed (so if concentric offset is 0,0 and we are in the circle family the user could drag the ring radius anywhere between 0 at the center and 1 at the circle boundary or beyond it. its a bit harder to understand for when the concentric offset is not 0,0 but well get to it.). Also dragging the concentric offset point the line from anchor to offset point should have tickmarks at the position where the rings that exists for this shapes have their centroids. also at a height half way between y height of the skewness handle and the bounding box on the 25% left mid there should be a plus with symbol for cuts to add new cuts and on the 75% right mid a plus with a symbol to add new rings. the cuts and rings will be added to the positon where currently the largest gap is (i.e. cuts or rings currenlty are [0,0.5,0.75] then new cut or ring is added ad 0.25). These cuts or rings can be hovered over and be dragged to the position where you want them to be. also you can adjust the cut axis and the cut end points at the outer boundary of the shape to adjust the cut angles.
 
 | # | Item | Notes / what I need from you |
 |---|---|---|
