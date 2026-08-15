@@ -217,9 +217,26 @@ export class SvgNestedGroupShape {
         this._buildDOM(cells);
     }
 
-    private _buildDOM(cells: PatternCell[]): void {
+    /** While "locked" (the default — matches the same lock/unlock concept as any other
+     *  multi-part shape), a pattern with hundreds of cells renders as ONE merged multi-subpath
+     *  <path> instead of one <g>+<path> per cell — hundreds of separate DOM elements measurably
+     *  hurt paint/hit-test performance for no benefit while the whole pattern is meant to move as
+     *  a single unit anyway (same reasoning already applied to the lattice background preview in
+     *  `SvgGrid`/`handleInsertLatticeAsDumbShapes`). Only actually explodes into the real
+     *  per-cell <g> structure when explicitly unlocked — `Ungroup` (`ungroupShape` in
+     *  P_Shapes.tsx) already reads `.cells` directly rather than walking the DOM, so it works
+     *  unchanged regardless of which representation is currently rendered. */
+    private _buildDOM(cells: PatternCell[], exploded: boolean = false): void {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (this._outerGroup as any).clear();
+        if (!exploded) {
+            const d = cells.flatMap(c => c.rings).length > 0 ? ringsToPathD(cells.flatMap(c => c.rings)) : 'M 0 0 Z';
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const p = (this._outerGroup as any).path(d);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (p as any).attr('fill-rule', 'evenodd');
+            return;
+        }
         for (const cell of cells) {
             if (cell.rings.length === 0) continue;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
