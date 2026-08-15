@@ -9,7 +9,8 @@ import traceback
 import time
 import threading
 from functools import wraps
-from shapely.geometry import Polygon, MultiPolygon, LinearRing
+from shapely.geometry import Polygon, MultiPolygon, LinearRing, LineString
+from shapely.ops import split as shapely_split
 from api.py_patterns.models.shape_operations import (
     ext_buffer, 
     ext_simplify, 
@@ -1122,6 +1123,104 @@ def subtract_hole():
     except Exception as e:
         import traceback
         print(f"[ERROR] Hole subtraction failed: {e}", file=sys.stderr)
+        print(traceback.format_exc(), file=sys.stderr)
+        return jsonify({'error': str(e), 'type': type(e).__name__}), 500
+
+
+@app.route('/api/split-path', methods=['POST'])
+def split_path():
+    """Cut each given shape's polygon(s) along an open LineString (a finalized Vector Path)
+    using shapely.ops.split -- the Roadmap "Vector Path as a subtract/split shape" core
+    deliverable: a line that fully crosses a polygon's boundary splits it into two (or more)
+    separate polygons, rather than the polygon-vs-polygon hole subtraction /api/subtract-hole
+    does.
+
+    Request: {shapes: [{shapeId, rings}], path: [[x,y], ...]} (rings in the same
+    [exterior, hole1, ...] / {exterior, holes} formats rings_to_polygon already accepts).
+
+    Response: {results: [{shapeId, split: bool, pieces?: [[[exterior, hole1, ...]], ...]}]}
+    -- one entry per input shape. When split is true, `pieces` is a list of resulting
+    polygon pieces, each already in geom_to_coords' [[exterior, hole1, ...]] format so the
+    frontend can feed it straight into backendPolygonsToRings() to build one new shape per
+    piece. A shape whose polygon(s) the path never actually crosses (touches/misses, or only
+    clips a corner without entering-and-exiting through the boundary) comes back with
+    split: false and is left untouched by the caller.
+
+    Note on shapes with multiple disjoint polygon parts (holes aside -- see rings_to_polygon):
+    every resulting piece (both the parts the line actually cut, and any of the shape's other
+    parts that the line never touched) is returned as its own separate piece/shape. For the
+    common case of a single-polygon shape this is exactly "split into two"; for a multi-part
+    shape it also fans out untouched parts into their own shapes -- a reasonable v1 tradeoff
+    documented here rather than silently surprising, since re-merging the untouched parts back
+    into one shape would need shape-level (not polygon-level) bookkeeping this route doesn't have.
+    """
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({'error': 'No JSON data provided'}), 400
+
+        shapes_data = data.get('shapes', [])
+        path_points = data.get('path', [])
+
+        if not path_points or len(path_points) < 2:
+            return jsonify({'error': 'Split path must have at least 2 points'}), 400
+
+        cut_line = LineString(path_points)
+        if not cut_line.is_valid or cut_line.length == 0:
+            return jsonify({'error': 'Split path is degenerate'}), 400
+
+        results = []
+
+        for shape_data in shapes_data:
+            shape_id = shape_data.get('shapeId')
+            rings = shape_data.get('rings', [])
+
+            polygons = []
+            for ring in rings:
+                p = rings_to_polygon(ring)
+                if p is not None and not p.is_empty:
+                    polygons.append(p)
+
+            if not polygons:
+                results.append({'shapeId': shape_id, 'split': False})
+                continue
+
+            pieces = []
+            any_split = False
+
+            for poly in polygons:
+                try:
+                    if not cut_line.intersects(poly.exterior):
+                        # Line never crosses this part's boundary -- nothing to split.
+                        pieces.append(poly)
+                        continue
+                    split_result = shapely_split(poly, cut_line)
+                    parts = [g for g in split_result.geoms if not g.is_empty and g.area > 1e-9 and isinstance(g, (Polygon, MultiPolygon))]
+                    if len(parts) <= 1:
+                        # Line touched the boundary (or only clipped a corner) without actually
+                        # cutting the polygon into 2+ separate pieces -- leave it whole.
+                        pieces.append(poly)
+                        continue
+                    any_split = True
+                    pieces.extend(parts)
+                except Exception as e:
+                    print(f"Error splitting polygon: {e}", file=sys.stderr)
+                    pieces.append(poly)
+
+            if not any_split:
+                results.append({'shapeId': shape_id, 'split': False})
+                continue
+
+            results.append({
+                'shapeId': shape_id,
+                'split': True,
+                'pieces': [geom_to_coords(piece) for piece in pieces if not piece.is_empty],
+            })
+
+        return jsonify({'results': results})
+    except Exception as e:
+        import traceback
+        print(f"[ERROR] Split path failed: {e}", file=sys.stderr)
         print(traceback.format_exc(), file=sys.stderr)
         return jsonify({'error': str(e), 'type': type(e).__name__}), 500
 

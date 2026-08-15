@@ -1782,7 +1782,26 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 if (points.length > 0) {
                     e.preventDefault();
                     if (points.length >= minPoints) {
-                        if (substractMode && !isVectorPath) {
+                        if (substractMode && isVectorPath) {
+                            // Vector Path finalized in subtract mode: use it as a SPLIT cut
+                            // (shapely.ops.split via /api/split-path) against every shape whose
+                            // bounding box the path crosses, rather than leaving it as a plain
+                            // decorative line-shape. Mirrors the bounding-box affected-shape scan
+                            // performHoleSubtraction's callers use below.
+                            const pathBounds = getPathBoundingBox(points);
+                            const affectedShapeIds: ShapeId[] = [];
+                            for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                                if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                                const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
+                                if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
+                                    affectedShapeIds.push(shapeId as ShapeId);
+                                }
+                            }
+                            if (affectedShapeIds.length > 0) {
+                                performPathSplit(affectedShapeIds, points);
+                            }
+                            fadeOutAndRemove(poly!.node as unknown as Element);
+                        } else if (substractMode && !isVectorPath) {
                             const pathBounds = getPathBoundingBox(points);
                             const affectedShapeIds: ShapeId[] = [];
                             for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
@@ -1803,7 +1822,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                         }
                     }
-                    if (isVectorPath || !substractMode || points.length < minPoints) stopDrawing(poly);
+                    if (!substractMode || points.length < minPoints) stopDrawing(poly);
                     poly = null;
                     points = [];
                 } else {
@@ -1853,8 +1872,26 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             const handleMouseUp = (e: MouseEvent) => {
                 if (!poly || points.length === 0) { poly = null; points = []; return; }
                 if (points.length >= 2) {
-                    if (!shapeType.includes('selection')) cleanRedoStack();
-                    createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
+                    if (substractMode) {
+                        // Drag-drawn Vector Path finalized in subtract mode -- same SPLIT-by-line
+                        // behavior as the click-mode branch above, see performPathSplit.
+                        const pathBounds = getPathBoundingBox(points);
+                        const affectedShapeIds: ShapeId[] = [];
+                        for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                            if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                            const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
+                            if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
+                                affectedShapeIds.push(shapeId as ShapeId);
+                            }
+                        }
+                        if (affectedShapeIds.length > 0) {
+                            performPathSplit(affectedShapeIds, points);
+                        }
+                        fadeOutAndRemove(poly.node as unknown as Element);
+                    } else {
+                        if (!shapeType.includes('selection')) cleanRedoStack();
+                        createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
+                    }
                 } else {
                     stopDrawing(poly);
                 }
@@ -3552,6 +3589,113 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         } catch (error) {
             console.error('Hole subtraction fetch error:', error);
             setApiError(`Hole subtraction failed: ${error}`);
+        }
+    };
+
+    // Roadmap "Vector Path as a subtract shape actually splits a polygon" -- unlike
+    // performHoleSubtraction (a polygon-vs-polygon boolean difference, cutting a hole), this
+    // cuts each affected shape's polygon along the drawn line via /api/split-path (shapely.ops.
+    // split server-side) and replaces the original shape with one new shape per resulting
+    // piece. Called from the vector-path finalize branches below when substractMode is active.
+    const performPathSplit = async (shapeIds: ShapeId[], pathPoints: Point[]) => {
+        if (!drawInstance.current) return;
+        try {
+            const shapesToSplit = shapeIds.map(id => ({
+                shapeId: id,
+                rings: shapesRef.current[id]?.shapeInstance.rings
+            }));
+
+            const response = await fetch('/api/split-path', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ shapes: shapesToSplit, path: pathPoints })
+            });
+
+            if (!response.ok) {
+                setApiError(`Path split failed: ${await extractApiErrorMessage(response)}`);
+                return;
+            }
+
+            const data = await response.json();
+            if (data.error) {
+                setApiError(`Path split error: ${data.error}`);
+                return;
+            }
+
+            const removedRecords: ShapeRecord[] = [];
+            const addedRecords: ShapeRecord[] = [];
+            const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
+
+            for (const result of (data.results ?? [])) {
+                if (!result.split || !result.pieces?.length) continue;
+                const shapeId = result.shapeId as ShapeId;
+                const origRecord = shapesRef.current[shapeId];
+                if (!origRecord) continue;
+
+                removedRecords.push(origRecord);
+
+                (result.pieces as number[][][][][]).forEach((piecePolygons, i) => {
+                    const rings = backendPolygonsToRings(piecePolygons);
+                    if (rings.length === 0) return;
+                    const instance = createSvgShape(getActiveContainer(), rings);
+                    (instance.node as SVGElement).classList.add(origRecord.shapeClass);
+                    const newId = `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}` as ShapeId;
+                    addHoverListeners(instance, newId);
+                    const label = nextShapeLabel(`${(origRecord.label ?? toDefaultLabel(origRecord.shapeClass)).replace(/ \d+$/, '')} Split`, usedLabels);
+                    usedLabels.push(label);
+                    addedRecords.push({ id: newId, shapeClass: origRecord.shapeClass, shapeInstance: instance, label, layerId: origRecord.layerId });
+                });
+            }
+
+            if (addedRecords.length === 0) return;
+
+            cleanRedoStack();
+            for (const rec of removedRecords) {
+                rec.shapeInstance.hide();
+                delete shapesRef.current[rec.id];
+            }
+            for (const rec of addedRecords) {
+                shapesRef.current[rec.id] = rec;
+            }
+            setShapes(prev => {
+                const next = { ...prev };
+                for (const rec of removedRecords) delete next[rec.id];
+                for (const rec of addedRecords) next[rec.id] = rec;
+                return next;
+            });
+
+            pushUndoableAction({
+                label: 'SPLIT_PATH',
+                undo: () => {
+                    for (const rec of addedRecords) rec.shapeInstance.hide();
+                    for (const rec of removedRecords) {
+                        rec.shapeInstance.show();
+                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
+                    }
+                    setShapes(prev => {
+                        const next = { ...prev };
+                        for (const rec of addedRecords) delete next[rec.id];
+                        for (const rec of removedRecords) next[rec.id] = rec;
+                        return next;
+                    });
+                },
+                redo: () => {
+                    for (const rec of removedRecords) rec.shapeInstance.hide();
+                    for (const rec of addedRecords) {
+                        rec.shapeInstance.show();
+                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
+                    }
+                    setShapes(prev => {
+                        const next = { ...prev };
+                        for (const rec of removedRecords) delete next[rec.id];
+                        for (const rec of addedRecords) next[rec.id] = rec;
+                        return next;
+                    });
+                },
+            });
+        } catch (error) {
+            console.error('Path split fetch error:', error);
+            setApiError(`Path split failed: ${error}`);
         }
     };
 

@@ -358,8 +358,15 @@ export function computeLinePolygon(path: Point[], ts: number[], opts: any, tipCa
     const startAngle = Math.atan2(path[1][1]-path[0][1], path[1][0]-path[0][0]);
     const startExt = lut[(Math.round(startAngle * 180 / Math.PI) + 360) % 360];
 
-    const rStart = opts.roundStart ?? 0;
-    const rEnd = opts.roundEnd ?? 0;
+    // Solid strokes (the default lineStyle) never go through getDashSegments -- drawStyledLine's
+    // solid branch calls computeLinePolygon directly, so opts.roundStart/roundEnd are simply never
+    // set for them (only per-dash-segment options set these, for dashed/dashed-dotted/custom line
+    // styles). That left every solid-line brush stroke with a hard-flat cap regardless of tipShape,
+    // which reads as "the round tip randomly doesn't show up" since it's actually never showing up
+    // for the (default) solid case at all -- default to a fully round cap (1) instead of flat (0)
+    // so a round tipShape actually renders round-capped, matching what a "brush" tip implies.
+    const rStart = opts.roundStart ?? 1;
+    const rEnd = opts.roundEnd ?? 1;
 
     // KORREKTUR: Reihenfolge der Argumente prüfen (muss zur Definition von getCap passen)
     // Wenn getCap so definiert ist: (p, tip, start, end, factor, isStart, n)
