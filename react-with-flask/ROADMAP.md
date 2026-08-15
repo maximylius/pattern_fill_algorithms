@@ -7,14 +7,6 @@ trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is de
 short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
-- ~~curvature seems still broken (spiral instead of circle)~~ **Fixed.** hex/trgl/kairo/octa_sq
-  lattices each had their own inline curvature-warp formula (`theta = atan2(y,x) + curvature*r`)
-  instead of reusing the shared `warp_points` helper `quad_lattice.py` already used — that formula
-  spirals (rotates each point proportional to its own distance from the origin) rather than
-  bending into a circle. Also fixed `quad_lattice.py`'s `auto_curvature` formula, which divided by
-  the raw unscaled width sum instead of the actual scaled coordinate units, making curvature
-  ~1500x too strong and collapsing the lattice to a point. Verified visually (all 5 types now
-  render as a proper ring with `auto_curvature=True`) and numerically.
 - Improved handles for smart shapes — large multi-part request, first part started:
   1. **Bbox-handle resize → data sync: first pass done, not fully live-verified.** Corner/edge
      resize now also updates the smart shape's own `scale_x`/`scale_y` args (not just the SVG),
@@ -45,29 +37,6 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | **Smart shapes** | | |
 | new | `circle_segments` currently collapses to 0° instead of supporting a full 360° segment — fix that, then reconsider removing it now that `circle_sectors` also has cuts (kept for now — gives a "single sector circle" `circle_sectors` can't cleanly express). | — |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. Cut lines visible when smart shape is selected, endpoints adjustable (angle + cut position), full cut line draggable along the cut axis. | — |
-| — | ~~`ngon` clip argument, draggable concentric-offset, points drift during pan~~ **All three done.** `clip` added to `ngon.py` (same intersect-against-true-outer-boundary behavior as the circle family, verified directly — `clip=False` overshoots past the true bounds, `clip=True` correctly constrains). The "no draggable concentric-offset point" turned out to already work — the generic offset-marker mechanism in `SmartShapeForm.tsx` isn't shape-restricted and already picks up `concentric_offset_x/y` for any shape that declares them, ngon included; verified live (2 marker circles render). The real bug was the pan-drift: `SmartShapeForm.tsx`'s offset-marker position formula added the live `viewBoxCenter` on top of the offset, but the actual shape geometry is always placed at world `(0,0) + anchor` with no `viewBoxCenter` translation applied anywhere (confirmed directly via `getBBox()`) — so panning moved the marker away from the shape it was supposed to sit on. Removed `viewBoxCenter` from the formula; verified live that markers now track the shape's true world position through a real pan. Also fixed a bug this exposed: the marker's `onMouseDown` didn't filter by mouse button, so a middle-click-to-pan gesture starting on top of a marker (e.g. the anchor marker at world (0,0), a common insert spot) got hijacked into a marker-drag instead of panning — now left-button-only, middle-click falls through.
-| — | ~~`circle_rays`/`circle_sectors` missing `circle_segments`'s advanced cut logic~~ **Fixed —
-  correction of an earlier wrong "already works" claim in this same session.** The backend logic
-  (`@apply_linear_cuts`) genuinely did already work — but you correctly pushed back that the
-  params never showed up in the Smart Shapes panel UI at all, and that turned out to be the real
-  bug: `get_detailed_params()` called `inspect.unwrap(func)`, which strips straight past every
-  decorator layer down to the raw undecorated function, silently discarding *every*
-  decorator-injected param for any shape that doesn't declare that name itself — not just
-  `cuts`/`cut_angles`, but `rotation`/`scale_x`/`scale_y`/`skew_x`/`skew_y`/`buffer` too (`ngon`
-  only looked fine because it happens to declare `scale_x`/`cuts` itself). Fixed by reading
-  `param.annotation` straight off the already-correctly-resolved signature instead of
-  cross-referencing `get_type_hints` by name. Verified directly (`cuts`/`rotation` now present for
-  `circle_rays`/`circle_sectors`) and confirmed no regression across all 10 smart shapes + 12
-  lattices. **Also, per your feedback while this was in progress**: removed the redundant
-  `offset_x`/`offset_y` from `apply_geom_transforms` (every shape already has its own
-  `anchor_x`/`anchor_y`, standardized on that) and the shared `origin` fallback param (each of
-  `rotation_origin`/`scale_origin`/`skew_origin` now defaults to `'center'` independently, no
-  shared indirection). Frontend (`SmartShapeForm.tsx`) now renders `scale_x`/`scale_y` and
-  `skew_x`/`skew_y` as one row each instead of two, with their `*_origin` pivot selector attached
-  to the same row (`rotation`'s origin selector attached to its own row the same way). Verified
-  live after a Flask restart: `cuts`/`rotation` render, `Scale`/`Skew` each show as one grouped
-  row with an origin dropdown (3 total: rotation/scale/skew), `offset_x`/`offset_y`/`origin`/bare
-  `scale_x`/`skew_x` rows are gone. | — |
 | **Chain modules & shape operations** | | |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. Confirmed wanted, seed-reuse first. Diagnosed: `PatternModule.build()` claims cell 0 uses the element's natural seed but doesn't — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend, and cell 0 isn't even the lattice's geometric center (`centered_index` is never consulted). Needs (a) frontend sending the live-preview element's actual seed, (b) `PatternModule` using `centered_index`. Blocked on 0.8 landing first. | — |
