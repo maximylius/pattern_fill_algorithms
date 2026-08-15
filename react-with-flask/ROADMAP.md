@@ -41,11 +41,10 @@ not here. Numbering (`section.item`) never changes, even as items move between f
   `rotation_origin`/`scale_origin`/`skew_origin` now defaults to `'center'` independently, no
   shared indirection). Frontend (`SmartShapeForm.tsx`) now renders `scale_x`/`scale_y` and
   `skew_x`/`skew_y` as one row each instead of two, with their `*_origin` pivot selector attached
-  to the same row (`rotation`'s origin selector attached to its own row the same way). **Not yet
-  live-verified in the browser** — the running Flask dev server hadn't picked up the backend edit
-  by the time this was written (same "Flask reload staleness" issue noted earlier this session);
-  confirmed correct via direct Python execution instead. Worth a quick visual check after your
-  next restart. | — |
+  to the same row (`rotation`'s origin selector attached to its own row the same way). Verified
+  live after a Flask restart: `cuts`/`rotation` render, `Scale`/`Skew` each show as one grouped
+  row with an origin dropdown (3 total: rotation/scale/skew), `offset_x`/`offset_y`/`origin`/bare
+  `scale_x`/`skew_x` rows are gone. | — |
 | **Chain modules & shape operations** | | |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. Confirmed wanted, seed-reuse first. Diagnosed: `PatternModule.build()` claims cell 0 uses the element's natural seed but doesn't — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend, and cell 0 isn't even the lattice's geometric center (`centered_index` is never consulted). Needs (a) frontend sending the live-preview element's actual seed, (b) `PatternModule` using `centered_index`. Blocked on 0.8 landing first. | — |
@@ -54,7 +53,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | ❓ 1.12 | Think through where randomness scaling should apply. | Same discussion as 0.8 — your "seed lives on the shape" answer covers this too. |
 | new | Nested modal randomizer/reactive/calc/sequence inputs: their own inputs should again be able to be randomizer/reactive/calc. In `calc`, be able to reference a shape's own seed (e.g. seed = smart shape's random seed + row_col_index). Nested modals should visually offset/stack so it's clear you're in a nested modal. **Blocked on 0.8's sub-question #4 above** (`Calculation.resolve_randomizer`/`resolve_reactive` scope) — flagging, not implementing yet. | — |
 | **Drawing tools & canvas interaction** | | |
-| new | True one-way lines (not closed polygons) for laser-cutting. Answer received: represent as a true Shapely `LineString`, not a polygon, with a distinct visual style (dashed, red). Not yet implemented — real data-model addition (new shape kind, new SVG rendering, new backend serialization). | — |
+| new | True one-way lines (not closed polygons) for laser-cutting. Answer received: represent as a true Shapely `LineString`, not a polygon, with a distinct visual style (dashed, red). Not yet implemented — real data-model addition (new shape kind, new SVG rendering, new backend serialization). | well you are right in py it needs to be a LineString. Go ahead and implement it. |
 | new | **Vector Path / Split Path / Brush system** — the single largest item left. Rename Draw Line → "Brush". New "Vector Path" tool: true 1D lines (not polygons), usable as a subtract shape to split polygons. New "Split Path" mode (below Erase) with an "Add Nodes" toggle (on = split nodes get added to the path). Snapping to another path's terminal node when drawing near one. **Answered — go ahead**: build a first pass, keep iterating until you're happy with it. | — |
 | new | All tools (draw-outline, brush, Vector Path, simple shapes, selection-tools) should support both drag mode and click mode via one toggle at the bottom of the toolbar, replacing the current nested per-tool menus for this. | — |
 | new | Vanishing point / concentric offset UI polish: connect both points to their anchor with a line, make markers ~2x bigger. Anchor point gets an Anchor icon; concentric offset gets a buffer/rings icon; vanishing point gets a "V" icon (narrow tip at the vanishing point, open end toward the anchor). Show the ring borders live while dragging the concentric offset point. | — |
