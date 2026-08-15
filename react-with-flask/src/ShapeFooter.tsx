@@ -92,6 +92,3 @@ export default function ShapeFooter({
         </ZoomProvider>
     );
 }
-
-// Export useZoom hook from ZoomInput
-export { useZoom } from './ZoomInput';

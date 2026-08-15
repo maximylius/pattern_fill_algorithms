@@ -1,19 +1,7 @@
-import { useEffect, useState, createContext, useContext, ReactNode, memo, useCallback, useMemo } from 'react';
+import { useEffect, useState, ReactNode, memo, useCallback, useMemo } from 'react';
 import { OverlayTrigger, Tooltip, Button } from 'react-bootstrap';
 import { FaExpand } from 'react-icons/fa';
-
-interface ZoomContextType {
-    zoom: number;
-    setZoom: (zoom: number | ((prev: number) => number)) => void;
-}
-
-const ZoomContext = createContext<ZoomContextType | undefined>(undefined);
-
-export function useZoom() {
-    const context = useContext(ZoomContext);
-    if (!context) throw new Error('useZoom must be used within ZoomProvider');
-    return context;
-}
+import { ZoomContext, useZoom, type ZoomContextType } from './zoomContext';
 
 /** ZoomProvider mounts inside ShapeFooter, below the canvas in the component tree -- P_Shapes.tsx
  *  itself can't call useZoom() directly since it isn't a descendant. Rendered as a ShapeFooter
