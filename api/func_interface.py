@@ -312,6 +312,19 @@ def get_default_params_for_funcs_from_module(module, names_to_check=[], ignore_n
     }
 
 
+def get_progress_easing_descriptions():
+    """Docstring per easing function (trimmed/dedented), keyed by func_name -- lets the frontend
+    show what a function actually does (e.g. 'bias_transformer') as a tooltip, since the function
+    name alone isn't self-explanatory."""
+    import inspect
+    import py_patterns.progress_easing as progress_easing
+    return {
+        func_name: (inspect.getdoc(progress_easing.__dict__[func_name]) or '').strip()
+        for func_name in get_funcs_from_module(progress_easing, [], True, ['_'])
+        if inspect.isfunction(progress_easing.__dict__[func_name])
+    }
+
+
 def get_default_params_for_funcs_from_progress_easing(kwargs: dict = {}, n_steps: int = 100):
     import py_patterns.progress_easing as progress_easing
     return {

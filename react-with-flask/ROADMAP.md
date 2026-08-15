@@ -108,8 +108,19 @@ be a real issue (also in CHANGELOG). These are the genuine remaining items:
 From auditing `ReactiveInput`/`Randomizer`/`Calculation` in `inputs.py`. 3 of 4 answered:
 1. **Answered: share one easing config.** For `rel="index"`/`"coords"` with subtype
    `row_col_index`/`xy`, the two components (row+col, or x+y) sharing one `easing_fun`/
-   `easing_kwargs`/`start_val`/`factor` is fine as-is. Follow-up still open: add a hover tooltip on
-   the easing-function section explaining how it works.
+   `easing_kwargs`/`start_val`/`factor` is fine as-is. Follow-up: **done** — the general "how this
+   pipeline works" tooltip already existed (`EASING_TOOLTIP` in `ReactivePicker.tsx`, must have
+   landed earlier this session); added the missing per-function piece — an `EASING_DESCRIPTIONS`
+   map, shown as each dropdown option's `title` and as a tooltip on the current selection, so
+   "Bias"/"Elastic"/"Bell" etc. are self-explanatory instead of just names. `tsc` clean; not
+   live-verified via Playwright (reaching this nested reactive-picker modal needs a multi-step
+   click path — add op → mode → Reactive → row_col_index — not worth the time for a static-string
+   tooltip using the exact same `OverlayTrigger`/`title` pattern already verified elsewhere this
+   session). Also added a backend `/api/load-interface/progress-easing/descriptions` endpoint and
+   wired it into the separate `EasingPicker.tsx` component for when/if that gets mounted somewhere
+   — worth noting **`EasingPicker.tsx` is currently unused/unmounted anywhere in the app** (only
+   `ReactivePicker.tsx`'s own inline `EasingSection` is actually live), found while tracking this
+   down.
 2. **Answered: current behavior is correct.** `anchor`'s behavior ("row/col/x/y minus anchor, then
    `start_val + factor * (that)`") is correct as-is.
 3. **Answered: seed lives on the shape.** Shapes have their own seed field, not

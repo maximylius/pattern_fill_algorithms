@@ -40,6 +40,22 @@ export const EASING_LABELS: Record<string, string> = {
     bell: 'Bell',
 };
 
+// Per-function description, shown as each <option>'s title and as a tooltip on the currently
+// selected one -- separate from the general "how this pipeline works" tooltip above the select,
+// which explains the 3-step pipeline as a whole, not what each individual curve shape does.
+export const EASING_DESCRIPTIONS: Record<string, string> = {
+    linear: 'Straight line — output scales directly with progress, no curve.',
+    ease_in_quad: 'Starts slow, accelerates (parabola) — output stays low for most of the range then rises sharply near the end.',
+    ease_out_quad: 'Starts fast, decelerates — output rises sharply at first then flattens out near the end.',
+    ease_in_out_sine: 'Smooth start and smooth end (S-curve) — eases in, moves fastest through the middle, eases out.',
+    exponential: 'Extreme rise near the end — near-zero for most of the range, then shoots up (good for zoom/growth effects).',
+    step: 'Turns the smooth 0-1 input into fixed discrete steps (a staircase) — set how many steps.',
+    power: 'Adjustable curvature via an exponent — exponent < 1 is a quick start, > 1 a slow start, = 1 is linear.',
+    bias: "Shifts the curve's center of gravity (skewness) — low bias rises very early, high bias rises very late.",
+    elastic: 'Rubber-band overshoot effect near the end — set how strong the overshoot/settle is via intensity.',
+    bell: 'Bell curve (Gaussian) — highest in the middle (50% progress), lowest at both ends. Set the width via spread.',
+};
+
 type EasingExtraParam = { name: string; type: 'int' | 'float'; default: number };
 
 export const EASING_EXTRA_PARAMS: Record<string, EasingExtraParam[]> = {
@@ -240,11 +256,17 @@ function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v
                         </span>
                     </OverlayTrigger>
                 </span>
-                <Form.Select size="sm" value={easing_fun}
-                    onChange={e => setEasing(e.target.value)}
-                    style={{ fontSize: '0.73rem' }}>
-                    {EASING_FUNCTIONS.map(f => <option key={f} value={f}>{EASING_LABELS[f] ?? f}</option>)}
-                </Form.Select>
+                <OverlayTrigger placement="right" overlay={
+                    <Tooltip style={{ maxWidth: '18rem' }}>{EASING_DESCRIPTIONS[easing_fun]}</Tooltip>
+                }>
+                    <Form.Select size="sm" value={easing_fun}
+                        onChange={e => setEasing(e.target.value)}
+                        style={{ fontSize: '0.73rem' }}>
+                        {EASING_FUNCTIONS.map(f => (
+                            <option key={f} value={f} title={EASING_DESCRIPTIONS[f]}>{EASING_LABELS[f] ?? f}</option>
+                        ))}
+                    </Form.Select>
+                </OverlayTrigger>
             </div>
             <div className="d-flex gap-3 mb-2">
                 <div className="d-flex align-items-center gap-1">

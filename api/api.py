@@ -392,6 +392,13 @@ def get_progress_easing_defaults():
     from api.func_interface import get_default_params_for_funcs_from_progress_easing
     return jsonify(get_default_params_for_funcs_from_progress_easing())
 
+@app.route('/api/load-interface/progress-easing/descriptions', methods=['GET'])
+def get_progress_easing_descriptions():
+    """One-line description per easing function, from its docstring -- shown as a tooltip in
+    EasingPicker.tsx so users can tell what e.g. 'bias_transformer' actually does without guessing."""
+    from api.func_interface import get_progress_easing_descriptions
+    return jsonify(get_progress_easing_descriptions())
+
 
 @app.route('/api/progress-easing/values', methods=['POST'])
 def get_progress_easing_values():

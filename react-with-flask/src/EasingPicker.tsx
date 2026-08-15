@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Form } from 'react-bootstrap';
+import { Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 
 type ParamInfo = { default: number | null; type: string };
 type FuncDefaults = Record<string, ParamInfo>;
@@ -20,6 +20,7 @@ interface Props {
 
 export default function EasingPicker({ onChange }: Props) {
   const [allDefaults, setAllDefaults] = useState<AllDefaults | null>(null);
+  const [descriptions, setDescriptions] = useState<Record<string, string>>({});
   const [state, setState] = useState<EasingState>({
     func_name: 'linear_transformer',
     args: {},
@@ -44,6 +45,15 @@ export default function EasingPicker({ onChange }: Props) {
         setState(newState);
         onChangeRef.current?.(newState);
       });
+  }, []);
+
+  // Descriptions are cosmetic (tooltip text) -- fetch independently so a failure here never
+  // blocks the picker itself from working.
+  useEffect(() => {
+    fetch('/api/load-interface/progress-easing/descriptions')
+      .then(r => r.json())
+      .then(setDescriptions)
+      .catch(() => {});
   }, []);
 
   // Fetch defaults at mount; initialize with linear_transformer defaults
@@ -111,18 +121,26 @@ export default function EasingPicker({ onChange }: Props) {
     ([k]) => k !== 'progress'
   );
 
+  const selectEl = (
+    <Form.Select
+      size="sm"
+      value={state.func_name}
+      onChange={e => handleFuncChange(e.target.value)}
+      className="mb-2"
+    >
+      {funcNames.map(name => (
+        <option key={name} value={name} title={descriptions[name] || undefined}>{name}</option>
+      ))}
+    </Form.Select>
+  );
+
   return (
     <div>
-      <Form.Select
-        size="sm"
-        value={state.func_name}
-        onChange={e => handleFuncChange(e.target.value)}
-        className="mb-2"
-      >
-        {funcNames.map(name => (
-          <option key={name} value={name}>{name}</option>
-        ))}
-      </Form.Select>
+      {descriptions[state.func_name] ? (
+        <OverlayTrigger placement="top" overlay={<Tooltip style={{ whiteSpace: 'pre-line' }}>{descriptions[state.func_name]}</Tooltip>}>
+          {selectEl}
+        </OverlayTrigger>
+      ) : selectEl}
 
       {inputParams.map(([key, info]) => (
         <Form.Group key={key} className="mb-1 d-flex align-items-center gap-2">
