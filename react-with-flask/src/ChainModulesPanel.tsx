@@ -7,7 +7,8 @@ import { TbRotateClockwise2, TbChecks, TbTarget } from 'react-icons/tb';
 import { MdOutlineOpenWith } from 'react-icons/md';
 import { type ParamMode, isRandomizerValue, stripConfigIds } from './ParameterRenderer';
 import { type RandomizersData, RandomizerPicker } from './SmartShapeForm';
-import { ReactivePicker, defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from './ReactivePicker';
+import { ReactivePicker } from './ReactivePicker';
+import { defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from './reactiveHelpers';
 import ParamEditorModal from './ParamEditorModal';
 import { isCalculationValue, defaultCalculationValue } from './calcHelpers';
 import { chainNodeToShapeModule } from './shapeModule';
@@ -23,7 +24,7 @@ type OpParam =
   | { name: string; label?: string; type: 'enum';   default: string; options: string[] }
   | { name: string; label?: string; type: 'bool';   default: boolean };
 
-import type { ReactiveValue } from './ReactivePicker';
+import type { ReactiveValue } from './reactiveHelpers';
 type RandomizerValue = { __type__: string; [key: string]: unknown };
 type OpParamValue = number | string | boolean | RandomizerValue | ReactiveValue;
 

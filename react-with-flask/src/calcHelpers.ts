@@ -4,8 +4,8 @@
 // ---------------------------------------------------------------------------
 import type { RandomizerValue } from './ParameterRenderer';
 import { isRandomizerValue } from './ParameterRenderer';
-import type { ReactiveValue } from './ReactivePicker';
-import { isReactiveValue } from './ReactivePicker';
+import type { ReactiveValue } from './reactiveHelpers';
+import { isReactiveValue } from './reactiveHelpers';
 
 export type CalcTokenType = 'number' | 'operator' | 'function' | 'bracket' | 'variable';
 export type CalcTokenMode = 'static' | 'random' | 'reactive' | 'calc';

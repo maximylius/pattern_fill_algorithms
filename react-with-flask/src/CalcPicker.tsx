@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
 import type { RandomizerValue, RandomizersData, ParamInfo } from './ParameterRenderer';
 import { isRandomizerValue } from './ParameterRenderer';
-import type { ReactiveValue, LayerOption } from './ReactivePicker';
-import { isReactiveValue } from './ReactivePicker';
+import type { ReactiveValue, LayerOption } from './reactiveHelpers';
+import { isReactiveValue } from './reactiveHelpers';
 import ParamEditorModal from './ParamEditorModal';
 import { isCalculationValue, calcTokensToExpr } from './calcHelpers';
 import type { CalcToken, CalcTokenType, CalcTokenMode, CalculationValue } from './calcHelpers';

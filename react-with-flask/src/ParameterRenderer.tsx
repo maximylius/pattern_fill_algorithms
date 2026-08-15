@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Form, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import ListItemEditorModal, { type ListItemTab } from './ListItemEditorModal';
-import { type ReactiveValue, isReactiveValue } from './ReactivePicker';
+import { type ReactiveValue, isReactiveValue } from './reactiveHelpers';
 
 export type { ReactiveValue };
 export { isReactiveValue };

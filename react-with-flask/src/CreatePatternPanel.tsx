@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdClose, MdAdd, MdDragHandle } from 'react-icons/md';
 import type { ShapeOriginData, ShapeModuleData } from './types';
-import { isReactiveValue, type ReactiveValue } from './ReactivePicker';
+import { isReactiveValue, type ReactiveValue } from './reactiveHelpers';
 import { perfFetch } from './utils/perf';
 import { extractApiErrorMessage } from './utils/apiError';
 

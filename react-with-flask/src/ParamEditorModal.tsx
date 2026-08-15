@@ -9,7 +9,8 @@ import {
     pickBestRandomizer,
 } from './ParameterRenderer';
 import { RandomizerPicker } from './SmartShapeForm';
-import { ReactivePicker, isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './ReactivePicker';
+import { ReactivePicker } from './ReactivePicker';
+import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './reactiveHelpers';
 import { ConfigStoreContext, generateConfigLabel } from './RandomizerConfigStore';
 import { CalcPicker } from './CalcPicker';
 import { isCalculationValue, defaultCalculationValue, type CalculationValue } from './calcHelpers';
