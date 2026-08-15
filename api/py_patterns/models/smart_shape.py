@@ -188,15 +188,16 @@ class SmartShape:
             # print("not found",self.func,flush=True)
             return None
 
+        cell_idx = getattr(context, 'current_cell_index', None)
         self_inputs = [
-            ReactiveInput.realize_stat(inp, input_path=(self.path, i), context=context, func=func, kwarg=get_nth_arg_key(func, i))
+            ReactiveInput.realize_stat(inp, input_path=(cell_idx, self.path, i), context=context, func=func, kwarg=get_nth_arg_key(func, i))
             for i, inp in enumerate(self.inputs)
         ]
         inputs_iter = iter(self_inputs)
         resolved = {k: _resolve_value(v, context, inputs_iter) for k, v in self.args.items()}
         self.inputs_resolved = 0 == len([
             i for i, _ in enumerate(self.inputs)
-            if (self.path, i) not in context.input_lookup
+            if (cell_idx, self.path, i) not in context.input_lookup
         ])
 
         result = func(**resolved)
@@ -324,7 +325,7 @@ class SelectShape:
             context = Context()
 
         self_inputs = [
-            _RI.realize_stat(inp, input_path=(self.path, i), context=context, func=None, kwarg=str(i))
+            _RI.realize_stat(inp, input_path=(getattr(context, 'current_cell_index', None), self.path, i), context=context, func=None, kwarg=str(i))
             for i, inp in enumerate(self.inputs)
         ]
         inputs_iter = iter(self_inputs)

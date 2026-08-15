@@ -160,8 +160,9 @@ class OptimizingInput(ReactiveInput):
             # --- IMPORTANT: local context copy ---
             local_context = copy.copy(context)
             local_context['input_lookup'] = context.input_lookup.copy()
+            local_context['current_cell_index'] = n
 
-            local_context['input_lookup'][(path, input_index)] = candidate
+            local_context['input_lookup'][(n, path, input_index)] = candidate
 
             geom = face_element.build(local_context)
 

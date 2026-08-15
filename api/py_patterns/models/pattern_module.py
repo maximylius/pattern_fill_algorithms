@@ -401,8 +401,8 @@ class PatternModule:
                     group["input_layer"], group["keys"], context
                 )
                 for full_key, val in results.items():
-                    _, _, path, input_index = full_key
-                    context.input_lookup[(path, input_index)] = val
+                    n, _, path, input_index = full_key
+                    context.input_lookup[(n, path, input_index)] = val
 
     # ── Main build ───────────────────────────────────────────────────────────
 
@@ -462,6 +462,11 @@ class PatternModule:
                                 else:
                                     _np.random.seed(per_cell_seeds[n])
                             if n<1: print("face_element",type(face_element),flush=True)
+                            # Tag which cell this build is for so resolve_all_inputs()'s
+                            # per-cell input_lookup entries (keyed by (n, path, input_index)) are
+                            # actually reachable -- without this, every cell reusing the same
+                            # face_element template reads whichever cell's value was written last.
+                            self.context.current_cell_index = n
                             build_element = face_element.build(self.context, return_type=ShapeModule)
                             if n<1: print("build_element",type(build_element),flush=True)
                             if n<1: print("build_element.build().area",build_element.build().area,flush=True)

@@ -365,10 +365,10 @@ class ShapeModule:
         # =====================================================
         self_inputs = [
             ReactiveInput.realize_stat(
-                inp, 
-                input_path=(self.path, i), 
-                context=context, 
-                func=self.operation, 
+                inp,
+                input_path=(getattr(context, 'current_cell_index', None), self.path, i),
+                context=context,
+                func=self.operation,
                 kwarg=get_nth_arg_key(self.operation, i))
             for i, inp in enumerate(self.inputs)
         ]
@@ -492,12 +492,13 @@ class ShapeModule:
         return res
     
     def build_components(self, context:dict):
+        cell_idx = getattr(context, 'current_cell_index', None)
         if (
-            (not hasattr(self, 'inputs')) or 
-            len(self.inputs)==0 or 
-            all([(self.path, i) in context.input_lookup for i, input in enumerate(self.inputs)])
+            (not hasattr(self, 'inputs')) or
+            len(self.inputs)==0 or
+            all([(cell_idx, self.path, i) in context.input_lookup for i, input in enumerate(self.inputs)])
             ):
-            resolved_inputs = [context.input_lookup[(self.path, i)] for i, input in enumerate(self.inputs)]
+            resolved_inputs = [context.input_lookup[(cell_idx, self.path, i)] for i, input in enumerate(self.inputs)]
             moduleWithBuildComponents = ShapeModule(
                 shape = self.shape.build(context) if isinstance(self.shape, ShapeModule) else self.shape,
                 operation = self.operation,

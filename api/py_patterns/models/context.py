@@ -18,6 +18,14 @@ class Context:
         # self.input_group_prep = input_group_prep if input_group_prep is not None else {}
         
         self.randomizer_id_to_seed = randomizer_id_to_seed or {}
+        # Which lattice cell (flat index n) is currently being built, when a shared face-element
+        # instance/context is being reused across many cells (PatternModule.build()). None outside
+        # a per-cell pattern build. resolve_all_inputs()/ShapeModule.build() key input_lookup by
+        # (current_cell_index, path, input_index) instead of just (path, input_index) so cells
+        # sharing a template don't collide on the same key and read back whichever cell's reactive
+        # value was computed/written last -- the root cause of "reactive values always resolve to
+        # default" across a pattern (roadmap 0.8).
+        self.current_cell_index = None
 
 
     # ── Abwärtskompatibilität (Dict-like) ────────────────────────────────────
@@ -45,4 +53,5 @@ class Context:
         new_ctx.inputs = self.inputs.copy()
         new_ctx.input_groups = self.input_groups.copy()
         new_ctx.randomizer_id_to_seed = self.randomizer_id_to_seed.copy()
+        new_ctx.current_cell_index = self.current_cell_index
         return new_ctx
