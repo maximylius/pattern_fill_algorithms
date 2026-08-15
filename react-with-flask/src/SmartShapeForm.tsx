@@ -639,6 +639,11 @@ export type OffsetMarker = {
     x: number;
     y: number;
     onDrag: (canvasX: number, canvasY: number) => void;
+    /** Ring-radius fractions (this shape's `rings` arg) and the outer-radius reference they're
+     *  measured against — only set on the 'concentric_offset' marker, so OffsetPointsOverlay can
+     *  show the ring borders funneling toward it live while it's being dragged. */
+    ringFractions?: number[];
+    rOuter?: number;
 };
 
 export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [], viewBoxCenter, onOffsetMarkersChange }: SmartShapeFormProps) {
@@ -1043,6 +1048,10 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
         const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
         const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+        const ringsArg = args['rings'];
+        const ringFractions = typeof ringsArg === 'number' ? [ringsArg]
+            : Array.isArray(ringsArg) ? ringsArg.filter((v): v is number => typeof v === 'number')
+            : undefined;
         return presentOffsetTriples.map(t => {
             const isAnchor = t.key === 'anchor';
             const ox = (args[`${t.key}_x`] as number) ?? 0;
@@ -1059,6 +1068,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                     const relY = (canvasY - baseY) / rOuter;
                     updateOffsetFactor(t.key, relX, relY);
                 },
+                ...(t.key === 'concentric_offset' && ringFractions ? { ringFractions, rOuter } : {}),
             };
         });
         // updateOffsetFactor is intentionally omitted: it's a plain (non-useCallback) function

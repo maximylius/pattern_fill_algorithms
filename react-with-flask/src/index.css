@@ -388,6 +388,28 @@ button:focus-visible {
     &:active { fill: #b795f8; }
   }
 
+  & .offset-marker-icon-stroke {
+    stroke: #6d28d9;
+    stroke-width: calc(6px / var(--zoom, 1));
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  & .offset-marker-line {
+    stroke: #a78bfa;
+    stroke-width: calc(3px / var(--zoom, 1));
+    stroke-dasharray: 5, 5;
+    opacity: 0.8;
+  }
+
+  & .offset-ring-preview-circle {
+    fill: none;
+    stroke: #16a34a;
+    stroke-width: calc(4px / var(--zoom, 1));
+    stroke-dasharray: 3, 5;
+    opacity: 0.7;
+  }
+
   /* --- 7. ANCHORS & LATTICE ELEMENTS --- */
   & :is(line, circle).circle-anchor {
     stroke: black;
