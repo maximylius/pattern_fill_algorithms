@@ -82,7 +82,15 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* | — |
 | new | Write `backend_overview.md`: table of every backend function, what it does, where it's used. | — |
-| new | Decide + act: should `api.py` be split into sub-scripts? Delegated to my judgment. | — |
+| — | **Decided (delegated to my judgment): not splitting `api.py` right now.** 1617 lines, 22
+  routes, 47 functions total — sizable but not unreasonable for one file, and it already follows
+  its own documented "thin route layer" discipline (`api/CLAUDE.md`: business logic belongs in
+  `py_patterns`, not route bodies) rather than being a monolith that accumulated real logic inline.
+  A Flask-Blueprint split by domain (shapes CRUD / lattice+pattern / image processing / misc) is
+  organizationally clean but purely cosmetic — no functional benefit — against a real risk: one
+  mistake in route registration or a missed import touches the *entire* API surface, and I can't
+  practically exercise every route live to catch a subtle break. Revisit if the file keeps growing
+  or a specific section becomes hard to navigate; not worth the blast radius today. | — |
 | LOW | Joystick/rate-based zoom slider (replace the linear slider with a speed-control one for the 0.01x-100x range: `<input type="range">` -50..+50, 0 = still, snaps back to 0 on release, `requestAnimationFrame` loop scales zoom while held away from 0). Full German spec already given, just needs building. | — |
 | LOW | Pattern-detection-from-image tool: load a pattern picture, auto-crop to the minimal repeating extent, detect the likely lattice type (quad-lattice/parallel-to-axis/single-rep tried first), optional `n_reps_vert`/`n_reps_hori` bounds + a checklist of repetition patterns to skip. Draft pipeline exists in `api/py_patterns/detect_pattern.py` (output format could be improved). UI: hover a candidate to preview its lattice, pick one (scores shown), choose target layer (existing or new). Callable from the image layer tab. | — |
 
