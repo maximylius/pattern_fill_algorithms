@@ -1686,7 +1686,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 console.log("Click for click-poly");
                 points.push(getCoords(e));
                 if (!poly) {
-                    poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
+                    // A <polygon> always strokes an implicit closing segment back to the first
+                    // point regardless of fill -- that's an SVG-spec behavior, not something
+                    // fill:none suppresses. Vector Path must never visually close while drawing
+                    // (matches the finalized open <path> it becomes on commit), so it uses a
+                    // <polyline> instead, which never draws that closing segment.
+                    poly = (isVectorPath
+                        ? drawInstance.current!.polyline(points)
+                        : drawInstance.current!.polygon(points)) as unknown as SvgPolygon;
                     poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
                     if (isVectorPath) {
                         poly.node.style.setProperty('fill', 'none');
