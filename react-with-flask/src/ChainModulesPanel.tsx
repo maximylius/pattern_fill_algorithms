@@ -976,6 +976,11 @@ export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewCacheRef = useRef<{ chainKey: string; polygons: number[][][][] } | null>(null);
   const inFlightPreviewRef = useRef<{ key: string; promise: Promise<number[][][][] | null> } | null>(null);
+  const onPreviewUpdateRef = useRef(onPreviewUpdate);
+  useEffect(() => { onPreviewUpdateRef.current = onPreviewUpdate; }, [onPreviewUpdate]);
+  // Clear the ghost preview on unmount — otherwise a stale preview from the last fetched chain
+  // stays visible on the canvas after this panel closes.
+  useEffect(() => () => { onPreviewUpdateRef.current?.([]); }, []);
   useEffect(() => {
     if (!onPreviewUpdate) return;
     if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current);

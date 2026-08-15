@@ -713,7 +713,12 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             });
         });
     }, [configStore.subscribeToUpdate]);
-    useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
+    // Clear the ghost preview on unmount — otherwise a stale preview from the last fetched args
+    // stays visible on the canvas after this panel closes (e.g. Escape, switching tools).
+    useEffect(() => () => {
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        onPreviewUpdateRef.current([]);
+    }, []);
     useEffect(() => { onPreviewUpdateRef.current = onPreviewUpdate; }, [onPreviewUpdate]);
     useEffect(() => { argsRef.current = args; }, [args]);
     useEffect(() => { selectedShapeRef.current = selectedShape; }, [selectedShape]);

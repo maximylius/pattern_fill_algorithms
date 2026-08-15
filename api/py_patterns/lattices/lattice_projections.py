@@ -292,9 +292,7 @@ def transform_to_cell(points, target_params, origin_params=None, preserve_rot=Fa
         # Welt -> Flach
         pts_flat = invert_warp(points, curv_orig)
         # Flach -> UV
-        print("here1",flush=True)
         vertices = origin_params[:8].reshape(-1, 2).astype(np.float64)
-        print("here2",flush=True)
 
         if len(origin_params) == 9 or proj_meth == 'homography' or proj_meth == 'auto':
             points_uv = get_uv_homography(pts_flat, vertices, preserve_rot=preserve_rot, clip=clip)
@@ -341,10 +339,8 @@ def transform_to_cell(points, target_params, origin_params=None, preserve_rot=Fa
         
         num_sides = len(f_target)
         seg_size = 2 * np.pi / num_sides
-        print("here3",flush=True)
         s_idx = (angle // seg_size).astype(int)
-        print("here4",flush=True)
-        
+
         p_flat = np.zeros_like(points_uv)
         for i in range(num_sides):
             m = (s_idx == i)
