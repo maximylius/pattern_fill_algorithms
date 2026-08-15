@@ -212,6 +212,17 @@ class Calculation:
         mode = token.get("mode", "static")
         value = token["value"]
 
+        # A `type: 'variable'` token (frontend: CalcPicker's free-text "variable" quick-add,
+        # e.g. typing `seed`) in 'static' mode holds a bare identifier string rather than a
+        # literal — resolve known variable names against `context` before falling through to
+        # the generic static/random/reactive/calc dispatch below. Unrecognized names fall
+        # through unchanged (existing behavior: embedded as a raw identifier in the eval'd
+        # expression string, which only works if SAFE_FUNCTIONS/eval-namespace defines it).
+        if token.get("type") == "variable" and mode == "static" and isinstance(value, str):
+            resolved = self.resolve_variable(value, context)
+            if resolved is not None:
+                return resolved
+
         if mode == "static":
             return value
 
@@ -261,6 +272,25 @@ class Calculation:
         if isinstance(rv, ReactiveInput):
             return rv.default
         return context.get(str(rv), 0) if hasattr(context, 'get') else 0
+
+    def resolve_variable(self, name, context):
+        """Resolve a known `type: 'variable'` token name against the current build context.
+
+        Currently supports:
+          'seed' -> the .seed of the SmartShape/SelectShape currently resolving its OWN
+                    args (threaded onto context.current_shape_seed by SmartShape.build()/
+                    SelectShape.build() right before they resolve their own args/selector via
+                    _resolve_value(), which is where Calculation.evaluate() gets called for a
+                    Calc nested inside that same shape's params). Lets an expression like
+                    `seed + row_col_index` reference "this shape's own random seed".
+
+        Returns None for anything else so callers fall back to prior behavior (the raw
+        string is embedded as-is in the eval'd expression).
+        """
+        if name == "seed":
+            seed = getattr(context, "current_shape_seed", None) if context is not None else None
+            return seed if seed is not None else 0
+        return None
 
     def resolve_sequence(self, seq):
         return np.array(seq)

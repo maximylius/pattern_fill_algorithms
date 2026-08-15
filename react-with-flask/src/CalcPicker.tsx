@@ -9,6 +9,12 @@ import type { CalcToken, CalcTokenType, CalcTokenMode, CalculationValue } from '
 
 const FUNCTIONS = ["sin", "cos", "tan", "log", "exp", "round", "abs", "sqrt", "floor", "ceil"];
 const OPERATORS = ["+", "-", "*", "/", "^"];
+// Known `type: 'variable'` names the backend's Calculation.resolve_variable() actually
+// resolves (see api/py_patterns/models/inputs.py) — as opposed to a plain typed variable
+// name, which falls through unresolved. Currently just 'seed': the currently-building
+// shape's own random seed (e.g. `seed + row_col_index`), threaded onto
+// context.current_shape_seed by SmartShape.build()/SelectShape.build().
+const KNOWN_VARIABLES = [{ name: "seed", title: "This shape's own random seed" }];
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -158,6 +164,12 @@ export function CalcPicker({ value, onChange, randomizersData = {}, paramInfo, m
                     <button key={fn} onClick={() => handleInput(fn)}
                         style={{ fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #d1fae5', borderRadius: 3, cursor: 'pointer', background: '#f0fdf4', color: '#0f766e', fontFamily: 'monospace' }}>
                         {fn}
+                    </button>
+                ))}
+                {KNOWN_VARIABLES.map(({ name, title }) => (
+                    <button key={name} onClick={() => handleInput(name)} title={title}
+                        style={{ fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #fde68a', borderRadius: 3, cursor: 'pointer', background: '#fffbeb', color: '#92400e', fontFamily: 'monospace' }}>
+                        {name}
                     </button>
                 ))}
             </div>

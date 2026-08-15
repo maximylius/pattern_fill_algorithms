@@ -194,7 +194,16 @@ class SmartShape:
             for i, inp in enumerate(self.inputs)
         ]
         inputs_iter = iter(self_inputs)
-        resolved = {k: _resolve_value(v, context, inputs_iter) for k, v in self.args.items()}
+        # Make this shape's own resolved seed available to any Calc token (type 'variable',
+        # value 'seed') nested inside its OWN args, e.g. `seed = smart shape's random seed +
+        # row_col_index` (roadmap: "Nested modal randomizer/reactive/calc/sequence inputs").
+        # Restored afterwards so it doesn't leak into sibling shapes sharing this context.
+        _prev_shape_seed = getattr(context, 'current_shape_seed', None)
+        context.current_shape_seed = self.seed
+        try:
+            resolved = {k: _resolve_value(v, context, inputs_iter) for k, v in self.args.items()}
+        finally:
+            context.current_shape_seed = _prev_shape_seed
         self.inputs_resolved = 0 == len([
             i for i, _ in enumerate(self.inputs)
             if (cell_idx, self.path, i) not in context.input_lookup
@@ -329,7 +338,14 @@ class SelectShape:
             for i, inp in enumerate(self.inputs)
         ]
         inputs_iter = iter(self_inputs)
-        n = self._selected_index(context, inputs_iter)
+        # Same "own seed visible to own Calc tokens" wiring as SmartShape.build() (see there),
+        # for a Calc-driven `selector` referencing this SelectShape's own seed.
+        _prev_shape_seed = getattr(context, 'current_shape_seed', None)
+        context.current_shape_seed = self.seed
+        try:
+            n = self._selected_index(context, inputs_iter)
+        finally:
+            context.current_shape_seed = _prev_shape_seed
         selected = self.all_shapes[n]
 
         from .shape_module import ShapeModule as _SM

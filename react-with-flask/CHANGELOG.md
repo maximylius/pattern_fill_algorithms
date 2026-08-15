@@ -1,5 +1,105 @@
 # Changelog
 
+**Roadmap "Nested modal randomizer/reactive/calc/sequence inputs": seed-reference Calc token.**
+Closes the specific gap the item's note called out as not done: a Calc expression nested inside
+a shape's own params (e.g. a `SmartShape`'s `scale` arg) can now reference that same shape's own
+random seed, e.g. `seed + row_col_index`.
+
+Backend (`api/py_patterns/models/`): `Context` (`context.py`) gains `current_shape_seed` — the
+`.seed` of whichever `SmartShape`/`SelectShape` is currently resolving its own `args`/`selector`,
+mirroring the `current_cell_index` precedent from the per-cell `input_lookup` fix. `SmartShape.build()`
+and `SelectShape.build()` (`smart_shape.py`) set `context.current_shape_seed = self.seed` immediately
+before calling `_resolve_value()`/`Calculation.evaluate()` on their own args (or `selector`), and
+restore the previous value in a `finally` afterwards so it never leaks into sibling shapes sharing
+the same context object. `Calculation.resolve_token()` (`inputs.py`) now special-cases tokens with
+`type: 'variable'` and `mode: 'static'`: instead of embedding the bare string into the eval'd
+expression unchanged (the prior, effectively-broken behavior for any variable token — it only
+worked if the name happened to already exist in `SAFE_FUNCTIONS`), it calls the new
+`Calculation.resolve_variable(name, context)`, which currently recognizes `'seed'` (reads
+`context.current_shape_seed`, defaulting to `0` if unset) and returns `None` for anything else so
+unrecognized names fall through to the old (still limited) behavior unchanged.
+
+Frontend (`react-with-flask/src/CalcPicker.tsx`): the token model already had a `'variable'`
+`CalcTokenType` and a free-text-entry fallback (`handleInput()`) that created one for any typed
+string that wasn't a number/operator/function/`(` — so `seed` was already *typeable*, just not
+discoverable. Added a `KNOWN_VARIABLES` quick-add button row (currently just `seed`, styled to
+match the existing operator/function button rows) next to the operator and function buttons, so
+users can insert a "shape seed" token without knowing to type it blind.
+
+Verified: `npx tsc --noEmit` from `react-with-flask/` — still exactly the 4 pre-existing baseline
+errors (2 in `src/components/P_Shapes/utils/line-polygon.ts`, 2 in `src/SmartShapeForm.tsx`),
+untouched. `npx eslint src/CalcPicker.tsx` — the one error it reports
+(`react-hooks/set-state-in-effect` on the pre-existing `useEffect` that syncs `tokens` from the
+`value` prop, line 71) predates this change and isn't in code this session touched (confirmed via
+`git diff`); no new lint errors introduced. Backend verified directly with a standalone script run
+via `api/patterns/Scripts/python.exe` against `SmartShape`/`Calculation`/`Context` (not through
+Flask): a `Calculation` with a `seed` variable token evaluates correctly against a manually-set
+`context.current_shape_seed`; an unrecognized variable name still errors the same way it did
+before (regression check); a full `SmartShape.build()` for an `N-Sided Polygon` whose `scale` arg
+is `Calculation([{type:'variable', value:'seed'}])` with `seed=17` produces geometry whose bounds
+reflect `scale=17`; and `context.current_shape_seed` is restored to its prior value after
+`build()` returns, confirming no leakage across sibling shapes sharing one context. Did not attempt
+a live Playwright smoke test of the nested Calc-picker UI in `/shapes` — flagged in the task as a
+known-unreliable area for Playwright in this codebase, and the change to `CalcPicker.tsx` is a
+small, low-risk addition (one new button row using the same `handleInput()` path already exercised
+by the free-text entry field) so it wasn't worth the time given that caveat. `ListItemEditorModal`'s
+Randomizer-tab sub-params (the row's other, unrelated open item) were not touched.
+
+Module shapes now work natively in the "module world" for bbox/rotate/skew handle drags, per
+ROADMAP's own framing: "the stuff we currently do with the bounding box and smart shapes ... i also
+want the same to be true for modules. Here they will be just chained to the end." A smart shape's
+handle drag already writes the resulting scale/rotation/skew straight into `origin.args` and lets the
+shape regenerate from its own recipe (`apply_geom_transforms`'s injected params); a Module shape
+(`origin.type === 'module'`, built via `ChainModulesPanel`/`/api/chain/execute`) had no args to write
+into, so its handle drags previously only ever transformed the already-built polygon in place, with no
+trace left in the module's own chain.
+
+**New `appendOrMergeChainOp` in `shapeModule.ts`.** Given a `ChainNodeData` and an
+`operation`/`params` pair, appends a new op node to the end of `chain.ops` — unless the *last* existing
+op is the same operation type AND uses the same (JSON-equal) `origin` point, in which case the two are
+folded into one op node with combined params instead of growing the chain by a node per call (the
+"rotate +20deg, rotate +30deg → rotate +50deg" summarization from the roadmap item). Only genuinely
+additive operations are eligible for merging — `rotate` (angles add), `scale` (factors multiply),
+`skew` (xs/ys add), `translate` (offsets add) — registered in a small `ADDITIVE_OP_MERGERS` table;
+anything not in that table (`union`, `intersection`, `buffer`, …) is always appended, never merged,
+since "apply A then B" isn't generally reducible to a single op for those. `isAdditiveChainOp` exposes
+the same eligibility check for future callers (not wired into `ChainModulesPanel`'s own manual
+"add operation" UI this pass — its use case, editing an explicit op list, doesn't obviously benefit
+from silent same-type merging the way a handle-drag's per-frame-tick appends do).
+
+**`P_Shapes.tsx`: bbox-corner/edge, rotate-handle, and skew-handle drags on a selected Module shape**
+now append (or merge) a `scale`/`rotate`/`skew` op onto the shape's own `origin.chainNode` instead of
+only writing the dragged geometry, mirroring the smart-shape branches already in the same finalize
+blocks. New `rebuildModuleShapeWithOp(id, operation, params)` (a `useCallback`, referenced from the
+long-lived bbox/rotate/skew-drag mouseup effect via a ref — same `handleBufferSelectedRef`-style
+pattern already used there for `handleBufferSelected`, since that effect doesn't re-run per
+selection/shape change): builds the merged chain via `appendOrMergeChainOp`, POSTs it to the existing
+`/api/chain/execute` route with `shapesDataForPattern` (the same reduced-shape-data payload
+`ChainModulesPanel` already sends for preview/insert), and on success replaces the shape's rings with
+the authoritative backend-rebuilt geometry plus a new `origin` (`{ type: 'module', module:
+chainNodeToShapeModule(newChain), chainNode: newChain }`), with its own undo/redo entry. Fire-and-forget
+by design: the raw affine transform already live-previewed by the existing bbox/rotate/skew drag code
+stays as the instant visual result; this call replaces it with the real rebuilt geometry once the
+round-trip resolves, and silently no-ops if the shape's origin isn't `type: 'module'` anymore or the
+rebuild request fails (logged to console, no user-facing error surface added this pass). Op params use
+an absolute `origin: [x, y]` point (the drag corner for scale, the transform-handle's own center for
+rotate/skew) rather than `'center'`/`'centroid'`, both because it's the natural pivot already computed
+by the surrounding drag code and because same-origin equality is exactly the condition
+`appendOrMergeChainOp` merges on — repeated ticks of the same drag reliably collapse into one op node.
+
+Verified: `npx tsc --noEmit` clean against the pre-existing 4-error baseline (2 in
+`components/P_Shapes/utils/line-polygon.ts`, 2 in `SmartShapeForm.tsx`, both untouched); `npx eslint`
+on `P_Shapes.tsx`/`shapeModule.ts` shows the identical pre-existing 13-warning (`no-explicit-any`),
+0-error baseline, no new findings. Not live-Playwright-verified — canvas-drag interactions on selected
+shapes are a documented recurring limitation in this codebase; code/type-reviewed only. **Still open**:
+the double-undo-entry side effect (the existing generic rotate/skew finalize code still records its own
+raw-transform undo entry for every dragged shape including modules, and `rebuildModuleShapeWithOp` then
+pushes a second one once its async rebuild resolves — functionally correct, Ctrl+Z twice fully reverts,
+but not as clean as the single-entry smart-shape case); translate/pan-drag handles aren't wired to
+append a `translate` op (no such drag gesture exists yet in the handle UI to hang it off); a manual
+browser check (drag a bbox corner or rotate handle on a Module shape, confirm the chain visibly grew/
+merged and the rebuilt geometry matches) is still worth doing next session.
+
 Started the SQLite persistence rewrite (`ROADMAP.md`'s former ❓0.6/❓2.26, now answered per the
 user's explicit go-ahead recorded in `DATABASE_ROADMAP.md`) — an explicitly multi-session effort;
 this pass scoped to real, tested infrastructure plus one complete vertical slice, not broad shallow
