@@ -2,7 +2,7 @@ import inspect
 from functools import wraps
 from typing import Annotated, Union, Tuple, List
 from annotated_types import Interval
-from shapely.affinity import rotate, translate, skew, scale
+from shapely.affinity import rotate, skew, scale
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 from ..param_preparation import cycle_list
@@ -20,12 +20,6 @@ def apply_geom_transforms(func):
         inspect.Parameter('scale_y', inspect.Parameter.POSITIONAL_OR_KEYWORD,
                          default=1.0,
                          annotation=Annotated[float, "Vertical scale factor"]),
-        inspect.Parameter('offset_x', inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                         default=0.0,
-                         annotation=Annotated[float, "Horizontal translation offset"]),
-        inspect.Parameter('offset_y', inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                         default=0.0,
-                         annotation=Annotated[float, "Vertical translation offset"]),
         inspect.Parameter('skew_x', inspect.Parameter.POSITIONAL_OR_KEYWORD,
                          default=0.0,
                          annotation=Annotated[float, "Skew angle along x-axis"]),
@@ -35,18 +29,15 @@ def apply_geom_transforms(func):
         inspect.Parameter('buffer', inspect.Parameter.POSITIONAL_OR_KEYWORD,
                          default=0.0,
                          annotation=Annotated[float, "Outline buffer distance (positive grows, negative shrinks)"]),
-        inspect.Parameter('origin', inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                         default='center',
-                         annotation=Annotated[Union[str, Tuple[float, float]], "Shared fallback origin for rotation/scale/skew ('center', 'centroid', or (x,y)) — used whenever the op-specific *_origin below is left at its default (None)"]),
         inspect.Parameter('rotation_origin', inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                         default=None,
-                         annotation=Annotated[Union[str, Tuple[float, float], None], "Pivot for rotation only; falls back to `origin` when not set"]),
+                         default='center',
+                         annotation=Annotated[Union[str, Tuple[float, float]], "Pivot for rotation ('center', 'centroid', or (x,y))"]),
         inspect.Parameter('scale_origin', inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                         default=None,
-                         annotation=Annotated[Union[str, Tuple[float, float], None], "Pivot for scale only; falls back to `origin` when not set"]),
+                         default='center',
+                         annotation=Annotated[Union[str, Tuple[float, float]], "Pivot for scale ('center', 'centroid', or (x,y))"]),
         inspect.Parameter('skew_origin', inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                         default=None,
-                         annotation=Annotated[Union[str, Tuple[float, float], None], "Pivot for skew only; falls back to `origin` when not set"]),
+                         default='center',
+                         annotation=Annotated[Union[str, Tuple[float, float]], "Pivot for skew ('center', 'centroid', or (x,y))"]),
     ]
 
     # Some smart shapes already declare their own param under one of these names for an unrelated
@@ -65,34 +56,27 @@ def apply_geom_transforms(func):
         rot = kwargs.pop('rotation', 0.0) if 'rotation' in added_names else 0.0
         sc_x = kwargs.pop('scale_x', 1.0) if 'scale_x' in added_names else 1.0
         sc_y = kwargs.pop('scale_y', 1.0) if 'scale_y' in added_names else 1.0
-        off_x = kwargs.pop('offset_x', 0.0) if 'offset_x' in added_names else 0.0
-        off_y = kwargs.pop('offset_y', 0.0) if 'offset_y' in added_names else 0.0
         sk_x = kwargs.pop('skew_x', 0.0) if 'skew_x' in added_names else 0.0
         sk_y = kwargs.pop('skew_y', 0.0) if 'skew_y' in added_names else 0.0
         buf = kwargs.pop('buffer', 0.0) if 'buffer' in added_names else 0.0
-        origin = kwargs.pop('origin', 'center') if 'origin' in added_names else 'center'
-        # Each op falls back to the shared `origin` when its own pivot isn't given, so every
-        # existing caller that only passes `origin=` keeps behaving exactly as before.
-        rot_origin = kwargs.pop('rotation_origin', None) if 'rotation_origin' in added_names else None
-        if rot_origin is None: rot_origin = origin
-        scale_origin_ = kwargs.pop('scale_origin', None) if 'scale_origin' in added_names else None
-        if scale_origin_ is None: scale_origin_ = origin
-        sk_origin = kwargs.pop('skew_origin', None) if 'skew_origin' in added_names else None
-        if sk_origin is None: sk_origin = origin
+        rot_origin = kwargs.pop('rotation_origin', 'center') if 'rotation_origin' in added_names else 'center'
+        scale_origin_ = kwargs.pop('scale_origin', 'center') if 'scale_origin' in added_names else 'center'
+        sk_origin = kwargs.pop('skew_origin', 'center') if 'skew_origin' in added_names else 'center'
 
         # Kern-Funktion aufrufen
         geom = func(*args, **kwargs)
 
-        # Transformationen anwenden. Order: skew -> scale -> rotate -> buffer -> translate.
+        # Transformationen anwenden. Order: skew -> scale -> rotate -> buffer. Translation is left
+        # to each shape's own anchor_x/anchor_y (every shape here already has its own, expressed
+        # as a factor of its own radius/scale) rather than a separate absolute offset_x/offset_y —
+        # having both was pure redundancy, standardized on anchor.
         # Buffer is deliberately applied AFTER scale/rotate (and thus, along with the rest of
         # the pipeline, is applied in the shape's final, already-scaled coordinate space):
         # buffer grows/shrinks the outline by an absolute distance, so applying it post-scale
         # means the requested `buffer` value means "this many units in the final output size" —
         # applying it pre-scale would let scale_x/scale_y stretch that buffer unevenly into an
         # unintended elliptical offset. Buffer is rotation-invariant (distance-preserving) so its
-        # position relative to `rotate` doesn't matter geometrically, and it commutes with plain
-        # translation, so it's placed right before the final `translate` for a linear left-to-
-        # right pipeline (place -> shape -> move into position).
+        # position relative to `rotate` doesn't matter geometrically.
         if sk_x != 0 or sk_y != 0:
             geom = skew(geom, xs=sk_x, ys=sk_y, origin=sk_origin)
         if sc_x != 1 or sc_y != 1:
@@ -101,8 +85,6 @@ def apply_geom_transforms(func):
             geom = rotate(geom, rot, origin=rot_origin)
         if buf != 0:
             geom = geom.buffer(buf)
-        if off_x != 0 or off_y != 0:
-            geom = translate(geom, xoff=off_x, yoff=off_y)
 
         return geom
 

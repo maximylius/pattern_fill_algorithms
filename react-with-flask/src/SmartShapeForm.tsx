@@ -33,6 +33,13 @@ const OFFSET_TRIPLES = [
     { key: 'concentric_offset', label: 'Concentric Offset', hint: 'Funnels inner rings toward this point; the outer ring always stays on the true circle.' },
 ] as const;
 
+/** X/Y param pairs (from apply_geom_transforms) rendered as one row instead of two, with the
+ *  matching `${key}_origin` pivot selector (when present) attached to the same row. */
+const AXIS_PAIRS = [
+    { key: 'scale', label: 'Scale' },
+    { key: 'skew', label: 'Skew' },
+] as const;
+
 const SHAPE_DISPLAY_NAMES: Record<string, string> = {
     create_circle_rays:    'Circular Rays',
     create_circle_sectors: 'Circular Sectors',
@@ -972,7 +979,28 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         [visibleParams]
     );
     const offsetTripleParamNames = new Set(presentOffsetTriples.flatMap(t => [`${t.key}_x`, `${t.key}_y`]));
-    const renderableParams = visibleParams.filter(p => !offsetTripleParamNames.has(p.name));
+    const presentAxisPairs = useMemo(
+        () => AXIS_PAIRS.filter(a => visibleParams.some(p => p.name === `${a.key}_x`) && visibleParams.some(p => p.name === `${a.key}_y`)),
+        [visibleParams]
+    );
+    const axisPairParamNames = new Set(presentAxisPairs.flatMap(a => [`${a.key}_x`, `${a.key}_y`, `${a.key}_origin`]));
+    // rotation_origin is folded into rotation's own row (single value, not an x/y pair) rather
+    // than getting the AXIS_PAIRS treatment.
+    const hasRotationOrigin = visibleParams.some(p => p.name === 'rotation_origin');
+    const renderableParams = visibleParams.filter(p =>
+        !offsetTripleParamNames.has(p.name) && !axisPairParamNames.has(p.name) && p.name !== 'rotation_origin'
+    );
+    const ORIGIN_OPTIONS = ['center', 'centroid'] as const;
+    const renderOriginSelect = (key: string) => (
+        <select
+            value={(args[key] as string) ?? 'center'}
+            onChange={e => handleArgChange(key, e.target.value)}
+            style={{ fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px', flexShrink: 0 }}
+            title="Pivot point"
+        >
+            {ORIGIN_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+        </select>
+    );
     const hasRandomParams = Object.values(modes).some(m => m === 'random');
     const invalidParams = computeInvalidParams(visibleParams, args, modes);
     const isFormValid = invalidParams.size === 0;
@@ -1166,8 +1194,38 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                         </Badge>
                                     )}
                                 </div>
-                                <div className="flex-grow-1" style={invalidParams.has(p.name) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
-                                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                <div className="flex-grow-1 d-flex align-items-center gap-1" style={invalidParams.has(p.name) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                    <div className="flex-grow-1">
+                                        {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                    </div>
+                                    {p.name === 'rotation' && hasRotationOrigin && renderOriginSelect('rotation_origin')}
+                                </div>
+                            </Form.Group>
+                        );
+                    })}
+
+                    {/* Axis pairs (scale_x/scale_y, skew_x/skew_y) — one row each instead of two,
+                        with the matching *_origin pivot selector attached to the same row. */}
+                    {presentAxisPairs.map((pair, pi) => {
+                        const xKey = `${pair.key}_x`, yKey = `${pair.key}_y`;
+                        const originKey = `${pair.key}_origin`;
+                        const hasOrigin = visibleParams.some(p => p.name === originKey);
+                        const xInfo = visibleParams.find(p => p.name === xKey)!;
+                        const yInfo = visibleParams.find(p => p.name === yKey)!;
+                        const rowBg = (renderableParams.length + pi) % 2 === 0 ? '#f4f4f4' : 'transparent';
+                        return (
+                            <Form.Group key={pair.key} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
+                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                                    <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>{pair.label}</span>
+                                </div>
+                                <div className="flex-grow-1 d-flex align-items-center gap-2">
+                                    <div className="flex-grow-1" style={invalidParams.has(xKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                        {renderInput(xKey, xInfo, args[xKey], v => handleArgChange(xKey, v), modes[xKey] ?? 'static', m => handleModeChange(xKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                    </div>
+                                    <div className="flex-grow-1" style={invalidParams.has(yKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                                        {renderInput(yKey, yInfo, args[yKey], v => handleArgChange(yKey, v), modes[yKey] ?? 'static', m => handleModeChange(yKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                    </div>
+                                    {hasOrigin && renderOriginSelect(originKey)}
                                 </div>
                             </Form.Group>
                         );

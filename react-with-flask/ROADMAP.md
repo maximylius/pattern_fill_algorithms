@@ -23,13 +23,29 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | new | `circle_segments` currently collapses to 0° instead of supporting a full 360° segment — fix that, then reconsider removing it now that `circle_sectors` also has cuts (kept for now — gives a "single sector circle" `circle_sectors` can't cleanly express). | — |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. Cut lines visible when smart shape is selected, endpoints adjustable (angle + cut position), full cut line draggable along the cut axis. | — |
 | — | ~~`ngon` clip argument, draggable concentric-offset, points drift during pan~~ **All three done.** `clip` added to `ngon.py` (same intersect-against-true-outer-boundary behavior as the circle family, verified directly — `clip=False` overshoots past the true bounds, `clip=True` correctly constrains). The "no draggable concentric-offset point" turned out to already work — the generic offset-marker mechanism in `SmartShapeForm.tsx` isn't shape-restricted and already picks up `concentric_offset_x/y` for any shape that declares them, ngon included; verified live (2 marker circles render). The real bug was the pan-drift: `SmartShapeForm.tsx`'s offset-marker position formula added the live `viewBoxCenter` on top of the offset, but the actual shape geometry is always placed at world `(0,0) + anchor` with no `viewBoxCenter` translation applied anywhere (confirmed directly via `getBBox()`) — so panning moved the marker away from the shape it was supposed to sit on. Removed `viewBoxCenter` from the formula; verified live that markers now track the shape's true world position through a real pan. Also fixed a bug this exposed: the marker's `onMouseDown` didn't filter by mouse button, so a middle-click-to-pan gesture starting on top of a marker (e.g. the anchor marker at world (0,0), a common insert spot) got hijacked into a marker-drag instead of panning — now left-button-only, middle-click falls through.
-| — | ~~`circle_rays`/`circle_sectors` missing `circle_segments`'s advanced cut logic~~ **Already
-  resolved, verified.** Both already carry the `@apply_linear_cuts` decorator (built earlier this
-  session, "ported from circle_segments' cuts/cut_angles/slice_angle logic so every smart shape
-  can use it" per its own docstring) — confirmed directly that passing `cuts=[0.3, 0.7]` changes
-  the output area for both. The only real remaining gap is the interactive draggable-cut-line
-  on-canvas UI, which doesn't exist for *any* shape yet (not circle_segments either) — already
-  tracked as table item 0.3, not duplicated here. | — |
+| — | ~~`circle_rays`/`circle_sectors` missing `circle_segments`'s advanced cut logic~~ **Fixed —
+  correction of an earlier wrong "already works" claim in this same session.** The backend logic
+  (`@apply_linear_cuts`) genuinely did already work — but you correctly pushed back that the
+  params never showed up in the Smart Shapes panel UI at all, and that turned out to be the real
+  bug: `get_detailed_params()` called `inspect.unwrap(func)`, which strips straight past every
+  decorator layer down to the raw undecorated function, silently discarding *every*
+  decorator-injected param for any shape that doesn't declare that name itself — not just
+  `cuts`/`cut_angles`, but `rotation`/`scale_x`/`scale_y`/`skew_x`/`skew_y`/`buffer` too (`ngon`
+  only looked fine because it happens to declare `scale_x`/`cuts` itself). Fixed by reading
+  `param.annotation` straight off the already-correctly-resolved signature instead of
+  cross-referencing `get_type_hints` by name. Verified directly (`cuts`/`rotation` now present for
+  `circle_rays`/`circle_sectors`) and confirmed no regression across all 10 smart shapes + 12
+  lattices. **Also, per your feedback while this was in progress**: removed the redundant
+  `offset_x`/`offset_y` from `apply_geom_transforms` (every shape already has its own
+  `anchor_x`/`anchor_y`, standardized on that) and the shared `origin` fallback param (each of
+  `rotation_origin`/`scale_origin`/`skew_origin` now defaults to `'center'` independently, no
+  shared indirection). Frontend (`SmartShapeForm.tsx`) now renders `scale_x`/`scale_y` and
+  `skew_x`/`skew_y` as one row each instead of two, with their `*_origin` pivot selector attached
+  to the same row (`rotation`'s origin selector attached to its own row the same way). **Not yet
+  live-verified in the browser** — the running Flask dev server hadn't picked up the backend edit
+  by the time this was written (same "Flask reload staleness" issue noted earlier this session);
+  confirmed correct via direct Python execution instead. Worth a quick visual check after your
+  next restart. | — |
 | **Chain modules & shape operations** | | |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
 | 2.46 | Nested shape groups: pattern gets one wrapper group (`id=pattern_id`), each shape-module its own group, exploding only goes one level, multipolygon `unary_union` results stay grouped not flattened, shapemodule ids created in the pattern module too, center-cell face element reuses the current seed when eligible. Confirmed wanted, seed-reuse first. Diagnosed: `PatternModule.build()` claims cell 0 uses the element's natural seed but doesn't — `/api/create-pattern` rebuilds every face element fresh with no per-element seed sent from the frontend, and cell 0 isn't even the lattice's geometric center (`centered_index` is never consulted). Needs (a) frontend sending the live-preview element's actual seed, (b) `PatternModule` using `centered_index`. Blocked on 0.8 landing first. | — |

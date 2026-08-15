@@ -238,13 +238,29 @@ def apply_param_type(val: Any, func: callable, kwarg: str):
 
 
 def get_detailed_params(func):
-    unwrapped = inspect.unwrap(func)
-    hints = get_type_hints(unwrapped, include_extras=True)
-    sig = inspect.signature(unwrapped)
+    # inspect.signature(func) (no unwrap) already correctly resolves decorator-injected params
+    # (apply_geom_transforms' rotation/scale_x/.../apply_linear_cuts' cuts/cut_angles) via each
+    # wrapper's own explicit __signature__ -- inspect.unwrap() was stripping straight past those
+    # down to the raw undecorated function, silently hiding every injected param from the frontend
+    # for any shape that doesn't happen to declare that name itself (confirmed: circle_rays/
+    # circle_sectors lost rotation/scale_x/scale_y/offset_x/y/skew_x/y/buffer/cuts/cut_angles
+    # entirely -- ngon only kept cuts/scale_x because it declares those itself, not via the
+    # decorator). get_type_hints(unwrapped) has the same problem one level deeper: functools.wraps
+    # only copies __annotations__ by reference at decoration time, so a decorator's own
+    # `wrapper.__annotations__.update(...)` for its injected params doesn't reliably propagate
+    # through a second layer of wraps() on top. param.annotation from the resolved signature is
+    # always the real, already-resolved Annotated[...] object for every one of these functions (no
+    # string forward-refs are used anywhere in this codebase), so it's used directly instead of
+    # cross-referencing get_type_hints by name.
+    sig = inspect.signature(func)
+    try:
+        hints = get_type_hints(func, include_extras=True)
+    except Exception:
+        hints = {}
     result = {}
 
     for name, param in sig.parameters.items():
-        annotation = hints.get(name, param.annotation)
+        annotation = param.annotation if param.annotation is not inspect.Parameter.empty else hints.get(name)
         metadata = getattr(annotation, "__metadata__", ())
         inner = annotation.__args__[0] if metadata and hasattr(annotation, "__args__") else annotation
 
