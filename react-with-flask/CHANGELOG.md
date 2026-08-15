@@ -1,5 +1,7 @@
 # Changelog
 
+Added drag-mode to Vector Path per feedback that it shouldn't have its own bespoke interaction model — Outline and Line/Brush already support both a click variant and a drag variant via a shared `globalDragMode` toggle (`outlineTool`/`lineTool` state), but Vector Path only ever had the click variant. Added a matching `vectorPathTool` state and a new `'draw-vector-path'` handler branch in `P_Shapes.tsx`'s drawing effect, built directly on Outline/Brush's existing mousedown→mousemove→mouseup skeleton rather than a new pattern, producing the same open non-closing `<polyline>` (red dashed preview styling, min 2 points) the click variant already produces. Threaded the new `vectorPathTool` value through to `ShapeToolbar.tsx` so the toolbar button and the global toggle both drive it.
+
 Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers match the
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
 postponed in `ROADMAP_POSTPONED.md`, or listed as done here.

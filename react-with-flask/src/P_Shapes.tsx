@@ -340,7 +340,7 @@ function getAllInstances(record: ShapeRecord): SvgShape[] {
 function toShapeClass(toolType: string): string {
     if (toolType === 'smart-shape') return 'smart-shape';
     if (toolType.includes('selection')) return 'selection';
-    if (toolType === 'vector-path') return 'line-shape';
+    if (toolType === 'vector-path' || toolType === 'draw-vector-path') return 'line-shape';
     return 'dumb-shape';
 }
 
@@ -352,6 +352,7 @@ function toDefaultLabel(toolType: string): string {
         case 'draw-line':           return 'Line';
         case 'click-line':          return 'Line';
         case 'vector-path':         return 'Vector Path';
+        case 'draw-vector-path':    return 'Vector Path';
         case 'rectangle':           return 'Rectangle';
         case 'square':              return 'Square';
         case 'circle':              return 'Circle';
@@ -414,6 +415,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [apiError, setApiError] = useState<string | null>(null);
     const [outlineTool, setOutlineTool] = useState<'freehand' | 'click-poly'>('freehand');
     const [lineTool, setLineTool] = useState<'draw-line' | 'click-line'>('draw-line');
+    const [vectorPathTool, setVectorPathTool] = useState<'draw-vector-path' | 'vector-path'>('draw-vector-path');
     // Single global drag/click-mode toggle for every tool that supports both interaction styles
     // (replaces the old per-tool right-click submenu toggle for Outline/Line — those still exist
     // as separate `outlineTool`/`lineTool` state internally since each tool's handlers key off
@@ -423,14 +425,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     useEffect(() => {
         const nextOutline = globalDragMode ? 'freehand' : 'click-poly';
         const nextLine = globalDragMode ? 'draw-line' : 'click-line';
+        const nextVectorPath = globalDragMode ? 'draw-vector-path' : 'vector-path';
         setOutlineTool(nextOutline);
         setLineTool(nextLine);
+        setVectorPathTool(nextVectorPath);
         // If the currently active tool is one of the pairs this toggle controls, switch it live
         // too -- otherwise toggling Drag/Click while "Click Outline" is active would silently
         // leave you on a tool the toolbar no longer highlights as the current outline/line choice.
         setShapeType(prev => {
             if (prev === 'freehand' || prev === 'click-poly') return nextOutline;
             if (prev === 'draw-line' || prev === 'click-line') return nextLine;
+            if (prev === 'draw-vector-path' || prev === 'vector-path') return nextVectorPath;
             return prev;
         });
     }, [globalDragMode]);
@@ -1786,6 +1791,54 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 drawingArea.removeEventListener('click', handleClick);
                 drawingArea.removeEventListener('contextmenu', handleRightClick);
                 drawingArea.removeEventListener('mousemove', handleMouseMove);
+            };
+        } else if (shapeType === 'draw-vector-path') {
+            // Drag variant of Vector Path -- mousedown/mousemove/mouseup like Outline/Brush's
+            // drag mode (per feedback: Vector Path shouldn't reinvent its own interaction model,
+            // just adopt the same mousedown-drag-mouseup shape the other drag tools already use),
+            // producing the same open, never-auto-closing <polyline> the click variant produces.
+            let poly: SvgPolygon | null = null;
+            let points: Point[] = [];
+
+            const handleMouseDown = (e: MouseEvent) => {
+                if (isPanning || draggingBodyRef.current || e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                points = [getCoords(e)];
+                poly = drawInstance.current!.polyline(points) as unknown as SvgPolygon;
+                poly.node.classList.add(substractMode ? 'substract-shape' : toShapeClass(shapeType));
+                poly.node.style.setProperty('fill', 'none');
+                poly.node.style.setProperty('stroke', 'red');
+                poly.node.style.setProperty('stroke-dasharray', '6 4');
+                poly.node.style.setProperty('stroke-width', '2');
+            };
+
+            const handleMouseMove = (e: MouseEvent) => {
+                if (!poly || points.length === 0 || draggingPoints.current) return;
+                points.push(getCoords(e));
+                poly.plot(points);
+            };
+
+            const handleMouseUp = (e: MouseEvent) => {
+                if (!poly || points.length === 0) { poly = null; points = []; return; }
+                if (points.length >= 2) {
+                    if (!shapeType.includes('selection')) cleanRedoStack();
+                    createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
+                } else {
+                    stopDrawing(poly);
+                }
+                poly = null;
+                points = [];
+            };
+
+            drawingArea.addEventListener('mousedown', handleMouseDown);
+            drawingArea.addEventListener('mousemove', handleMouseMove);
+            window.addEventListener('mouseup', handleMouseUp);
+
+            return () => {
+                drawingArea.removeEventListener('mousedown', handleMouseDown);
+                drawingArea.removeEventListener('mousemove', handleMouseMove);
+                window.removeEventListener('mouseup', handleMouseUp);
             };
         } else {
             const timestamp = { t0: 0 };
@@ -5006,6 +5059,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         face_element_repetition: params.face_element_repetition,
                         proj_meth: params.proj_meth,
                         seed: params.seed ?? null,
+                        alternate: params.alternate,
+                        alternate_axis: params.alternate_axis,
+                        cell_positions: params.alternate ? latticeCellPositionsByShapeIdRef.current[params.lattice] : undefined,
                         shapes: shapesDataForPattern,
                         image_transform: imageTransform,
                         output_layer_assignment: {
@@ -5853,6 +5909,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 outlineTool={outlineTool} setOutlineTool={setOutlineTool}
                 lineTool={lineTool} setLineTool={setLineTool}
                 globalDragMode={globalDragMode} setGlobalDragMode={setGlobalDragMode}
+                vectorPathTool={vectorPathTool}
                 drawingMenuOpen={drawingMenuOpen} setDrawingMenuOpen={setDrawingMenuOpen}
                 drawingMenuRef={drawingMenuRef}
                 lineMenuOpen={lineMenuOpen} setLineMenuOpen={setLineMenuOpen}

@@ -142,6 +142,7 @@ interface ShapeToolbarProps {
      *  styles — replaces the old per-tool (Outline/Line) right-click submenu toggle. */
     globalDragMode: boolean;
     setGlobalDragMode: (v: boolean) => void;
+    vectorPathTool: 'draw-vector-path' | 'vector-path';
 }
 
 export default function ShapeToolbar({
@@ -169,6 +170,7 @@ export default function ShapeToolbar({
     shapes,
     autoMergeOnDraw, setAutoMergeOnDraw,
     globalDragMode, setGlobalDragMode,
+    vectorPathTool,
 }: ShapeToolbarProps) {
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
     const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection';
@@ -471,7 +473,7 @@ export default function ShapeToolbar({
                 )}
             </div>
 
-            <ToolBtn tip="Vector Path (1D line)" active={shapeType === 'vector-path'} onClick={() => setShapeType('vector-path')} testId="tool-vector-path">
+            <ToolBtn tip="Vector Path (1D line)" active={shapeType === 'vector-path' || shapeType === 'draw-vector-path'} onClick={() => setShapeType(vectorPathTool)} testId="tool-vector-path">
                 <MdShowChart />
             </ToolBtn>
 
