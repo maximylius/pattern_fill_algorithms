@@ -146,7 +146,15 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
     }, []);
 
     const addValue = (v: unknown) => onChange([...items, v]);
-    const removeItem = (i: number) => onChange(items.filter((_, idx) => idx !== i));
+    // Removing the last remaining item used to leave the field holding a bare `[]` — several
+    // backend consumers (e.g. lattice cut_angles/progress lists) don't tolerate an empty list and
+    // the request would just fail rather than falling back to any sensible default (unlike a
+    // scalar NumericInput, `value ?? param.default` never kicks back in here since `[]` is neither
+    // null nor undefined). Snap back to the param's own default array instead of going empty.
+    const removeItem = (i: number) => {
+        const next = items.filter((_, idx) => idx !== i);
+        onChange(next.length > 0 ? next : (defaultArr ?? []));
+    };
 
     const commitDraft = () => {
         if (!draft.trim()) return;
@@ -263,7 +271,7 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
                         ref={inputRef}
                         style={{ border: 'none', outline: 'none', minWidth: '3rem', flex: 1, fontSize: '0.75rem', fontFamily: 'monospace', background: 'transparent' }}
                         value={draft}
-                        placeholder={items.length === 0 ? 'values…' : ''}
+                        placeholder={items.length === 0 ? (elementDefault !== null ? `Default: ${elementDefault}` : 'values…') : ''}
                         onChange={e => setDraft(e.target.value)}
                         onFocus={() => setOpen(true)}
                         onKeyDown={e => {
