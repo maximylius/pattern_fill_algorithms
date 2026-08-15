@@ -5,14 +5,22 @@ from scipy.signal import fftconvolve
 from skimage.feature import peak_local_max
 
 
-def preprocess_color_aware(image_path):
+def preprocess_color_aware(image_path_or_array):
     """Schritt 1: Lädt das Bild, schützt Farbkontraste und eliminiert
 
     JPEG-Artefakte sowie feine Wasserzeichen-Kanten.
+
+    Accepts either a file path (str) or an already-decoded BGR image array (np.ndarray) --
+    the latter lets callers hand over an in-memory/uploaded image (e.g. a data URL decoded via
+    cv2.imdecode) instead of requiring a real file on disk, which is what the frontend's image
+    layers actually are (dataUrl, not a server-side path).
     """
-    img = cv2.imread(image_path)
-    if img is None:
-        raise FileNotFoundError(f"Bild konnte nicht geladen werden: {image_path}")
+    if isinstance(image_path_or_array, np.ndarray):
+        img = image_path_or_array
+    else:
+        img = cv2.imread(image_path_or_array)
+        if img is None:
+            raise FileNotFoundError(f"Bild konnte nicht geladen werden: {image_path_or_array}")
 
     # 1. Bilateraler Filter: Glättet Kompressionsrauschen, hält aber geometrische Kanten scharf
     denoised_color = cv2.bilateralFilter(img, d=9, sigmaColor=75, sigmaSpace=75)
@@ -203,10 +211,10 @@ def generate_and_score_candidates(primitive_vectors):
     return unique_candidates
 
 
-def run_lattice_pipeline(image_path):
+def run_lattice_pipeline(image_path_or_array):
     """Die Hauptsteuerungsfunktion der Pipeline."""
     # 1. Bild reinigen und Farbkanten extrahieren
-    _, structural_map = preprocess_color_aware(image_path)
+    _, structural_map = preprocess_color_aware(image_path_or_array)
 
     # 2. Globale Symmetrie-Peaks via 2D-FFT berechnen
     corr_map, cy, cx, raw_vectors = extract_raw_vectors(structural_map)
@@ -218,6 +226,25 @@ def run_lattice_pipeline(image_path):
     final_candidates = generate_and_score_candidates(primitive_vectors)
 
     return final_candidates
+
+
+def candidates_to_json(candidates, max_candidates=5):
+    """Convert run_lattice_pipeline's output (numpy arrays/scalars) into a JSON-serialisable
+    list of plain dicts for the API response -- the raw candidate dicts hold numpy arrays
+    (v1/v2) and numpy float64s (confidence_score), neither of which `jsonify` can encode
+    directly."""
+    out = []
+    for cand in candidates[:max_candidates]:
+        out.append({
+            "v1": [float(cand["v1"][0]), float(cand["v1"][1])],
+            "v2": [float(cand["v2"][0]), float(cand["v2"][1])],
+            "length_v1": float(cand["length_v1"]),
+            "length_v2": float(cand["length_v2"]),
+            "angle": float(cand["angle"]),
+            "lattice_type": cand["lattice_type"],
+            "confidence_score": float(cand["confidence_score"]),
+        })
+    return out
 
 
 # ==========================================

@@ -319,6 +319,37 @@ def serve_local_image():
     return jsonify({'image': f'data:{mime};base64,{b64}'})
 
 
+@app.route('/api/image/detect-pattern', methods=['POST'])
+def detect_pattern_route():
+    """Analyze an uploaded/data-URL image for repeating-lattice candidates. Roadmap LOW item:
+    load a pattern picture -> detect likely lattice vectors/type. Draft pipeline already existed
+    in py_patterns/detect_pattern.py (autocorrelation-based, cv2/scipy/skimage) but was never
+    reachable from the frontend -- this route + candidates_to_json() is that wiring. Auto-crop,
+    n_reps_vert/hori bounds, and the repetition-pattern checklist from the full roadmap spec are
+    NOT implemented here; this is the first slice (upload -> ranked lattice-type candidates)."""
+    import base64 as _b64
+    try:
+        import cv2 as _cv2
+        import numpy as _np
+        from py_patterns.detect_pattern import run_lattice_pipeline, candidates_to_json
+
+        data = request.get_json()
+        image_b64 = data.get('image', '')
+        if not image_b64:
+            return jsonify({'error': 'Missing image'}), 400
+
+        raw = _b64.b64decode(image_b64.split(',')[-1])
+        img_arr = _cv2.imdecode(_np.frombuffer(raw, dtype=_np.uint8), _cv2.IMREAD_COLOR)
+        if img_arr is None:
+            return jsonify({'error': 'Could not decode image'}), 400
+
+        candidates = run_lattice_pipeline(img_arr)
+        return jsonify({'candidates': candidates_to_json(candidates)})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
+
 @app.route('/api/image/pixel-color-score', methods=['POST'])
 def pixel_color_score():
     import base64 as _b64

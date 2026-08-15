@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "setup-py": "if not exist ..\\api mkdir ..\\api && cd ..\\api && if not exist patterns (py -3.14 -m venv patterns) && patterns\\Scripts\\pip install flask flask-cors geopandas matplotlib numpy shapely",
+    "setup-py": "if not exist ..\\api mkdir ..\\api && cd ..\\api && if not exist patterns (py -3.14 -m venv patterns) && patterns\\Scripts\\pip install flask flask-cors geopandas matplotlib numpy shapely opencv-python-headless scikit-image",
     "api": "cd ..\\api && .\\patterns\\Scripts\\python -m flask --app api run",
     "start": "concurrently \"npm run dev\" \"npm run api\""
   },

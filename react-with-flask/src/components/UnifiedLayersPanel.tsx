@@ -35,6 +35,12 @@ interface Props {
   onFitToLayer?: (id: string) => void;
 }
 
+type DetectCandidate = {
+  v1: [number, number]; v2: [number, number];
+  length_v1: number; length_v2: number; angle: number;
+  lattice_type: string; confidence_score: number;
+};
+
 export default function UnifiedLayersPanel({
   layers, activeId, allHidden,
   onSetActive, onAddShapesLayer, onAddImageLayer,
@@ -43,6 +49,32 @@ export default function UnifiedLayersPanel({
 }: Props) {
   const [editingId, setEditingId]     = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [detectingId, setDetectingId] = useState<string | null>(null);
+  const [detectError, setDetectError] = useState<string | null>(null);
+  const [detectResults, setDetectResults] = useState<Record<string, DetectCandidate[]>>({});
+
+  const runDetectPattern = async (layer: ImageLayerEntry) => {
+    if (!layer.dataUrl) return;
+    setDetectingId(layer.id);
+    setDetectError(null);
+    try {
+      const res = await fetch('/api/image/detect-pattern', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: layer.dataUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setDetectError(data.error ?? `Request failed (${res.status})`);
+      } else {
+        setDetectResults(prev => ({ ...prev, [layer.id]: data.candidates ?? [] }));
+      }
+    } catch (e) {
+      setDetectError(String(e));
+    } finally {
+      setDetectingId(null);
+    }
+  };
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addBtnRef = useRef<HTMLDivElement>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -307,6 +339,31 @@ export default function UnifiedLayersPanel({
                           <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flex: 1 }}
                             onClick={() => onExportLayer(layer, 'jpg')}>JPG</Button>
                         </div>
+                      )}
+                      {(layer as ImageLayerEntry).dataUrl && (
+                        <>
+                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%', marginTop: '4px' }}
+                            disabled={detectingId === layer.id}
+                            onClick={() => runDetectPattern(layer as ImageLayerEntry)}>
+                            {detectingId === layer.id ? 'Detecting…' : 'Detect Pattern'}
+                          </Button>
+                          {detectError && detectingId === null && (
+                            <div style={{ fontSize: '0.65rem', color: '#dc3545', marginTop: '2px' }}>{detectError}</div>
+                          )}
+                          {detectResults[layer.id] && (
+                            <div style={{ marginTop: '4px', border: '1px solid #e5e5e5', borderRadius: '4px', padding: '4px', maxHeight: '160px', overflowY: 'auto' }}>
+                              {detectResults[layer.id].length === 0 && (
+                                <div style={{ fontSize: '0.65rem', color: '#888' }}>No repeating lattice detected.</div>
+                              )}
+                              {detectResults[layer.id].map((c, i) => (
+                                <div key={i} style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults[layer.id].length - 1 ? '1px solid #f0f0f0' : undefined }}>
+                                  <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
+                                  <span style={{ color: '#999' }}> (score {c.confidence_score.toExponential(1)})</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
                       )}
                     </>
                   )}
