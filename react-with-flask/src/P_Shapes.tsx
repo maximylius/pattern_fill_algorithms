@@ -464,6 +464,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         undo: imgUndo, redo: imgRedo, pushAction: imgPushAction,
     } = useUnifiedLayers();
 
+    // Switching to the image layer must deactivate whatever shape-layer drawing tool was active
+    // (e.g. Vector Path) -- image-layer interaction (move/resize/rotate the image) has its own
+    // separate mouse handlers in SvgImageLayers.tsx, and leaving a shape tool "hot" underneath is
+    // exactly the reported bug: clicking on the image canvas still tried to draw a shape.
+    useEffect(() => {
+        if (isImageMode) setShapeType('pan');
+    }, [isImageMode]);
+
     // Mirror uniActiveId into a ref so getActiveContainer() always reads the latest value
     // without relying on useEffect timing
     const uniActiveIdRef = useRef(uniActiveId);
