@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Form, Button, Badge, Spinner } from 'react-bootstrap';
-import { ParameterRenderer, prepareArgsForApi, NumericInput, type ParamInfo } from './ParameterRenderer';
+import { ParameterRenderer, prepareArgsForApi, NumericInput, TooltipLabel, type ParamInfo } from './ParameterRenderer';
 import { cachedFetch } from './apiCache';
 import { perfFetch } from './utils/perf';
 
@@ -18,6 +18,11 @@ type LatticeElementFormProps = {
      *  applying — no curvature param, or nothing built yet — with null), so the canvas-owning
      *  parent can render it. */
     onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;
+    /** Click-on-canvas-to-set for the anchor param — same mechanism SmartShapeForm's offset
+     *  triples use (P_Shapes.tsx's onStartAnchorPick). Lattice anchor_x/anchor_y are absolute
+     *  canvas units already (no radius-factor scaling, unlike the smart-shape offset triples),
+     *  so a clicked point maps straight through with no conversion. */
+    onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
 };
 
 /** A draggable on-canvas handle for a lattice's curvature param — horizontal drag distance
@@ -46,7 +51,8 @@ function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
 }
 
-export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange }: LatticeElementFormProps) {
+export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick }: LatticeElementFormProps) {
+    const [anchorPickPending, setAnchorPickPending] = useState(false);
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
     const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -383,17 +389,23 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 </Form.Group>
             )}
 
-            {/* Anchor — rigid whole-lattice offset, same paired-x/y-with-reset style as the
-                smart-shape offset triples (anchor/vanishing_point/concentric_offset). */}
+            {/* Anchor — rigid whole-lattice offset, same paired-x/y-with-reset style (and now the
+                same tooltip-underlined label + click-on-canvas "Pick" button) as the smart-shape
+                offset triples (anchor/vanishing_point/concentric_offset) in SmartShapeForm. */}
             {selectedParams.some(p => p.name === 'anchor_x') && selectedParams.some(p => p.name === 'anchor_y') && (() => {
                 const ax = (args['anchor_x'] as number) ?? 0;
                 const ay = (args['anchor_y'] as number) ?? 0;
                 const isDefault = ax === 0 && ay === 0;
                 const setAnchor = (x: number, y: number) => setArgs(prev => ({ ...prev, anchor_x: x, anchor_y: y }));
+                const smallBtn = {
+                    fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6' as string,
+                    borderRadius: '3px', cursor: 'pointer' as const, background: 'white',
+                    lineHeight: '1.4', whiteSpace: 'nowrap' as const,
+                };
                 return (
                     <Form.Group className="mb-3 d-flex align-items-start gap-2">
                         <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
-                            <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>anchor</span>
+                            <TooltipLabel text="anchor" description="Rigid whole-lattice offset" />
                             <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
                         </div>
                         <div className="flex-grow-1 d-flex gap-1 align-items-center flex-wrap">
@@ -406,10 +418,27 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                                     onChange={v => setAnchor(ax, v ?? 0)} />
                             </div>
                             {!isDefault && (
-                                <button onClick={() => setAnchor(0, 0)}
-                                    style={{ fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6', borderRadius: '3px', cursor: 'pointer', background: 'white', lineHeight: 1.4, color: '#888' }}
-                                    title="Reset">
+                                <button onClick={() => setAnchor(0, 0)} style={{ ...smallBtn, color: '#888' }} title="Reset">
                                     ↺
+                                </button>
+                            )}
+                            {onStartAnchorPick && (
+                                <button
+                                    onClick={() => {
+                                        setAnchorPickPending(true);
+                                        onStartAnchorPick((x, y) => {
+                                            setAnchorPickPending(false);
+                                            setAnchor(x, y);
+                                        });
+                                    }}
+                                    style={{
+                                        ...smallBtn,
+                                        background: anchorPickPending ? '#dbeafe' : 'white',
+                                        borderColor: anchorPickPending ? '#3b82f6' : '#dee2e6',
+                                        color: anchorPickPending ? '#1d4ed8' : '#555',
+                                    }}
+                                    title="Click on the canvas to set this offset">
+                                    {anchorPickPending ? '⊕ picking…' : '⊕ Pick'}
                                 </button>
                             )}
                         </div>

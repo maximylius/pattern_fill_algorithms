@@ -6293,6 +6293,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                         onInsertCenterElement={handleInsertCenterElementCb}
                                         onInsertLattice={handleInsertLatticeCb}
                                         onCurvatureHandleChange={setCurvatureHandle}
+                                        onStartAnchorPick={onStartAnchorPick}
                                     />
                             )}
 

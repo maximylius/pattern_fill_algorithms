@@ -4,7 +4,7 @@ import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-boo
 import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
-import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, NumericInput, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
+import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, prepareArgsForApi, renderSimpleInput, isRandomizerValue, isReactiveValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, NumericInput, TooltipLabel, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from './ParameterRenderer';
 import { ReactivePicker, ReactiveLayersContext, type LayerOption } from './ReactivePicker';
 import ParamEditorModal from './ParamEditorModal';
 import { CalcPicker, isCalculationValue, type CalculationValue } from './CalcPicker';
@@ -1312,9 +1312,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         return (
                             <Form.Group key={triple.key} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
                                 <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
-                                    <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>{triple.hint}</Tooltip>}>
-                                        <span className="text-truncate d-block" style={{ fontSize: '0.75rem', cursor: 'help', textDecorationLine: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '2px' }}>{triple.label.toLowerCase()}</span>
-                                    </OverlayTrigger>
+                                    <TooltipLabel text={triple.label.toLowerCase()} description={triple.hint} />
                                     <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
                                 </div>
                                 <div className="flex-grow-1">

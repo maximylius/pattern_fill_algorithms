@@ -7,6 +7,43 @@ export type { ReactiveValue };
 export { isReactiveValue };
 
 // ---------------------------------------------------------------------------
+// TooltipLabel — shared param-label style used by every side panel (SmartShapeForm,
+// LatticeElementForm, ChainModulesPanel, ...) so the "has a tooltip → underline dotted, cursor
+// help" convention only needs to change in this one place instead of being independently
+// hand-styled per panel (which had drifted: ParameterRenderer's own label used a plain
+// cursor-only style while SmartShapeForm's offset-triple rows and, until this fix,
+// LatticeElementForm's anchor row each hand-rolled their own underline styling).
+// ---------------------------------------------------------------------------
+
+export function TooltipLabel({ text, description, badge, minWidth, disabled }: {
+    text: string;
+    description?: string;
+    badge?: string;
+    minWidth?: string;
+    disabled?: boolean;
+}) {
+    const label = (
+        <span
+            className="text-truncate d-block"
+            style={{
+                minWidth, fontSize: '0.75rem', fontWeight: 500, opacity: disabled ? 0.5 : 1,
+                cursor: description ? 'help' : undefined,
+                textDecorationLine: description ? 'underline' : undefined,
+                textDecorationStyle: description ? 'dotted' : undefined,
+                textUnderlineOffset: description ? '2px' : undefined,
+            }}>
+            {text}
+            {badge && <Badge bg="secondary" style={{ fontSize: '0.55rem', marginLeft: '3px' }}>{badge}</Badge>}
+        </span>
+    );
+    return description ? (
+        <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>{description}</Tooltip>}>
+            {label}
+        </OverlayTrigger>
+    ) : label;
+}
+
+// ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
@@ -687,25 +724,18 @@ export function ParameterRenderer({
     const config = numberInputConfigs?.[param.name];
 
     const labelContent = (
-        <label style={{ minWidth: '6rem', fontSize: '0.75rem', fontWeight: 500, opacity: disabled ? 0.5 : 1, cursor: param.description ? 'help' : undefined }}>
-            {param.name}
-            {param.type && (
-                <Badge bg="secondary" style={{ fontSize: '0.55rem', marginLeft: '3px' }}>
-                    {param.type === 'list' && param.element_type ? `list[${param.element_type}]` : param.type}
-                </Badge>
-            )}
-        </label>
+        <TooltipLabel
+            text={param.name}
+            description={param.description}
+            badge={param.type ? (param.type === 'list' && param.element_type ? `list[${param.element_type}]` : param.type) : undefined}
+            minWidth="6rem"
+            disabled={disabled}
+        />
     );
 
     return (
         <div className="d-flex align-items-center gap-2 mb-2">
-            {param.description ? (
-                <OverlayTrigger placement="top" overlay={<Tooltip>{param.description}</Tooltip>}>
-                    {labelContent}
-                </OverlayTrigger>
-            ) : (
-                labelContent
-            )}
+            {labelContent}
             {showMode && onModeChange && (
                 <ModeSelect mode={mode} onChange={onModeChange} />
             )}
