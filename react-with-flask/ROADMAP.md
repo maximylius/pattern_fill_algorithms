@@ -67,18 +67,7 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | # | Item | Notes / what I need from you |
 |---|---|---|
 | **Smart shapes** | | |
-| — | Investigated "`circle_segments` collapses to 0° instead of full 360°" — **couldn't reproduce as
-  described** with current code: default (no cuts), `cuts=[0,1]`, and `cuts=[0, 0.999999]` all
-  produce the expected full-circle/full-annulus area, matching `π·r²` analytically. May already be
-  fixed by the pending WIP checkpointed earlier this session, or may need a more specific repro
-  (exact params that trigger it) — flagging rather than guessing further. **Did find and fix a
-  real adjacent crash while testing**: a genuinely degenerate cut (`cuts=[0.5, 0.5]`, zero-width)
-  made the ring/slice intersection collapse to a bare `LineString` instead of a
-  `GeometryCollection`, and `.geoms` on that crashed with `AttributeError`. Guarded with a
-  `hasattr(result_geom, 'geoms')` check, falls back to empty geometry. Verified: no crash, default
-  behavior unchanged, all 10 smart shapes still build cleanly. `circle_sectors` cut-logic question
-  otherwise resolved (kept for now, tracked as the circle_segments-removal blocker). | Does a
-  specific param combination reproduce the actual "0° instead of 360°" symptom you saw? |
+| ❓ new | `circle_segments`/`circle_sectors` "0° instead of 360°" symptom — couldn't reproduce with default, `cuts=[0,1]`, or `cuts=[0,0.999999]`; may already be fixed, or needs a specific repro. | Does a specific param combination reproduce the actual "0° instead of 360°" symptom you saw? |
 | 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. Cut lines visible when smart shape is selected, endpoints adjustable (angle + cut position), full cut line draggable along the cut axis. | — |
 | **Chain modules & shape operations** | | |
 | 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | — |
@@ -91,7 +80,6 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | new | True one-way lines (not closed polygons) for laser-cutting. **Frontend vertical slice done and live-verified**: new "Cut Line" tool (dashed-scissors icon in the toolbar, `data-testid="tool-line-cut"`) draws an open polyline (min 2 points, right-click to finish, same click-to-place flow as Click Outline) instead of a closed polygon. `ringsToPathD()` gained an `open` mode that skips the closing `Z` and holes; `SvgPathShape`/`createSvgShape()` carry an `isLine` flag that renders it with inline `fill:none; stroke:red; stroke-dasharray:6 4` (inline style, not a CSS class, so no layer-color rule can override it) instead of a filled polygon. Verified live via Playwright: drawing 2 points + right-click produces a real `path.line-shape` with an unclosed `d` (`M x,y L x,y`, no trailing `Z`) and `fill: none`. Line shapes are exempted from subtract/erase targeting (`isShapeExemptFromSubtractErase`) since an open path isn't a valid area to boolean against. Move/delete/undo/redo all reuse the same `SvgPathShape` instance (`.plot()`/`.hide()`/`.show()`), so `isLine` survives those without extra wiring. **Not yet done**: backend `LineString` serialization (currently `/api/process-shapes` is a no-op stub, so nothing forces closure server-side yet, but nothing sends it as a real Shapely `LineString` either — needed once cut lines need to survive a save/reload or be exported); true vector (SVG/DXF) export for laser cutting doesn't exist at all yet (current export is PNG/JPG raster only, a separate gap); other `createSvgShape()` call sites (union/subtract/duplicate results) don't thread `isLine` through, but the subtract/erase exemption above means a line shape can never end up as a boolean-op input in the first place, so this is currently unreachable rather than a live bug. | — |
 | new | **Vector Path / Split Path / Brush system** — the single largest item left. Rename Draw Line → "Brush". New "Vector Path" tool: true 1D lines (not polygons), usable as a subtract shape to split polygons. New "Split Path" mode (below Erase) with an "Add Nodes" toggle (on = split nodes get added to the path). Snapping to another path's terminal node when drawing near one. **Answered — go ahead**: build a first pass, keep iterating until you're happy with it. | — |
 | new | All tools (draw-outline, brush, Vector Path, simple shapes, selection-tools) should support both drag mode and click mode via one toggle at the bottom of the toolbar, replacing the current nested per-tool menus for this. | — |
-| — | Vanishing point / concentric offset UI polish — **done**. `OffsetPointsOverlay.tsx`: markers doubled in size (45px→90px radius); dashed lines now connect `vanishing_point`/`concentric_offset` to the anchor marker; each marker got a distinct icon glyph drawn on top (anchor: crosshair; concentric_offset: concentric-rings glyph; vanishing_point: a "V" chevron whose narrow tip points at the marker itself and whose open end is rotated to face the anchor, via `atan2` on the anchor-relative direction). While actively dragging the concentric_offset marker, the ring borders (from the shape's `rings` arg) now render live, linearly interpolating each ring's center between the true outer boundary (anchor) and the drag point at that ring's own radius fraction — same funnel behavior the backend's concentric-offset actually implements. `SmartShapeForm.tsx`'s `OffsetMarker` type gained optional `ringFractions`/`rOuter` fields, populated only for the concentric_offset marker. `tsc` clean; verified live via Playwright that the app loads with zero console/page errors after the change (same recurring toolbar-selection-flow limitation as elsewhere in this doc prevented scripting an actual drag to see the live ring preview on screen — reviewed the interpolation math by hand instead). | — |
 | new | Axis ticks — real bug already fixed (didn't react to zoom at the two coarsest levels, root-caused and fixed this session). Still open, needs your eyes on a live screenshot to pin down exactly what's wrong (I couldn't safely resolve these from a screenshot alone): (1) precise half-tick-size positional offset; (2) "wide/tall reversed" — code inspection reads as already-correct (x-ticks are vertical lines, y-ticks horizontal), so this may be a visual-weight issue, not a true swap; (3) "less square" tick shape; (4) reducing the 144 `<line>`s further; (5) bigger every-5th tick + faster falloff between them. | Which of (1)-(5) still look wrong after the zoom-reactivity fix, ideally with a screenshot? |
 | ❓ 3.7 | Lattice: click a width/height line to modify the `nth % len` input; angle placement at the topmost-visible or leftmost element. | Needs a concrete UX spec — which input does the click modify, and what does the click do exactly? |
 | **Selection & editing** | | |
@@ -99,7 +87,6 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | new | Edit Line (PROPS panel) further work: expose `lineStyle` (the dash-pattern editor) in the same panel — not done in this session's rework (bigger nested editor, not a simple slider). | — |
 | **Layers & image processing** | | |
 | 1.7 | Image Processing page: per-layer default toggle for "display SVG on top of picture". | — |
-| — | Bounding-box handles for image layers — **done**. `SvgImageLayers.tsx` (not the shape bbox-handle system — that's tightly coupled to `ShapesDict`/`SelectedShapeEntry`; built a parallel handle set local to this component instead, same visual language) gained 4 corner resize handles + a rotate handle/stick above the top edge, shown whenever the selected image layer is in image-edit mode. Resize math un-rotates the live drag point around the *fixed opposite corner* (computed once at drag-start by rotating that corner into world space) so dragging a corner on an already-rotated image layer still resizes correctly instead of skewing; rotate math is a plain `atan2` delta from the layer's center. Both wire straight into the existing `uniUpdateLayerProps(id, {svgX,svgY,svgW,svgH})`/`{rotation}` — no new state plumbing needed, `ImageLayerEntry` already had all four fields. `tsc` clean; live-verified only that the app loads/renders with zero console errors after the change — actually dragging a handle needs an image loaded into image-edit mode first, which wasn't reachable in the time available this pass; reviewed the corner/rotation math by hand instead. | — |
 | **Lattice & pattern** | | |
 | 0.9 | Pattern repetition: alternate checkbox, rows (default) / columns dropdown. | — |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
@@ -113,60 +100,16 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | LOW | `einstein_tile.py` as a lattice. | — |
 | **Style & visuals** | | |
 | ❓ 2.20 | Expandable "Style" section (lattice element config + ShapePropsPanel): cmap/color/edgecolor/linewidth/linestyle/opacity, apply-to-selected vs. apply-to-more (current/future/dumb/smart/module checkboxes), CSS override so specified colors win over defaults. | Touches creation defaults, per-shape styling, and the CSS variable scheme — worth mapping out together before starting, rather than guessing the cascade rules. |
-| — | `apply_geom_transforms` pivot support + collapsed Transform section: **core done, custom
-  pivot still open.** `rotation_origin`/`scale_origin`/`skew_origin` already existed (each
-  independently defaulting to `'center'`, per this session's earlier `origin`-fallback removal).
-  `SmartShapeForm.tsx` now has a collapsed-by-default "Transform" section at the bottom holding
-  rotation (+ its origin selector), grouped Scale X/Y and Skew X/Y rows (+ their origin
-  selectors), and buffer — verified live (collapsed shows none of these, expanding shows all 4).
-  **Also fixed a real duplicate-scale bug found while doing this**: `SmartShapeForm.tsx` had its
-  own separate `[scale, setScale]` tuple UI/state, sent as a distinct `scale` field alongside
-  `args`, which the backend (`SmartShape.build()`) applied as a *second*, independent
-  `shapely.affinity.scale()` call — functionally redundant with `apply_geom_transforms`'s
-  `scale_x`/`scale_y` (same effect, less flexible: always center-pivoted, not a real synced arg).
-  Removed the whole parallel mechanism (state, its UI row, the `scale` field in preview/insert
-  requests) rather than picking one arbitrarily — `scale_x`/`scale_y` is the more complete,
-  already-undo-synced path. Backend `SmartShape.scale_xy`/`self.scale_xy` param left in place
-  (defaults to `[1,1]`, harmless, low-risk to leave vs. touching `api.py`'s route signatures for a
-  purely-dead-weight cleanup). **Not done**: the origin dropdown only offers `'center'`/`'centroid'`
-  today — no "Custom" (click-on-canvas or manual coordinates) option yet, and no equivalent
-  section added to the props panel (ShapePropsPanel) for editing an already-placed shape's
-  transform after the fact. | — |
+| new | `apply_geom_transforms`: custom pivot still open. The origin dropdown only offers `'center'`/`'centroid'` today — no "Custom" (click-on-canvas or manual coordinates) option yet, and no equivalent section added to the props panel (`ShapePropsPanel`) for editing an already-placed shape's transform after the fact. This is also what's blocking full generalization of the rotate/skew handle data-sync beyond the default pivot. | — |
 | **Data model & architecture (large, deferred)** | | |
-| — | **Data-model/database planning moved to `DATABASE_ROADMAP.md`.** That file now tracks what
-  used to be rows 0.6 ("rework the JS shape data structure"), 2.26 ("full Pydantic/SQLite
-  data-model rewrite"), and the "draft the pattern data infrastructure... store each data type in
-  its own database" item — a background research pass enumerated 15 data types (dumb/smart shapes,
-  modules, lattices, patterns, randomizers, calc, reactive inputs, layers, presets, text/line
-  shapes, ...), their fields, relationships, and persistence status today, plus a "Projects"
-  future-type footnote per your own suggestion. Answer/act on those two ❓s there instead of here
-  once you've had a look. | — |
+| — | Data-model/database planning lives in `DATABASE_ROADMAP.md` (15 data types mapped, relationships, persistence status, two open ❓s there — not repeated here). | — |
 | ❓ 0.1 | New "Create Module" page: build/load/modify a module (shape exposing slider inputs). Two bundled proposals: (1) rename "Shape Module"/Chain Module → "Shape Chain" everywhere; (2) a new "Module" concept — a shape with named, semantically-typed input channels (e.g. a 0-100% progress channel controlling thickness). | You said you're not sure anymore — parked as-is, ping whenever it's clearer. |
 | **Process / testing / infra** | | |
 | new | App sometimes gets slow/unresponsive. **Instrumentation landed** (see CHANGELOG) — lattice load, create-pattern, and draw-a-line log round-trip + server-compute time to the browser console (`[perf] ...`) and `api/api_perf.log`. Needs a Flask restart to pick up the backend half. Once live, use the app normally and check the logs next time it feels slow. | — |
 | 2.3 | Preview caching: reuse the last preview instead of recomputing when nothing actually changed. | — |
 | 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
 | 2.22 | Automated UI testing that exercises every option / shape-creation path. *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* | — |
-| — | **Done, mostly.** `api/backend_overview.md` now covers every function in `py_patterns/`
-  (`geom_helpers/`, `lattices/`, `models/`, `smart_shapes/`, and the top-level pipeline modules) —
-  what each does and every real call site found, with dead/unused functions and modules called out
-  explicitly rather than omitted. Found several real bugs in the process (documented in the file's
-  own "Notable findings" section, not fixed): `PatternModule._evaluate_color_score()`'s signature
-  mismatch with `get_pixel_color_score`, `spiral_hex_lattice.py`'s broken import (references
-  singular `warp_point`/`rotate_point`, which don't exist), `Randomizer.run()`'s dead `hasattr`
-  branch, `SmartShape.split_to_output_layer()`'s undefined-name stub, and several confirmed-unused
-  helpers (`stretch_list`, `validate_input`, `octa_sq_lattice.py`'s whole unused "flow shading"
-  helper family). **Not covered**: `api.py`'s own 22 route handlers (would need a dedicated pass —
-  the tables already capture what each route calls into, just not a route-by-route index). | — |
-| — | **Decided (delegated to my judgment): not splitting `api.py` right now.** 1617 lines, 22
-  routes, 47 functions total — sizable but not unreasonable for one file, and it already follows
-  its own documented "thin route layer" discipline (`api/CLAUDE.md`: business logic belongs in
-  `py_patterns`, not route bodies) rather than being a monolith that accumulated real logic inline.
-  A Flask-Blueprint split by domain (shapes CRUD / lattice+pattern / image processing / misc) is
-  organizationally clean but purely cosmetic — no functional benefit — against a real risk: one
-  mistake in route registration or a missed import touches the *entire* API surface, and I can't
-  practically exercise every route live to catch a subtle break. Revisit if the file keeps growing
-  or a specific section becomes hard to navigate; not worth the blast radius today. | — |
+| new | `api.py`'s own 22 route handlers still aren't covered by `backend_overview.md` (everything else in `py_patterns/` is) — would need a dedicated route-by-route pass. | — |
 | LOW | Joystick/rate-based zoom slider (replace the linear slider with a speed-control one for the 0.01x-100x range: `<input type="range">` -50..+50, 0 = still, snaps back to 0 on release, `requestAnimationFrame` loop scales zoom while held away from 0). Full German spec already given, just needs building. | — |
 | LOW | Pattern-detection-from-image tool: load a pattern picture, auto-crop to the minimal repeating extent, detect the likely lattice type (quad-lattice/parallel-to-axis/single-rep tried first), optional `n_reps_vert`/`n_reps_hori` bounds + a checklist of repetition patterns to skip. Draft pipeline exists in `api/py_patterns/detect_pattern.py` (output format could be improved). UI: hover a candidate to preview its lattice, pick one (scores shown), choose target layer (existing or new). Callable from the image layer tab. | — |
 
