@@ -117,13 +117,6 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 Everything else from that audit is either fixed (see CHANGELOG) or re-investigated and found not to
 be a real issue (also in CHANGELOG). These are the genuine remaining items:
 
-- **Fetch failures in `P_Shapes.tsx` are silent.** ~15 of 19 fetch call sites just `console.error`
-  and return on failure (buffer, simplify, skeleton, union, difference, re-roll, create-pattern,
-  ...) — a backend error looks like a no-op to the user. `SmartShapeForm.tsx`/`ChainModulesPanel.tsx`
-  already have the right pattern (`utils/apiError.ts::extractApiErrorMessage` + visible `error`
-  state); `CreatePatternPanel.tsx` has a third, independently-written variant that skips
-  `extractApiErrorMessage`, so a hard backend crash surfaces as a raw parse error. Fix: retrofit
-  onto the existing shared pattern. Medium-large, mechanical, many call sites.
 - **`P_ImageProcessing.tsx` reimplements the same layer/undo machinery as `hooks/useImageLayers.ts`,
   already drifted** — its own action-union/undo-stack instead of the shared hook;
   `updateLayerProps` isn't `useCallback`-wrapped there (unlike the shared hook), which ESLint

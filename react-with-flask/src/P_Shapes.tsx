@@ -5576,10 +5576,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ operation: 'remove_collinear_points', shapes: shapesData, kwargs }),
             });
+            if (!response.ok) { setApiError(`Remove collinear failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
             const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
             applyRingsMapToShapes(ringsMap);
-        } catch (err) { console.error('Remove collinear failed:', err); }
+        } catch (err) { console.error('Remove collinear failed:', err); setApiError(`Remove collinear failed: ${err}`); }
     }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
 
     const handleDensifyPolygon = useCallback(async (kwargs: { points_per_segment: number }) => {
@@ -5591,10 +5592,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ operation: 'densify_polygon', shapes: shapesData, kwargs }),
             });
+            if (!response.ok) { setApiError(`Densify failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
             const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
             applyRingsMapToShapes(ringsMap);
-        } catch (err) { console.error('Densify failed:', err); }
+        } catch (err) { console.error('Densify failed:', err); setApiError(`Densify failed: ${err}`); }
     }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
 
     const handleDensifySmart = useCallback(async (kwargs: { iterations: number; curvature_influence: number; sharp_corner_threshold: number }) => {
@@ -5606,10 +5608,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ operation: 'densify_smart', shapes: shapesData, kwargs }),
             });
+            if (!response.ok) { setApiError(`Densify smart failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
             const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
             applyRingsMapToShapes(ringsMap);
-        } catch (err) { console.error('Densify smart failed:', err); }
+        } catch (err) { console.error('Densify smart failed:', err); setApiError(`Densify smart failed: ${err}`); }
     }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
 
     // Update key handler ref each render — no stale closures, no dependency issues

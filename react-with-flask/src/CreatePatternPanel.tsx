@@ -3,6 +3,7 @@ import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdClose, MdAdd, MdDragHandle } from 'react-icons/md';
 import type { ShapeOriginData } from './types';
 import { perfFetch } from './utils/perf';
+import { extractApiErrorMessage } from './utils/apiError';
 
 /** One entry in the shapes dict sent to /api/create-pattern */
 export type PatternShapeEntry =
@@ -290,13 +291,15 @@ export default function CreatePatternPanel({
                 signal: ctrl.signal,
                 body: JSON.stringify(body),
             }).then(async res => {
-                const data = await res.json();
                 if (!res.ok) {
                     // Previously discarded entirely — a backend failure looked identical to "no
-                    // preview yet", with no indication anything had gone wrong.
-                    setPreviewError(data.error ?? `Preview failed (${res.status})`);
+                    // preview yet", with no indication anything had gone wrong. Use the same
+                    // extractApiErrorMessage() JSON/HTML/traceback fallback chain SmartShapeForm.tsx
+                    // and ChainModulesPanel.tsx use, instead of only reading `data.error`.
+                    setPreviewError(await extractApiErrorMessage(res));
                     return null;
                 }
+                const data = await res.json();
                 setPreviewError(null);
                 if (data.geoms_by_layer) {
                     const all: number[][][][] = [];
