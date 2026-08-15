@@ -17,7 +17,7 @@ from annotated_types import Gt, Ge, Interval, Len
 @apply_linear_cuts
 # @validate_input
 def create_circle_sectors(
-    n_sectors: Annotated[int, Ge(1), "Total number of sectors to generate incl. empty"] = 16,
+    n: Annotated[int, Ge(1), "Total number of sectors to generate incl. empty"] = 16,
     radius: Annotated[float, Gt(0), "Absolute external radius"] = 650,
     rings: Annotated[Union[Annotated[float, Interval(ge=0, le=1)], 
                               List[Annotated[float, Interval(ge=0, le=1)]]], 
@@ -44,18 +44,18 @@ def create_circle_sectors(
         np.random.seed(int(seed))
     
     # 1. Angles and Filtering (Vectorized)
-    reg_arr = np.array(cycle_list(regularity, n=n_sectors))
+    reg_arr = np.array(cycle_list(regularity, n=n))
     steps = np.concatenate([[0], np.cumsum(reg_arr) / np.sum(reg_arr) * 2 * pi])
     if center_sector: steps -= (steps[1] / 2)
     
-    indices = np.arange(n_sectors)
-    mask = np.any([ (indices % nth) == 0 for nth in every_nth ], axis=0) if every_nth else np.ones(n_sectors, bool)
+    indices = np.arange(n)
+    mask = np.any([ (indices % nth) == 0 for nth in every_nth ], axis=0) if every_nth else np.ones(n, bool)
     if not keep_nth and every_nth: mask = ~mask
     # With only one sector, every_nth/keep_nth filtering doesn't meaningfully apply — the default
     # every_nth=[2], keep_nth=False actually EXCLUDES the lone sector (0 % 2 == 0 passes the "is a
     # multiple" check, then keep_nth=False inverts it), leaving active_steps empty and the whole
     # shape silently zero-area. A single sector should always span the full circle regardless.
-    if n_sectors == 1:
+    if n == 1:
         active_steps = np.array([[0.0, 2 * pi]])
     else:
         active_steps = np.column_stack([steps[:-1][mask], steps[1:][mask]])

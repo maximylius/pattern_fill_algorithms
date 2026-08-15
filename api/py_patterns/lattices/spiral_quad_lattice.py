@@ -18,7 +18,6 @@ def make_beta(q):
     return complex(4 * np.pi**2 / denom,
                    2 * np.pi * ls  / denom)
 
-
 def make_breakpoints(weights, v_min, v_max):
     """
     Proportional weights → breakpoints spanning [v_min, v_max].
@@ -28,14 +27,11 @@ def make_breakpoints(weights, v_min, v_max):
     w = w / w.sum()
     return v_min + np.concatenate([[0.0], np.cumsum(w)]) * (v_max - v_min)
 
-
 def _tile_weights(weights_per_period, n_periods):
     """Repeat a weight pattern n_periods times (like cycle_list for the spiral)."""
     return np.tile(np.asarray(weights_per_period, dtype=float), n_periods)
 
-
 # ── Params (mirrors create_lattice_params) ────────────────────────────────────
-
 def create_spiral_params(
     q: float = 4.0,
     n_levels: int = 6,

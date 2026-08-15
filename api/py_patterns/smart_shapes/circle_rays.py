@@ -20,11 +20,11 @@ from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts
 @apply_geom_transforms
 @apply_linear_cuts
 def create_circle_rays(
-    n_rays: Annotated[int, Ge(1)] = 16,
-    radius: Annotated[float, Gt(0)] = 650,
-    rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1)] = 0.1,
-    width: Annotated[List[float], Ge(0)] = [30.0],
-    regularity: Annotated[List[float], Interval(ge=0, le=1)] = [1.0],
+    n: Annotated[int, Ge(1), "Number of circular rays"] = 16,
+    radius: Annotated[float, Gt(0), "Radius of the circle"] = 650,
+    rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1), "Radial steps. Alternates between solid and gap from radius downwards"] = 0.1,
+    width: Annotated[List[float], Ge(0), "Width of the rays"] = [30.0],
+    regularity: Annotated[List[float], Interval(ge=0, le=1), "Regularity of the rays"] = [1.0],
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of radius)"] = 0.,
     vanishing_point_x: Annotated[float, "Ray-origin-only offset x (factor of radius) — moves where rays originate while the outer boundary/rings stay on the true circle; rays can undershoot the edge when this is far from 0"] = 0.,
@@ -43,18 +43,14 @@ def create_circle_rays(
         np.random.seed(int(seed))
     
     # 1. Regularity & Steps
-    step_sizes = cycle_list(regularity, n=n_rays, t=np.array)
+    step_sizes = cycle_list(regularity, n=n, t=np.array)
     absolute_steps = np.cumsum([0] + (step_sizes / np.sum(step_sizes) * 2 * pi).tolist())
-    n_segements = max(n_rays, n_segements)
+    n_segements = max(n, n_segements)
 
     # 2. Width Vectorization
-    width_arr = np.array(cycle_list(width, n=n_rays))
+    width_arr = np.array(cycle_list(width, n=n))
 
-    # 3. Center Logic & Outer Boundary — three independent, always-active offsets (each a
-    # factor of radius): anchor rigidly translates everything (ray origin + every ring);
-    # vanishing_point only moves where the rays originate, leaving the outer boundary/rings on
-    # the true circle; concentric_offset funnels inner rings toward its point while the outer ring
-    # always stays on the true circle. All three combine.
+    # 3. Center Logic & Outer Boundary
     sx, sy = anchor_x * radius, anchor_y * radius
     apx, apy = vanishing_point_x * radius + sx, vanishing_point_y * radius + sy
     dx, dy = concentric_offset_x * radius, concentric_offset_y * radius
@@ -71,7 +67,7 @@ def create_circle_rays(
 
     # 4. Raw Ray Corners — rays always originate at the apex point (apx, apy)
     ext = 2 * radius # Extension beyond outer for clipping
-    abs_steps_arr = np.array(absolute_steps[:n_rays])
+    abs_steps_arr = np.array(absolute_steps[:n])
     sin_a, cos_a = np.sin(abs_steps_arr), np.cos(abs_steps_arr)
     sin_off, cos_off = cos_a, -sin_a
 
@@ -81,35 +77,34 @@ def create_circle_rays(
     or_x, or_y = apx + ext * sin_a + half_w * sin_off, apy + ext * cos_a + half_w * cos_off
     ol_x, ol_y = apx + ext * sin_a - half_w * sin_off, apy + ext * cos_a - half_w * cos_off
     raw_corners = list(zip(zip(il_x, il_y), zip(ir_x, ir_y), zip(or_x, or_y), zip(ol_x, ol_y)))
-
+    
     def build_ray_from_edges(left_line, right_line):
         return make_valid(Polygon(np.concatenate([left_line, right_line[::-1]])))
-
-    # 5. Wiggle & Taming Logic (Preserved)
+        
+    # 5. Wiggle & Taming Logic
     if len(wiggle_args) > 0:
         ray_edge_coords = []
-        w_params = make_wiggly_param_variants(**wiggle_args)(2 * n_rays)
+        w_params = make_wiggly_param_variants(**wiggle_args)(2 * n)
         for i, (il, ir, or_, ol) in enumerate(raw_corners):
             l_e = make_wiggly([il, ol], *w_params[2*i])
             r_e = make_wiggly([ir, or_], *w_params[2*i+1])
             ray_edge_coords.append([l_e, r_e])
 
         rays = [build_ray_from_edges(*ec) for ec in ray_edge_coords]
-
+        
         # Taming iterations
         for it in range(20):
-            crossing = [i for i in range(n_rays) if LineString(ray_edge_coords[i][0]).crosses(LineString(ray_edge_coords[i][1]))]
+            crossing = [i for i in range(n) if LineString(ray_edge_coords[i][0]).crosses(LineString(ray_edge_coords[i][1]))]
             if not crossing: break
             tf = 0.96**it - 0.01
             for idx in crossing:
-                for ei in [0, 1]:
+                for ei in range(2):
                     ray_edge_coords[idx][ei] = tame_curve(ray_edge_coords[idx][ei], tf, 0.98**it * w_params[2*idx+ei][0])
                 rays[idx] = build_ray_from_edges(*ray_edge_coords[idx])
-
-        if avoid_touch:
+                
+        if avoid_touch and n > 1:
             angular_gaps = np.diff(absolute_steps)
             r_min = np.max((width_arr / 2 + np.roll(width_arr, -1) / 2) / (angular_gaps + 1e-9)) * 1.01
-            # Inner check circle must also be centered at the ray-origin apex point
             crcl_inner_check = Polygon(np.column_stack([
                 apx + r_min * np.sin(seg_angles),
                 apy + r_min * np.cos(seg_angles)
@@ -118,8 +113,8 @@ def create_circle_rays(
             for it in range(20):
                 rays_outside = [shapely.difference(r, crcl_inner_check) for r in rays]
                 tame_map = {}
-                for i in range(n_rays):
-                    j = (i + 1) % n_rays
+                for i in range(n):
+                    j = (i + 1) % n
                     if not rays_outside[i].is_empty and not rays_outside[j].is_empty:
                         if rays_outside[i].intersects(rays_outside[j]):
                             tame_map.setdefault(i, set()).add(1)
@@ -131,34 +126,47 @@ def create_circle_rays(
                         ray_edge_coords[idx][ei] = tame_curve(ray_edge_coords[idx][ei], tf, 0.98**it * w_params[2*idx+ei][0])
                     rays[idx] = build_ray_from_edges(*ray_edge_coords[idx])
     else:
-        rays = [Polygon([il, ir, or_, ol]) for il, ir, or_, ol in raw_corners]
+        if n == 1:
+            # 360-degree boundary condition: create a giant box fallback covering all space
+            rays = [Polygon([
+                (apx - ext, apy - ext), (apx + ext, apy - ext), 
+                (apx + ext, apy + ext), (apx - ext, apy + ext)
+            ])]
+        else:
+            coords = np.stack([il_x, il_y, ir_x, ir_y, or_x, or_y, ol_x, ol_y], axis=1).reshape(-1, 4, 2)
+            rays = shapely.polygons(coords).tolist()
 
     # 6. Radial Levels (Centered Slicing)
     lvls = sorted([rings] if isinstance(rings, (int, float)) else rings, reverse=True)
     pts = [1.0] + lvls
     if pts[-1] > 0: pts.append(0.0)
-
-    # Pre-calculate rings (see _ring_poly above)
-    rings = []
+    
+    rings_list = []
     for i in range(len(pts) - 1):
-        if i % 2 == 0: # Alternating solid/gap logic preserved
+        if i % 2 == 0: 
             ring = _ring_poly(pts[i])
             if pts[i + 1] > 0:
                 ring = ring.difference(_ring_poly(pts[i + 1]))
-            rings.append(ring)
-
-    # 7. Final Assembly
-    final_parts = []
-    for ray in rays:
-        clipped_ray = shapely.intersection(ray, crcl_outer) if clip else ray
-        for ring in rings:
-            part = shapely.intersection(clipped_ray, ring)
-            if not part.is_empty: 
-                final_parts.append(part)
+            rings_list.append(ring)
+            
+    # 7. Final Assembly (Optimized via Vectorized Array Broadcasting)
+    rays_arr = np.array(rays, dtype=object)
+    
+    # Fast bulk intersection with outer boundary if clip is True
+    if clip:
+        rays_arr = shapely.intersection(rays_arr, crcl_outer)
+        
+    # Broadcast intersection of all rays against all rings down at the C++ GEOS layer
+    # Grid shape result: (len(rays), len(rings_list))
+    grid_intersections = shapely.intersection(rays_arr[:, np.newaxis], np.array(rings_list, dtype=object))
+    
+    # Flatten the grid result array and strip empty geometries instantly
+    final_parts = grid_intersections.ravel()
+    final_parts = final_parts[~shapely.is_empty(final_parts)].tolist()
 
     # 8. Output
     res = unary_union(final_parts) if meld else MultiPolygon([p for p in final_parts if not p.is_empty])
     if plot:
-        from geopandas import GeoSeries
         GeoSeries([res]).plot(cmap='viridis', alpha=.5, aspect='equal')
     return res
+

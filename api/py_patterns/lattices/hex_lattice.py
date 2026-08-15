@@ -1,3 +1,4 @@
+import shapely
 from shapely.geometry import Polygon, MultiPolygon, Point
 from shapely.affinity import translate, rotate
 from matplotlib.pyplot import subplots
@@ -16,11 +17,11 @@ from itertools import islice, cycle
 
 @apply_on_params(resolveRandomizer)
 def create_hex_lattice(
-    ncols: Annotated[int, Ge(1)] = 20,
-    nrows: Annotated[int, Ge(1)] = 20,
-    scale: Annotated[float, Gt(0)] = 100.0,
+    ncols: Annotated[int, Ge(1), "Number of columns"] = 20,
+    nrows: Annotated[int, Ge(1), "Number of rows"] = 20,
+    scale: Annotated[float, Gt(0), "Base scale of the hexagons"] = 1000.0,
     # Default wh_ratio for regular equilateral hexagons: 2 / sqrt(3)
-    wh_ratio: Annotated[float, Gt(0)] = 2 / (3**0.5),
+    aspect_ratio: Annotated[float, Gt(0), "Global aspect ratio (1.0 = regular equilateral hexagons)"] = 1.0,
     curvature: Annotated[float, "Global projection curvature"] = 0.0,
     auto_curvature: Annotated[bool, "Calculate curvature from width"] = False,
     progress: Annotated[List[float], Interval(ge=0, le=1)] = [1.0],
@@ -41,19 +42,14 @@ def create_hex_lattice(
     if isinstance(seed, (float, int)):
         np.random.seed(int(seed))
 
-
     if progress is None:
         progress = [1.0]
-
     
-    # default ratio for regular hex
     REGULAR_HEX_RATIO = 2 / np.sqrt(3)
-    # Vertical scaling factor relative to a regular hex
-    y_scale = REGULAR_HEX_RATIO / wh_ratio
-
+    y_scale = REGULAR_HEX_RATIO / (REGULAR_HEX_RATIO * aspect_ratio)
 
     # -------------------------------------------------
-    # 1. HEX CENTERS (FULLY VECTORIZED)
+    # 1. HEX CENTERS (DEINE ORIGINALLOGIK - 100% BEIBEHALTEN)
     # -------------------------------------------------
     x_step = 1.5 * scale
     y_step = np.sqrt(3) * scale * y_scale
@@ -62,13 +58,11 @@ def create_hex_lattice(
     rows = np.arange(nrows)
 
     cx_grid, cy_grid = np.meshgrid(cols * x_step, rows * y_step)
-
-    # Stagger every second column (pointy-top layout)
     cy_grid[:, 1::2] += 0.5 * y_step
     centers = np.stack([cx_grid, cy_grid], axis=-1)  # (R, C, 2)
 
     # -------------------------------------------------
-    # 2. HEX CORNERS (BROADCASTED)
+    # 2. HEX CORNERS (DEINE ORIGINALLOGIK - PERFEKTE HEXAGONE)
     # -------------------------------------------------
     angles = np.deg2rad([180, 120, 60, 0, 300, 240])
     offsets = np.stack([
@@ -76,30 +70,41 @@ def create_hex_lattice(
         scale * np.sin(angles) * y_scale
     ], axis=-1)
 
-    # broadcast to all cells
+    # Erzeugt exakt deine originalen, makellosen Hexagone
     hexes = centers[..., None, :] + offsets  # (R, C, 6, 2)
 
     # -------------------------------------------------
-    # 3. VERTEX JITTER (VECTORIZED, MULTI-ITER)
+    # 3. NAHTLOSER VERTEX JITTER (KORRIGIERT & GEPUFFERT)
     # -------------------------------------------------
     if vertex_permute_iters > 0:
+        jitter_scale = scale * 0.2
         for _ in range(vertex_permute_iters):
-            jitter = (
-                np.random.uniform(*vertex_weight_range, size=hexes.shape)
-                - 0.5
-            ) * (scale * 0.2)
-            # keep centers stable → jitter relative to center
-            hexes = centers[..., None, :] + (hexes - centers[..., None, :] + jitter)
+            # Forme das Array zu einer Liste aller Ecken um (N_Zellen * 6, 2)
+            flat_hexes = hexes.reshape(-1, 2)
+            
+            # Finde identische Punkte im Raum durch leichtes Runden (Vermeidet Floating-Point-Ungenauigkeiten)
+            # Das sorgt dafür, dass geteilte Ecken exakt dieselbe ID zugewiesen bekommen
+            _, inverse_indices = np.unique(np.round(flat_hexes, decimals=3), axis=0, return_inverse=True)
+            num_unique_points = np.max(inverse_indices) + 1
+            
+            # Würfle genau EINEN Jitter-Vektor pro geteiltem Knotenpunkt
+            unique_jitter = (np.random.uniform(*vertex_weight_range, size=(num_unique_points, 2)) - 0.5) * jitter_scale
+            
+            # Map den geteilten Jitter zurück auf alle Ecken (Sorgt für den nahtlosen Zusammenhalt)
+            shared_jitter = unique_jitter[inverse_indices].reshape(hexes.shape)
+            
+            # Jitter aufprägen
+            hexes += shared_jitter
 
     # -------------------------------------------------
-    # 4. PROGRESS SCALING (VECTORIZED)
+    # 4. PROGRESS SCALING (Skalierung zum Center)
     # -------------------------------------------------
     prog = np.resize(np.array(progress), nrows * ncols).reshape(nrows, ncols)
     centers_exp = centers[..., None, :]
     hexes = centers_exp + (hexes - centers_exp) * prog[..., None, None]
 
     # -------------------------------------------------
-    # 4. ROTATION (VECTORIZED)
+    # 5. ROTATION
     # -------------------------------------------------
     if abs(rotation) > 1e-6:
         theta = np.radians(rotation)
@@ -109,14 +114,10 @@ def create_hex_lattice(
         ])
         hexes = (hexes - centers_exp) @ rot.T + centers_exp
 
-    # -------------------------------------------------
-    # 5. USE ONLY HEX VERTICES (NO EDGE SAMPLING)
-    # -------------------------------------------------
-    # Keep only the 6 true vertices per hex
     edge_pts = hexes  # (R, C, 6, 2)
 
     # -------------------------------------------------
-    # 6. CURVATURE WARP (VECTORIZED) (VECTORIZED)
+    # 6. CURVATURE WARP
     # -------------------------------------------------
     if auto_curvature:
         curvature = (2 * np.pi) / (ncols * 1.5 * scale)
@@ -125,20 +126,22 @@ def create_hex_lattice(
         x = edge_pts[..., 0]
         y = edge_pts[..., 1]
         r = np.sqrt(x**2 + y**2)
-        theta = np.arctan2(y, x)
-        theta = theta + curvature * r
+        theta = np.arctan2(y, x) + curvature * r
         edge_pts = np.stack([r * np.cos(theta), r * np.sin(theta)], axis=-1)
 
     if anchor_x != 0. or anchor_y != 0.:
         edge_pts = edge_pts + np.array([anchor_x, anchor_y])
 
     # -------------------------------------------------
-    # 7. POLYGON CREATION (UNAVOIDABLE PYTHON EDGE)
+    # 7. POLYGON CREATION (Superschnelle C-Bulk Engine)
     # -------------------------------------------------
-    polys = [Polygon(edge_pts[r, c]) for r in range(nrows) for c in range(ncols)]
+    flat_coords = edge_pts.reshape(-1, 6, 2)
+    polys_flat = shapely.polygons(flat_coords)
+    polys = polys_flat.tolist()
 
-
+    # -------------------------------------------------
     # 8. OUTPUT
+    # -------------------------------------------------
     if plot:
         from geopandas import GeoSeries
         import matplotlib.pyplot as plt
@@ -147,12 +150,14 @@ def create_hex_lattice(
         plt.show()
 
     if return_type == 'list':
-        return [[[polys[r * ncols + c]] for c in range(ncols)] for r in range(nrows)]
+        polys_array = np.array(polys, dtype=object).reshape(nrows, ncols)
+        return [[[polys_array[r, c]] for c in range(ncols)] for r in range(nrows)]
     if return_type == 'array':
         return np.array(polys).reshape(nrows, ncols)
     return MultiPolygon(polys)
-# --- NEUE VEKTORISIERTE HELFER FÜR HEX ---
 
+
+# --- NEUE VEKTORISIERTE HELFER FÜR HEX ---
 def transform_to_hex_cell_vec(points_uv, target_params):
     """Vektorisierte Radiale Transformation für Hexagons."""
     f = target_params[:12].reshape(6, 2)

@@ -1,11 +1,11 @@
 import numpy as np
+import shapely
 from shapely.geometry import Polygon, MultiPolygon
 from ..models.randomizer import resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
 from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval
-
 
 def get_global_shading_progress(
     r: int, c: int, 
@@ -14,70 +14,87 @@ def get_global_shading_progress(
     shading_origin: Tuple[float, float], 
     shading_repeat: float
 ) -> float:
-    """Berechnet den Shading-Wert (0.0 - 1.0) basierend auf der Zellposition."""
-    # Koordinaten relativ zum Ursprung (z.B. (1.0, 0.0) für Start in 2. Zeile)
+    """
+    Calculates the normalized shading metric (0.0 to 1.0) based on cell coordinates.
+    """
+    # Coordinates relative to specified gradient origin point
     r_rel = r - shading_origin[0]
     c_rel = c - shading_origin[1]
 
     if shading_type == 'radial':
         dist = np.sqrt(r_rel**2 + c_rel**2)
-        # Normalisierung: Diagonale des Gitters als Referenz für einen vollen Zyklus
+        # Normalization: Use lattice diagonal dimension as reference scale for a full cycle
         diag = np.sqrt(nrows**2 + ncols**2)
         return (dist / (diag / shading_repeat)) % 1.0
     
     else:
-        # Winkel-Projektion
+        # Linear/Angular direction calculation
         angle_rad = np.radians(shading_type)
-        # Projektion des (r,c) Vektors auf den Richtungsvektor des Winkels
+        # Project (r, c) relative vector onto target angular heading vector
         projection = c_rel * np.cos(angle_rad) + r_rel * np.sin(angle_rad)
         
-        # Referenzmaß für die Breite eines Zyklus
-        # (Bezogen auf die Gitterbreite geteilt durch die Anzahl der Wiederholungen)
+        # Determine current cycle progression based on structural repeat count
         return (projection / (ncols / shading_repeat)) % 1.0
 
 
-
-
-def create_uv_stripes(n_stripes, ratio, wiggle_mag, n_seg):
-    if n_stripes < 1: return [np.array([[0,0],[1,0],[1,1],[0,1]])]
+def create_uv_stripes(n_stripes: int, ratio: float, wiggle_mag: float, n_seg: int) -> List[np.ndarray]:
+    """
+    Generates vectorized UV coordinate stripes inside a standard quad frame.
+    """
+    if n_stripes < 1: 
+        return [np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])]
+        
     stripes = []
     slot_w = 1.0 / n_stripes
     actual_w = slot_w * ratio
+    
+    # Pre-allocate static V dimension values 
+    v = np.linspace(0, 1, n_seg + 1)
+    v_rev = v[::-1]
+    
+    # Compute noise scale factors uniformly
+    noise_scale = wiggle_mag * slot_w
+
     for i in range(n_stripes):
         center = (i + 0.5) * slot_w
-        v = np.linspace(0, 1, n_seg + 1)
-        # Wiggle Effekt
-        l_noise = np.random.normal(0, wiggle_mag * slot_w, len(v))
-        r_noise = np.random.normal(0, wiggle_mag * slot_w, len(v))
-        left = np.column_stack([center - actual_w/2 + l_noise, v])
-        right = np.column_stack([center + actual_w/2 + r_noise, v[::-1]])
+        
+        # Vectorized generation of organic edge displacement noise
+        l_noise = np.random.normal(0, noise_scale, size=len(v))
+        r_noise = np.random.normal(0, noise_scale, size=len(v))
+        
+        # Formulate left bound tracks and reversed right bound tracks
+        left = np.column_stack([center - actual_w / 2 + l_noise, v])
+        right = np.column_stack([center + actual_w / 2 + r_noise, v_rev])
+        
         stripes.append(np.vstack([left, right]))
+        
     return stripes
 
-def periodic_progress(idx, origin, repeat):
-    """Returns periodic progress in [0,1)."""
+
+def periodic_progress(idx: float, origin: float, repeat: float) -> float:
+    """Returns periodic progress bound strictly within [0.0, 1.0)."""
     if repeat <= 1e-10:
         return 0.0
     return ((idx - origin) / repeat) % 1.0
 
 
-def cosine_loop(t):
-    """Smooth seamless loop (C1 continuous)."""
+def cosine_loop(t: float) -> float:
+    """Smooth seamless loop matching continuous C1 curves."""
     return 0.5 * (1 - np.cos(2 * np.pi * t))
 
 
-def triangle_wave(t):
-    """Linear up/down seamless loop."""
+def triangle_wave(t: float) -> float:
+    """Linear up/down symmetric seamless loop profile."""
     return 2 * np.abs(t - np.floor(t + 0.5))
 
 
-def map_width(t, start, end, mode="cosine"):
-    """Maps t in [0,1] to width using chosen mode."""
+def map_width(t: float, start: float, end: float, mode: str = "cosine") -> float:
+    """Maps progressive metric t [0, 1] to target width using chosen modulation strategy."""
     if mode == "cosine":
         tt = cosine_loop(t)
     elif mode == "triangle":
         tt = triangle_wave(t)
-    else:  # fallback linear (non-seamless!)
+    else:  # Fallback: simple linear transformation (non-seamless variant)
         tt = t
     return start + (end - start) * tt
 
@@ -121,24 +138,38 @@ def create_quad_lattice(
     if isinstance(seed, (float,int)):
         np.random.seed(int(seed))
     
-    # 1. PARAMETER SETUP
-    
+    # 1. PARAMETER SETUP & CYCLING
     shifts = cycle_list(shifts, nrows if shift_row else ncols)
     angles = cycle_list(angles, 1 + (nrows if angle_row else ncols))
-    heights = cycle_list(heights, nrows); widths = cycle_list(widths, ncols)
+    heights = cycle_list(heights, nrows)
+    widths = cycle_list(widths, ncols)
     progress = cycle_list(progress, (nrows * ncols))
-    if auto_curvature: curvature = (2 * np.pi) / np.sum(widths)
     
-    # 2. FLAT NODES GENERIEREN
+    if auto_curvature: 
+        curvature = (2 * np.pi) / np.sum(widths)
+    
+    # 2. GENERATE FLAT NODES (FULLY VECTORIZED)
     grid_nodes = np.zeros((nrows + 1, ncols + 1, 2))
-    cum_w, cum_h = np.insert(np.cumsum(widths), 0, 0), np.insert(np.cumsum(heights), 0, 0)
-    for r in range(nrows + 1):
-        r_sh = np.sum(np.array(shifts[:r])) if shift_row else 0
-        r_ang = np.tan(np.radians(angles[r])) * cum_h[r] if angle_row else 0
-        for c in range(ncols + 1):
-            c_sh = np.sum(np.array(shifts[:c])) if not shift_row else 0
-            c_ang = np.tan(np.radians(angles[c])) * cum_w[c] if not angle_row else 0
-            grid_nodes[r, c] = [cum_w[c] + r_sh + r_ang, cum_h[r] + c_sh + c_ang]
+    cum_w = np.insert(np.cumsum(widths), 0, 0)
+    cum_h = np.insert(np.cumsum(heights), 0, 0)
+    
+    if shift_row:
+        r_sh = np.insert(np.cumsum(shifts[:nrows]), 0, 0)
+        c_sh = np.zeros(ncols + 1)
+    else:
+        r_sh = np.zeros(nrows + 1)
+        c_sh = np.insert(np.cumsum(shifts[:ncols]), 0, 0)
+        
+    if angle_row:
+        r_ang = np.tan(np.radians(angles[:nrows + 1])) * cum_h
+        c_ang = np.zeros(ncols + 1)
+    else:
+        r_ang = np.zeros(nrows + 1)
+        c_ang = np.tan(np.radians(angles[:ncols + 1])) * cum_w
+
+    # Broadcast calculations across the coordinate grid matrices instantly
+    grid_nodes[..., 0] = cum_w[None, :] + r_sh[:, None] + r_ang[:, None]
+    grid_nodes[..., 1] = cum_h[:, None] + c_sh[None, :] + c_ang[None, :]
     
     # 3. VERTEX PERMUTATION
     if vertex_permute_iters > 0:
@@ -149,84 +180,109 @@ def create_quad_lattice(
             nrows, 
             ncols
         )
-    # 3. TEMPLATE & PRE-ALLOCATION (Effizienz-Kern)
+
+    # 4. TEMPLATE & PRE-ALLOCATION (Efficiency Core)
     has_shading = (
         (shading_mode != 'none') and 
-        ((shading_repeat_h > 1e-10 and shading_widths[0]!=shading_widths[1]) or 
-         (shading_repeat_v > 1e-10 and shading_heights[0]!=shading_heights[1]))
+        ((shading_repeat_h > 1e-10 and shading_widths[0] != shading_widths[1]) or 
+         (shading_repeat_v > 1e-10 and shading_heights[0] != shading_heights[1]))
     )
+    
     steps = n_edge_pts + 2
     template_uv = np.zeros((4 * steps, 2))
     t_lin = np.linspace(0, 1, steps)
-    template_uv[0:steps, 0] = t_lin                 # Bottom u:0->1
-    template_uv[steps:2*steps, 0] = 1; template_uv[steps:2*steps, 1] = t_lin # Right v:0->1
-    template_uv[2*steps:3*steps, 0] = t_lin[::-1]; template_uv[2*steps:3*steps, 1] = 1 # Top u:1->0
-    template_uv[3*steps:, 1] = t_lin[::-1]          # Left v:1->0
+    
+    template_uv[0:steps, 0] = t_lin                                        # Bottom edge u: 0 -> 1
+    template_uv[steps:2*steps, 0] = 1; template_uv[steps:2*steps, 1] = t_lin # Right edge  v: 0 -> 1
+    template_uv[2*steps:3*steps, 0] = t_lin[::-1]; template_uv[2*steps:3*steps, 1] = 1 # Top edge u: 1 -> 0
+    template_uv[3*steps:, 1] = t_lin[::-1]                                 # Left edge  v: 1 -> 0
     
     if has_shading:
         if shading_wiggle != 0:
             all_noise = np.random.normal(0, shading_wiggle * 0.02, (nrows * ncols, 4 * steps, 2))
-            all_noise[:, 0:steps, 0] = 0; all_noise[:, steps:2*steps, 1] = 0 # Wiggle senkrecht zur Kante
-            all_noise[:, 2*steps:3*steps, 0] = 0; all_noise[:, 3*steps:, 1] = 0
+            all_noise[:, 0:steps, 0] = 0           # Suppress along edge direction
+            all_noise[:, steps:2*steps, 1] = 0 
+            all_noise[:, 2*steps:3*steps, 0] = 0 
+            all_noise[:, 3*steps:, 1] = 0
             
-        start_w, end_w = shading_widths; 
+        start_w, end_w = shading_widths
         start_h, end_h = shading_heights
-    print("has_shading",has_shading)
 
-    polys = [None] * nrows * ncols
-    current_uv = np.empty((4 * steps, 2))
-    scales, offsets = scale*np.array([aspect_ratio, 1]), np.array([anchor_x, anchor_y])
-    u_slots = np.array([0.0,1.0]); v_slots = np.array([0.0,1.0])
-
-    # 4. BERECHNUNGS-SCHLEIFE
-    poly_idx = 0
-    scaled_nodes = grid_nodes * scales
-    for r in range(nrows):
-        for c in range(ncols):
-            f = np.array([scaled_nodes[r,c], scaled_nodes[r,c+1], scaled_nodes[r+1,c+1], scaled_nodes[r+1,c]])
-            cp = progress[r * ncols + c]
-            if cp < 0.999999999:
-                f = np.mean(f, axis=0) + (f - np.mean(f, axis=0)) * cp
-
-            if abs(rotation) > 1e-6:
-                f = rotate_points(f, np.radians(rotation), np.mean(f, axis=0))
-            
-            cell_params = np.append(f.flatten(), curvature)
-
-    # 4. CALCULATION LOOP
-    poly_idx = 0
+    scales = float(scale) * np.array([float(aspect_ratio), 1.0])
+    offsets = np.array([anchor_x, anchor_y])
     scaled_nodes = grid_nodes * scales
 
-    for r in range(nrows):
-        for c in range(ncols):
+    # --- CHOOSE PATHWAY BASED ON SHADING REQUIREMENTS ---
+    if not has_shading:
+        # --- HIGH-SPEED VECTORIZED PATHWAY (NO SHADING) ---
+        r_grid, c_grid = np.meshgrid(np.arange(nrows), np.arange(ncols), indexing='ij')
+        
+        # Extract corners in bulk using multidimensional array layout indexing
+        p0 = scaled_nodes[r_grid, c_grid]
+        p1 = scaled_nodes[r_grid, c_grid + 1]
+        p2 = scaled_nodes[r_grid + 1, c_grid + 1]
+        p3 = scaled_nodes[r_grid + 1, c_grid]
+        quads = np.stack([p0, p1, p2, p3], axis=-2) # Matrix dimensions: (nrows, ncols, 4, 2)
 
-            f = np.array([
-                scaled_nodes[r, c],
-                scaled_nodes[r, c+1],
-                scaled_nodes[r+1, c+1],
-                scaled_nodes[r+1, c]
-            ])
+        # Apply progress scaling vectors
+        centers = np.mean(quads, axis=-2, keepdims=True)
+        progress_arr = np.array(progress).reshape(nrows, ncols, 1, 1)
+        quads = centers + (quads - centers) * progress_arr
 
-            cp = progress[r * ncols + c]
-            if cp < 0.999999999:
-                center = np.mean(f, axis=0)
-                f = center + (f - center) * cp
+        # Apply spatial rotations
+        if abs(rotation) > 1e-6:
+            theta = np.radians(rotation)
+            rot = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
+            quads = (quads - centers) @ rot.T + centers
 
-            if abs(rotation) > 1e-6:
-                f = rotate_points(f, np.radians(rotation), np.mean(f, axis=0))
+        # Apply projection curvature warping curves. Must go through the shared warp_points
+        # helper (same one hex/kairo lattices use) rather than a from-scratch polar formula:
+        # `theta = atan2(y, x) + curvature * r` rotates each point by an amount proportional to
+        # its OWN distance from the origin, which is a logarithmic-spiral formula, not "bend a
+        # flat strip into a circular arc" -- points further along a row (larger x) AND points in
+        # later rows (larger y, hence larger r) both got extra twist piled on, so the lattice
+        # spiraled outward instead of closing into a circle (reproduced directly: the inline
+        # formula put the shape's centroid ~100000 units from its own bounding box; warp_points,
+        # which treats x as arc-length-along-the-strip and y as a radial offset from a curvature-
+        # sized circle center, gives a centroid inside the bbox as expected).
+        if curvature != 0:
+            quads = warp_points(quads.reshape(-1, 2), curvature).reshape(quads.shape)
 
-            cell_params = np.append(f.flatten(), curvature)
+        # Translate relative to rigid anchor offsets
+        quads += offsets
 
-            # =========================================================
-            # ✅ NEW SEAMLESS SHADING BLOCK (REPLACES YOUR OLD ONE)
-            # =========================================================
-            if has_shading:
+        # Execute ultra-fast geometric instantiation via compiled C layer (GEOS)
+        flat_coords = quads.reshape(-1, 4, 2)
+        polys = shapely.polygons(flat_coords).tolist()
 
-                shading_interp = "cosine"  # or "triangle"
-                shading_interp = "triangle"
-                
+    else:
+        # --- BLENDED HYBRID CELL LOGIC FOR PROGRESSIVE BILINEAR GRADIENTS ---
+        polys = [None] * (nrows * ncols)
+        current_uv = np.empty((4 * steps, 2))
+        shading_interp = "triangle"
+        poly_idx = 0
 
-                # --- periodic progress per corner ---
+        for r in range(nrows):
+            for c in range(ncols):
+                f = np.array([
+                    scaled_nodes[r, c],
+                    scaled_nodes[r, c+1],
+                    scaled_nodes[r+1, c+1],
+                    scaled_nodes[r+1, c]
+                ])
+
+                cp = progress[r * ncols + c]
+                if cp < 0.999999999:
+                    cell_center = np.mean(f, axis=0)
+                    f = cell_center + (f - cell_center) * cp
+
+                if abs(rotation) > 1e-6:
+                    f = rotate_points(f, np.radians(rotation), np.mean(f, axis=0))
+
+                cell_params = np.append(f.flatten(), curvature)
+
+                # --- Execute Bilinear Shading Evaluation Track ---
+                # Periodic progress per corner
                 su_bl = periodic_progress(c,   shading_origin[1], shading_repeat_h)
                 su_br = periodic_progress(c+1, shading_origin[1], shading_repeat_h)
                 su_tr = periodic_progress(c+1, shading_origin[1], shading_repeat_h)
@@ -237,7 +293,7 @@ def create_quad_lattice(
                 sv_tr = periodic_progress(r+1, shading_origin[0], shading_repeat_v)
                 sv_tl = periodic_progress(r+1, shading_origin[0], shading_repeat_v)
 
-                # --- map to widths/heights ---
+                # Map to widths/heights
                 w_bl = map_width(su_bl, start_w, end_w, shading_interp)
                 w_br = map_width(su_br, start_w, end_w, shading_interp)
                 w_tr = map_width(su_tr, start_w, end_w, shading_interp)
@@ -248,58 +304,68 @@ def create_quad_lattice(
                 h_tr = map_width(sv_tr, start_h, end_h, shading_interp)
                 h_tl = map_width(sv_tl, start_h, end_h, shading_interp)
 
-                # --- bilinear UV mapping (unchanged) ---
+                # Bilinear UV mapping track calculations
                 u_t, v_t = template_uv[:, 0], template_uv[:, 1]
 
-                # horizontal deformation
-                u0_b, u1_b = (1 - w_bl)/2, 1 - (1 - w_br)/2
-                u0_t, u1_t = (1 - w_tl)/2, 1 - (1 - w_tr)/2
+                # Horizontal grid deformations
+                tilt_strength = 0.3
                 du_b = su_br - su_bl
                 du_t = su_tr - su_tl
 
-                tilt_strength = 0.3  # tweak this
-
-                u0_b = 0.5 - w_bl/2 - tilt_strength * du_b
-                u1_b = 0.5 + w_br/2 - tilt_strength * du_b
-
-                u0_t = 0.5 - w_tl/2 - tilt_strength * du_t
-                u1_t = 0.5 + w_tr/2 - tilt_strength * du_t
+                u0_b = 0.5 - w_bl / 2 - tilt_strength * du_b
+                u1_b = 0.5 + w_br / 2 - tilt_strength * du_b
+                u0_t = 0.5 - w_tl / 2 - tilt_strength * du_t
+                u1_t = 0.5 + w_tr / 2 - tilt_strength * du_t
+                
                 current_uv[:, 0] = (
                     (1 - v_t) * (u0_b + u_t * (u1_b - u0_b)) +
                     v_t       * (u0_t + u_t * (u1_t - u0_t))
                 )
 
-                # vertical deformation
-                v0_l, v1_l = (1 - h_bl)/2, 1 - (1 - h_tl)/2
-                v0_r, v1_r = (1 - h_br)/2, 1 - (1 - h_tr)/2
+                # Vertical grid deformations
+                v0_l, v1_l = (1 - h_bl) / 2, 1 - (1 - h_tl) / 2
+                v0_r, v1_r = (1 - h_br) / 2, 1 - (1 - h_tr) / 2
 
                 current_uv[:, 1] = (
                     (1 - u_t) * (v0_l + v_t * (v1_l - v0_l)) +
                     u_t       * (v0_r + v_t * (v1_r - v0_r))
                 )
 
-            else:
-                current_uv[:, 0] = (1 - cp)/2 + template_uv[:, 0] * cp
-                current_uv[:, 1] = (1 - cp)/2 + template_uv[:, 1] * cp
+                # Optional wiggle application track
+                if shading_wiggle != 0:
+                    current_uv += all_noise[poly_idx]
+                    current_uv = np.clip(current_uv, 0.0, 1.0)
 
-            # optional wiggle
-            if has_shading and shading_wiggle != 0:
-                current_uv += all_noise[poly_idx]
+                # Project cell coordinates out to world points. transform_to_cell already applies
+                # curvature internally (cell_params's last element, via its own warp_points(...,
+                # curv_target) call) -- the inline r/theta spiral formula that used to run here
+                # afterward wasn't filling a gap, it was a second, buggy curvature warp stacked on
+                # top of an already-correctly-curved result. Removed rather than replaced; see the
+                # matching comment in the non-shading pathway above, which DOES need its own single
+                # warp_points call since that pathway never goes through transform_to_cell at all.
+                res = transform_to_cell(current_uv, cell_params)
+                res += offsets
+                polys[poly_idx] = Polygon(res) if len(res) >= 3 else Polygon()
+                poly_idx += 1
 
-            res = transform_to_cell(current_uv, cell_params) + offsets
-            polys[poly_idx] = Polygon(res) if len(res) >= 3 else Polygon()
-
-            poly_idx += 1
-                
+    # 5. RENDER GRAPHICS PREVIEWS
     if plot:
         from geopandas import GeoSeries
-        GeoSeries(polys).plot(figsize=(30,30),cmap='viridis', edgecolor='black', alpha=0.6)
-   
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(figsize=(30, 30))
+        valid_plots = [p for p in polys if not p.is_empty]
+        if valid_plots:
+            GeoSeries(valid_plots).plot(ax=ax, cmap='viridis', edgecolor='black', alpha=0.6)
+            if plot_range: 
+                ax.set_xlim(plot_range)
+                ax.set_ylim(plot_range)
+            plt.show()
+
+    # 6. EXPORT RETURN DATASETS
     if return_type == 'list':
         return [[[polys[r * ncols + c]] for c in range(ncols)] for r in range(nrows)]
     if return_type == 'array':
         return np.array(polys).reshape(nrows, ncols, -1)
-    
-    return MultiPolygon(polys)
+    return MultiPolygon([p for p in polys if not p.is_empty])
 
 

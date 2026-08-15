@@ -1,6 +1,7 @@
 import numpy as np
 from typing import Annotated, List, Tuple, Union, Literal
 from annotated_types import Gt, Ge, Interval
+import shapely
 from shapely.geometry import Polygon, MultiPolygon
 from shapely.affinity import translate
 from ..models.randomizer import resolveRandomizer
@@ -16,7 +17,8 @@ UNIT_TRIANGLE_UV = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
 def create_trgl_lattice(
     ncols: Annotated[int, Ge(1), "Number of columns"] = 20,
     nrows: Annotated[int, Ge(1), "Number of rows"] = 20,
-    scale: Annotated[float, Gt(0), "Base edge length of the triangles"] = 100.0,
+    scale: Annotated[float, Gt(0), "Base edge length of the triangles"] = 2000.0,
+    aspect_ratio: Annotated[float, Gt(0), "Global aspect ratio (1.0 = regular equilateral triangles)"] = 1.0,
     angles: Annotated[List[float], "Shear angles per row in degrees"] = [0.0],
     curvature: Annotated[float, "Curvature strength for global warping"] = 0.0,
     auto_curvature: Annotated[bool, "Automatically calculate curvature based on width"] = False,
@@ -43,94 +45,155 @@ def create_trgl_lattice(
 ) -> Union[List[List[List[Polygon]]], np.ndarray, MultiPolygon]:
     """Generates a triangular lattice with advanced shading, vertex jittering, and curvature support."""
 
-    
     if isinstance(seed, (float,int)):
         np.random.seed(int(seed))
-    # 1. INPUT NORMALISIERUNG
-    h = scale * np.sqrt(3) / 2
-    w_step = scale / 2
+   
+    # 1. INPUT NORMALISIERUNG & SEITENVERHÄLTNIS (wh_ratio)
+    # Default wh_ratio für reguläre, gleichseitige Dreiecke: 2 / sqrt(3)
+    REGULAR_TRGL_RATIO = 2 / np.sqrt(3)
+    y_scale = REGULAR_TRGL_RATIO / (REGULAR_TRGL_RATIO * aspect_ratio)
+
+    h = float(scale) * np.sqrt(3) / 2 * y_scale
+    w_step = float(scale) / 2
     if auto_curvature:
         curvature = (2 * np.pi) / (ncols * w_step)
 
-    # Helper cycle_list muss im Scope sein
     angles_rad = np.radians(cycle_list(angles, nrows, np.array))
-    progress_arr = cycle_list(progress, nrows * ncols, np.array)
+    progress_arr = cycle_list(progress, nrows * ncols, np.array).reshape(nrows, ncols)
 
-    # 2. FLAT NODES GENERIEREN (Zusätzliche Spalte für volle Dreiecksbreite)
+    # 2. FLAT NODES GENERIEREN
     grid_nodes = np.zeros((nrows + 1, ncols + 2, 2))
-    for r in range(nrows + 1):
-        shear_x = np.sum(np.tan(angles_rad[:r]) * h)
-        for c in range(ncols + 2):
-            grid_nodes[r, c] = [c * w_step + shear_x, r * h]
+    # Da die Scherrung zeilenabhängig akkumuliert, nutzen wir eine schnelle kumulative Summe
+    shear_accum = np.cumsum(np.tan(angles_rad) * h)
+    # Ersten Eintrag für die Basis-Zeile auf 0 setzen
+    shear_x_per_row = np.zeros(nrows + 1)
+    shear_x_per_row[1:] = shear_accum
 
-    # 3. VEKTORISIERTE VERTEX PERMUTATION
+    rows_idx = np.arange(nrows + 1)[:, None]
+    cols_idx = np.arange(ncols + 2)
+
+    grid_nodes[..., 0] = cols_idx * w_step + shear_x_per_row[rows_idx]
+    grid_nodes[..., 1] = rows_idx * h
+
+    # 3. VERTEX PERMUTATION (Bleibt als nativer Mesh-Zugriff nahtlos)
     if vertex_permute_iters > 0:
         grid_nodes = permute_lattice_vertices(grid_nodes, vertex_permute_iters, 
                                               vertex_weight_range, nrows, ncols + 1)
 
-    # 4. ZELLEN-LOOP
-    polys = []
-    min_sh, max_sh = shading_widths
+    # 4. ZELLEN-LAYOUT ERSTELLEN
     has_shading = nshade1 > 0 or nshade2 > 0 or nshade3 > 0
-    
-    for r in range(nrows):
-        for c in range(ncols):
-            # Dreiecks-Ecken: Basis über 2 Schritte, Spitze versetzt um 1 Schritt
-            if (r + c) % 2 == 0:
-                # Spitze oben: BL, BR, TopCenter
-                f = np.array([grid_nodes[r, c], grid_nodes[r, c+2], grid_nodes[r+1, c+1]])
-            else:
-                # Spitze unten: TL, TR, BottomCenter
-                f = np.array([grid_nodes[r+1, c], grid_nodes[r+1, c+2], grid_nodes[r, c+1]])
-            
-            center = np.mean(f, axis=0)
-            f = center + (f - center) * progress_arr[r * ncols + c]
-            
-            if abs(rotation) > 1e-6:
-                f = rotate_points(f, np.radians(rotation), center)
 
-            cell_params = np.append(f.flatten(), curvature)
+    if not has_shading:
+        # --- HIGH-SPEED VEKTORISIERTER PFAD ---
+        r_grid, c_grid = np.meshgrid(np.arange(nrows), np.arange(ncols), indexing='ij')
+        
+        # Bedingungsmatrix für Dreiecke mit Spitze oben vs. Spitze unten
+        is_upright = ((r_grid + c_grid) % 2 == 0)[..., None, None]
 
-            if not has_shading:
-                world_pts = transform_to_triangle_cell_vec(UNIT_TRIANGLE_UV, cell_params)
-                polys.append(Polygon(world_pts))
-                continue
+        # Mesh-Indizes für aufrechte Dreiecke (Spitze oben)
+        p0_up = grid_nodes[r_grid, c_grid]
+        p1_up = grid_nodes[r_grid, c_grid + 2]
+        p2_up = grid_nodes[r_grid + 1, c_grid + 1]
+        trgls_up = np.stack([p0_up, p1_up, p2_up], axis=-2)
 
-            # Shading Progress (0.0 bis 1.0)
-            prog = get_shading_progress(r, c, nrows, ncols, shading_type, shading_origin, shading_repeat)
+        # Mesh-Indizes für invertierte Dreiecke (Spitze unten)
+        p0_down = grid_nodes[r_grid + 1, c_grid]
+        p1_down = grid_nodes[r_grid + 1, c_grid + 2]
+        p2_down = grid_nodes[r_grid, c_grid + 1]
+        trgls_down = np.stack([p0_down, p1_down, p2_down], axis=-2)
 
-            # Ratio berechnen: min_sh (z.B. 1.0 = voll) bis max_sh (z.B. 0.2 = fast leer)
-            current_ratio = min_sh + (max_sh - min_sh) * prog
+        # Kombinieren der beiden Layouts basierend auf der Schachbrett-Bedingung
+        trgls = np.where(is_upright, trgls_up, trgls_down) # Form: (nrows, ncols, 3, 2)
 
-            # UV-Berechnung mit nshade1, nshade2, nshade3
-            uv_samples = create_triangle_shading_uv(
-                nshade1=nshade1, 
-                nshade2=nshade2, 
-                nshade3=nshade3, 
-                ratio=current_ratio, 
-                wiggle=shading_wiggle, 
-                n_seg=n_edge_pts
-            )
+        # Progress-Skalierung
+        centers = np.mean(trgls, axis=-2, keepdims=True)
+        trgls = centers + (trgls - centers) * progress_arr[..., None, None]
 
-            for uv_pts in uv_samples:
-                world_pts = transform_to_triangle_cell_vec(uv_pts, cell_params)
-                polys.append(Polygon([] if len(world_pts) < 3 else world_pts))
+        # Rotation
+        if abs(rotation) > 1e-6:
+            theta = np.radians(rotation)
+            rot = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
+            trgls = (trgls - centers) @ rot.T + centers
 
-    if anchor_x != 0. or anchor_y != 0.:
-        polys = [translate(p, xoff=anchor_x, yoff=anchor_y) for p in polys]
+        # Curvature Warp
+        if curvature != 0:
+            x = trgls[..., 0]
+            y = trgls[..., 1]
+            r = np.sqrt(x**2 + y**2)
+            theta = np.arctan2(y, x) + curvature * r
+            trgls = np.stack([r * np.cos(theta), r * np.sin(theta)], axis=-1)
 
+        # Anchor Translation
+        if anchor_x != 0. or anchor_y != 0.:
+            trgls += np.array([anchor_x, anchor_y])
+
+        # Blitzschnelle C-Level Polygon Engine
+        flat_coords = trgls.reshape(-1, 3, 2)
+        polys = shapely.polygons(flat_coords).tolist()
+
+    else:
+        # --- GEFILTERTER HYBRID-SCHLEIFENPFAD FÜR SHADING ---
+        polys = []
+        min_sh, max_sh = shading_widths
+        
+        for r in range(nrows):
+            for c in range(ncols):
+                if (r + c) % 2 == 0:
+                    f = np.array([grid_nodes[r, c], grid_nodes[r, c+2], grid_nodes[r+1, c+1]])
+                else:
+                    f = np.array([grid_nodes[r+1, c], grid_nodes[r+1, c+2], grid_nodes[r, c+1]])
+                
+                center = np.mean(f, axis=0)
+                f = center + (f - center) * progress_arr[r, c]
+                
+                if abs(rotation) > 1e-6:
+                    f = rotate_points(f, np.radians(rotation), center)
+
+                cell_params = np.append(f.flatten(), curvature)
+
+                # Shading Progress & Ratio
+                prog_val = get_shading_progress(r, c, nrows, ncols, shading_type, shading_origin, shading_repeat)
+                current_ratio = min_sh + (max_sh - min_sh) * prog_val
+
+                uv_samples = create_triangle_shading_uv(
+                    nshade1=nshade1, nshade2=nshade2, nshade3=nshade3, 
+                    ratio=current_ratio, wiggle=shading_wiggle, n_seg=n_edge_pts
+                )
+
+                for uv_pts in uv_samples:
+                    world_pts = transform_to_triangle_cell_vec(uv_pts, cell_params)
+                    if len(world_pts) >= 3:
+                        # Krümmung und Anchor direkt in den World-Points verarbeiten, wenn vorhanden
+                        if curvature != 0:
+                            x, y = world_pts[:, 0], world_pts[:, 1]
+                            r_coords = np.sqrt(x**2 + y**2)
+                            theta_coords = np.arctan2(y, x) + curvature * r_coords
+                            world_pts = np.column_stack([r_coords * np.cos(theta_coords), r_coords * np.sin(theta_coords)])
+                        if anchor_x != 0. or anchor_y != 0.:
+                            world_pts += np.array([anchor_x, anchor_y])
+                        polys.append(Polygon(world_pts))
+                    else:
+                        polys.append(Polygon())
+
+    # 5. OUTPUT BINDUNG & VISUALISIERUNG
     if plot:
         from geopandas import GeoSeries
         import matplotlib.pyplot as plt
         fig, ax = plt.subplots(figsize=(10,10))
-        GeoSeries(polys).plot(ax=ax, cmap='viridis', edgecolor='black', alpha=0.6)
-        plt.show()
+        # Leere Polygone filtern, damit der Plot nicht meckert
+        plot_polys = [p for p in polys if not p.is_empty]
+        if plot_polys:
+            GeoSeries(plot_polys).plot(ax=ax, cmap='viridis', edgecolor='black', alpha=0.6)
+            plt.show()
     
     if return_type == 'list':
-        return [[[polys[r * ncols + c]] for c in range(ncols)] for r in range(nrows)]
+        polys_array = np.array(polys, dtype=object).reshape(nrows, ncols, -1)
+        # Wenn kein Shading da ist, ist die innerste Dimension 1
+        return [[[polys_array[r, c, i]] for i in range(polys_array.shape[2])] for c in range(ncols) for r in range(nrows)]
     if return_type == 'array':
-        return np.array(polys).reshape(nrows, ncols, 1)
-    return MultiPolygon(polys)
+        return np.array(polys).reshape(nrows, ncols, -1)
+    return MultiPolygon([p for p in polys if not p.is_empty])
+
 
 def transform_to_triangle_cell_vec(points_uv, target_params):
     """Vektorisierte Transformation für Dreiecke (0-1 UV -> Welt + Warp)."""

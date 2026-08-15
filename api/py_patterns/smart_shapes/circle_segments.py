@@ -19,11 +19,11 @@ from annotated_types import Gt, Ge, Interval, Len
 @apply_geom_transforms
 def create_circle_segments(
     radius: Annotated[float, Gt(0), "Absolute external radius"] = 650.0,
-    n_segments: Annotated[int, Ge(3), "Resolution of arcs/circles"] = 360,
     rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0)"] = 0.3,
     cuts: Annotated[Union[float, List[float]], "Linear cut positions (0.0 to 1.0)"] = [],
     cut_angles: Annotated[Union[float, List[float]], "Rotation angle for each linear cut"] = 0.0,
     slice_angle: Annotated[float, "Global rotation around the calculated center"] = 0.0,
+    n_segments: Annotated[int, Ge(3), "Resolution of arcs/circles"] = 360,
     concentric_offset_x: Annotated[float, "Funnel offset x (factor of radius) — inner rings interpolate toward this point; the outer ring always stays on the true circle"] = 0.5,
     concentric_offset_y: Annotated[float, "Funnel offset y (factor of radius)"] = 0.5,
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius), applied on top of everything else"] = 0.,

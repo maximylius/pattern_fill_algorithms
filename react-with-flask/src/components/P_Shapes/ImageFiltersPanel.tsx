@@ -55,8 +55,8 @@ export default function ImageFiltersPanel({
   // Color score params
   interface ColorWeight { id: string; color: string; weight: number; }
   const [colorWeights, setColorWeights] = useState<ColorWeight[]>([
-    { id: uid(), color: '#ff0000', weight: 1.0 },
-    { id: uid(), color: '#0000ff', weight: 0.5 },
+    { id: uid(), color: '#000000', weight: 0.0 },
+    { id: uid(), color: '#dddddd', weight: 1.0 },
   ]);
   const [scoreSigma, setScoreSigma] = useState(15.0);
   const [scoreCmap,  setScoreCmap]  = useState('binary');
