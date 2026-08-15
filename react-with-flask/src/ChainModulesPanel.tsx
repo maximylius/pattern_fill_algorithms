@@ -13,7 +13,7 @@ import ParamEditorModal from './ParamEditorModal';
 import { isCalculationValue, defaultCalculationValue } from './calcHelpers';
 import { chainNodeToShapeModule } from './shapeModule';
 import type { ChainNodeData, ShapeModuleData } from './types';
-import { ConfigStoreContext } from './RandomizerConfigStore';
+import { ConfigStoreContext } from './configStoreHelpers';
 
 // ---------------------------------------------------------------------------
 // Types

@@ -11,7 +11,7 @@ import { ReactiveLayersContext, type LayerOption } from './reactiveHelpers';
 import ParamEditorModal from './ParamEditorModal';
 import { CalcPicker } from './CalcPicker';
 import { isCalculationValue, type CalculationValue } from './calcHelpers';
-import { ConfigStoreContext, type ConfigStore, type ConfigValue } from './RandomizerConfigStore';
+import { ConfigStoreContext, type ConfigStore, type ConfigValue } from './configStoreHelpers';
 import { nextShapeLabel } from './utils/shapeLabels';
 import { extractApiErrorMessage } from './utils/apiError';
 
