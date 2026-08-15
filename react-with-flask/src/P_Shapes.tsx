@@ -584,6 +584,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // apiLatticeNameToSymmetryType above) -- lets CreatePatternPanel's Repetition Pattern
     // dropdown offer only the wallpaper groups that make sense for the picked lattice's shape.
     const latticeSymmetryByShapeIdRef = useRef<Record<ShapeId, 'rectangular' | 'square' | 'hexagonal' | 'other'>>({});
+    // Maps a single-cell shape id (split out of a lattice, via the click-pick handler below or
+    // materializeLatticeCell) back to the lattice shape id it came from -- lets the ShapeModule
+    // panel's "lattice + row/col" bind-to-cell UI resolve a canvas-clicked cell back to its
+    // (lattice, row, col) for syncing the row/col dropdowns, since the split-out cell itself has
+    // no other trace of which lattice or cell index it represents.
+    const cellParentLatticeIdRef = useRef<Record<ShapeId, ShapeId>>({});
+    // Reuses an already-split single-cell shape for a given (lattice, row, col) instead of
+    // creating a new dumb-shape every time the row/col dropdowns change -- without this, browsing
+    // through cells in the ShapeModule panel's lattice-cell picker would leave a trail of orphan
+    // shapes on the canvas, one per value visited.
+    const latticeCellShapeCacheRef = useRef<Record<string, ShapeId>>({});
     const bboxDragRef = useRef<{ corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: {minX: number, maxX: number, minY: number, maxY: number} } | null>(null);
     const bboxOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
     const bboxRafIdRef = useRef<number | null>(null);
@@ -968,12 +979,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     const rings = record.shapeInstance.rings;
                     const cellPos = findLatticeCellAtPoint(rings, positions, [svgP.x, svgP.y]);
                     if (cellPos) {
-                        const cellIdx = positions.findIndex(p => p[0] === cellPos[0] && p[1] === cellPos[1] && p[2] === cellPos[2]);
-                        if (cellIdx >= 0 && rings[cellIdx]) {
-                            const cellRing = rings[cellIdx];
-                            const cellPolygon: number[][][] = [cellRing.exterior, ...cellRing.holes];
-                            pickedId = handleInsertLatticeAsDumbShapes([cellPolygon], `${record.label ?? 'Lattice'} Cell`, false, [cellPos]) ?? null;
-                        }
+                        // Reuses materializeLatticeCell (also used by the ShapeModule panel's
+                        // lattice+row/col picker) instead of duplicating the split-and-cache logic
+                        // here -- keeps "clicking a cell" and "picking a cell by row/col" resolving
+                        // to the exact same shape for the same (lattice, row, col).
+                        pickedId = materializeLatticeCell(pickedId, cellPos[0], cellPos[1]);
                     }
                 }
             }
@@ -4035,6 +4045,45 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         return id;
     };
 
+    /** Splits a single (row, col) cell out of an already-inserted lattice shape into its own real
+     *  dumb-shape, exactly like the click-to-pick handler below does for a canvas click -- used by
+     *  the ShapeModule panel's "lattice + row/col" bind-to-cell picker so it can hand `bind_to_cell`
+     *  a real shape id for the specific cell the row/col dropdowns (or centroid auto-match) landed
+     *  on. Reuses (never re-creates) an already-split cell for the same (lattice, row, col), so
+     *  browsing the dropdowns doesn't leave a trail of orphan shapes on the canvas. */
+    const materializeLatticeCell = useCallback((latticeId: ShapeId, row: number, col: number): ShapeId | null => {
+        const key = `${latticeId}:${row}:${col}`;
+        const cachedId = latticeCellShapeCacheRef.current[key];
+        if (cachedId && shapesRef.current[cachedId]) return cachedId;
+        const positions = latticeCellPositionsByShapeIdRef.current[latticeId];
+        const record = shapesRef.current[latticeId];
+        if (!positions || !record) return null;
+        const idx = positions.findIndex(p => p[0] === row && p[1] === col);
+        if (idx < 0) return null;
+        const rings = record.shapeInstance.rings;
+        const cellRing = rings[idx];
+        if (!cellRing) return null;
+        const cellPolygon: number[][][] = [cellRing.exterior, ...cellRing.holes];
+        const newId = handleInsertLatticeAsDumbShapes([cellPolygon], `${record.label ?? 'Lattice'} Cell`, false, [positions[idx]]);
+        if (newId) {
+            cellParentLatticeIdRef.current[newId] = latticeId;
+            latticeCellShapeCacheRef.current[key] = newId;
+        }
+        return newId ?? null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, []);
+
+    /** Reverse lookup for materializeLatticeCell / the click-to-pick handler: given a single-cell
+     *  shape id that was split out of a lattice, returns which lattice + (row, col) it came from,
+     *  so the ShapeModule panel can sync its row/col dropdowns after a canvas-click override. */
+    const getLatticeCellForShapeId = useCallback((cellShapeId: ShapeId): { latticeId: ShapeId; row: number; col: number } | undefined => {
+        const latticeId = cellParentLatticeIdRef.current[cellShapeId];
+        if (!latticeId) return undefined;
+        const pos = latticeCellPositionsByShapeIdRef.current[cellShapeId]?.[0];
+        if (!pos) return undefined;
+        return { latticeId, row: pos[0], col: pos[1] };
+    }, []);
+
     // TEMP DEV CONVENIENCE — remove before shipping. Auto-inserts the Hexagon center
     // element + background lattice on load so manual testing doesn't need the extra clicks
     // every time. Mirrors LatticeElementForm's initWithLattice()+handleUpdate() flow exactly,
@@ -6408,6 +6457,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                     onRerollShapes={handleModuleReroll}
                                     imageLayers={imageLayerOptions}
                                     shapeLayers={shapesLayerOptions}
+                                    getLatticeCellPositions={(id: string) => latticeCellPositionsByShapeIdRef.current[id]}
+                                    materializeLatticeCell={materializeLatticeCell}
+                                    getLatticeCellForShapeId={getLatticeCellForShapeId}
+                                    onHoverCells={setGhostPolygons}
                                 />
                             )}
 
@@ -6432,6 +6485,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                     shapeEntries={shapeEntries}
                                     shapesData={shapesDataForPattern}
                                     getLatticeCellPositions={(id: string) => latticeCellPositionsByShapeIdRef.current[id]}
+                                    getLatticeSymmetryType={(id: string) => latticeSymmetryByShapeIdRef.current[id]}
                                     defaultLattice={lastLatticeId}
                                     defaultModuleLabel={lastModuleId}
                                     shapeLayers={shapesLayerOptions}
