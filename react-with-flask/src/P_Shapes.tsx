@@ -1732,13 +1732,44 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             'rectangle', 'circle', 'ellipse', 'square', 'triangle-eq', 'triangle-right',
             'draw-brush', 'click-brush'].includes(shapeType)) return;
 
+            // Screen-space snap radius (px) for connecting a new Vector Path point to an existing
+            // Vector Path's start/end point, so intentionally-connected paths share an exact
+            // vertex instead of approximately overlapping. A plain O(n) scan over line-shape
+            // endpoints -- fine for the number of shapes this app deals with, no spatial index
+            // needed (unlike latticeCellIndex.ts's grid, which exists for much larger point sets).
+            const VECTOR_PATH_SNAP_PX = 10;
+            const isVectorPathTool = shapeType === 'vector-path' || shapeType === 'draw-vector-path';
+            const snapToVectorPathEndpoint = (pt: Point, svgEl: SVGSVGElement): Point => {
+                const ctm = svgEl.getScreenCTM();
+                if (!ctm) return pt;
+                // screen-units-per-svg-unit scale factor (this app's pan/zoom never rotates or
+                // skews, so hypot(a,b) is the uniform scale) -- invert for svg-units-per-screen-px.
+                const scale = Math.hypot(ctm.a, ctm.b) || 1;
+                const thresholdSvg = VECTOR_PATH_SNAP_PX / scale;
+                let closest: Point | null = null;
+                let closestDist = thresholdSvg;
+                for (const record of Object.values(shapesRef.current)) {
+                    if (record.shapeClass !== 'line-shape') continue;
+                    const exterior = record.shapeInstance.rings[0]?.exterior;
+                    if (!exterior || exterior.length === 0) continue;
+                    const endpoints = exterior.length > 1
+                        ? [exterior[0], exterior[exterior.length - 1]]
+                        : [exterior[0]];
+                    for (const ep of endpoints) {
+                        const d = Math.hypot(ep[0] - pt[0], ep[1] - pt[1]);
+                        if (d < closestDist) { closestDist = d; closest = ep; }
+                    }
+                }
+                return closest ?? pt;
+            };
             const getCoords = (e: MouseEvent): Point => {
             const svgEl = drawInstance.current!.node as SVGSVGElement;
             const pt = svgEl.createSVGPoint();
             pt.x = e.clientX;
             pt.y = e.clientY;
             const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
-            return [svgP.x, svgP.y];
+            const raw: Point = [svgP.x, svgP.y];
+            return isVectorPathTool ? snapToVectorPathEndpoint(raw, svgEl) : raw;
         };
         
         if (shapeType === 'click-only-selection') {

@@ -1,5 +1,75 @@
 # Changelog
 
+**Roadmap "Vector Path / Split Path / Brush system": Brush rename, dedicated Split Path mode, endpoint snapping.**
+Three of the remaining pieces from this large item (priority-ordered per the roadmap note); "Add
+Nodes" scoped down and left open, see below.
+
+1. **"Draw Line" → "Brush" rename, matching the "Cut Line" → "Vector Path" precedent from earlier
+   this session** (that rename touched internal identifiers, not just labels — so this one does
+   too). `ShapeToolbar.tsx`: `type LineTool` → `type BrushTool` (`'draw-line' | 'click-line'` →
+   `'draw-brush' | 'click-brush'`), the `lineTool`/`setLineTool` prop pair → `brushTool`/
+   `setBrushTool`, `lineMenuOpen`/`setLineMenuOpen`/`lineMenuRef` → `brushMenuOpen`/
+   `setBrushMenuOpen`/`brushMenuRef`, `lineActive`/`endingClickLine` → `brushActive`/
+   `endingClickBrush`, `data-testid="tool-line"` → `"tool-brush"`, tooltip text "Draw Line"/"Click
+   Line"/"End Line" → "Brush"/"Click Brush"/"End Brush", dropdown header "Line" → "Brush".
+   `P_Shapes.tsx`: the matching `lineTool`/`setLineTool` state, the `'draw-line'`/`'click-line'`
+   shapeType string literals everywhere they gate the brush drawing effect (mousedown/mousemove/
+   mouseup handlers, the `toDefaultLabel()` case, the global drag/click-mode toggle effect), and
+   the `lineMenuOpen`/`lineMenuRef` state/outside-click-close effect. Deliberately left alone (not
+   part of the tool's identity, no user-facing rename implied): `linePenOptions`/`LinePenOptions`
+   (the brush pen/tip config object — a much wider rename surface tied into
+   `components/P_Shapes/utils/line-polygon.ts`, which holds 2 of the 4 baseline `tsc` errors this
+   pass must never touch) and the `/api/line/post-process` backend route name.
+
+2. **Split Path is now its own dedicated 4th toggle** in the Add/Substract/Erase mode group
+   (`ShapeToolbar.tsx`), not a variant of Substract. New `splitPathMode` boolean state in
+   `P_Shapes.tsx`, a `tool-mode-split-path` button stacked below Erase in the same narrow
+   vertical group (purple `MdCallSplit` icon, following the existing green Add / red Substract /
+   blue Erase color convention), wired through as a new `ShapeToolbar` prop pair. Unlike
+   Add/Substract/Erase it does *not* change `shapeType` — it's an independent modifier flag layered
+   on top of whichever drawing tool is active, so it can be toggled on alongside Add or Substract
+   rather than replacing them. Both Vector Path finalize branches (right-click for click-mode,
+   mouseup for drag-mode) now call `performPathSplit()` when `substractMode || splitPathMode` is
+   true (previously only `substractMode`), so drawing a Vector Path with Split Path on always
+   splits every shape it crosses, regardless of Substract's own state. The in-progress path also
+   picks up the destructive-action `substract-shape` CSS class under the same OR'd condition so it
+   reads visually as "this will cut something" while drawing.
+   **"Add Nodes" toggle NOT built** — the roadmap note flagged this as open-ended (most likely
+   behavior: click near an existing Vector Path to insert a new draggable node into it, i.e.
+   path-editing) and explicitly said it's fine to scope it down and leave it as a followup rather
+   than guess at a UX that might not match what's wanted. Doing that here.
+
+3. **Endpoint snapping while drawing a Vector Path.** Both the click-mode and drag-mode Vector
+   Path listeners in `P_Shapes.tsx` share one `getCoords()` closure; when the active tool is
+   `'vector-path'` or `'draw-vector-path'`, each new point now runs through
+   `snapToVectorPathEndpoint()` before being used. That function does a plain scan over every
+   shape with `shapeClass === 'line-shape'`, collects each one's first/last exterior point as
+   candidate snap targets, and — if the closest candidate is within a 10px *screen-space* radius —
+   returns that exact point instead of the raw cursor position. The 10px threshold is converted to
+   SVG-space via `Math.hypot(ctm.a, ctm.b)` from the current `getScreenCTM()` (this app's pan/zoom
+   never rotates or skews, so that hypot is the uniform screen-per-svg-unit scale), so the snap
+   radius stays a constant screen distance regardless of zoom level. No spatial index — a straight
+   O(n) scan, per the roadmap note's own "don't over-engineer this one" guidance (n is bounded by
+   how many shapes a user has on canvas, not large enough to need `latticeCellIndex.ts`-style
+   indexing).
+
+Verified: `npx tsc --noEmit` from `react-with-flask/` — still exactly the 4 pre-existing baseline
+errors (2 in `src/components/P_Shapes/utils/line-polygon.ts`, 2 in `src/SmartShapeForm.tsx`), 0
+new. `npx eslint src/P_Shapes.tsx src/ShapeToolbar.tsx` — 19 problems total, diffed against a
+pre-change baseline run of the same command on the same two files: identical 13 `no-explicit-any`
+warnings on `P_Shapes.tsx`, and on `ShapeToolbar.tsx` the identical pre-existing 5
+`no-unused-vars` errors (`setOutlineTool`/`setBrushTool`/`drawingMenuOpen`/`setDrawingMenuOpen`/
+`drawingMenuRef` — all pre-existing, confirmed by running eslint against a `git stash`'d copy of
+the file) plus 1 `no-explicit-any` warning; 0 new. **Not live-browser-verified this pass**: no
+Playwright/browser-automation tool was available in this environment (checked via the harness's
+deferred-tool search), so this was confirmed via `tsc`/`eslint`/code review plus a curl against
+the already-running dev server showing `/shapes` returns 200 and `/api/split-path` responds — no
+actual click-through of the new Split Path toggle, the Brush rename, or the snap behavior was
+performed. Worth a manual pass next time you're in the app: toggle Split Path independent of
+Substract and confirm a crossing Vector Path still splits; draw two Vector Paths with endpoints
+close together and confirm the second one's start point snaps exactly onto the first one's end
+point.
+
 **Roadmap "Nested modal randomizer/reactive/calc/sequence inputs": seed-reference Calc token.**
 Closes the specific gap the item's note called out as not done: a Calc expression nested inside
 a shape's own params (e.g. a `SmartShape`'s `scale` arg) can now reference that same shape's own
