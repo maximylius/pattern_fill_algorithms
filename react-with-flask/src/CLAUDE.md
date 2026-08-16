@@ -24,7 +24,7 @@ subscribing — use this in places that previously needed a `*Ref` mirror to dod
 - `RandomizerConfigStore.tsx` — global config store (`ConfigStoreProvider` wraps the whole app in `App.tsx`).
 - `parameterHelpers.ts`, `reactiveHelpers.ts`, `calcHelpers.ts`, `configStoreHelpers.ts` — value-type helpers for Randomizer/Reactive/Calculation params, used well beyond just the `ParamValueEditors` category (also `P_Shapes.tsx`, `LatticeElementForm.tsx`, `CreatePatternPanel.tsx`, `RandomizerConfigStore.tsx` directly) — stay at this level rather than moving into a category folder for that reason.
 
-## P_Shapes category-folder restructure (nearly complete)
+## P_Shapes category-folder restructure (file-relocation phase complete)
 `P_Shapes.tsx`'s internals were decomposed by **resource category**, not by screen position or
 by layer-type — see `ROADMAP.md` item 11 for the full discussion. Categories live under
 `components/P_Shapes/<Category>/`, flat (no shared/private split): a layer type (Shape Layer,
@@ -33,12 +33,11 @@ it's used, not a folder of its own. A genuinely generic `InputFields` category (
 primitives with no smart-shape-parameter-type coupling) doesn't have any real members —
 everything reusable turned out to still be Randomizer/Reactive/Calculation-value-specific once
 actually traced, hence `ParamValueEditors` below instead; only create `InputFields` if something
-truly context-free gets extracted later. `SidePanel` (a presentation shell for tabbed side
-panels, mirroring what `Toolbar` became for toolbar chrome) was never built — no single file
-cleanly demanded it, and its natural anchor (`ShapePropsPanel.tsx`) is one of the two remaining
-blocked files below.
+truly context-free gets extracted later.
 
-`components/P_Shapes/` currently contains:
+All 13 category folders are now populated — the two files that were blocked by uncommitted
+in-progress feature work (`svg_shape.ts`, `ShapePropsPanel.tsx` — `ShapeStyleOverride`/line-style
+editing) landed and got moved once clean. `components/P_Shapes/` currently contains:
 - `ParamValueEditors/` — `CalcPicker.tsx`, `ReactivePicker.tsx`, `EasingPicker.tsx`,
   `ParamEditorModal.tsx`, `ListItemEditorModal.tsx`. The cluster of components that edit
   Randomizer/Reactive/Calculation/Seq parameter values, shared between `SmartShapeForm.tsx` and
@@ -61,39 +60,28 @@ blocked files below.
   `OffsetPointsOverlay.tsx`, `CutOverlay.tsx`, `RingOverlay.tsx`. `RandomizerConfigStore.tsx` was
   considered for this category but confirmed genuinely app-wide (`App.tsx` wraps the whole app in
   its `ConfigStoreProvider`), so it stayed at the shared top level instead.
-- `VectorShape/` — `ShapesList.tsx`, `CombinationPanel.tsx`, `TextToolPanel.tsx`, `textToRings.ts`.
-  **`svg_shape.ts` — this category's actual core file — is NOT here.** It has a substantial
-  (~20+ line) uncommitted feature diff from other in-progress work sitting on it (looks like
-  Style-section override support); `git mv`-ing it would carry that dirty content along with the
-  rename, with no way to separate "structural move" from "someone else's unfinished feature" at
-  the file level. Check `git status` before attempting this move — once `svg_shape.ts` is clean,
-  moving it here is the highest-value remaining piece, since `svg_shape.ts`/`ShapesList.tsx` are
-  genuinely core vector-shape logic, unlike most of what's moved so far (thin UI wrappers).
+- `VectorShape/` — `svg_shape.ts` (the category's actual core file — genuinely core vector-shape
+  logic, unlike most of what moved earlier, which was thin UI wrappers), `ShapesList.tsx`,
+  `CombinationPanel.tsx`, `TextToolPanel.tsx`, `textToRings.ts`.
 - `Transform/BoundingBoxOverlay.tsx` — the one file genuinely shared between shape and image
   layers (both have bbox-resize handles).
 - `Selection/svg_points.tsx` — per-vertex selection-dot rendering for selected dumb shapes.
 - `Toolbar/` — `ShapeToolbar.tsx` (left-side drawing tools) + its dependency `ToolBtn.tsx`, and
   `ShapeFooter.tsx` (bottom toolbar strip: undo/redo/grid/zoom). `ShapeFooter.tsx` is a
   composition point (pulls in `ZoomTools`' `ZoomInputUI` alongside its own buttons) that still
-  fit `Toolbar` cleanly once actually placed — it resolved what had been an open "where does this
-  go" question, so composition-heavy chrome files default to `Toolbar` unless they're clearly
-  something else.
+  fit `Toolbar` cleanly — composition-heavy chrome files default to `Toolbar` unless they're
+  clearly something else.
+- `SidePanel/ShapePropsPanel.tsx` — the per-shape properties panel (Transform, Style, Line Style
+  sections, smart-shape param editing dispatch). Only real importer is `P_Shapes.tsx`
+  (`SmartShapeForm.tsx` mentions it only in comments).
 - `utils/line-polygon.ts` — pre-existing, from the earlier abandoned split attempt, unrelated to
   this restructure; left where it is.
 
-**Still blocked** (both by the same kind of issue — uncommitted in-progress work on the same
-lines/file a structural move would need to touch, not by any remaining design decision):
-- `svg_shape.ts` — see the `VectorShape` note above.
-- `ShapePropsPanel.tsx` — has its own uncommitted diff (same feature work as `svg_shape.ts`,
-  `ShapeStyleOverride`/`onApplyStyle`) and additionally needs a one-line import-path fix for
-  `SmartShapeForm.tsx`'s new location, applied in the working tree but deliberately left
-  uncommitted (same reasoning as `svg_shape.ts` — couldn't isolate via `git apply --cached`).
-  Once clean, this is also the natural home to finally build the `SidePanel` shell category
-  around, since it's the file that was the open question's actual anchor.
-
-None of the moves so far have reduced `P_Shapes.tsx` itself (still ~7,000 lines) since they
-relocated already-separate sibling files rather than extracting inline code — real size
-reduction requires pulling state/handlers/JSX *out of* `P_Shapes.tsx`, which hasn't started yet.
+None of these moves have reduced `P_Shapes.tsx` itself (still ~7,000 lines) since they relocated
+already-separate sibling files rather than extracting inline code. **This is the next phase, not
+started**: pulling state/handlers/JSX out of `P_Shapes.tsx` proper into the category folders
+above (or new ones) is what will actually shrink it — the file-relocation work above just gave
+that phase a place to land things.
 
 ## Conventions
 - New page-specific logic goes in that page's own file/folder, not shared `components/`/`hooks/`, unless a second page will actually reuse it.
