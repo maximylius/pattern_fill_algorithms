@@ -1489,17 +1489,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         }
     }, [showGrid]);
 
-    useEffect(() => {
-        if (drawInstance.current) {
-            const vbSize = 10000 / zoom;
-            drawInstance.current.viewbox(
-                viewBoxCenter.x - vbSize / 2,
-                viewBoxCenter.y - vbSize / 2,
-                vbSize,
-                vbSize,
-            );
-        }
-    }, [zoom, viewBoxCenter]);
 
     // Export shapes SVG screenshot to localStorage so the Image Processing page can overlay it
     useEffect(() => {

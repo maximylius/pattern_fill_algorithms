@@ -9,12 +9,29 @@ import { useEditorStore } from '../../../stores/editorStore';
  *  taking it as a param, since it's already store-backed and this hook has no other reason to
  *  need a prop from its caller. */
 export function usePanZoom(drawingAreaRef: RefObject<HTMLDivElement | null>, drawInstance: RefObject<Svg | null>) {
+    const zoom = useEditorStore(s => s.zoom);
+    const viewBoxCenter = useEditorStore(s => s.viewBoxCenter);
     const isPanning = useEditorStore(s => s.isPanning);
     const setIsPanning = useEditorStore(s => s.setIsPanning);
     const setViewBoxCenter = useEditorStore(s => s.setViewBoxCenter);
     const setZoom = useEditorStore(s => s.setZoom);
     const shapeType = useEditorStore(s => s.shapeType);
     const panStartRef = useRef<{ x: number; y: number } | null>(null);
+
+    // Keeps the SVG's actual viewbox in sync with the store's zoom/viewBoxCenter -- the single
+    // source of truth every other zoom/pan consumer (this hook's own handlers, the zoom slider,
+    // fit-to-shapes, ...) writes to instead of touching the viewbox imperatively themselves.
+    useEffect(() => {
+        if (drawInstance.current) {
+            const vbSize = 10000 / zoom;
+            drawInstance.current.viewbox(
+                viewBoxCenter.x - vbSize / 2,
+                viewBoxCenter.y - vbSize / 2,
+                vbSize,
+                vbSize,
+            );
+        }
+    }, [zoom, viewBoxCenter, drawInstance]);
 
     useEffect(() => {
         const drawingArea = drawingAreaRef.current;
