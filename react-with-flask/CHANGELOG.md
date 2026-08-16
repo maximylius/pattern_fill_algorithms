@@ -1,5 +1,29 @@
 # Changelog
 
+**Joystick/rate-based zoom slider.** Replaced the zoom toolbar's linear `<input type="range">`
+(previously `min=0.1 max=10`, one-to-one with the zoom value) in `ZoomInputUI` (`ZoomInput.tsx`)
+with a speed-control joystick slider: range `-50..+50`, always defaults to and snaps back to `0`
+on release (`onMouseUp`/`onTouchEnd`/`onPointerUp`/`onKeyUp` all call `handleJoystickRelease`,
+covering mouse, touch, and keyboard-arrow interaction). While the slider sits away from `0`, a
+`requestAnimationFrame` loop (`tick`, scheduled via a `tickRef` indirection so it can re-schedule
+itself without a stale-closure/before-declaration issue and without restarting when `setZoom`'s
+identity changes) multiplies the current zoom by `2^(t * JOYSTICK_MAX_DOUBLINGS_PER_SEC * dt)` each
+frame, where `t = joystickValue / 50` (`-1..1`) and `dt` is the real elapsed time since the last
+frame — exponential/multiplicative rather than additive scaling, so the rate feels consistent
+across the full `0.01x-100x` logarithmic zoom range (`ZOOM_MIN`/`ZOOM_MAX` constants, up from the
+old slider's `0.1x-10x` ceiling; the +/- step buttons and the numeric text-input's blur-clamp were
+updated to the same bounds). `JOYSTICK_MAX_DOUBLINGS_PER_SEC = 3` means holding the slider at full
+deflection doubles (or halves) zoom roughly 3x per second. The existing direct-numeric-entry zoom
+field and the +/- step buttons are unchanged in behavior (just widened bounds); only the range
+slider itself was replaced. Track-fill visualization now shows a bar growing from the slider's
+center outward in either direction (was: filling from the left edge), matching the bidirectional
+joystick semantics. `tsc --noEmit` baseline unchanged (4 pre-existing errors in
+`components/P_Shapes/utils/line-polygon.ts` and `SmartShapeForm.tsx`, none touched);
+`eslint src/ZoomInput.tsx` clean. No Playwright/browser-automation tool was available in this
+session, so the drag/hold/release behavior was verified by code review only (rAF loop
+start/stop wiring, ref-based release detection, clamping) rather than a live browser check — flagged
+for a manual/e2e follow-up.
+
 Added click-on-canvas pivot picking to `SmartShapeForm`'s Transform section custom-pivot inputs (rotation/scale/skew origin), matching the existing anchor input's pick UX exactly ("equivalent to anchor input", per direct request) — `renderOriginSelect()` gained a `⊕` pick button next to the x/y number inputs when `custom` is selected, reusing the same `onStartAnchorPick` one-shot-callback mechanism and the same anchor-relative coordinate conversion (`x - anchorAbsX`, `y - anchorAbsY`, scaled by `rOuter`) already used for the `vanishing_point`/`concentric_offset` offset triples — `rotation_origin`/`scale_origin`/`skew_origin` as a tuple live in the same shape-generation coordinate space as those, not raw canvas coordinates. `tsc` baseline unchanged (4 pre-existing errors), `eslint` shows only pre-existing errors on `SmartShapeForm.tsx`. Live Playwright smoke test of `/shapes` passes with zero console errors.
 
 **Detect Pattern / Extract Stencil Layers: hover preview, one-tile button, seam quality, target
