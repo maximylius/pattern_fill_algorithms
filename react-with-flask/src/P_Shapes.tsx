@@ -14,9 +14,9 @@ import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeEle
 import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
 import CreatePatternPanel, { type CreatePatternParams, type ShapeLayerOption, type ImageLayerOption } from './components/P_Shapes/LatticePattern/CreatePatternPanel';
-import ShapeToolbar from './ShapeToolbar';
-import TextToolPanel from './TextToolPanel';
-import { svgPathDToRings } from './textToRings';
+import ShapeToolbar from './components/P_Shapes/Toolbar/ShapeToolbar';
+import TextToolPanel from './components/P_Shapes/VectorShape/TextToolPanel';
+import { svgPathDToRings } from './components/P_Shapes/VectorShape/textToRings';
 import ShapeFooter from './ShapeFooter';
 import ShapesList from './components/P_Shapes/VectorShape/ShapesList';
 import { useEditorStore } from './stores/editorStore';

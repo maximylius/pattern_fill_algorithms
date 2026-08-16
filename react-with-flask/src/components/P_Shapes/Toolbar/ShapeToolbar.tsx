@@ -8,9 +8,9 @@ import { GiLasso } from 'react-icons/gi';
 import { SiJfrogpipelines } from 'react-icons/si';
 import { MdOutlineAutoDelete, MdPattern } from 'react-icons/md';
 import { ToolBtn, ToolSep } from './ToolBtn';
-import type { DumbShapeKind, SelectionMode, SvgPolygon, SelectedShapeEntry, ShapesDict } from './types';
-import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
-import { normalizeShapePoints } from './components/P_Shapes/utils/line-polygon';
+import type { DumbShapeKind, SelectionMode, SvgPolygon, SelectedShapeEntry, ShapesDict } from '../../../types';
+import type { LinePenOptions } from '../utils/line-polygon';
+import { normalizeShapePoints } from '../utils/line-polygon';
 
 const DUMB_SHAPES: { kind: DumbShapeKind; label: string; icon: React.ReactNode }[] = [
     { kind: 'circle',         label: 'Circle',             icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },

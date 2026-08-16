@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Button, Form } from 'react-bootstrap';
-import type { TextShapeParams } from './types';
+import type { TextShapeParams } from '../../../types';
 
 // ---------------------------------------------------------------------------
 // opentype.js — lazy-loaded so the heavy wasm bundle only loads on first use
