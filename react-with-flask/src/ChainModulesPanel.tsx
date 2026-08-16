@@ -866,7 +866,7 @@ function ChainNodeEditor({ node, onUpdate, depth, shared }: {
 // ChainModulesPanel
 // ---------------------------------------------------------------------------
 
-export type ShapeModulePanelProps = {
+export type ChainModulesPanelProps = {
   onClose: () => void;
   shapeEntries: { id: string; label: string }[];
   /** Full shape data keyed by ID: {geom: rings} for simple, {origin} for smart/module */
@@ -913,9 +913,6 @@ export type ShapeModulePanelProps = {
   onHoverCells?: (polygons: number[][][][] | null) => void;
 };
 
-// Backward-compat alias
-export type ChainModulesPanelProps = ShapeModulePanelProps;
-
 const SHAPE_MODULES_KEY = 'shape-modules-saved';
 const CHAIN_LAST_KEY = 'shape-module-chain-last';
 type SavedModule = { id: string; name: string; chain: ChainNode };
@@ -927,7 +924,7 @@ function loadLastChain(): ChainNode | null {
   try { return JSON.parse(localStorage.getItem(CHAIN_LAST_KEY) ?? 'null'); } catch { return null; }
 }
 
-export default function ShapeModulePanel({ onClose, shapeEntries, shapesFullData, onInsert, selectedShapeIds, defaultBindCellId, onStartPicking, onHoverShape, selectedModuleOrigin, onUpdateModule, onPreviewUpdate, onRerollShapes, imageLayers = [], shapeLayers = [], getLatticeCellPositions, materializeLatticeCell, getLatticeCellForShapeId, onHoverCells }: ShapeModulePanelProps) {
+export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullData, onInsert, selectedShapeIds, defaultBindCellId, onStartPicking, onHoverShape, selectedModuleOrigin, onUpdateModule, onPreviewUpdate, onRerollShapes, imageLayers = [], shapeLayers = [], getLatticeCellPositions, materializeLatticeCell, getLatticeCellForShapeId, onHoverCells }: ChainModulesPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [chain, setChain] = useState<ChainNode>(() => {
     const saved = loadLastChain();

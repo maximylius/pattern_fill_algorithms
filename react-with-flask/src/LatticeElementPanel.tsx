@@ -11,7 +11,7 @@ interface LatticeElementPanelProps {
     onInsertCenterElement?: (polygons: number[][][][], latticeName: string) => void;
     onInsertLattice?: (polygons: number[][][][], latticeName: string) => void;
     /** Existing on-canvas shapes offered as the lattice's per-cell content (roadmap 2.32) --
-     *  same data ShapeModulePanel/CreatePatternPanel already receive from P_Shapes. */
+     *  same data ChainModulesPanel/CreatePatternPanel already receive from P_Shapes. */
     shapeEntries?: FaceElementShapeEntry[];
     shapesFullData?: Record<string, FaceElementShapeData>;
     onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;

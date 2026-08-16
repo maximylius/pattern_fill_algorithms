@@ -13,7 +13,7 @@ export type LatticesData = Record<string, LatticeParams>;
 export type FaceElementShapeEntry = { id: string; label: string };
 
 /** Full shape data needed to send a shape to /api/create-pattern as a face element — same shape
- *  ShapeModulePanel's `shapesFullData` prop and CreatePatternPanel's `PatternShapeEntry` use. */
+ *  ChainModulesPanel's `shapesFullData` prop and CreatePatternPanel's `PatternShapeEntry` use. */
 export type FaceElementShapeData = {
     id: string;
     label: string;
@@ -32,7 +32,7 @@ type LatticeElementFormProps = {
      *  ChainModulesPanel's ShapeSelector uses. */
     shapeEntries?: FaceElementShapeEntry[];
     /** Full per-id shape data (geometry or module/smart-shape origin) for whichever shape is
-     *  picked in that selector -- same shape ShapeModulePanel/CreatePatternPanel already send to
+     *  picked in that selector -- same shape ChainModulesPanel/CreatePatternPanel already send to
      *  /api/create-pattern. Only the selected entry is actually used. */
     shapesFullData?: Record<string, FaceElementShapeData>;
     /** Pre-fetched data — skips network requests when provided */
@@ -282,7 +282,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     };
 
     /** Project the currently-picked existing shape into every cell of the just-built lattice
-     *  preview, via the same /api/create-pattern endpoint CreatePatternPanel/ShapeModulePanel
+     *  preview, via the same /api/create-pattern endpoint CreatePatternPanel/ChainModulesPanel
      *  already use for face-element projection -- no new backend route needed. The lattice side
      *  is synthesized in-memory from `lastPolygons` (already in the same rings-per-polygon /
      *  SHAPE_SCALE convention as an on-canvas shape's `geom`, per api.py's generate-lattice

@@ -8,7 +8,7 @@ import { CgSmartphoneChip } from 'react-icons/cg';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './SmartShapeForm';
 import { prepareArgsForApi } from './parameterHelpers';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
-import ShapeModulePanel from './ChainModulesPanel';
+import ChainModulesPanel from './ChainModulesPanel';
 import ShapePropsPanel from './ShapePropsPanel';
 import LatticeElementPanel from './LatticeElementPanel';
 import type { CurvatureHandle } from './LatticeElementForm';
@@ -6858,7 +6858,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
                             {/* 4. MODULE TAB */}
                             {activeTab === 'module' && (
-                                <ShapeModulePanel
+                                <ChainModulesPanel
                                     onClose={() => setActiveTab('props')}
                                     shapeEntries={loadedShapeEntries}
                                     shapesFullData={shapesDataForPattern}
