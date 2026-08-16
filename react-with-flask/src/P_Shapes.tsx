@@ -17,7 +17,7 @@ import CreatePatternPanel, { type CreatePatternParams, type ShapeLayerOption, ty
 import ShapeToolbar from './components/P_Shapes/Toolbar/ShapeToolbar';
 import TextToolPanel from './components/P_Shapes/VectorShape/TextToolPanel';
 import { svgPathDToRings } from './components/P_Shapes/VectorShape/textToRings';
-import ShapeFooter from './ShapeFooter';
+import ShapeFooter from './components/P_Shapes/Toolbar/ShapeFooter';
 import ShapesList from './components/P_Shapes/VectorShape/ShapesList';
 import { useEditorStore } from './stores/editorStore';
 import 'bootstrap/dist/css/bootstrap.min.css';

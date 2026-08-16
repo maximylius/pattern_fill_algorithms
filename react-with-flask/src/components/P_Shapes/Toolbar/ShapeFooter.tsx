@@ -2,8 +2,8 @@ import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaUndo, FaRedo } from 'react-icons/fa';
 import { TbGrid4X4 } from 'react-icons/tb';
 import { VscDebugBreakpointData } from 'react-icons/vsc';
-import { ZoomInputUI } from './components/P_Shapes/ZoomTools/ZoomInput';
-import './styles/zoom-slider.css';
+import { ZoomInputUI } from '../ZoomTools/ZoomInput';
+import '../../../styles/zoom-slider.css';
 
 interface ShapeFooterProps {
     showGrid: boolean;
