@@ -3,8 +3,8 @@ import { Button, ListGroup, Badge, OverlayTrigger, Tooltip } from 'react-bootstr
 import { MdDeleteForever, MdCallSplit, MdVisibility, MdVisibilityOff, MdLock, MdLockOpen } from 'react-icons/md';
 import { TbGeometry } from 'react-icons/tb';
 import { FaPen } from 'react-icons/fa';
-import type { ShapeId, ShapesDict, SelectedShapeEntry } from './types';
-import { SvgNestedGroupShape } from './svg_shape';
+import type { ShapeId, ShapesDict, SelectedShapeEntry } from '../../../types';
+import { SvgNestedGroupShape } from '../../../svg_shape';
 
 interface ShapesListProps {
     shapes: ShapesDict;

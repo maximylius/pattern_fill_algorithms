@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Button, OverlayTrigger, Tooltip, Badge } from 'react-bootstrap';
 import { MdJoinInner, MdJoinLeft, MdJoinRight, MdOutlineJoinFull } from 'react-icons/md';
 import { FaObjectGroup } from 'react-icons/fa';
-import type { ShapesDict, SelectedShapeEntry } from './types';
+import type { ShapesDict, SelectedShapeEntry } from '../../../types';
 
 export type CombinationOp = 'group' | 'union' | 'intersection' | 'difference-left' | 'difference-right' | 'difference-symmetric';
 
