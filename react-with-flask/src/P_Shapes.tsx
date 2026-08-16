@@ -20,6 +20,7 @@ import { svgPathDToRings } from './components/P_Shapes/VectorShape/textToRings';
 import ShapeFooter from './components/P_Shapes/Toolbar/ShapeFooter';
 import ShapesList from './components/P_Shapes/VectorShape/ShapesList';
 import { useEditorStore } from './stores/editorStore';
+import { usePanZoom } from './components/P_Shapes/ZoomTools/usePanZoom';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 import SvgGrid from './components/P_Shapes/CanvasGrid/svg_grid';
@@ -574,8 +575,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const viewBoxCenter = useEditorStore(s => s.viewBoxCenter);
     const setViewBoxCenter = useEditorStore(s => s.setViewBoxCenter);
     const isPanning = useEditorStore(s => s.isPanning);
-    const setIsPanning = useEditorStore(s => s.setIsPanning);
-    const panStartRef = useRef<{ x: number; y: number } | null>(null);
     const [svgIsReady, setSvgIsReady] = useState<boolean>(false);
     const [showSmartShapeForm] = useState<boolean>(false);
     const [showShapeModule] = useState<boolean>(false);
@@ -3483,78 +3482,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
     }, [selectedShapeIds, drawInstance, shapesInteractable]);
 
-    // Pan and zoom
-    useEffect(() => {
-        const drawingArea = drawingAreaRef.current;
-        if (!drawingArea) return;
-
-        const handleMouseDown = (e: MouseEvent) => {
-            if (e.target instanceof Element && e.target.tagName === 'circle' && e.target.parentElement?.classList.contains('shape-points')) return;
-            const isMiddleButton = e.button === 1;
-            const shouldPan = isMiddleButton || shapeType === 'pan';
-            if (!shouldPan) return;
-            e.preventDefault();
-            setIsPanning(true);
-            panStartRef.current = { x: e.clientX, y: e.clientY };
-        };
-
-        const handleMouseMove = (e: MouseEvent) => {
-            if (!isPanning || !panStartRef.current) return;
-            const rect = drawingArea.getBoundingClientRect();
-            const vb = drawInstance.current!.viewbox();
-            const deltaX = e.clientX - panStartRef.current.x;
-            const deltaY = e.clientY - panStartRef.current.y;
-            setViewBoxCenter(prev => ({
-                x: prev.x - (deltaX / rect.width) * vb.width,
-                y: prev.y - (deltaY / rect.height) * vb.height,
-            }));
-            panStartRef.current = { x: e.clientX, y: e.clientY };
-        };
-
-        const handleMouseUp = () => {
-            setIsPanning(false);
-            panStartRef.current = null;
-        };
-
-        const handleWheel = (e: WheelEvent) => {
-            e.preventDefault();
-            const factor = Math.pow(1.1, -e.deltaY / 100);
-            const rect = drawingArea.getBoundingClientRect();
-            const vb = drawInstance.current!.viewbox();
-            // Derived from the SVG's own live viewbox (vbSize = 10000 / zoom, same relationship
-            // used everywhere else) rather than the --zoom CSS var, so this stays correct even if
-            // a render hasn't flushed the CSS var write yet.
-            const currentZoom = 10000 / vb.width;
-            const newZoom = Math.max(0.1, Math.min(20, currentZoom * factor));
-            const newVbSize = 10000 / newZoom;
-            const mouseX = e.clientX - rect.left;
-            const mouseY = e.clientY - rect.top;
-            const svgMouseX = vb.x + (mouseX / rect.width) * vb.width;
-            const svgMouseY = vb.y + (mouseY / rect.height) * vb.height;
-            const newCenter = {
-                x: svgMouseX + newVbSize * (0.5 - mouseX / rect.width),
-                y: svgMouseY + newVbSize * (0.5 - mouseY / rect.height),
-            };
-            setViewBoxCenter(newCenter);
-            // zoom lives in the shared editor store now, so this single setZoom call is picked
-            // up by the viewbox-sync effect below, the zoom slider, and every --zoom-dependent
-            // CSS effect (grid dot size, tick opacity, hatch pattern scale) -- one source of
-            // truth, no separate bridge needed.
-            setZoom(newZoom);
-        };
-
-        drawingArea.addEventListener('mousedown', handleMouseDown);
-        drawingArea.addEventListener('mousemove', handleMouseMove);
-        drawingArea.addEventListener('mouseup', handleMouseUp);
-        drawingArea.addEventListener('wheel', handleWheel, { passive: false });
-
-        return () => {
-            drawingArea.removeEventListener('mousedown', handleMouseDown);
-            drawingArea.removeEventListener('mousemove', handleMouseMove);
-            drawingArea.removeEventListener('mouseup', handleMouseUp);
-            drawingArea.removeEventListener('wheel', handleWheel);
-        };
-    }, [isPanning, shapeType, setIsPanning, setViewBoxCenter, setZoom]);
+    // Pan and zoom -- extracted to usePanZoom (components/P_Shapes/ZoomTools/usePanZoom.ts)
+    usePanZoom(drawingAreaRef, drawInstance);
 
     // Fade out a temporary substract-mode shape and remove it once the fade animation
     // genuinely finishes, instead of guessing its duration with a fixed setTimeout — which
