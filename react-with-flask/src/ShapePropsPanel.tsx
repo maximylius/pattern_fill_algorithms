@@ -2,7 +2,7 @@ import { useState, useEffect, memo } from 'react';
 import { Button, Form, InputGroup } from 'react-bootstrap';
 import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
-import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker } from './SmartShapeForm';
+import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './SmartShapeForm';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import type { Point } from './types';
 
@@ -50,6 +50,8 @@ interface ShapePropsPanelProps {
   viewBoxCenter?: { x: number; y: number };
   onOffsetMarkersChange?: (markers: OffsetMarker[] | null) => void;
   onCutMarkersChange?: (markers: CutMarker[] | null) => void;
+  onRingMarkersChange?: (markers: RingMarker[] | null) => void;
+  onAddMarkersChange?: (markers: AddMarker[] | null) => void;
 }
 
 function ShapePropsPanel({
@@ -90,6 +92,8 @@ function ShapePropsPanel({
   viewBoxCenter,
   onOffsetMarkersChange,
   onCutMarkersChange,
+  onRingMarkersChange,
+  onAddMarkersChange,
 }: ShapePropsPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [editSmartExpanded, setEditSmartExpanded] = useState(false);
@@ -535,6 +539,8 @@ function ShapePropsPanel({
                 viewBoxCenter={viewBoxCenter}
                 onOffsetMarkersChange={onOffsetMarkersChange}
                 onCutMarkersChange={onCutMarkersChange}
+                onRingMarkersChange={onRingMarkersChange}
+                onAddMarkersChange={onAddMarkersChange}
               />
             </div>
           )}

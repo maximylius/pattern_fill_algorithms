@@ -42,9 +42,8 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
     if (!markers || markers.length === 0) return null;
 
     const anchor = markers.find(m => m.key === 'anchor');
-    const concentricDragging = draggingKey === 'concentric_offset'
-        ? markers.find(m => m.key === 'concentric_offset')
-        : null;
+    const concentric = markers.find(m => m.key === 'concentric_offset');
+    const concentricDragging = draggingKey === 'concentric_offset' ? concentric : null;
 
     const toScreenPoint = (svgX: number, svgY: number) => {
         const ctm = svgRef.getScreenCTM();
@@ -174,6 +173,34 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                             className={'offset-marker-line offset-marker-line-' + m.key}
                             style={{ pointerEvents: 'none' }} />
                     ))}
+                    {/* Tick marks along the anchor→concentric_offset line at each ring's funneled
+                        position (ROADMAP 0.3, "improved handles" — read-only visual aid, no
+                        interaction). Always shown whenever both the concentric_offset marker and a
+                        `rings` arg are present, unlike the full ring-preview circles below which
+                        only render during an active drag. Same funnel formula as those circles and
+                        as RingMarker in SmartShapeForm — one tick per ring fraction, at
+                        t = 1 - fraction along the anchor→offset segment. */}
+                    {anchor && concentric?.ringFractions && concentric.ringFractions.length > 0 && (
+                        <g style={{ pointerEvents: 'none' }} className="offset-marker-ticks">
+                            {concentric.ringFractions.map((f, i) => {
+                                const t = 1 - Math.max(f, 0);
+                                const px = anchor.x + (concentric.x - anchor.x) * t;
+                                const py = anchor.y + (concentric.y - anchor.y) * t;
+                                // Perpendicular to the anchor→offset direction, fixed screen-space length.
+                                const dx = concentric.x - anchor.x, dy = concentric.y - anchor.y;
+                                const len = Math.hypot(dx, dy) || 1;
+                                const perpX = -dy / len, perpY = dx / len;
+                                const tickHalf = 16; // SVG world units — scales visually with zoom/pan like the shape itself
+                                return (
+                                    <line key={i}
+                                        x1={px - perpX * tickHalf} y1={py - perpY * tickHalf}
+                                        x2={px + perpX * tickHalf} y2={py + perpY * tickHalf}
+                                        className="offset-marker-tick"
+                                        style={{ strokeWidth: 'calc(4px / var(--zoom, 1))' }} />
+                                );
+                            })}
+                        </g>
+                    )}
                     {/* Ring borders funneling toward the concentric_offset point, shown live only
                         while that marker is actively being dragged. */}
                     {concentricDragging?.ringFractions && concentricDragging.rOuter && anchor && (

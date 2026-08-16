@@ -637,6 +637,15 @@ type SmartShapeFormProps = {
      *  params or fewer than 2 cut boundaries (matches the backend's own "cuts only do something
      *  with len>1" guard in circle_segments.py / apply_linear_cuts). */
     onCutMarkersChange?: (markers: CutMarker[] | null) => void;
+    /** Called whenever the set of draggable ring-radius handles changes — one entry per fraction
+     *  in the shape's `rings` arg. null when the shape has no `rings` param. See RingMarker's own
+     *  doc comment for the math and its approximation. */
+    onRingMarkersChange?: (markers: RingMarker[] | null) => void;
+    /** Called whenever the set of "+" add-cut/add-ring buttons changes (ROADMAP 0.3, the "insert
+     *  at the largest gap" piece) — at most one per kind (cuts / rings), each at the currently
+     *  largest gap between existing boundaries. null when neither `cuts` nor `rings` is present in
+     *  a state that has a meaningful gap to bisect. */
+    onAddMarkersChange?: (markers: AddMarker[] | null) => void;
 };
 
 /** One draggable on-canvas marker for a center-offset triple (anchor / vanishing_point /
@@ -681,7 +690,37 @@ export type CutMarker = {
     onDragPosition: (canvasX: number, canvasY: number) => void;
 };
 
-export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [], viewBoxCenter, onOffsetMarkersChange, onCutMarkersChange }: SmartShapeFormProps) {
+/** One draggable ring-radius handle (ROADMAP 0.3 — "draggable ring-radius repositioning"). Reuses
+ *  the same anchor-relative reference frame as CutMarker/OffsetMarker: rendered radius is
+ *  `fraction * rOuter` from the anchor, funneled toward `concentric_offset` (when present) using
+ *  the identical linear-interpolation formula OffsetPointsOverlay already uses for its live ring
+ *  preview while dragging that marker. The *drag* math, however, deliberately ignores the funnel
+ *  and measures the new fraction as plain distance-from-anchor / rOuter — matching CutMarker's own
+ *  documented approximation for shapes with a large `concentric_offset` (real geometry always
+ *  comes from the backend's recompute on commit, so this only affects how closely the handle
+ *  tracks the true ring mid-drag, not correctness of the committed result). Also approximate for a
+ *  non-zero global rotation/scale/skew, same as CutMarker. */
+export type RingMarker = {
+    key: string;
+    index: number;
+    /** Handle position (absolute SVG coords), placed straight "up" from the ring's (funneled)
+     *  center at that ring's radius — a fixed reference angle shared by every ring so they line up
+     *  vertically and stay visually distinct from the cut-line handles. */
+    x: number;
+    y: number;
+    onDrag: (canvasX: number, canvasY: number) => void;
+};
+
+/** A single "+" add-boundary button (ROADMAP 0.3 — "insert a cut/ring at the current largest
+ *  gap"). Position is the point the new boundary would render at once committed. */
+export type AddMarker = {
+    key: 'add-cut' | 'add-ring';
+    x: number;
+    y: number;
+    onClick: () => void;
+};
+
+export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [], viewBoxCenter, onOffsetMarkersChange, onCutMarkersChange, onRingMarkersChange, onAddMarkersChange }: SmartShapeFormProps) {
     const [shapesData, setShapesData] = useState<SmartShapesData>({});
     const [randomizersData, setRandomizersData] = useState<RandomizersData>({});
     const [wiggleDefaults, setWiggleDefaults] = useState<ShapeParams>([]);
@@ -1298,6 +1337,165 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     }, [cutMarkers, onCutMarkersChange]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => () => { onCutMarkersChange?.(null); }, []);
+
+    // Draggable ring-radius handles (ROADMAP 0.3) — see RingMarker's own doc comment for the math
+    // and its approximation. Same auto-update/undo path as cutMarkers/offsetMarkers above.
+    const ringMarkers = useMemo<RingMarker[] | null>(() => {
+        const ringsRaw = args['rings'];
+        const wasScalar = typeof ringsRaw === 'number';
+        const fractions = wasScalar ? [ringsRaw as number]
+            : Array.isArray(ringsRaw) ? ringsRaw.filter((v): v is number => typeof v === 'number')
+            : [];
+        if (fractions.length === 0) return null;
+        const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
+        const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
+        const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+        const coX = typeof args['concentric_offset_x'] === 'number' ? args['concentric_offset_x'] as number : null;
+        const coY = typeof args['concentric_offset_y'] === 'number' ? args['concentric_offset_y'] as number : null;
+        const offsetAbsX = coX !== null ? anchorAbsX + coX * rOuter : anchorAbsX;
+        const offsetAbsY = coY !== null ? anchorAbsY + coY * rOuter : anchorAbsY;
+
+        const commitRing = (index: number, newFraction: number) => {
+            const clamped = Math.max(0, newFraction);
+            const newFractions = [...fractions];
+            newFractions[index] = clamped;
+            const newArgs = { ...argsRef.current, rings: wasScalar && newFractions.length === 1 ? newFractions[0] : newFractions };
+            setArgs(newArgs);
+            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
+        };
+
+        return fractions.map((f, i) => {
+            // Funneled ring center (matches OffsetPointsOverlay's live concentric-offset preview):
+            // the true outer boundary stays on the anchor, inner rings pulled toward the offset
+            // point as radius shrinks.
+            const cx = anchorAbsX + (offsetAbsX - anchorAbsX) * (1 - Math.max(f, 0));
+            const cy = anchorAbsY + (offsetAbsY - anchorAbsY) * (1 - Math.max(f, 0));
+            return {
+                key: `ring-${i}`,
+                index: i,
+                x: cx, y: cy - Math.max(f, 0) * rOuter,
+                onDrag: (canvasX: number, canvasY: number) => {
+                    // Deliberately anchor-relative, not funneled-center-relative — see doc comment.
+                    const dx = canvasX - anchorAbsX, dy = canvasY - anchorAbsY;
+                    commitRing(i, Math.hypot(dx, dy) / rOuter);
+                },
+            };
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [args, rOuter]);
+
+    useEffect(() => {
+        onRingMarkersChange?.(ringMarkers);
+    }, [ringMarkers, onRingMarkersChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => () => { onRingMarkersChange?.(null); }, []);
+
+    // "+" add-cut / add-ring buttons (ROADMAP 0.3) — one per kind, at whichever gap between
+    // existing boundaries is currently largest. Bisects that gap and inserts a new boundary there,
+    // riding the same auto-update/undo path as the drag handles above.
+    const addMarkers = useMemo<AddMarker[] | null>(() => {
+        const out: AddMarker[] = [];
+        const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
+        const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
+        const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+
+        // --- add-cut: largest gap among sorted `cuts` fractions (bounded by 0 and 1) ---
+        const cutsRaw = args['cuts'];
+        const cutsList = typeof cutsRaw === 'number' ? [cutsRaw]
+            : Array.isArray(cutsRaw) ? cutsRaw.filter((v): v is number => typeof v === 'number')
+            : [];
+        if (cutsList.length >= 2) {
+            const sorted = [...cutsList].sort((a, b) => a - b);
+            const bounds = [0, ...sorted, 1];
+            let bestGap = -1, bestMid = 0.5, bestInsertAt = 0;
+            for (let i = 0; i < bounds.length - 1; i++) {
+                const gap = bounds[i + 1] - bounds[i];
+                if (gap > bestGap) { bestGap = gap; bestMid = (bounds[i] + bounds[i + 1]) / 2; bestInsertAt = i; }
+            }
+            if (bestGap > 0) {
+                const anglesRaw = args['cut_angles'];
+                const anglesList = typeof anglesRaw === 'number' ? [anglesRaw]
+                    : Array.isArray(anglesRaw) ? anglesRaw.filter((v): v is number => typeof v === 'number')
+                    : [0];
+                const sliceAngleDeg = typeof args['slice_angle'] === 'number' ? args['slice_angle'] as number : 0;
+                // Existing cuts' angles BEFORE insertion, indexed the same way the backend/
+                // commitAngle already index cut_angles (position within the descending-sorted
+                // `cuts` array, cycled if `cut_angles` is shorter). Captured here (by cut *value*,
+                // not index) so inserting a new boundary can re-map each existing cut to its own
+                // previous angle rather than blindly re-cycling anglesList over the new, longer
+                // array -- a naive re-cycle would silently reassign angles to every cut whose
+                // sorted position shifts past the insertion point, discarding any custom angle a
+                // prior endpoint-drag (commitAngle) had explicitly set on it.
+                const oldSortedDesc = [...cutsList].sort((a, b) => b - a);
+                const oldAngleByValue = new Map(oldSortedDesc.map((v, i) => [v, anglesList[i % anglesList.length] ?? 0]));
+                // Default angle for the new cut itself: average of its two immediate neighbors in
+                // the post-insert order (falls back to a lone neighbor, or 0 if there are none --
+                // i.e. this is the shape's very first cut).
+                const neighborDescIdx = sorted.length - bestInsertAt; // its position once re-sorted descending
+                const neighborAngles = [oldSortedDesc[neighborDescIdx - 1], oldSortedDesc[neighborDescIdx]]
+                    .filter((v): v is number => v !== undefined)
+                    .map(v => oldAngleByValue.get(v)!);
+                const newCutAngle = neighborAngles.length > 0
+                    ? neighborAngles.reduce((a, b) => a + b, 0) / neighborAngles.length
+                    : 0;
+                const combinedAngleRad = (newCutAngle + sliceAngleDeg) * Math.PI / 180;
+                const p = (bestMid * 2 - 1) * rOuter;
+                out.push({
+                    key: 'add-cut',
+                    x: anchorAbsX + p * -Math.sin(combinedAngleRad),
+                    y: anchorAbsY + p * Math.cos(combinedAngleRad),
+                    onClick: () => {
+                        const newSortedDesc = [...cutsList, bestMid].sort((a, b) => b - a);
+                        const exploded = newSortedDesc.map(v => v === bestMid ? newCutAngle : (oldAngleByValue.get(v) ?? 0));
+                        const newArgs = { ...argsRef.current, cuts: newSortedDesc, cut_angles: exploded };
+                        setArgs(newArgs);
+                        const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+                        if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
+                    },
+                });
+            }
+        }
+
+        // --- add-ring: largest gap among `rings` fractions (bounded by 0 and 1) ---
+        const ringsRaw = args['rings'];
+        const wasScalar = typeof ringsRaw === 'number';
+        const ringFractionsForAdd = wasScalar ? [ringsRaw as number]
+            : Array.isArray(ringsRaw) ? ringsRaw.filter((v): v is number => typeof v === 'number')
+            : [];
+        if (ringFractionsForAdd.length >= 1) {
+            const sorted = [...ringFractionsForAdd].sort((a, b) => a - b);
+            const bounds = [0, ...sorted, 1];
+            let bestGap = -1, bestMid = 0.5;
+            for (let i = 0; i < bounds.length - 1; i++) {
+                const gap = bounds[i + 1] - bounds[i];
+                if (gap > bestGap) { bestGap = gap; bestMid = (bounds[i] + bounds[i + 1]) / 2; }
+            }
+            if (bestGap > 0) {
+                out.push({
+                    key: 'add-ring',
+                    x: anchorAbsX,
+                    y: anchorAbsY - bestMid * rOuter,
+                    onClick: () => {
+                        const newFractions = [...ringFractionsForAdd, bestMid];
+                        const newArgs = { ...argsRef.current, rings: newFractions };
+                        setArgs(newArgs);
+                        const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+                        if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
+                    },
+                });
+            }
+        }
+
+        return out.length > 0 ? out : null;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [args, rOuter]);
+
+    useEffect(() => {
+        onAddMarkersChange?.(addMarkers);
+    }, [addMarkers, onAddMarkersChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => () => { onAddMarkersChange?.(null); }, []);
 
     return (
         <ReactiveLayersContext.Provider value={{ imageLayers, shapeLayers }}>

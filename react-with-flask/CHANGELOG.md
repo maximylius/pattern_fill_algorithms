@@ -1,5 +1,62 @@
 # Changelog
 
+**Roadmap 0.3: ring-radius drag handles, anchor→concentric_offset tick marks, and "+" add-cut/
+add-ring buttons — the three remaining pieces of "Improved handles for smart shapes."** Cut-line
+dragging (axis-shift + angle-explode) was already done in an earlier pass; this pass finished the
+rest, all built to mirror that same established pattern (SVG-overlay handle → drag/click math →
+write straight into `args` → ride the existing auto-update mechanism → single undo entry per
+commit, via `updateSmartShape`'s existing machinery), not a new one.
+
+*Draggable ring-radius handles* (`RingMarker` in `SmartShapeForm.tsx`, rendered by the new
+`RingHandleOverlay.tsx`): one handle per fraction in the shape's `rings` arg, computed with the
+same anchor-relative reference frame `CutMarker`/`OffsetMarker` already use (`anchorAbsX/Y =
+anchor_x/y * rOuter`, where `rOuter` is the shape's `radius` or `scale` arg). Each handle's
+*rendered* position accounts for `concentric_offset` funneling — center = anchor lerped toward the
+funneled offset point by `(1 - fraction)`, matching the linear-interpolation formula
+`OffsetPointsOverlay` already used for its live concentric-offset ring preview — but the *drag*
+math deliberately measures the new fraction as plain `distance(anchor, dragPoint) / rOuter`,
+ignoring the funnel. This is the same approximation `CutMarker`'s own doc comment already flags for
+a large `concentric_offset` or non-zero global rotation/scale/skew: the backend always recomputes
+the real geometry from `args` on commit, so this only affects how closely the handle tracks the
+true ring mid-drag, never the correctness of the committed result. Original scalar-vs-array shape
+of the `rings` value is preserved on commit (a single-ring shape stays a plain number, not a
+1-element array) to avoid an unnecessary arg-shape churn.
+
+*Tick marks along the anchor→concentric_offset line* (`OffsetPointsOverlay.tsx`): a small
+perpendicular tick at each ring fraction's funneled position along that line, using the identical
+`t = 1 - fraction` interpolation as the ring handles above. Purely read-only/decorative (`pointer-
+events: none`), and — unlike the pre-existing full dashed-circle ring preview in the same file,
+which only renders while the `concentric_offset` marker is actively being dragged — these ticks are
+always visible whenever both a `concentric_offset` marker and a `rings` arg are present, so the
+ring layout along that line is visible without needing to grab and drag the offset point first.
+
+*"+" add-cut/add-ring buttons* (`AddMarker`, computed in `SmartShapeForm.tsx` alongside the ring/
+cut markers, rendered by the same new `RingHandleOverlay.tsx`): at most one button per kind, each
+placed at whichever gap between existing boundaries (bounded by the domain edges 0 and 1) is
+currently largest, clicking bisects that gap and inserts a new boundary there. For add-ring this is
+a straight append — `circle_sectors.py`'s own `lvls = sorted(...)` call confirmed the backend
+already re-sorts the `rings` array itself, so insertion order into the array is irrelevant. For
+add-cut, naively re-cycling `cut_angles` over the new, longer `cuts` array (the same trick
+`commitAngle` uses when first "exploding" a cycled/abbreviated angle list) would have been wrong
+here: inserting a value into the middle of the descending-sorted `cuts` array shifts every later
+cut's array position, so a blind re-cycle would silently reassign a *different* angle to any cut
+whose sorted position moved past the insertion point — discarding a custom angle a prior endpoint
+drag had explicitly set on it. Fixed by mapping each pre-existing cut back to its own previous angle
+*by value* (not by index) when rebuilding the exploded array, and defaulting the newly-inserted
+cut's own angle to the average of its two new neighbors' angles (or 0 if it has none, i.e. it's the
+shape's first cut).
+
+Verified: `npx tsc --noEmit` from `react-with-flask/` stays at exactly the pre-existing 4-error
+baseline (2 in `src/components/P_Shapes/utils/line-polygon.ts`, 2 in `src/SmartShapeForm.tsx`, both
+untouched by this change — confirmed identical before/after via `git stash`); `npx eslint` on every
+touched file (`SmartShapeForm.tsx`, `RingHandleOverlay.tsx`, `OffsetPointsOverlay.tsx`,
+`P_Shapes.tsx`, `ShapePropsPanel.tsx`, `index.css`) reports the same pre-existing warnings/errors
+only, nothing new. No Playwright/browser-automation tool was available this session (checked via
+deferred-tool search) — verified by code/math review only, including re-deriving the add-cut
+angle-preservation edge case by hand; a manual drag test of a ring handle and both "+" buttons on a
+real CircleSegment/circle_sectors shape in the running app is still worth doing. New files:
+`react-with-flask/src/RingHandleOverlay.tsx`.
+
 **Roadmap 2.32: existing shapes selectable as a lattice's per-cell content (`LatticeElementForm`).**
 The roadmap row ("Shapes need to be selectable as lattice elements when creating them") was
 ambiguous, so first pinned down which of two distinct concepts it meant: `LatticeElementForm.tsx`'s
