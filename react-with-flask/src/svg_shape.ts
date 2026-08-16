@@ -1,5 +1,26 @@
 import type { G, Path, Svg } from '@svgdotjs/svg.js';
-import type { Point, PolygonRings, ShapeRings } from './types';
+import type { Point, PolygonRings, ShapeRings, ShapeStyleOverride } from './types';
+
+const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, string> = {
+    solid: '',
+    dashed: '8 4',
+    dotted: '2 3',
+};
+
+/** Apply (or clear) a per-shape style override as inline style on the shape's rendered SVG
+ *  element (ROADMAP 2.20). Inline style always beats a class-based CSS rule, so an explicitly-set
+ *  field overrides the `--layer-color-*`/`--default-*` CSS-variable cascade in index.css; any
+ *  field left out of `override` has its inline property removed so it falls back through to that
+ *  default, unchanged from today's behavior. `cmap` is intentionally not applied here -- see the
+ *  `ShapeStyleOverride` doc comment in types.ts. */
+export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOverride | undefined): void {
+    const style = node.style;
+    if (override?.color) style.fill = override.color; else style.removeProperty('fill');
+    if (override?.edgecolor) style.stroke = override.edgecolor; else style.removeProperty('stroke');
+    if (override?.linewidth != null) style.strokeWidth = `${override.linewidth}px`; else style.removeProperty('stroke-width');
+    if (override?.linestyle) style.strokeDasharray = LINESTYLE_DASHARRAY[override.linestyle]; else style.removeProperty('stroke-dasharray');
+    if (override?.opacity != null) style.opacity = `${override.opacity}`; else style.removeProperty('opacity');
+}
 
 /** Convert ShapeRings to an SVG path `d` string (fill-rule: evenodd).
  *  When `open` is true, the exterior ring is rendered as an unclosed polyline (no 'Z', no

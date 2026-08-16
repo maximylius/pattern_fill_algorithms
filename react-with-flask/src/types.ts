@@ -62,6 +62,27 @@ export interface SvgPolygon {
   on(event: string, handler: (e: Event) => void): void;
 }
 
+/**
+ * Per-shape style override (ROADMAP 2.20). Every field is optional -- an unset/undefined field
+ * falls through to the existing CSS-variable-driven layer default (see index.css
+ * `--layer-color-*`/`--default-*` cascade); an explicitly-set field wins via inline style, which
+ * always beats a class-based CSS rule regardless of selector specificity, so this rides the
+ * existing cascade instead of fighting it.
+ *
+ * `cmap` is captured for forward-compatibility (matching the smart-shape/image-filter "cmap"
+ * vocabulary) but is NOT currently applied to rendering -- shapes are flat-fill SVG paths with a
+ * single solid fill, so there is no gradient/colormap rendering path for a single shape yet. Only
+ * UI storage today; wiring an actual visual effect is a followup.
+ */
+export interface ShapeStyleOverride {
+  cmap?: string;
+  color?: string;       // fill
+  edgecolor?: string;   // stroke
+  linewidth?: number;   // stroke-width (px)
+  linestyle?: 'solid' | 'dashed' | 'dotted';
+  opacity?: number;     // 0-1, applied as CSS `opacity` (whole-element, on top of any fill-opacity)
+}
+
 export interface ShapeRecord {
   id: ShapeId;
   shapeClass: string;
@@ -70,6 +91,7 @@ export interface ShapeRecord {
   layerId?: string;          // which shapes layer this shape belongs to
   origin?: ShapeOriginData;  // generation recipe for smart/chain shapes
   skeleton?: { path: Point[]; timestamps: number[] };
+  styleOverride?: ShapeStyleOverride;
 }
 
 export type ShapesDict = Record<ShapeId, ShapeRecord>;

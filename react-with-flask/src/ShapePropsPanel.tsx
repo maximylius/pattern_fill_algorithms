@@ -2,9 +2,9 @@ import { useState, useEffect, memo } from 'react';
 import { Button, Form, InputGroup } from 'react-bootstrap';
 import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
-import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './SmartShapeForm';
-import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
-import type { Point } from './types';
+import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './components/P_Shapes/SmartShape/SmartShapeForm';
+import type { LinePenOptions, LineStyleOptions } from './components/P_Shapes/utils/line-polygon';
+import type { Point, ShapeStyleOverride } from './types';
 
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'custom';
@@ -52,6 +52,13 @@ interface ShapePropsPanelProps {
   onCutMarkersChange?: (markers: CutMarker[] | null) => void;
   onRingMarkersChange?: (markers: RingMarker[] | null) => void;
   onAddMarkersChange?: (markers: AddMarker[] | null) => void;
+  /** Apply a Style-section patch to the current selection (ROADMAP 2.20). A key set to a value
+   *  overrides that field on every selected shape; a key explicitly set to `undefined` clears the
+   *  override for that field, letting it fall back to the layer default again. */
+  onApplyStyle?: (patch: Partial<ShapeStyleOverride>) => void;
+  /** Current style override of the selected shape -- only populated for a single-shape selection
+   *  (multi-selection shows blank fields, matching how Rotate/Scale/etc. don't preload either). */
+  selectedStyleOverride?: ShapeStyleOverride;
 }
 
 function ShapePropsPanel({
@@ -651,6 +658,88 @@ function ShapePropsPanel({
                       style={{ width: '100%' }} />
                   </div>
                 </>
+              )}
+              <div className="pt-1 border-top">
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Line Style</label>
+                <select value={lineDraft.lineStyle?.type || 'solid'}
+                  onChange={e => commitPatch({
+                    lineStyle: { ...lineDraft.lineStyle, type: e.target.value as LineStyleOptions['type'] }
+                  })}
+                  style={{ fontSize: '0.75rem', width: '100%', padding: '2px 4px', border: '1px solid #ced4da', borderRadius: '3px' }}>
+                  <option value="solid">Solid</option>
+                  <option value="dashed">Dashed</option>
+                  <option value="dashed-dotted">Dashed-Dotted</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </div>
+
+              {lineDraft.lineStyle?.type !== 'solid' && (
+                <div className="d-flex flex-column gap-1">
+                  <label style={{ margin: 0, fontSize: '0.72rem' }}>Pattern Scale: {lineDraft.lineStyle?.totalPatternLength ?? 10}</label>
+                  <input type="range" min="1" max="1000" step="1"
+                    value={lineDraft.lineStyle?.totalPatternLength ?? 10}
+                    onChange={e => preview({
+                      lineStyle: { ...lineDraft.lineStyle!, totalPatternLength: Number(e.target.value) }
+                    })}
+                    onMouseUp={commit} onTouchEnd={commit}
+                    style={{ width: '100%' }} />
+
+                  {lineDraft.lineStyle?.type === 'custom' && (
+                    <div className="d-flex flex-column gap-1 mt-1 p-1" style={{ border: '1px solid #444', borderRadius: '4px' }}>
+                      <span style={{ fontSize: '0.65rem', fontWeight: 'bold', color: '#aaa' }}>CUSTOM ELEMENTS</span>
+                      {lineDraft.lineStyle.customElements?.map((el, idx) => (
+                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', paddingBottom: '6px', borderBottom: '1px solid #333' }}>
+                          <div className="d-flex flex-column">
+                            <label style={{ fontSize: '0.6rem' }}>Len</label>
+                            <input type="number" style={{ fontSize: '0.7rem' }} value={el.length} onChange={e => {
+                              const newElems = [...lineDraft.lineStyle.customElements];
+                              newElems[idx] = { ...newElems[idx], length: Number(e.target.value) };
+                              commitPatch({ lineStyle: { ...lineDraft.lineStyle!, customElements: newElems } });
+                            }} />
+                          </div>
+                          <div className="d-flex flex-column">
+                            <label style={{ fontSize: '0.6rem' }}>Gap</label>
+                            <input type="number" style={{ fontSize: '0.7rem' }} value={el.space_after} onChange={e => {
+                              const newElems = [...lineDraft.lineStyle.customElements];
+                              newElems[idx] = { ...newElems[idx], space_after: Number(e.target.value) };
+                              commitPatch({ lineStyle: { ...lineDraft.lineStyle!, customElements: newElems } });
+                            }} />
+                          </div>
+                          <div className="d-flex flex-column">
+                            <label style={{ fontSize: '0.6rem' }}>R-Start</label>
+                            <input type="range" min="0" max="1" step="0.1" value={el.round_start} onChange={e => {
+                              const newElems = [...lineDraft.lineStyle.customElements];
+                              newElems[idx] = { ...newElems[idx], round_start: Number(e.target.value) };
+                              preview({ lineStyle: { ...lineDraft.lineStyle!, customElements: newElems } });
+                            }} onMouseUp={commit} onTouchEnd={commit} />
+                          </div>
+                          <div className="d-flex flex-column">
+                            <label style={{ fontSize: '0.6rem' }}>R-End</label>
+                            <input type="range" min="0" max="1" step="0.1" value={el.round_end} onChange={e => {
+                              const newElems = [...lineDraft.lineStyle.customElements];
+                              newElems[idx] = { ...newElems[idx], round_end: Number(e.target.value) };
+                              preview({ lineStyle: { ...lineDraft.lineStyle!, customElements: newElems } });
+                            }} onMouseUp={commit} onTouchEnd={commit} />
+                          </div>
+                          <button type="button"
+                            style={{ fontSize: '0.65rem', padding: '2px', cursor: 'pointer', gridColumn: '1 / -1' }}
+                            onClick={() => {
+                              const newElems = lineDraft.lineStyle.customElements.filter((_, i) => i !== idx);
+                              commitPatch({ lineStyle: { ...lineDraft.lineStyle!, customElements: newElems } });
+                            }}>Remove</button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        style={{ fontSize: '0.65rem', padding: '2px', cursor: 'pointer' }}
+                        onClick={() => {
+                          const newElems = [...(lineDraft.lineStyle.customElements || []), { length: 100, round_start: 0, round_end: 0, space_after: 50 }];
+                          commitPatch({ lineStyle: { ...lineDraft.lineStyle!, customElements: newElems } });
+                        }}
+                      >+ Add Element</button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
