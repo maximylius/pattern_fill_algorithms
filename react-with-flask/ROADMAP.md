@@ -52,10 +52,26 @@ not here. Numbering (`section.item`) never changes, even as items move between f
     (drawing tools, undo/redo), so this is a meaningful regression check, not just a compile check.
     This closes out the `view` and `tool` slices scaffolded in Step 1 — every field in
     `editorStore.ts` is now actually wired in.
-  - **Step 3 (full migration) — not started.** `shapes`/undo-redo into the store, then component
-    decomposition (LeftToolbar/MainCanvas/LayerSidebar) consuming the store directly. This is the
-    high-coupling, high-risk part — needs the undo/redo-middleware and immer-for-nested-updates
-    decisions discussed in chat before starting.
+  - **Step 3 (full migration) — scaffolded, not wired.** `shapesPerLayer`, `currentShape`,
+    `undoStack`/`redoStack` added to `editorStore.ts` (same scaffold-first approach as Step 1),
+    fully typed but `P_Shapes.tsx` still owns the real `useState` calls — zero effect on current
+    behavior yet. Two decisions made while scaffolding:
+    - **No snapshot-based undo middleware** (e.g. `zundo`). The existing `UndoableAction` type
+      (`types.ts`) already holds `undo`/`redo` closures per action — that's a manual, not a
+      snapshot, undo model already, so switching the surrounding state to Zustand doesn't change
+      how undo/redo works, and snapshot middleware on top would be redundant.
+    - **`immer` middleware tried, then dropped** — this is the one real surprise from actually
+      attempting it: `ShapeRecord` (`types.ts`) holds a live SVG.js instance wrapping a real DOM
+      node, and immer's `Draft<T>` type tries to recursively make that whole live DOM object graph
+      (`NamedNodeMap`, `HTMLElement`, `ShadowRoot`, ...) "writable" — TypeScript can't resolve
+      this (a real type error, not a workaround-able one; see the `editorStore.ts` header comment
+      for the full explanation). Matches how `setShapesPerLayer` already updates it today anyway:
+      plain functional updates with a shallow top-level spread, never a deep in-place mutation —
+      immer wasn't buying anything here. `zoom`/`tool` slices don't need it either (flat state).
+    Wiring this slice in (~15 mutation call sites across smart shapes, chain modules, image layers,
+    plus the undo/redo stack itself) is its own follow-up pass, going call-site by call-site rather
+    than as one sweep, given the blast radius. Component decomposition
+    (LeftToolbar/MainCanvas/LayerSidebar) comes after that.
 
 - the bbox helper effecively manipulate the svg object of a module but they dont chain the command to the module defintion. Or maybe i just cant reopen the module defintion - it should work when selecting its currently only openeing the props panel just as it would be a dump shape but it would be nice to open the module panel here again. Maybe its just the fact that i dont see the module chain that i dont see that it actually works.
 - new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.
