@@ -9,10 +9,17 @@ import {
 
 const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'gray', 'hot', 'cool', 'RdYlGn'];
 
+/** Seam-quality heuristic for one repeat-vector direction -- see `seam_quality_for_vector()` in
+ * `detect_pattern.py` for exactly how it's computed (block-wise normalized cross-correlation of
+ * the image against itself shifted by the vector). `null` when not computed (candidate ranked
+ * past the backend's seam-quality cutoff). */
+export type SeamQuality = { mean_corr: number; corr_uniformity: number | null; seam_quality: 'good' | 'uneven' | 'poor' | 'unknown' } | null;
+
 export type DetectCandidate = {
   v1: [number, number]; v2: [number, number];
   length_v1: number; length_v2: number; angle: number;
   lattice_type: string; confidence_score: number;
+  seam_quality_v1?: SeamQuality; seam_quality_v2?: SeamQuality;
 };
 
 export type StencilResult = {
@@ -71,6 +78,16 @@ export default function ImageFiltersPanel({
   const [stencilNumColors, setStencilNumColors] = useState(4);
   const [stencilMinArea, setStencilMinArea] = useState(150);
   const [stencilMode, setStencilMode] = useState<'overlap' | 'jigsaw'>('overlap');
+  // Optional explicit target colors for stencil K-means (Priority 4 roadmap ask: "what about
+  // defining not only the number of layers but the colors that each layer shall take"). Empty
+  // list means "let K-means auto-pick" (existing behavior, unchanged). Kept independent of
+  // `stencilNumColors` -- when non-empty, its length drives the backend's num_colors instead.
+  const [stencilTargetColors, setStencilTargetColors] = useState<string[]>([]);
+  const [useTargetColors, setUseTargetColors] = useState(false);
+  // Hover preview for Detect Pattern candidates (Priority 1 roadmap ask): index into
+  // detectResults currently hovered, and the composite canvas data URL built for it.
+  const [hoveredCandidateIdx, setHoveredCandidateIdx] = useState<number | null>(null);
+  const [candidatePreviewUrl, setCandidatePreviewUrl] = useState<string | null>(null);
   // Target shapes layer for both Extract Stencil Layers and Detect Pattern's "Use this
   // candidate" -- shared by the two tools since both insert into "an existing or a new shape
   // layer" per the same request. Defaults to the first existing shapes layer if any, else
@@ -151,6 +168,91 @@ export default function ImageFiltersPanel({
     }
   };
 
+  /** Priority 1 roadmap ask: "the suggested lattice spacings for the pattern detection will be
+   * visible when hovered over. and that they will be filled with corresponding part of the
+   * image s.t. the user can verify if the pattern is repeated correctly. as the tiles are pasted
+   * to the side of the image." Builds a composite preview client-side from `selectedLayer.pixels`
+   * (no backend round-trip): crops an axis-aligned tile of size length_v1 x length_v2 anchored at
+   * the image's top-left corner, then pastes two MORE crops from the same image but offset by the
+   * candidate's actual v1/v2 vectors -- i.e. real "next tile over" content, not a duplicate of the
+   * first crop -- immediately beside/below it. If the detected repeat is genuine, the seams
+   * between the three crops should look continuous; if the "tile" is really e.g. 95% of the true
+   * period, a visible discontinuity shows up at the join.
+   * Simplification: this uses an axis-aligned bounding box (width=length_v1, height=length_v2)
+   * rather than true parallelogram shearing, so for a strongly skewed (Oblique/Rhombic) candidate
+   * the crop only approximates the true tile shape -- still useful for eyeballing seam quality,
+   * since the offsets used to fetch the "next tile" content are the real v1/v2 vectors, only the
+   * crop's own box shape is squared off. */
+  const buildCandidatePreview = useCallback((candidate: DetectCandidate): string | null => {
+    const pixels = selectedLayer?.pixels;
+    if (!pixels) return null;
+    const src = document.createElement('canvas');
+    src.width = pixels.width; src.height = pixels.height;
+    src.getContext('2d')!.putImageData(pixels, 0, 0);
+
+    const tileW = Math.max(1, Math.round(candidate.length_v1));
+    const tileH = Math.max(1, Math.round(candidate.length_v2));
+    if (tileW > pixels.width || tileH > pixels.height) return null; // degenerate candidate
+
+    const gap = 2;
+    const out = document.createElement('canvas');
+    out.width = tileW * 2 + gap;
+    out.height = tileH * 2 + gap;
+    const ctx = out.getContext('2d')!;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(0, 0, out.width, out.height);
+
+    const clampedDraw = (ox: number, oy: number, dx: number, dy: number) => {
+      // (ox, oy): source top-left in image-pixel space for this crop; (dx, dy): destination
+      // top-left in the composite canvas. Clamps the source rect so it never reads outside the
+      // actual image bounds (candidate offsets can legitimately push a crop off the edge).
+      const sx = Math.max(0, Math.min(ox, pixels.width - 1));
+      const sy = Math.max(0, Math.min(oy, pixels.height - 1));
+      const sw = Math.max(0, Math.min(tileW, pixels.width - sx));
+      const sh = Math.max(0, Math.min(tileH, pixels.height - sy));
+      if (sw <= 0 || sh <= 0) return;
+      ctx.drawImage(src, sx, sy, sw, sh, dx, dy, sw, sh);
+    };
+
+    // Base tile at the image's own origin.
+    clampedDraw(0, 0, 0, 0);
+    // "Next tile over" along v1, pasted to the right.
+    clampedDraw(candidate.v1[0], candidate.v1[1], tileW + gap, 0);
+    // "Next tile over" along v2, pasted below.
+    clampedDraw(candidate.v2[0], candidate.v2[1], 0, tileH + gap);
+
+    return out.toDataURL('image/png');
+  }, [selectedLayer?.pixels]);
+
+  const handleCandidateHover = (idx: number, candidate: DetectCandidate) => {
+    setHoveredCandidateIdx(idx);
+    setCandidatePreviewUrl(buildCandidatePreview(candidate));
+  };
+  const handleCandidateHoverEnd = () => {
+    setHoveredCandidateIdx(null);
+    setCandidatePreviewUrl(null);
+  };
+
+  /** Priority 2 roadmap ask: "its not unusual for the image to be exactly one tile of the
+   * patterns ... for this case i want a button that when clicked is just laying out the
+   * rectangular image as tiling." Builds a synthetic full-image DetectCandidate (v1 = image
+   * width along x, v2 = image height along y -- i.e. a plain axis-aligned rectangle) and feeds it
+   * through the exact same `onUseDetectedCandidate` flow real detected candidates use, so it
+   * reuses `handleUseDetectedCandidate`'s existing Quadrilateral-Lattice pre-fill in P_Shapes.tsx
+   * instead of inventing a separate insert path. */
+  const useWholeImageAsTile = () => {
+    const w = selectedLayer?.pixels?.width;
+    const h = selectedLayer?.pixels?.height;
+    if (!w || !h || !onUseDetectedCandidate) return;
+    const synthetic: DetectCandidate = {
+      v1: [w, 0], v2: [0, h],
+      length_v1: w, length_v2: h, angle: 90,
+      lattice_type: w === h ? 'Square Lattice' : 'Rectangular Lattice',
+      confidence_score: NaN, // not a detected/scored candidate -- whole image taken as-is
+    };
+    onUseDetectedCandidate(synthetic, targetLayerId);
+  };
+
   const runInferStencilLayers = async () => {
     if (!selectedLayer?.dataUrl) return;
     setStenciling(true);
@@ -164,6 +266,8 @@ export default function ImageFiltersPanel({
           num_colors: stencilNumColors,
           min_area_pixels: stencilMinArea,
           mode: stencilMode,
+          target_colors: useTargetColors && stencilTargetColors.length > 0
+            ? stencilTargetColors.map(hexToRgb) : undefined,
         }),
       });
       const data = await res.json();
@@ -291,6 +395,19 @@ export default function ImageFiltersPanel({
         onClick={runDetectPattern}>
         {detecting ? 'Detecting…' : 'Detect Pattern'}
       </Button>
+      {onUseDetectedCandidate && (
+        <OverlayTrigger placement="top" overlay={
+          <Tooltip>Skips detection entirely: treats the whole image as exactly one rectangular
+            tile and opens the Lattice tab pre-filled to tile it edge-to-edge, for images that are
+            already a single crop of a repeating pattern.</Tooltip>
+        }>
+          <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+            disabled={!selectedLayer?.pixels}
+            onClick={useWholeImageAsTile}>
+            Whole image is one tile
+          </Button>
+        </OverlayTrigger>
+      )}
       {detectError && !detecting && (
         <div style={{ fontSize: '0.65rem', color: '#dc3545', marginBottom: '4px' }}>{detectError}</div>
       )}
@@ -299,20 +416,60 @@ export default function ImageFiltersPanel({
           {detectResults.length === 0 && (
             <div style={{ fontSize: '0.65rem', color: '#888' }}>No repeating lattice detected.</div>
           )}
-          {detectResults.map((c, i) => (
-            <div key={i} style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults.length - 1 ? '1px solid #f0f0f0' : undefined, display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'space-between' }}>
-              <span>
-                <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
-                <span style={{ color: '#999' }}> (score {c.confidence_score.toExponential(1)})</span>
-              </span>
-              {onUseDetectedCandidate && (
-                <Button size="sm" variant="outline-primary" style={{ fontSize: '0.6rem', padding: '1px 5px', flexShrink: 0 }}
-                  onClick={() => onUseDetectedCandidate(c, targetLayerId)}>
-                  Use
-                </Button>
-              )}
-            </div>
-          ))}
+          {detectResults.map((c, i) => {
+            const seam = c.seam_quality_v1 && c.seam_quality_v2
+              ? (c.seam_quality_v1.seam_quality === 'poor' || c.seam_quality_v2.seam_quality === 'poor' ? 'poor'
+                : c.seam_quality_v1.seam_quality === 'uneven' || c.seam_quality_v2.seam_quality === 'uneven' ? 'uneven'
+                : 'good')
+              : null;
+            const seamColor = seam === 'good' ? '#28a745' : seam === 'uneven' ? '#e0a800' : seam === 'poor' ? '#dc3545' : '#999';
+            return (
+              <div key={i}
+                onMouseEnter={() => handleCandidateHover(i, c)}
+                onMouseLeave={handleCandidateHoverEnd}
+                style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults.length - 1 ? '1px solid #f0f0f0' : undefined, background: hoveredCandidateIdx === i ? '#f5f9ff' : undefined }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'space-between' }}>
+                  <span>
+                    <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
+                    <OverlayTrigger placement="top" overlay={
+                      <Tooltip>Not a probability -- an unbounded "short-distance bonus" score:
+                        (autocorrelation peak intensity of v1 × peak intensity of v2) ÷ (|v1| × |v2|).
+                        Ranks candidates against EACH OTHER for this image only (higher = a stronger,
+                        smaller repeat unit); absolute magnitude and cross-image comparisons aren't
+                        meaningful. Check the seam-quality badge and the hover preview to actually
+                        verify a candidate tiles cleanly -- a high score can still come from a
+                        harmonic/sub-optimal vector pairing.</Tooltip>
+                    }>
+                      <span style={{ color: '#999', cursor: 'help', borderBottom: '1px dotted #999' }}> (score {c.confidence_score.toExponential(1)})</span>
+                    </OverlayTrigger>
+                  </span>
+                  {onUseDetectedCandidate && (
+                    <Button size="sm" variant="outline-primary" style={{ fontSize: '0.6rem', padding: '1px 5px', flexShrink: 0 }}
+                      onClick={() => onUseDetectedCandidate(c, targetLayerId)}>
+                      Use
+                    </Button>
+                  )}
+                </div>
+                {seam && (
+                  <div style={{ color: seamColor, fontSize: '0.6rem' }}>
+                    seam quality: {seam}
+                    {c.seam_quality_v1 && c.seam_quality_v2 &&
+                      ` (v1 ${c.seam_quality_v1.seam_quality}, v2 ${c.seam_quality_v2.seam_quality})`}
+                  </div>
+                )}
+                {hoveredCandidateIdx === i && candidatePreviewUrl && (
+                  <div style={{ marginTop: '3px' }}>
+                    <img src={candidatePreviewUrl} alt="tile seam preview"
+                      style={{ maxWidth: '100%', border: '1px solid #ccc', imageRendering: 'pixelated' }} />
+                    <div style={{ color: '#888', fontSize: '0.58rem' }}>
+                      top-left: tile at image origin · right/below: the actual next tile over
+                      (offset by v1/v2) — a clean seam here means the repeat is genuine.
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -337,6 +494,34 @@ export default function ImageFiltersPanel({
           <option value="jigsaw">Jigsaw</option>
         </Form.Select>
       </div>
+      <Form.Check type="checkbox" id="stencil-use-target-colors" className="mb-1"
+        label={<span style={{ fontSize: '0.65rem', color: '#666' }}>Force layer colors (instead of auto-picked)</span>}
+        checked={useTargetColors}
+        onChange={e => setUseTargetColors(e.target.checked)} />
+      {useTargetColors && (
+        <div style={{ marginBottom: '4px' }}>
+          {stencilTargetColors.map((hex, i) => (
+            <div key={i} className="d-flex align-items-center gap-1 mb-1">
+              <input type="color" value={hex}
+                onChange={e => setStencilTargetColors(cs => cs.map((c, ci) => ci === i ? e.target.value : c))}
+                style={{ width: '1.5rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px', flexShrink: 0 }} />
+              <span style={{ fontSize: '0.62rem', color: '#888' }}>{hex}</span>
+              <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0, marginLeft: 'auto' }}
+                onClick={() => setStencilTargetColors(cs => cs.filter((_, ci) => ci !== i))}>
+                <FaTrash size={10} />
+              </Button>
+            </div>
+          ))}
+          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem' }}
+            onClick={() => setStencilTargetColors(cs => [...cs, '#808080'])}>
+            + Layer color
+          </Button>
+          <div style={{ fontSize: '0.6rem', color: '#888', marginTop: '2px' }}>
+            Used as K-means starting centers (still refined from the image, not a literal nearest-color
+            snap) — the number of colors above is overridden by this list's length while checked.
+          </div>
+        </div>
+      )}
       <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
         disabled={stenciling || !selectedLayer?.dataUrl}
         onClick={runInferStencilLayers}>

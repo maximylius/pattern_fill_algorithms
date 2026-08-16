@@ -372,6 +372,10 @@ def infer_stencil_layers_route():
         num_colors = int(data.get('num_colors', 4))
         min_area_pixels = int(data.get('min_area_pixels', 150))
         mode = data.get('mode', 'overlap')
+        # Optional roadmap addition: explicit target colors instead of letting K-means pick
+        # arbitrary starting centers -- list of [r,g,b] triples, or None/empty to keep the
+        # original auto-palette behavior.
+        target_colors = data.get('target_colors') or None
 
         raw = _b64.b64decode(image_b64.split(',')[-1])
         tmp_path = None
@@ -381,6 +385,7 @@ def infer_stencil_layers_route():
                 tmp_path = tmp.name
             payload_json = process_stencil_pipeline(
                 tmp_path, num_colors=num_colors, min_area_pixels=min_area_pixels, mode=mode,
+                target_colors=target_colors,
             )
         finally:
             if tmp_path and os.path.exists(tmp_path):

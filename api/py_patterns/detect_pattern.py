@@ -211,7 +211,92 @@ def generate_and_score_candidates(primitive_vectors):
     return unique_candidates
 
 
-def run_lattice_pipeline(image_path_or_array):
+def seam_quality_for_vector(structural_map, v, max_axis_samples=3):
+    """Roadmap ask: "a function that checks for breaks in the autocorrelation along the axis
+    that are used to merge the image together to check whether the merge is very uneven which
+    could be the case if the image only contains 95% instead of 100% of a full tile."
+
+    Heuristic: shift `structural_map` by the candidate repeat vector `v` (rounded to whole
+    pixels) and normalized-cross-correlate the overlapping region against the un-shifted map.
+    A true, exact repeat produces a very high, spatially UNIFORM correlation across the overlap
+    -- shifting the image by its own period should reproduce almost the same structure
+    everywhere. A tile that's actually a slightly-too-small crop (e.g. 95% of a real period)
+    still correlates decently on average (the dominant content still lines up loosely) but the
+    correlation is much LESS uniform: some sub-regions align well, others show a visible seam/
+    smear where the true period doesn't evenly divide the sampled distance. So instead of a
+    single whole-overlap correlation, this splits the overlap into a small grid of blocks,
+    correlates each block independently, and reports:
+      - `mean_corr`: overall normalized cross-correlation of the shifted overlap (higher = the
+        shift genuinely resembles a repeat at all).
+      - `corr_uniformity`: 1 - (std-dev of per-block correlations / mean), roughly how EVENLY
+        good that match is across the tile edge -- low uniformity with an otherwise-decent
+        mean_corr is exactly the "95% instead of 100%" seam signature described above.
+      - `seam_quality`: a coarse "good"/"uneven"/"poor" label combining both, for direct display.
+    Returns None if the shift is degenerate (larger than the image, or overlap too small to
+    grid) rather than raising -- callers should treat None as "not computed."
+    """
+    h, w = structural_map.shape[:2]
+    dx, dy = int(round(v[0])), int(round(v[1]))
+    if dx == 0 and dy == 0:
+        return None
+
+    img = structural_map.astype(np.float64)
+
+    # Overlap region between the image and itself shifted by (dx, dy).
+    x0a, x1a = max(0, -dx), min(w, w - dx)
+    y0a, y1a = max(0, -dy), min(h, h - dy)
+    x0b, y0b = x0a + dx, y0a + dy
+    ov_w, ov_h = x1a - x0a, y1a - y0a
+    if ov_w < 8 or ov_h < 8:
+        return None
+
+    a = img[y0a:y0a + ov_h, x0a:x0a + ov_w]
+    b = img[y0b:y0b + ov_h, x0b:x0b + ov_w]
+
+    def ncc(p, q):
+        p = p - p.mean()
+        q = q - q.mean()
+        denom = np.sqrt((p * p).sum() * (q * q).sum())
+        return float((p * q).sum() / denom) if denom > 1e-9 else 0.0
+
+    mean_corr = ncc(a, b)
+
+    # Grid the overlap into up to max_axis_samples x max_axis_samples blocks and correlate
+    # each independently, to see whether the match is spatially even or seams somewhere.
+    n = max(1, min(max_axis_samples, ov_w // 8, ov_h // 8))
+    block_corrs = []
+    for by in range(n):
+        for bx in range(n):
+            yy0, yy1 = by * ov_h // n, (by + 1) * ov_h // n
+            xx0, xx1 = bx * ov_w // n, (bx + 1) * ov_w // n
+            if (yy1 - yy0) < 4 or (xx1 - xx0) < 4:
+                continue
+            block_corrs.append(ncc(a[yy0:yy1, xx0:xx1], b[yy0:yy1, xx0:xx1]))
+
+    if not block_corrs:
+        return {"mean_corr": round(mean_corr, 3), "corr_uniformity": None, "seam_quality": "unknown"}
+
+    block_corrs = np.array(block_corrs)
+    mean_block = float(block_corrs.mean())
+    std_block = float(block_corrs.std())
+    uniformity = 1.0 - (std_block / abs(mean_block) if abs(mean_block) > 1e-6 else 1.0)
+    uniformity = max(0.0, min(1.0, uniformity))
+
+    if mean_corr > 0.55 and uniformity > 0.75:
+        label = "good"
+    elif mean_corr > 0.3 and uniformity > 0.5:
+        label = "uneven"
+    else:
+        label = "poor"
+
+    return {
+        "mean_corr": round(mean_corr, 3),
+        "corr_uniformity": round(uniformity, 3),
+        "seam_quality": label,
+    }
+
+
+def run_lattice_pipeline(image_path_or_array, seam_quality_top_n=5):
     """Die Hauptsteuerungsfunktion der Pipeline."""
     # 1. Bild reinigen und Farbkanten extrahieren
     _, structural_map = preprocess_color_aware(image_path_or_array)
@@ -224,6 +309,14 @@ def run_lattice_pipeline(image_path_or_array):
 
     # 4. Gitter-Paare bauen, bewerten und sortieren
     final_candidates = generate_and_score_candidates(primitive_vectors)
+
+    # 5. Seam-quality heuristic (roadmap ask, see seam_quality_for_vector's docstring) -- only
+    # computed for the top N candidates actually worth showing in the UI, since it's an extra
+    # correlation pass per vector and most candidates never get past candidates_to_json's own
+    # max_candidates truncation anyway.
+    for cand in final_candidates[:seam_quality_top_n]:
+        cand["seam_quality_v1"] = seam_quality_for_vector(structural_map, cand["v1"])
+        cand["seam_quality_v2"] = seam_quality_for_vector(structural_map, cand["v2"])
 
     return final_candidates
 
@@ -243,6 +336,10 @@ def candidates_to_json(candidates, max_candidates=5):
             "angle": float(cand["angle"]),
             "lattice_type": cand["lattice_type"],
             "confidence_score": float(cand["confidence_score"]),
+            # Seam-quality heuristic (see seam_quality_for_vector) -- None when not computed
+            # (candidate ranked past run_lattice_pipeline's seam_quality_top_n cutoff).
+            "seam_quality_v1": cand.get("seam_quality_v1"),
+            "seam_quality_v2": cand.get("seam_quality_v2"),
         })
     return out
 

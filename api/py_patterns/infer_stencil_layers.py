@@ -4,7 +4,7 @@ import numpy as np
 
 
 def process_stencil_pipeline(
-    image_path, num_colors=4, min_area_pixels=150, mode="overlap"
+    image_path, num_colors=4, min_area_pixels=150, mode="overlap", target_colors=None
 ):
     """Advanced image processing pipeline optimized for generating multi-layer
 
@@ -12,10 +12,21 @@ def process_stencil_pipeline(
 
     Args:
         image_path (str): Path to the target image file.
-        num_colors (int): Number of stencil layers (K) to extract.
+        num_colors (int): Number of stencil layers (K) to extract. Ignored (overridden by
+            len(target_colors)) when target_colors is given.
         min_area_pixels (int): Discards tiny loose speckles to prevent messy cuts.
         mode (str): 'jigsaw' for perfectly interlocking boundaries.
                     'overlap' for expanding underlying layers beneath foreground colors.
+        target_colors (list[[r,g,b]] | None): Roadmap ask ("what about defining not only the
+            number of layers but the colors that each layer shall take") -- when given, these
+            RGB colors are used as the K-means starting centers instead of letting
+            `cv2.KMEANS_PP_CENTERS` pick arbitrary ones from the image's own pixel distribution.
+            K-means with `cv2.KMEANS_USE_INITIAL_LABELS` still refines the centers from the
+            actual image data (so the final stencil colors are real, present-in-the-image
+            averages near each target, not a naive nearest-color quantization to the literal
+            input colors) -- pass a single, unmoving iteration by using `attempts=1` to keep this
+            deterministic instead of restarting from a fresh random center on each attempt like
+            the default multi-attempt path does.
 
     Returns:
         str: Production-grade JSON string structured for React SVG maps.
@@ -38,21 +49,45 @@ def process_stencil_pipeline(
 
     # Convert to LAB space for accurate color-distance mapping
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
-    
-    # Aggressive Bilateral filter: Smudges out textures while freezing structural lines
-    smoothed = cv2.bilateralFilter(lab, d=11, sigmaColor=85, sigmaSpace=85)
+
+    # Bilateral filter: smudges out compression/texture noise while freezing structural edges.
+    # Roadmap feedback: "the extract stencil method is a bit lazy ... does not want to create
+    # detailed edges ... rough edges at the connections between different islands." The previous
+    # d=11/sigmaColor=85/sigmaSpace=85 was tuned for aggressive smoothing at the cost of fine
+    # detail -- toned down to d=7/sigmaColor=55/sigmaSpace=55 (still removes JPEG-block noise,
+    # but blurs a visibly smaller neighborhood so nearby-but-distinct color regions don't get
+    # smeared into one blobby boundary before K-means even runs).
+    smoothed = cv2.bilateralFilter(lab, d=7, sigmaColor=55, sigmaSpace=55)
 
     # -------------------------------------------------------------------------
     # STEP 2: Color Quantization (K-Means Clustering)
     # -------------------------------------------------------------------------
     pixels = smoothed.reshape((-1, 3)).astype(np.float32)
     criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5)
-    
-    # Run K-Means multiple times to find the optimal global color palette
-    _, labels, centers = cv2.kmeans(
-        pixels, num_colors, None, criteria, 10, cv2.KMEANS_PP_CENTERS
-    )
-    
+
+    if target_colors:
+        # User-specified target colors (roadmap ask): seed K-means from these instead of letting
+        # KMEANS_PP_CENTERS pick arbitrary starting centers. Converted BGR (cv2 order) + LAB to
+        # match `pixels`' color space, refined by exactly one K-means pass from that fixed start.
+        num_colors = len(target_colors)
+        target_bgr = np.uint8([[c[2], c[1], c[0]] for c in target_colors]).reshape(-1, 1, 3)
+        target_lab = cv2.cvtColor(target_bgr, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+        # Assign every pixel to its nearest target center as the initial label array. Looped per
+        # target color (not a single (n_pixels, n_colors, 3) broadcast) to keep peak memory
+        # bounded -- num_colors is small (<=12) but n_pixels can be over a million after the
+        # max_dimension=1200 downscale below.
+        dists = np.stack([np.sum((pixels - c) ** 2, axis=1) for c in target_lab], axis=1)
+        initial_labels = np.argmin(dists, axis=1).astype(np.int32).reshape(-1, 1)
+        _, labels, centers = cv2.kmeans(
+            pixels, num_colors, initial_labels, criteria, 1,
+            cv2.KMEANS_USE_INITIAL_LABELS,
+        )
+    else:
+        # Run K-Means multiple times to find the optimal global color palette
+        _, labels, centers = cv2.kmeans(
+            pixels, num_colors, None, criteria, 10, cv2.KMEANS_PP_CENTERS
+        )
+
     centers = np.uint8(centers)
     quantized_lab = centers[labels.flatten()].reshape(smoothed.shape)
     quantized_bgr = cv2.cvtColor(quantized_lab, cv2.COLOR_LAB2BGR)

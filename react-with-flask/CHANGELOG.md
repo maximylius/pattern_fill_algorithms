@@ -1,5 +1,109 @@
 # Changelog
 
+**Detect Pattern / Extract Stencil Layers: hover preview, one-tile button, seam quality, target
+colors, score tooltip.** Feedback bundle on both image-analysis tools, worked in priority order:
+
+**Priority 1 — hover preview (done, client-side).** Hovering a Detect Pattern candidate row now
+shows a composite preview image built entirely client-side from `selectedLayer.pixels` (no
+backend round-trip): `buildCandidatePreview()` in `ImageFiltersPanel.tsx` crops an axis-aligned
+tile sized `length_v1`×`length_v2` from the image's own top-left corner, then draws two more
+crops from the SAME source image but offset by the candidate's real `v1`/`v2` vectors (the actual
+"next tile over" content, not a duplicate of the first crop) immediately to the right and below
+it, with a small gap between. A genuine repeat looks continuous across the seams; an inexact one
+(e.g. a crop that's 95% of the true period) shows a visible discontinuity at the join — which is
+exactly the verification the roadmap note asked for ("filled with corresponding part of the image
+s.t. the user can verify if the pattern is repeated correctly"). Known simplification: the crop
+box is axis-aligned (width/height only), not a true sheared parallelogram, so for a strongly
+skewed Oblique/Rhombic candidate the box only approximates the real tile shape — the *offsets*
+used to fetch the second/third crops are still the real v1/v2 vectors, so seam continuity is still
+a meaningful signal, just the crop framing itself is squared off. This was scoped down from the
+original ask of overlaying the tile boundary directly on the image layer inside the main SVG
+canvas (would need real image-pixel-space ↔ SVG-viewBox coordinate mapping through
+`svgX/svgY/svgW/svgH` and reuse of the `ghostPolygons` overlay machinery) — the composite-image
+approach next to the candidate list gives the same verification value without that integration
+risk, given remaining time.
+
+**Priority 2 — "whole image is one tile" button (done).** New button above the Detect Pattern
+results list, `useWholeImageAsTile()` in `ImageFiltersPanel.tsx`: builds a synthetic
+`DetectCandidate` treating the entire image as a single axis-aligned rectangular tile (`v1 =
+[width, 0]`, `v2 = [0, height]`, `angle: 90`, `lattice_type: 'Square Lattice' | 'Rectangular
+Lattice'`, `confidence_score: NaN` since it's not a scored detection) and feeds it through the
+exact same `onUseDetectedCandidate` prop real detected candidates use — so it rides
+`handleUseDetectedCandidate`'s existing Quadrilateral-Lattice pre-fill in `P_Shapes.tsx` and the
+target-layer picker unchanged, no new insert path.
+
+**Priority 3 — autocorrelation seam-quality heuristic (done, backend + UI).**
+`seam_quality_for_vector()` in `detect_pattern.py`: shifts the preprocessed structural map by a
+candidate's (rounded-to-integer-pixel) repeat vector, takes the overlapping region between the
+image and its shifted self, and computes both a whole-overlap normalized cross-correlation
+(`mean_corr`) and a grid of up to 3×3 per-block correlations whose spread gives `corr_uniformity`
+(`1 - std/mean` of the block correlations, clamped to [0,1]). Rationale: an exact repeat should
+correlate near-uniformly high across the *entire* overlap when shifted by its own true period; a
+tile that's actually ~95% of the real period still correlates decently on average (dominant
+content roughly lines up) but far less evenly — some blocks align well, others show the seam —
+which `corr_uniformity` catches that a single whole-image correlation number wouldn't. Combined
+into a `good`/`uneven`/`poor` label (`mean_corr > 0.55` and `corr_uniformity > 0.75` → good; `>
+0.3`/`>0.5` → uneven; else poor). Wired into `run_lattice_pipeline()` (computed for the top 5
+candidates only, to bound the extra correlation cost) and `candidates_to_json()` as
+`seam_quality_v1`/`seam_quality_v2` per candidate. `ImageFiltersPanel.tsx` shows a colored "seam
+quality: good/uneven/poor (v1 X, v2 Y)" line under each candidate. Verified with a standalone
+script (`api/patterns/Scripts/python.exe`) against a synthetic tiled test image: a true 60×40px
+repeat vector scored `mean_corr=1.0, corr_uniformity=1.0, seam_quality='good'`; a non-lattice
+vector (the "twin" direction picked up as a spurious candidate) scored `mean_corr≈0.13,
+seam_quality='poor'`, confirming the heuristic actually discriminates.
+
+**Priority 4 — stencil parameter/quality investigation (partially done).** Read through
+`infer_stencil_layers.py`'s pipeline end to end. Findings: the bilateral filter
+(`d=11, sigmaColor=85, sigmaSpace=85`) was the main contributor to "blobby"/rough island
+boundaries — reduced to `d=7, sigmaColor=55, sigmaSpace=55` (still removes JPEG-block noise, but
+smudges a visibly smaller neighborhood so nearby-but-distinct color regions don't get merged
+before K-means even runs). The RDP contour-simplification epsilon (`0.0015 * perimeter`) and the
+5×5-close/3×3-open morphological cleanup were also inspected but left unchanged — they're already
+fairly conservative and are what prevents literal single-pixel jaggies/holes; tightening them
+further risks reintroducing noise-driven micro-contours rather than fixing genuine detail loss, so
+that's flagged as a further-open item rather than guessed at blindly. Added the requested
+`target_colors: list[[r,g,b]] | None` parameter: when given, K-means is seeded with those colors
+(converted to LAB to match the pipeline's color space) via `cv2.KMEANS_USE_INITIAL_LABELS` and a
+single refinement pass (`attempts=1`, deterministic) instead of `cv2.KMEANS_PP_CENTERS`'s
+arbitrary starting centers — still refines from the real image data near each target rather than
+doing a naive nearest-color snap, so the resulting stencil colors are real image averages close to
+what was asked for, not literally the input hex values. `api.py`'s
+`/api/image/infer-stencil-layers` route passes `target_colors` through (`None`/absent keeps the
+original auto-palette behavior unchanged). `ImageFiltersPanel.tsx` gained a "Force layer colors"
+checkbox that reveals a color-picker list (add/remove/edit swatches, mirroring the existing
+Pixel-to-Discrete category-color UI) whose length overrides `stencilNumColors` while checked.
+Verified via a standalone script against a synthetic 2-color test image: both the auto-palette and
+`target_colors` paths ran without error and produced distinct, correctly-ordered hex layers.
+
+**Priority 5 — score explanation (done).** Added a hover tooltip on each candidate's score in
+`ImageFiltersPanel.tsx` explaining the actual formula read from `generate_and_score_candidates()`
+in `detect_pattern.py`: `confidence_score = (peak_intensity_v1 × peak_intensity_v2) / (|v1| ×
+|v2|)` — an unbounded "short-distance bonus" that ranks candidates against each other for the SAME
+image only (rewards smaller, stronger repeat units over harmonic multiples of them), not a
+probability and not comparable across different images. Flagging as a genuine finding (not fixed,
+per the task's own scope guard): this score has no upper bound and no normalization against image
+size/content, so "detect pattern is not working well, how do I interpret the scores" is a fair
+complaint — the tooltip now at least explains what the number means, and points users at the new
+seam-quality badge + hover preview as the actual "does this really tile" signal, since the score
+alone doesn't answer that question.
+
+**Verification**: backend changes (`detect_pattern.py`, `infer_stencil_layers.py`, `api.py`) run
+via `api/patterns/Scripts/python.exe` against synthetic OpenCV-generated test images (both a clean
+tiled image and an intentionally-cropped-short one) — see the priority write-ups above for
+specific results. Frontend: `npx tsc --noEmit` still exactly the 4 pre-existing baseline errors (2
+in `utils/line-polygon.ts`, 2 in `SmartShapeForm.tsx`, neither touched); `npx eslint` on
+`ImageFiltersPanel.tsx` shows the same pre-existing `colorWeights.map((cw, i) => ...)` unused-`i`
+error that was already there before this change (confirmed via `git stash` diff), plus this pass
+incidentally fixed the file's other pre-existing lint error (an unused `useCallback` import, now
+actually used by `buildCandidatePreview`) — net lint errors on the file went from 2 to 1, zero new
+ones introduced; `P_Shapes.tsx` untouched, its 13 pre-existing `any` warnings unchanged. No
+Playwright/browser-automation tool was available in this environment (checked the deferred-tool
+search first) — the hover-preview and one-tile-button features are therefore code/logic-verified
+only (traced the crop/offset math by hand against the synthetic test image dimensions used in the
+backend script tests above), not live-clicked in a real browser session; worth a manual pass
+hovering a real Detect Pattern result and clicking "Whole image is one tile" next time the dev
+server is available.
+
 **Extract Stencil Layers / Detect Pattern: undo support + target-layer picker.** Two direct
 follow-ups on the roadmap freeform notes about the two new image-analysis tools: "the current
 rough estimation place the infer stencil stuff in a way that is not undo-able" and "both new
