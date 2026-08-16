@@ -1104,6 +1104,31 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             onChange={e => handleArgChange(key, [custom[0], parseFloat(e.target.value) || 0])}
                             style={{ width: '3.2rem', fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }}
                             title="Pivot y" />
+                        {onStartAnchorPick && (
+                            <button
+                                onClick={() => {
+                                    setOffsetPickPending(key);
+                                    onStartAnchorPick((x, y) => {
+                                        setOffsetPickPending(null);
+                                        // Same anchor-relative convention as the offset triples (vanishing_point/
+                                        // concentric_offset) below: rotation_origin/scale_origin/skew_origin as a
+                                        // tuple lives in the shape's own generation coordinate space (relative to
+                                        // its anchor, scaled by the outer-radius reference), not raw canvas
+                                        // coordinates -- a clicked absolute point needs the same conversion.
+                                        const anchorAbsX = (typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0) * rOuter;
+                                        const anchorAbsY = (typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0) * rOuter;
+                                        handleArgChange(key, [x - anchorAbsX, y - anchorAbsY]);
+                                    });
+                                }}
+                                style={{
+                                    fontSize: '0.68rem', padding: '1px 4px', border: '1px solid #dee2e6',
+                                    borderRadius: '3px', cursor: 'pointer', background: 'white', lineHeight: '1.2',
+                                    color: offsetPickPending === key ? '#0d6efd' : '#888',
+                                }}
+                                title="Click a point on the canvas">
+                                ⊕
+                            </button>
+                        )}
                     </>
                 )}
             </span>

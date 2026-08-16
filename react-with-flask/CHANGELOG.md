@@ -1,5 +1,7 @@
 # Changelog
 
+Added click-on-canvas pivot picking to `SmartShapeForm`'s Transform section custom-pivot inputs (rotation/scale/skew origin), matching the existing anchor input's pick UX exactly ("equivalent to anchor input", per direct request) — `renderOriginSelect()` gained a `⊕` pick button next to the x/y number inputs when `custom` is selected, reusing the same `onStartAnchorPick` one-shot-callback mechanism and the same anchor-relative coordinate conversion (`x - anchorAbsX`, `y - anchorAbsY`, scaled by `rOuter`) already used for the `vanishing_point`/`concentric_offset` offset triples — `rotation_origin`/`scale_origin`/`skew_origin` as a tuple live in the same shape-generation coordinate space as those, not raw canvas coordinates. `tsc` baseline unchanged (4 pre-existing errors), `eslint` shows only pre-existing errors on `SmartShapeForm.tsx`. Live Playwright smoke test of `/shapes` passes with zero console errors.
+
 **Detect Pattern / Extract Stencil Layers: hover preview, one-tile button, seam quality, target
 colors, score tooltip.** Feedback bundle on both image-analysis tools, worked in priority order:
 
