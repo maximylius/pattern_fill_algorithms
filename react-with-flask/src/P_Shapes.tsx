@@ -30,8 +30,8 @@ import { findLatticeCellAtPoint } from './latticeCellIndex';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
 import CutOverlay from './CutOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
-import ImageFiltersPanel from './components/P_Shapes/ImageFiltersPanel';
-import UnifiedLayersPanel, { type DetectCandidate } from './components/UnifiedLayersPanel';
+import ImageFiltersPanel, { type DetectCandidate } from './components/P_Shapes/ImageFiltersPanel';
+import UnifiedLayersPanel from './components/UnifiedLayersPanel';
 import { useUnifiedLayers, type ImageLayerEntry } from './hooks/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
 import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
@@ -6321,6 +6321,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     <ImageFiltersPanel
                         selectedLayer={activeImageLayer}
                         selectedId={isImageMode ? uniActiveId : null}
+                        onCreateShapesFromStencilLayers={(layer, data) => insertStencilLayers(layer as ImageLayerEntry, data)}
+                        onUseDetectedCandidate={handleUseDetectedCandidate}
                         onApplyFilter={uniApplyFilter}
                         onLoadFromImageEl={(img, fileName) => {
                             // Cover the current shapes (lattice) bounding box if shapes exist
@@ -6959,8 +6961,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             }}
                             onExportLayer={uniExportLayer}
                             onExportCombinedLayers={uniExportCombinedLayers}
-                            onCreateShapesFromStencilLayers={insertStencilLayers}
-                            onUseDetectedCandidate={handleUseDetectedCandidate}
                             onMoveLayer={(id, dir) => {
                                 setUniLayers(ls => {
                                     const idx = ls.findIndex(l => l.id === id);

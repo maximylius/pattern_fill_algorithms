@@ -9,6 +9,20 @@ import {
 
 const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'gray', 'hot', 'cool', 'RdYlGn'];
 
+export type DetectCandidate = {
+  v1: [number, number]; v2: [number, number];
+  length_v1: number; length_v2: number; angle: number;
+  lattice_type: string; confidence_score: number;
+};
+
+export type StencilResult = {
+  metadata: { canvas_width: number; canvas_height: number; mode_applied: string; total_layers: number };
+  layers: Array<{
+    layer_id: number; stack_order: number; hex_color: string;
+    polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }>;
+  }>;
+};
+
 interface Props {
   selectedLayer: ImageLayer | null;
   selectedId: string | null;
@@ -16,12 +30,31 @@ interface Props {
   onLoadFromImageEl: (img: HTMLImageElement, fileName?: string) => void;
   onLoadFromUrl: (url: string) => void;
   onAddColorScoreLayer: (b64Image: string) => void;
+  /** Turns the JSON returned by /api/image/infer-stencil-layers into real shapes on the canvas,
+   * positioned/scaled to match this image layer's current svgX/svgY/svgW/svgH placement. */
+  onCreateShapesFromStencilLayers?: (layer: ImageLayer, stencilData: StencilResult) => void;
+  /** "Use this candidate" on a Detect Pattern result -- opens the existing lattice-insert flow
+   * pre-filled from the candidate's detected geometry (see P_Shapes.tsx's
+   * `handleUseDetectedCandidate`/`candidateToLatticeSelection` for exactly what's mapped). */
+  onUseDetectedCandidate?: (candidate: DetectCandidate) => void;
 }
 
 export default function ImageFiltersPanel({
   selectedLayer, selectedId,
   onApplyFilter, onLoadFromImageEl, onLoadFromUrl, onAddColorScoreLayer,
+  onCreateShapesFromStencilLayers, onUseDetectedCandidate,
 }: Props) {
+  // Detect Pattern / Extract Stencil Layers -- operate on selectedLayer directly (this panel
+  // only ever shows one layer's controls at a time, unlike UnifiedLayersPanel's per-row state).
+  const [detecting, setDetecting] = useState(false);
+  const [detectError, setDetectError] = useState<string | null>(null);
+  const [detectResults, setDetectResults] = useState<DetectCandidate[] | null>(null);
+  const [stenciling, setStenciling] = useState(false);
+  const [stencilError, setStencilError] = useState<string | null>(null);
+  const [stencilInfo, setStencilInfo] = useState<{ total_layers: number; polygons: number } | null>(null);
+  const [stencilNumColors, setStencilNumColors] = useState(4);
+  const [stencilMinArea, setStencilMinArea] = useState(150);
+  const [stencilMode, setStencilMode] = useState<'overlap' | 'jigsaw'>('overlap');
   // Filter params
   const [threshold,  setThreshold]  = useState(128);
   const [brightness, setBrightness] = useState(0);
@@ -63,6 +96,60 @@ export default function ImageFiltersPanel({
   const [scoreLoading, setScoreLoading] = useState(false);
 
   const hasPixels = !!selectedLayer?.pixels;
+
+  const runDetectPattern = async () => {
+    if (!selectedLayer?.dataUrl) return;
+    setDetecting(true);
+    setDetectError(null);
+    try {
+      const res = await fetch('/api/image/detect-pattern', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: selectedLayer.dataUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setDetectError(data.error ?? `Request failed (${res.status})`);
+      } else {
+        setDetectResults(data.candidates ?? []);
+      }
+    } catch (e) {
+      setDetectError(String(e));
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  const runInferStencilLayers = async () => {
+    if (!selectedLayer?.dataUrl) return;
+    setStenciling(true);
+    setStencilError(null);
+    try {
+      const res = await fetch('/api/image/infer-stencil-layers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: selectedLayer.dataUrl,
+          num_colors: stencilNumColors,
+          min_area_pixels: stencilMinArea,
+          mode: stencilMode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setStencilError(data.error ?? `Request failed (${res.status})`);
+      } else {
+        const stencilData = data as StencilResult;
+        const polyCount = stencilData.layers.reduce((n, l) => n + l.polygons.length, 0);
+        setStencilInfo({ total_layers: stencilData.metadata.total_layers, polygons: polyCount });
+        onCreateShapesFromStencilLayers?.(selectedLayer, stencilData);
+      }
+    } catch (e) {
+      setStencilError(String(e));
+    } finally {
+      setStenciling(false);
+    }
+  };
 
   const sec = (title: string) => (
     <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#999', textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: '10px', marginBottom: '3px' }}>
@@ -158,6 +245,72 @@ export default function ImageFiltersPanel({
         />
       </div>
       {!selectedId && <div className="text-muted" style={{ fontSize: '0.68rem' }}>Select a layer first.</div>}
+
+      {sec('Detect / Extract')}
+      <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+        disabled={detecting || !selectedLayer?.dataUrl}
+        onClick={runDetectPattern}>
+        {detecting ? 'Detecting…' : 'Detect Pattern'}
+      </Button>
+      {detectError && !detecting && (
+        <div style={{ fontSize: '0.65rem', color: '#dc3545', marginBottom: '4px' }}>{detectError}</div>
+      )}
+      {detectResults && (
+        <div style={{ marginBottom: '4px', border: '1px solid #e5e5e5', borderRadius: '4px', padding: '4px', maxHeight: '160px', overflowY: 'auto' }}>
+          {detectResults.length === 0 && (
+            <div style={{ fontSize: '0.65rem', color: '#888' }}>No repeating lattice detected.</div>
+          )}
+          {detectResults.map((c, i) => (
+            <div key={i} style={{ fontSize: '0.65rem', padding: '2px 0', borderBottom: i < detectResults.length - 1 ? '1px solid #f0f0f0' : undefined, display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'space-between' }}>
+              <span>
+                <strong>{c.lattice_type}</strong> — {c.length_v1.toFixed(0)}×{c.length_v2.toFixed(0)}px, {c.angle.toFixed(0)}°
+                <span style={{ color: '#999' }}> (score {c.confidence_score.toExponential(1)})</span>
+              </span>
+              {onUseDetectedCandidate && (
+                <Button size="sm" variant="outline-primary" style={{ fontSize: '0.6rem', padding: '1px 5px', flexShrink: 0 }}
+                  onClick={() => onUseDetectedCandidate(c)}>
+                  Use
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Colors</span>
+        <Form.Control size="sm" type="number" min={2} max={12}
+          value={stencilNumColors}
+          onChange={e => setStencilNumColors(Math.max(2, Math.min(12, Number(e.target.value) || 4)))}
+          style={{ fontSize: '0.65rem' }} />
+        <span style={{ fontSize: '0.65rem', color: '#666', width: '3.2rem', flexShrink: 0, marginLeft: '4px' }}>Min area</span>
+        <Form.Control size="sm" type="number" min={0} step={10}
+          value={stencilMinArea}
+          onChange={e => setStencilMinArea(Math.max(0, Number(e.target.value) || 0))}
+          style={{ fontSize: '0.65rem' }} />
+      </div>
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Mode</span>
+        <Form.Select size="sm" value={stencilMode}
+          onChange={e => setStencilMode(e.target.value as 'overlap' | 'jigsaw')}
+          style={{ fontSize: '0.65rem' }}>
+          <option value="overlap">Overlap</option>
+          <option value="jigsaw">Jigsaw</option>
+        </Form.Select>
+      </div>
+      <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+        disabled={stenciling || !selectedLayer?.dataUrl}
+        onClick={runInferStencilLayers}>
+        {stenciling ? 'Extracting…' : 'Extract Stencil Layers'}
+      </Button>
+      {stencilError && !stenciling && (
+        <div style={{ fontSize: '0.65rem', color: '#dc3545', marginBottom: '4px' }}>{stencilError}</div>
+      )}
+      {stencilInfo && (
+        <div style={{ fontSize: '0.65rem', color: '#666', marginBottom: '4px' }}>
+          Created {stencilInfo.total_layers} layer(s), {stencilInfo.polygons} shape(s).
+        </div>
+      )}
 
       {sec('Point-wise')}
       <div className="d-flex gap-1 mb-1">
