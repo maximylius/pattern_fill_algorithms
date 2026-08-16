@@ -1,5 +1,5 @@
 import type { G, Path, Svg } from '@svgdotjs/svg.js';
-import type { Point, PolygonRings, ShapeRings, ShapeStyleOverride } from './types';
+import type { Point, PolygonRings, ShapeRings, ShapeStyleOverride } from '../../../types';
 
 const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, string> = {
     solid: '',

@@ -35,8 +35,8 @@ import ImageFiltersPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './c
 import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPanel';
 import { useUnifiedLayers, type ImageLayerEntry } from './components/P_Shapes/LayerList/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './components/P_Shapes/PixelImage/useImageLayers';
-import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
-import type { PatternCell } from './svg_shape';
+import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, transformRings, allExteriorPoints, cloneRings } from './components/P_Shapes/VectorShape/svg_shape';
+import type { PatternCell } from './components/P_Shapes/VectorShape/svg_shape';
 import type { ShapeRings, SvgShape } from './types';
 import { getPreparedTip, drawStyledLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';

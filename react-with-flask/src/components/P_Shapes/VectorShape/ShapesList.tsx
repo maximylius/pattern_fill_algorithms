@@ -4,7 +4,7 @@ import { MdDeleteForever, MdCallSplit, MdVisibility, MdVisibilityOff, MdLock, Md
 import { TbGeometry } from 'react-icons/tb';
 import { FaPen } from 'react-icons/fa';
 import type { ShapeId, ShapesDict, SelectedShapeEntry } from '../../../types';
-import { SvgNestedGroupShape } from '../../../svg_shape';
+import { SvgNestedGroupShape } from './svg_shape';
 
 interface ShapesListProps {
     shapes: ShapesDict;

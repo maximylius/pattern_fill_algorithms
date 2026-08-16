@@ -1,7 +1,7 @@
 import React, { useMemo, useEffect, useLayoutEffect, useRef, memo } from 'react';
 import { createPortal } from 'react-dom';
 import type { ShapesDict, SelectedShapeEntry, ShapeId } from '../../../types';
-import { allExteriorPoints } from '../../../svg_shape';
+import { allExteriorPoints } from '../VectorShape/svg_shape';
 
 interface BoundingBox {
     minX: number;
