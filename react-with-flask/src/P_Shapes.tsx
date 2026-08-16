@@ -41,7 +41,7 @@ import { getPreparedTip, drawStyledLine, DEFAULT_PEN_OPTIONS } from './component
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import { perfFetch } from './utils/perf';
 import { extractApiErrorMessage } from './utils/apiError';
-import { nextShapeLabel } from './utils/shapeLabels';
+import { nextShapeLabel, nextSplitLabel } from './utils/shapeLabels';
 import { appendOrMergeChainOp, chainNodeToShapeModule } from './shapeModule';
 import type {
     Point,
@@ -1832,8 +1832,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 if (points.length > 0) {
                     e.preventDefault();
                     if (points.length >= minPoints) {
-                        if (substractMode && isVectorPath) {
-                            // Vector Path finalized in subtract mode: use it as a SPLIT cut
+                        if ((substractMode || splitPathMode) && isVectorPath) {
+                            // Vector Path finalized in subtract or split-path mode: use it as a SPLIT cut
                             // (shapely.ops.split via /api/split-path) against every shape whose
                             // bounding box the path crosses, rather than leaving it as a plain
                             // decorative line-shape. Mirrors the bounding-box affected-shape scan
@@ -1872,7 +1872,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                         }
                     }
-                    if (!substractMode || points.length < minPoints) stopDrawing(poly);
+                    if (!(substractMode || splitPathMode) || points.length < minPoints) stopDrawing(poly);
                     poly = null;
                     points = [];
                 } else {
@@ -1922,8 +1922,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             const handleMouseUp = (e: MouseEvent) => {
                 if (!poly || points.length === 0) { poly = null; points = []; return; }
                 if (points.length >= 2) {
-                    if (substractMode) {
-                        // Drag-drawn Vector Path finalized in subtract mode -- same SPLIT-by-line
+                    if (substractMode || splitPathMode) {
+                        // Drag-drawn Vector Path finalized in subtract or split-path mode -- same SPLIT-by-line
                         // behavior as the click-mode branch above, see performPathSplit.
                         const pathBounds = getPathBoundingBox(points);
                         const affectedShapeIds: ShapeId[] = [];
@@ -3723,7 +3723,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     (instance.node as SVGElement).classList.add(origRecord.shapeClass);
                     const newId = `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}` as ShapeId;
                     addHoverListeners(instance, newId);
-                    const label = nextShapeLabel(`${(origRecord.label ?? toDefaultLabel(origRecord.shapeClass)).replace(/ \d+$/, '')} Split`, usedLabels);
+                    const origLabel = origRecord.label ?? toDefaultLabel(origRecord.shapeClass);
+                    const label = nextSplitLabel(origLabel, i + 1, usedLabels);
                     usedLabels.push(label);
                     addedRecords.push({ id: newId, shapeClass: origRecord.shapeClass, shapeInstance: instance, label, layerId: origRecord.layerId });
                 });
