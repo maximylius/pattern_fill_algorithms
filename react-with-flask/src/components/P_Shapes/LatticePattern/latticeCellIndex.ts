@@ -1,4 +1,4 @@
-import type { Point, PolygonRings, ShapeRings } from './types';
+import type { Point, PolygonRings, ShapeRings } from '../../../types';
 
 type CellPosition = [row: number, col: number, sub: number];
 

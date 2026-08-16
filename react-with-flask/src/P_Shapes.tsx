@@ -10,10 +10,10 @@ import { prepareArgsForApi } from './parameterHelpers';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
 import ChainModulesPanel from './components/P_Shapes/ChainModule/ChainModulesPanel';
 import ShapePropsPanel from './ShapePropsPanel';
-import LatticeElementPanel from './LatticeElementPanel';
-import type { CurvatureHandle } from './LatticeElementForm';
-import CurvatureHandleOverlay from './CurvatureHandleOverlay';
-import CreatePatternPanel, { type CreatePatternParams, type ShapeLayerOption, type ImageLayerOption } from './CreatePatternPanel';
+import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeElementPanel';
+import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
+import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
+import CreatePatternPanel, { type CreatePatternParams, type ShapeLayerOption, type ImageLayerOption } from './components/P_Shapes/LatticePattern/CreatePatternPanel';
 import ShapeToolbar from './ShapeToolbar';
 import TextToolPanel from './TextToolPanel';
 import { svgPathDToRings } from './textToRings';
@@ -26,7 +26,7 @@ import SvgGrid from './components/P_Shapes/CanvasGrid/svg_grid';
 import SvgPoints from './svg_points';
 import BoundingBoxOverlay from './BoundingBoxOverlay';
 import RingOverlay from './RingOverlay';
-import { findLatticeCellAtPoint } from './latticeCellIndex';
+import { findLatticeCellAtPoint } from './components/P_Shapes/LatticePattern/latticeCellIndex';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
 import CutOverlay from './CutOverlay';
 import RingHandleOverlay from './RingHandleOverlay';
@@ -5155,7 +5155,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 acc[s.id] = { id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass, geom };
             }
             return acc;
-        }, {} as Record<string, import('./CreatePatternPanel').PatternShapeEntry>),
+        }, {} as Record<string, import('./components/P_Shapes/LatticePattern/CreatePatternPanel').PatternShapeEntry>),
         [allShapesAcrossLayers]
     );
 

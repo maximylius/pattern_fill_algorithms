@@ -30,8 +30,10 @@ or by layer-type — see `ROADMAP.md` item 11 for the full discussion. Categorie
 `components/P_Shapes/<Category>/`, flat (no shared/private split): a layer type (Shape Layer,
 Image Layer, future Font Generator layer, ...) is a *composition* of categories, assembled where
 it's used, not a folder of its own. Candidate categories not yet built:
-`VectorShape`, `SmartShape`, `ChainModule`, `LatticePattern`, `Transform`, `Selection`,
-`Toolbar`, `SidePanel`. A genuinely generic `InputFields` category (context-free primitives with
+`VectorShape`, `SmartShape`, `Transform`, `Selection`, `Toolbar`, `SidePanel`. `VectorShape`'s
+main file (`svg_shape.ts`) has had uncommitted changes from other in-progress work sitting on it
+for a while — check `git status` before moving it, to avoid tangling someone else's edit into a
+structural move. A genuinely generic `InputFields` category (context-free primitives with
 no smart-shape-parameter-type coupling) doesn't have any real members yet — everything reusable
 today turned out to still be Randomizer/Reactive/Calculation-value-specific once actually traced,
 hence `ParamValueEditors` below instead; only create `InputFields` if something truly
@@ -49,6 +51,14 @@ context-free gets extracted later.
 - `PixelImage/` — `SvgImageLayers.tsx` (moved from `components/`), `useImageLayers.ts` (moved
   from `hooks/`), `ImageFiltersPanel.tsx`.
 - `CanvasGrid/svg_grid.tsx`.
+- `ChainModule/ChainModulesPanel.tsx` — single importer (`P_Shapes.tsx`). Also fixed a
+  file/export name mismatch while here: the default export was `ShapeModulePanel` with a
+  half-finished "backward-compat" `ChainModulesPanelProps` alias; both are now consistently
+  named `ChainModulesPanel`/`ChainModulesPanelProps`.
+- `LatticePattern/` — `LatticeElementPanel.tsx`, `LatticeElementForm.tsx`, `CreatePatternPanel.tsx`,
+  `latticeCellIndex.ts`, `CurvatureHandleOverlay.tsx`. The last one corrects an earlier guess from
+  the category discussion (tentatively placed under `SmartShape`) — its only real dependency is
+  `LatticeElementForm.tsx`'s `CurvatureHandle` type, not anything smart-shape-related.
 - `utils/line-polygon.ts` — pre-existing, from the earlier abandoned split attempt, unrelated to
   this restructure; left where it is.
 

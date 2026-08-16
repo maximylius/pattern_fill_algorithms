@@ -14,7 +14,7 @@ import { isCalculationValue, defaultCalculationValue } from '../../../calcHelper
 import { chainNodeToShapeModule } from '../../../shapeModule';
 import type { ChainNodeData, ShapeModuleData, ShapeRings } from '../../../types';
 import { ConfigStoreContext } from '../../../configStoreHelpers';
-import { findLatticeCellAtPoint } from '../../../latticeCellIndex';
+import { findLatticeCellAtPoint } from '../LatticePattern/latticeCellIndex';
 
 // ---------------------------------------------------------------------------
 // Types
