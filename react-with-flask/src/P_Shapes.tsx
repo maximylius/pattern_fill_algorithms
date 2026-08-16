@@ -428,14 +428,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // already used throughout this file for the same reason (shapesRef, selectedShapeIdsRef, ...).
     const redoStackRef = useRef(redoStack);
     useEffect(() => { redoStackRef.current = redoStack; }, [redoStack]);
-    const [shapeType, setShapeType] = useState<string>("freehand");
+    const shapeType = useEditorStore(s => s.shapeType);
+    const setShapeType = useEditorStore(s => s.setShapeType);
     // Visible fetch-error surface for P_Shapes' own API calls (buffer/simplify/skeleton/union/
     // difference/re-roll/create-pattern/...), mirroring SmartShapeForm.tsx's `error` state pattern
     // instead of the previous console.error-and-silently-return behavior.
     const [apiError, setApiError] = useState<string | null>(null);
-    const [outlineTool, setOutlineTool] = useState<'freehand' | 'click-poly'>('freehand');
-    const [brushTool, setBrushTool] = useState<'draw-brush' | 'click-brush'>('draw-brush');
-    const [vectorPathTool, setVectorPathTool] = useState<'draw-vector-path' | 'vector-path'>('draw-vector-path');
+    const outlineTool = useEditorStore(s => s.outlineTool);
+    const setOutlineTool = useEditorStore(s => s.setOutlineTool);
+    const brushTool = useEditorStore(s => s.brushTool);
+    const setBrushTool = useEditorStore(s => s.setBrushTool);
+    const vectorPathTool = useEditorStore(s => s.vectorPathTool);
+    const setVectorPathTool = useEditorStore(s => s.setVectorPathTool);
     // Single global drag/click-mode toggle for every tool that supports both interaction styles
     // (replaces the old per-tool right-click submenu toggle for Outline/Brush — those still exist
     // as separate `outlineTool`/`brushTool` state internally since each tool's handlers key off
@@ -458,7 +462,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (prev === 'draw-vector-path' || prev === 'vector-path') return nextVectorPath;
             return prev;
         });
-    }, [globalDragMode]);
+    }, [globalDragMode, setOutlineTool, setBrushTool, setVectorPathTool, setShapeType]);
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
     const drawingMenuRef = useRef<HTMLDivElement>(null);
     const [brushMenuOpen, setBrushMenuOpen] = useState(false);
@@ -503,7 +507,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // exactly the reported bug: clicking on the image canvas still tried to draw a shape.
     useEffect(() => {
         if (isImageMode) setShapeType('pan');
-    }, [isImageMode]);
+    }, [isImageMode, setShapeType]);
 
     // Mirror uniActiveId into a ref so getActiveContainer() always reads the latest value
     // without relying on useEffect timing

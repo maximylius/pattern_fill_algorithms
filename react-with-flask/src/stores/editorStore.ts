@@ -26,7 +26,7 @@ interface ToolSlice {
     outlineTool: OutlineTool;
     brushTool: BrushTool;
     vectorPathTool: VectorPathTool;
-    setShapeType: (type: string) => void;
+    setShapeType: (type: string | ((prev: string) => string)) => void;
     setOutlineTool: (tool: OutlineTool) => void;
     setBrushTool: (tool: BrushTool) => void;
     setVectorPathTool: (tool: VectorPathTool) => void;
@@ -50,7 +50,9 @@ export const useEditorStore = create<EditorStore>((set) => ({
     outlineTool: 'freehand',
     brushTool: 'draw-brush',
     vectorPathTool: 'draw-vector-path',
-    setShapeType: (shapeType) => set({ shapeType }),
+    setShapeType: (shapeType) => set((state) => ({
+        shapeType: typeof shapeType === 'function' ? shapeType(state.shapeType) : shapeType,
+    })),
     setOutlineTool: (outlineTool) => set({ outlineTool }),
     setBrushTool: (brushTool) => set({ brushTool }),
     setVectorPathTool: (vectorPathTool) => set({ vectorPathTool }),

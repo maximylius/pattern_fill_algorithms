@@ -43,10 +43,19 @@ not here. Numbering (`section.item`) never changes, even as items move between f
     convention). Noticed but **not touched** (pre-existing, out of scope for this migration): the
     wheel-zoom handler clamps to 0.1–20x while the slider/joystick clamp to 0.01–100x — an existing
     inconsistency, not introduced by this change.
-    Tool-selection state (`shapeType`, `outlineTool`, `brushTool`, `vectorPathTool` — already
-    scaffolded in the store) still to be wired in next.
+    **Tool-selection state migrated too**: `shapeType`, `outlineTool`, `brushTool`,
+    `vectorPathTool` now all read/write `useEditorStore`. `setShapeType` accepts a value or
+    updater function (matches `setViewBoxCenter`/`setZoom`'s pattern) to preserve the existing
+    functional-update call site in the drag/click-mode toggle effect. Verified the same way:
+    `tsc`/`eslint` clean (no new warnings after adding the now-stable store setters to two
+    `useEffect` dep arrays), all 3 Playwright specs pass — these exercise `shapeType` directly
+    (drawing tools, undo/redo), so this is a meaningful regression check, not just a compile check.
+    This closes out the `view` and `tool` slices scaffolded in Step 1 — every field in
+    `editorStore.ts` is now actually wired in.
   - **Step 3 (full migration) — not started.** `shapes`/undo-redo into the store, then component
-    decomposition (LeftToolbar/MainCanvas/LayerSidebar) consuming the store directly.
+    decomposition (LeftToolbar/MainCanvas/LayerSidebar) consuming the store directly. This is the
+    high-coupling, high-risk part — needs the undo/redo-middleware and immer-for-nested-updates
+    decisions discussed in chat before starting.
 
 - the bbox helper effecively manipulate the svg object of a module but they dont chain the command to the module defintion. Or maybe i just cant reopen the module defintion - it should work when selecting its currently only openeing the props panel just as it would be a dump shape but it would be nice to open the module panel here again. Maybe its just the fact that i dont see the module chain that i dont see that it actually works.
 - new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.
