@@ -1,5 +1,39 @@
 # Changelog
 
+**Image Processing page: per-layer default for the SVG overlay toggle (Roadmap 1.7).**
+Investigated the existing "show shapes" toggle on `/repetition`-adjacent `P_ImageProcessing.tsx`
+first: it was a single page-wide `showShapesOverlay` boolean (footer toolbar button, `TbVectorTriangle`
+icon) gating a `<img>` element that renders the Shapes page's cached canvas snapshot
+(`localStorage.getItem('shapesBackground')`, written by the Shapes page, read here) on top of the
+image-processing canvas at 50% opacity. Note this page does **not** use the shared
+`hooks/useImageLayers.ts`/`ImageLayer` model despite a stale comment implying it does (line ~413,
+now clarified) — it has its own local `Layer` interface and layer-list implementation, entirely
+separate from the Shapes page's `SvgImageLayers.tsx`/`useImageLayers.ts` per this codebase's
+page-separation convention (`react-with-flask/src/CLAUDE.md`). Read the spec's "per-layer *default*
+toggle" as: each image layer should remember its own preference for whether the SVG overlay shows on
+top of *it*, recalled automatically when that layer becomes active, instead of one shared setting for
+the whole page. Implemented by adding `showSvgOverlay: boolean` to the local `Layer` interface
+(`P_ImageProcessing.tsx`), defaulting to `false` in both `makeDefaultLayer()` and the Color Score
+tool's ad-hoc layer constructor (matching the previous page-wide default of off). Removed the
+page-level `showShapesOverlay`/`setShowShapesOverlay` state entirely; visibility is now derived as
+`activeShowSvgOverlay = layers.find(l => l.id === selectedLayerId)?.showSvgOverlay ?? false`,
+computed from the currently-selected layer on every render, and the `shapesBackground`-reading
+`useEffect` re-keys off that derived value instead of the old boolean. The footer toolbar button
+still exists (same icon/position) but now toggles the *active* layer's own field via
+`updateLayerProps(selectedLayer.id, { showSvgOverlay: !selectedLayer.showSvgOverlay })` — disabled
+when no layer is selected — so it participates in the existing per-layer undo/redo stack
+(`UPDATE_LAYER_PROPS` action) like opacity/zoom/anchor do. Also added a dedicated per-layer control
+(`Form.Check` switch, "Show shapes overlay on top") in each layer's expanded properties panel in the
+right-hand Layers list, next to the existing Opacity slider, so the setting is visible/editable
+without needing that layer to be active first. Switching the active layer (`selectLayer`) now
+naturally recalls each layer's own remembered value with no extra wiring, since the derived value
+reads straight from the newly-selected layer's `showSvgOverlay` field. `tsc --noEmit` baseline
+unchanged (4 pre-existing errors, `components/P_Shapes/utils/line-polygon.ts` ×2 and
+`SmartShapeForm.tsx` ×2, neither touched); `eslint src/P_ImageProcessing.tsx` clean. No
+Playwright/browser-automation tool was available in this session, so toggling per-layer and
+switching between two layers to confirm each recalls its own state was verified by code review only
+(the derived-value/undo-stack wiring above), not a live browser check — worth a manual pass.
+
 **Joystick/rate-based zoom slider.** Replaced the zoom toolbar's linear `<input type="range">`
 (previously `min=0.1 max=10`, one-to-one with the zoom value) in `ZoomInputUI` (`ZoomInput.tsx`)
 with a speed-control joystick slider: range `-50..+50`, always defaults to and snaps back to `0`

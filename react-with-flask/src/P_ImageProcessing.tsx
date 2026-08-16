@@ -19,6 +19,8 @@ interface Layer {
   opacity: number;   // 0–1
   visible: boolean;
   collapsed: boolean;
+  /** Per-layer default: whether the Shapes-page SVG overlay renders on top of this layer when it's active. */
+  showSvgOverlay: boolean;
 }
 
 type ImgAction =
@@ -182,7 +184,7 @@ function applyDiscretize(pixels: ImageData, categories: Category[]): ImageData {
 const uid = () => Math.random().toString(36).slice(2);
 
 function makeDefaultLayer(name = 'Layer 1'): Layer {
-  return { id: uid(), name, type: 'rgb', pixels: null, anchor: { x: 0, y: 0 }, zoom: 1, opacity: 1, visible: true, collapsed: false };
+  return { id: uid(), name, type: 'rgb', pixels: null, anchor: { x: 0, y: 0 }, zoom: 1, opacity: 1, visible: true, collapsed: false, showSvgOverlay: false };
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -215,8 +217,8 @@ function P_ImageProcessing() {
     { id: uid(), name: 'Light', color: [255, 255, 255] },
   ]);
 
-  // Shapes overlay from Shapes page
-  const [showShapesOverlay, setShowShapesOverlay] = useState(false);
+  // Shapes overlay from Shapes page — visibility is a per-layer setting (Layer.showSvgOverlay),
+  // recalled per-layer when switching the active layer, rather than one shared page-wide toggle.
   const [shapesOverlayData, setShapesOverlayData] = useState<{ src: string; width: number; height: number } | null>(null);
 
   // Color score state
@@ -297,13 +299,16 @@ function P_ImageProcessing() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Read shapes background from localStorage when overlay is toggled on
+  // The active layer's own remembered preference for showing the SVG overlay on top of it.
+  const activeShowSvgOverlay = layers.find(l => l.id === selectedLayerId)?.showSvgOverlay ?? false;
+
+  // Read shapes background from localStorage when the active layer's overlay preference is on
   useEffect(() => {
-    if (!showShapesOverlay) { setShapesOverlayData(null); return; }
+    if (!activeShowSvgOverlay) { setShapesOverlayData(null); return; }
     const raw = localStorage.getItem('shapesBackground');
     if (!raw) return;
     try { setShapesOverlayData(JSON.parse(raw)); } catch { /* ignore */ }
-  }, [showShapesOverlay]);
+  }, [activeShowSvgOverlay]);
 
   // Keyboard shortcuts for undo/redo — registered once, delegate via ref to avoid stale closures
   useEffect(() => {
@@ -517,7 +522,7 @@ function P_ImageProcessing() {
         const pixels = tmp.getContext('2d')!.getImageData(0, 0, tmp.width, tmp.height);
         const newLayer: Layer = {
           id: uid(), name: 'Color Score', type: '1d',
-          pixels, anchor: { x: 0, y: 0 }, zoom: 1, opacity: 0.8, visible: true, collapsed: false,
+          pixels, anchor: { x: 0, y: 0 }, zoom: 1, opacity: 0.8, visible: true, collapsed: false, showSvgOverlay: false,
         };
         setLayers(ls => [...ls, newLayer]);
         setSelectedLayerId(newLayer.id);
@@ -751,8 +756,8 @@ function P_ImageProcessing() {
         </div>
         <div ref={containerRef} style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}>
           <canvas ref={canvasRef} style={{ display: 'block' }} />
-          {/* Shapes overlay from Shapes page */}
-          {showShapesOverlay && shapesOverlayData && (
+          {/* Shapes overlay from Shapes page — shown when the ACTIVE layer's own showSvgOverlay is on */}
+          {activeShowSvgOverlay && shapesOverlayData && (
             <img
               src={shapesOverlayData.src}
               alt=""
@@ -777,9 +782,10 @@ function P_ImageProcessing() {
 
           <div className="vr" />
 
-          <OverlayTrigger placement="top" overlay={<Tooltip>Show shapes {showShapesOverlay ? 'on' : 'off'}</Tooltip>}>
-            <Button variant={showShapesOverlay ? 'secondary' : 'outline-secondary'} size="sm"
-              onClick={() => setShowShapesOverlay(v => !v)}>
+          <OverlayTrigger placement="top" overlay={<Tooltip>Show shapes on active layer {activeShowSvgOverlay ? 'on' : 'off'}</Tooltip>}>
+            <Button variant={activeShowSvgOverlay ? 'secondary' : 'outline-secondary'} size="sm"
+              disabled={!selectedLayer}
+              onClick={() => selectedLayer && updateLayerProps(selectedLayer.id, { showSvgOverlay: !selectedLayer.showSvgOverlay })}>
               <TbVectorTriangle />
             </Button>
           </OverlayTrigger>
@@ -971,6 +977,16 @@ function P_ImageProcessing() {
                           <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
                             {Math.round(layer.opacity * 100)}%
                           </span>
+                        </div>
+
+                        {/* SVG overlay default — per-layer: recalled whenever this layer becomes active */}
+                        <div className="d-flex align-items-center gap-1 mb-1">
+                          <span style={{ fontSize: '0.68rem', color: '#888', width: '3rem', flexShrink: 0 }}>SVG</span>
+                          <Form.Check type="switch" id={`svg-overlay-${layer.id}`}
+                            label="Show shapes overlay on top"
+                            checked={layer.showSvgOverlay}
+                            onChange={e => updateLayerProps(layer.id, { showSvgOverlay: e.target.checked })}
+                            style={{ fontSize: '0.7rem' }} />
                         </div>
 
                         {/* Image info + export */}

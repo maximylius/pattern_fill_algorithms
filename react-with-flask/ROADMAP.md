@@ -37,8 +37,6 @@ not here. Numbering (`section.item`) never changes, even as items move between f
 | **Selection & editing** | | |
 | ❓ 1.10 | Sync "hide all"/"show all" between the layers panel and the shapes list. | These are two genuinely different visibility models today (per-layer `<g class="hidden">` vs. per-shape `hiddenShapeIds` within the active layer) — what should "synced" mean across layers, not just within one? |
 | new | Edit Line (PROPS panel) further work: expose `lineStyle` (the dash-pattern editor) in the same panel — not done in this session's rework (bigger nested editor, not a simple slider). | — |
-| **Layers & image processing** | | |
-| 1.7 | Image Processing page: per-layer default toggle for "display SVG on top of picture". | — |
 | **Lattice & pattern** | | |
 | 2.32 | Shapes need to be selectable as lattice elements when creating them. | — |
 | new | Double-check whether each lattice's helper functions are actually relied upon and up to date — possible cause of lattices not reprojecting to the same shape even in the home cell. | Check but relatively low priority to the more frontend oriented stuff |
