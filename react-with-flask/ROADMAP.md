@@ -22,10 +22,22 @@ not here. Numbering (`section.item`) never changes, even as items move between f
     brushTool, vectorPathTool) fully typed, but nothing in `P_Shapes.tsx` imports it yet — the
     existing `useState` calls are untouched, so this has zero effect on current behavior.
     `tsc --noEmit` baseline unchanged (still exactly the 4 pre-existing errors).
-  - **Step 2 (migrate a few slices) — not started.** Plan: migrate `zoom`/`viewBoxCenter`/
-    `isPanning` and the tool-selection state first (small blast radius, easy to visually verify),
-    each its own commit; `shapes` + undo/redo deliberately last since they're the highest-coupling
-    state.
+  - **Step 2 (migrate a few slices) — in progress.** `viewBoxCenter`/`isPanning` migrated to the
+    store; the now-redundant `viewBoxCenterRef` mirror (kept in sync via its own `useEffect`,
+    existed only to dodge stale closures in event handlers) was deleted entirely — its two call
+    sites now read `useEditorStore.getState().viewBoxCenter` directly, which is exactly the kind of
+    ref-mirror Zustand is meant to make unnecessary. `tsc` baseline unchanged (still the 4
+    pre-existing errors) and all 3 Playwright specs pass. **`zoom` deliberately not included in this
+    slice** — turns out it's more tangled than expected: `P_Shapes.tsx`'s local `zoom` state and a
+    separate `ZoomProvider` React Context (mounted inside `ShapeFooter`, a descendant component)
+    are two disconnected sources of truth today, bridged via a `zoomSetterRef` because `P_Shapes.tsx`
+    isn't a descendant of the provider and can't call `useZoom()` directly — the existing code
+    comments already flag this as fragile. Migrating `zoom` to the store is a good opportunity to
+    retire that whole Context/bridge indirection (any component can read/write a Zustand store
+    regardless of tree position), but it's real surgery across `P_Shapes.tsx`, `ShapeFooter.tsx`,
+    `ZoomInput.tsx`, `zoomContext.ts` — planned as its own follow-up commit, not bundled into this
+    one. Tool-selection state (`shapeType`, `outlineTool`, `brushTool`, `vectorPathTool` — already
+    scaffolded in the store) still to be wired in next.
   - **Step 3 (full migration) — not started.** `shapes`/undo-redo into the store, then component
     decomposition (LeftToolbar/MainCanvas/LayerSidebar) consuming the store directly.
 

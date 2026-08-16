@@ -20,6 +20,7 @@ import { svgPathDToRings } from './textToRings';
 import ShapeFooter from './ShapeFooter';
 import { ZoomBridge } from './ZoomInput';
 import ShapesList from './ShapesList';
+import { useEditorStore } from './stores/editorStore';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 import SvgGrid from './svg_grid';
@@ -578,8 +579,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // ref, not that local state or a raw --zoom CSS var write, or it'll be invisible to (or get
     // silently overwritten by) the real context state the whole rest of the app actually reads.
     const zoomSetterRef = useRef<((zoom: number | ((prev: number) => number)) => void) | null>(null);
-    const [viewBoxCenter, setViewBoxCenter] = useState<{x: number, y: number}>({x: 0, y: 0});
-    const [isPanning, setIsPanning] = useState<boolean>(false);
+    const viewBoxCenter = useEditorStore(s => s.viewBoxCenter);
+    const setViewBoxCenter = useEditorStore(s => s.setViewBoxCenter);
+    const isPanning = useEditorStore(s => s.isPanning);
+    const setIsPanning = useEditorStore(s => s.setIsPanning);
     const panStartRef = useRef<{ x: number; y: number } | null>(null);
     const [svgIsReady, setSvgIsReady] = useState<boolean>(false);
     const [showSmartShapeForm] = useState<boolean>(false);
@@ -974,7 +977,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             pt.x = e.clientX;
             pt.y = e.clientY;
             const svgPt = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
-            const vc = viewBoxCenterRef.current;
+            const vc = useEditorStore.getState().viewBoxCenter;
             anchorPickCallbackRef.current?.(
                 Math.round(svgPt.x - vc.x),
                 Math.round(svgPt.y - vc.y),
@@ -1061,9 +1064,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     useEffect(() => { selectionModeRef.current = selectionMode; }, [selectionMode]);
     const clipboardRef = useRef<ClipboardShape[] | null>(null);
     useEffect(() => { clipboardRef.current = clipboard; }, [clipboard]);
-    const viewBoxCenterRef = useRef(viewBoxCenter);
-    useEffect(() => { viewBoxCenterRef.current = viewBoxCenter; }, [viewBoxCenter]);
-
     const pushUndoableAction = (action: UndoableAction) => {
         setUndoStack(prev => [...prev, action]);
         setRedoStack([]);
@@ -3572,7 +3572,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             drawingArea.removeEventListener('mouseup', handleMouseUp);
             drawingArea.removeEventListener('wheel', handleWheel);
         };
-    }, [isPanning, shapeType]);
+    }, [isPanning, shapeType, setIsPanning, setViewBoxCenter]);
 
     // Fade out a temporary substract-mode shape and remove it once the fade animation
     // genuinely finishes, instead of guessing its duration with a fixed setTimeout — which
@@ -6327,7 +6327,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') {
             const cb = clipboardRef.current;
             if (!cb?.length || !drawInstance.current) return;
-            const vbc = viewBoxCenterRef.current;
+            const vbc = useEditorStore.getState().viewBoxCenter;
             const allPts = cb.flatMap(c => c.rings.flatMap(r => r.exterior));
             const cx = allPts.reduce((s, [x]) => s + x, 0) / allPts.length;
             const cy = allPts.reduce((s, [, y]) => s + y, 0) / allPts.length;

@@ -12,12 +12,14 @@ export type OutlineTool = 'freehand' | 'click-poly';
 export type BrushTool = 'draw-brush' | 'click-brush';
 export type VectorPathTool = 'draw-vector-path' | 'vector-path';
 
+type Point = { x: number; y: number };
+
 interface ViewSlice {
     zoom: number;
-    viewBoxCenter: { x: number; y: number };
+    viewBoxCenter: Point;
     isPanning: boolean;
     setZoom: (zoom: number) => void;
-    setViewBoxCenter: (center: { x: number; y: number }) => void;
+    setViewBoxCenter: (center: Point | ((prev: Point) => Point)) => void;
     setIsPanning: (panning: boolean) => void;
 }
 
@@ -39,7 +41,9 @@ export const useEditorStore = create<EditorStore>((set) => ({
     viewBoxCenter: { x: 0, y: 0 },
     isPanning: false,
     setZoom: (zoom) => set({ zoom }),
-    setViewBoxCenter: (viewBoxCenter) => set({ viewBoxCenter }),
+    setViewBoxCenter: (center) => set((state) => ({
+        viewBoxCenter: typeof center === 'function' ? center(state.viewBoxCenter) : center,
+    })),
     setIsPanning: (isPanning) => set({ isPanning }),
 
     shapeType: 'freehand',
