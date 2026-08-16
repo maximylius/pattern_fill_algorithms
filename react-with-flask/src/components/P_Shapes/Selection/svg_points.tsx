@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, memo } from 'react';
 import type { RefObject } from 'react';
-import type { SelectedShapeEntry, ShapeRecord } from './types';
+import type { SelectedShapeEntry, ShapeRecord } from '../../../types';
 
 interface SvgPointsProps {
   svgRef: SVGSVGElement;
