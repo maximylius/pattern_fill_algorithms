@@ -22,6 +22,7 @@ import ShapesList from './components/P_Shapes/VectorShape/ShapesList';
 import { useEditorStore } from './stores/editorStore';
 import { usePanZoom } from './components/P_Shapes/ZoomTools/usePanZoom';
 import { useShapesLayerGroups } from './components/P_Shapes/LayerList/useShapesLayerGroups';
+import { useSelectionRendering } from './components/P_Shapes/Selection/useSelectionRendering';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 import SvgGrid from './components/P_Shapes/CanvasGrid/svg_grid';
@@ -1529,97 +1530,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         img.src = url.trim();
     }, [uniLoadFromImageEl, viewBoxCenter, zoom]);
 
-    // Hover highlighting
-    useEffect(() => {
-        Object.entries(shapes).forEach(([_id, shape]) => {
-            if (shape.shapeInstance) {
-                try {
-                    if (shape.id === hoveredShapeId) {
-                        shape.shapeInstance.node.classList.add('hovered');
-                    } else {
-                        shape.shapeInstance.node.classList.remove('hovered');
-                    }
-                } catch (_err) {
-                    console.warn("Konnte Stroke nicht anwenden für Shape:", shape.shapeInstance.node.classList);
-                }
-            }
-        });
-    }, [hoveredShapeId, shapes]);
-
-    // Selection glow — shapes newly added to the selection (not ones that were already selected,
-    // e.g. from a ctrl-click extending the selection or an unrelated re-render) get a one-shot
-    // border-glow animation (.select-flash, ~1s, see selectFlash keyframes in index.css), then the
-    // class is removed so it can play again next time that shape is newly selected. Deliberately
-    // NOT cleaned up via the effect's own return function: this effect re-runs on every
-    // selectedShapeIds change, and a cleanup tied to that would cancel an in-flight removal timer
-    // the moment anything else touches the selection within that ~1s window, then (since that
-    // later run typically finds no *newly* selected shapes) never reschedule it -- leaving the
-    // class stuck on permanently. A bare fire-and-forget setTimeout has no such failure mode;
-    // removing a class from an already-unmounted/removed node is a harmless no-op.
-    const prevSelectedIdsRef = useRef<Set<ShapeId>>(new Set());
-    useEffect(() => {
-        const currentIds = new Set(selectedShapeIds.map(([id]) => id));
-        const newlySelected = [...currentIds].filter(id => !prevSelectedIdsRef.current.has(id));
-        prevSelectedIdsRef.current = currentIds;
-        for (const id of newlySelected) {
-            const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
-            if (!node) continue;
-            node.classList.add('select-flash');
-            setTimeout(() => node.classList.remove('select-flash'), 1000);
-        }
-    }, [selectedShapeIds]);
-
-    // Visibility toggling
-    useEffect(() => {
-        Object.entries(shapes).forEach(([id, shape]) => {
-            const hidden = hiddenShapeIds.has(id);
-            const display = hidden ? 'none' : '';
-            (shape.shapeInstance.node as SVGElement).style.display = display;
-        });
-    }, [hiddenShapeIds, shapes]);
-
-    // Selected-shape z-order: promote each selected shape's own node to be the last child of the
-    // SVG root, so it paints (and hit-tests) above the bbox overlay -- SVG has no z-index, paint
-    // order is DOM order, and normally a shape lives inside its shapes-layer <g>, well before the
-    // bbox overlay's own group (which is portaled straight into the SVG root). BoundingBoxOverlay
-    // re-asserts ITSELF as the SVG root's last child in its own useLayoutEffect on every one of
-    // its renders (no dependency array -- fires on unrelated re-renders too, e.g. hover), so
-    // trying to win a "who's last" race from a separate, less-frequently-firing effect here is
-    // fundamentally unreliable. Instead, the actual DOM move happens from INSIDE that same
-    // effect via the onPromoteShapes callback below, guaranteed to run immediately after
-    // BoundingBoxOverlay positions itself, every time -- no race. This function only does the
-    // bookkeeping (recording each shape's original {parent, nextSibling} so deselecting can put
-    // it back exactly where it came from) and the actual appendChild.
-    const promotedShapeSlotsRef = useRef<Map<ShapeId, { parent: Node; nextSibling: Node | null }>>(new Map());
-    const promoteSelectedShapes = useCallback((selectedIds: ShapeId[]) => {
-        const svgRoot = drawInstance.current?.node as SVGSVGElement | undefined;
-        if (!svgRoot) return;
-        const slots = promotedShapeSlotsRef.current;
-        for (const id of selectedIds) {
-            const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
-            if (!node || !node.parentNode) continue;
-            if (!slots.has(id) && node.parentNode !== svgRoot) {
-                slots.set(id, { parent: node.parentNode, nextSibling: node.nextSibling });
-            }
-            if (svgRoot.lastElementChild !== node) svgRoot.appendChild(node);
-        }
-    }, []);
-
-    // Restoration: whenever a shape drops OUT of the selection, put it back exactly where it was
-    // (a regular useEffect is fine here -- unlike promotion, this only needs to happen once per
-    // actual deselection, not race against anything that re-fires every render).
-    useEffect(() => {
-        const slots = promotedShapeSlotsRef.current;
-        const selectedIds = new Set(selectedShapeIds.map(([id]) => id));
-        for (const [id, slot] of [...slots.entries()]) {
-            if (selectedIds.has(id)) continue;
-            const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
-            if (node && node.parentNode) {
-                slot.parent.insertBefore(node, slot.nextSibling);
-            }
-            slots.delete(id);
-        }
-    }, [selectedShapeIds]);
+    // Hover highlight / selection-glow / hidden-visibility / z-order-promotion effects --
+    // extracted to useSelectionRendering (components/P_Shapes/Selection/).
+    const promoteSelectedShapes = useSelectionRendering(shapes, hoveredShapeId, selectedShapeIds, hiddenShapeIds, shapesRef, drawInstance);
 
     const toggleGroupUnlock = (id: ShapeId) => {
         setUnlockedGroupIds(prev => {
