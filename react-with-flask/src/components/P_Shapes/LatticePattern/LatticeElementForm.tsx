@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Form, Button, Badge, Spinner } from 'react-bootstrap';
-import { ParameterRenderer, NumericInput, TooltipLabel } from '../../../ParameterRenderer';
+import { ParameterRenderer, NumericInput, TooltipLabel } from '../SmartShape/ParameterRenderer';
 import { prepareArgsForApi, type ParamInfo } from '../../../parameterHelpers';
 import { cachedFetch } from '../../../apiCache';
 import { perfFetch } from '../../../utils/perf';

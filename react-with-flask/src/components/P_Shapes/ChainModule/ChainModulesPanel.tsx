@@ -6,7 +6,7 @@ import { GiRollingDices } from 'react-icons/gi';
 import { TbRotateClockwise2, TbChecks, TbTarget } from 'react-icons/tb';
 import { MdOutlineOpenWith } from 'react-icons/md';
 import { type ParamMode, isRandomizerValue, stripConfigIds } from '../../../parameterHelpers';
-import { type RandomizersData, RandomizerPicker } from '../../../SmartShapeForm';
+import { type RandomizersData, RandomizerPicker } from '../SmartShape/SmartShapeForm';
 import { ReactivePicker } from '../ParamValueEditors/ReactivePicker';
 import { defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from '../../../reactiveHelpers';
 import ParamEditorModal from '../ParamValueEditors/ParamEditorModal';

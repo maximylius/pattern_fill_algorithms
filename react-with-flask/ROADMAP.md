@@ -113,9 +113,23 @@ not here. Numbering (`section.item`) never changes, even as items move between f
     `CLAUDE.md` claim that `UnifiedLayersPanel.tsx`/`useUnifiedLayers.ts`/`SvgImageLayers.tsx`/
     `useImageLayers.ts` were "reused across multiple pages" — grepped `P_Repetition.tsx`/
     `P_Stencil.tsx`/`P_ImageProcessing.tsx` and none of them actually import these; only
-    `P_Shapes.tsx` does today. **Not yet done**: `VectorShape`, `SmartShape`, `ChainModule`,
-    `LatticePattern`, `Transform`, `Selection`, `Toolbar`, `SidePanel` categories — the remaining
-    candidate list, not yet extracted.
+    `P_Shapes.tsx` does today.
+    **Also done**: `ChainModule` (`ChainModulesPanel.tsx` — also fixed a real file/export name
+    mismatch, `ShapeModulePanel` → `ChainModulesPanel`, that had been half-renamed and left
+    inconsistent), `LatticePattern` (5 files, including `CurvatureHandleOverlay.tsx` which
+    corrects an earlier category-planning guess — it's lattice-coupled, not smart-shape-coupled),
+    and `SmartShape` (`SmartShapeForm.tsx`, `ParameterRenderer.tsx`, and the ring/cut/offset
+    overlay files — `RandomizerConfigStore.tsx` was considered but turned out to be genuinely
+    app-wide via `App.tsx`, so stayed shared). The `SmartShape` move touched a file
+    (`ShapePropsPanel.tsx`) that has unrelated uncommitted work sitting on it from earlier this
+    session — the required one-line import fix landed on the same lines as that other work and
+    couldn't be cleanly isolated, so it's applied in the working tree but deliberately left
+    uncommitted; see `CLAUDE.md` for the note to whoever picks that file up next.
+    **Not yet done**: `VectorShape`, `Transform`, `Selection`, `Toolbar`, `SidePanel` categories —
+    the remaining candidate list. None of the categories moved so far have reduced `P_Shapes.tsx`
+    itself (still ~7,000 lines) since they relocated already-separate sibling files rather than
+    extracting inline code — `VectorShape`/`Selection`/`Toolbar` are where actual size reduction
+    starts, once `svg_shape.ts`'s uncommitted state is resolved enough to safely move it.
 
 - the bbox helper effecively manipulate the svg object of a module but they dont chain the command to the module defintion. Or maybe i just cant reopen the module defintion - it should work when selecting its currently only openeing the props panel just as it would be a dump shape but it would be nice to open the module panel here again. Maybe its just the fact that i dont see the module chain that i dont see that it actually works.
 - new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.

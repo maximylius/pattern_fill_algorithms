@@ -1,6 +1,6 @@
 import { useState, useEffect, useContext } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
-import { SimpleInput, ModeSelect } from '../../../ParameterRenderer';
+import { SimpleInput, ModeSelect } from '../SmartShape/ParameterRenderer';
 import {
     type SeqItem,
     type RandomizerValue,

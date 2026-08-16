@@ -1,13 +1,13 @@
 import { useState, useEffect, useRef, useId } from 'react';
 import { Form, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import ListItemEditorModal, { type ListItemTab } from './components/P_Shapes/ParamValueEditors/ListItemEditorModal';
-import { type ReactiveValue, isReactiveValue } from './reactiveHelpers';
+import ListItemEditorModal, { type ListItemTab } from '../ParamValueEditors/ListItemEditorModal';
+import { type ReactiveValue, isReactiveValue } from '../../../reactiveHelpers';
 import {
     type ParamInfo, type ParamMode, type NumberInputConfig,
     type SeqItem, isSeqItem,
     type RandomizerValue, type RandomizersData, isRandomizerValue,
     constraintsToInputProps, parseToken,
-} from './parameterHelpers';
+} from '../../../parameterHelpers';
 
 function stripRandPrefix(t: string) { return t.replace(/^Randomizer/, ''); }
 

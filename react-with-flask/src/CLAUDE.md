@@ -30,9 +30,9 @@ or by layer-type — see `ROADMAP.md` item 11 for the full discussion. Categorie
 `components/P_Shapes/<Category>/`, flat (no shared/private split): a layer type (Shape Layer,
 Image Layer, future Font Generator layer, ...) is a *composition* of categories, assembled where
 it's used, not a folder of its own. Candidate categories not yet built:
-`VectorShape`, `SmartShape`, `Transform`, `Selection`, `Toolbar`, `SidePanel`. `VectorShape`'s
-main file (`svg_shape.ts`) has had uncommitted changes from other in-progress work sitting on it
-for a while — check `git status` before moving it, to avoid tangling someone else's edit into a
+`VectorShape`, `Transform`, `Selection`, `Toolbar`, `SidePanel`. `VectorShape`'s main file
+(`svg_shape.ts`) has had uncommitted changes from other in-progress work sitting on it for a
+while — check `git status` before moving it, to avoid tangling someone else's edit into a
 structural move. A genuinely generic `InputFields` category (context-free primitives with
 no smart-shape-parameter-type coupling) doesn't have any real members yet — everything reusable
 today turned out to still be Randomizer/Reactive/Calculation-value-specific once actually traced,
@@ -59,6 +59,17 @@ context-free gets extracted later.
   `latticeCellIndex.ts`, `CurvatureHandleOverlay.tsx`. The last one corrects an earlier guess from
   the category discussion (tentatively placed under `SmartShape`) — its only real dependency is
   `LatticeElementForm.tsx`'s `CurvatureHandle` type, not anything smart-shape-related.
+- `SmartShape/` — `SmartShapeForm.tsx`, `ParameterRenderer.tsx`, `RingHandleOverlay.tsx`,
+  `OffsetPointsOverlay.tsx`, `CutOverlay.tsx`, `RingOverlay.tsx`. `RandomizerConfigStore.tsx` was
+  considered for this category but turned out to be genuinely app-wide (`App.tsx` wraps the whole
+  app in its `ConfigStoreProvider`), so it stayed at the shared top level instead — same reasoning
+  as the `parameterHelpers.ts` cluster above. **Known gap in this commit**: `ShapePropsPanel.tsx`'s
+  one-line import-path fix for `SmartShapeForm.tsx`'s new location landed on the same lines as
+  unrelated in-progress work already sitting uncommitted in that file, so it couldn't be isolated
+  via `git apply --cached` — it's applied in the working tree (required for the build to compile)
+  but deliberately left uncommitted rather than bundling someone else's unverified changes into
+  this move's commit. Whoever picks up `ShapePropsPanel.tsx` next should keep that import line
+  when finishing/committing their own change.
 - `utils/line-polygon.ts` — pre-existing, from the earlier abandoned split attempt, unrelated to
   this restructure; left where it is.
 
@@ -67,7 +78,6 @@ context-free gets extracted later.
   pulling from several (`ZoomTools` + `VectorShape` + `CanvasGrid` for the footer; likely
   `VectorShape`/`SmartShape`/`Transform` depending on selection, for the props panel). Might be
   the actual pattern for how a layer type gets assembled, rather than needing their own category.
-- `ParameterRenderer.tsx` straddles `SmartShape` (the dispatch logic) and the widgets it renders.
 - `TextToolPanel.tsx`/`textToRings.ts` — `VectorShape` or closer kin to the future font-generator
   layer type; not decided since font-generator design hasn't started.
 - `svg_points.tsx` — not yet categorized, needs a read before placing.

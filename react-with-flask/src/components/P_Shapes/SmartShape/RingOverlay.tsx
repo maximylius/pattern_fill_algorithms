@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import type { ShapesDict, SelectedShapeEntry } from './types';
-import { allExteriorPoints } from './svg_shape';
+import type { ShapesDict, SelectedShapeEntry } from '../../../types';
+import { allExteriorPoints } from '../../../svg_shape';
 
 interface RingOverlayProps {
     svgRef: SVGSVGElement;

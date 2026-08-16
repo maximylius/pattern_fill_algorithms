@@ -8,7 +8,7 @@ import {
     isSeqItem,
     pickBestRandomizer,
 } from '../../../parameterHelpers';
-import { RandomizerPicker } from '../../../SmartShapeForm';
+import { RandomizerPicker } from '../SmartShape/SmartShapeForm';
 import { ReactivePicker } from './ReactivePicker';
 import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from '../../../reactiveHelpers';
 import { ConfigStoreContext, generateConfigLabel } from '../../../configStoreHelpers';
