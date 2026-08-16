@@ -7,13 +7,13 @@ import {
     isRandomizerValue,
     isSeqItem,
     pickBestRandomizer,
-} from './parameterHelpers';
-import { RandomizerPicker } from './SmartShapeForm';
+} from '../../../parameterHelpers';
+import { RandomizerPicker } from '../../../SmartShapeForm';
 import { ReactivePicker } from './ReactivePicker';
-import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './reactiveHelpers';
-import { ConfigStoreContext, generateConfigLabel } from './configStoreHelpers';
+import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from '../../../reactiveHelpers';
+import { ConfigStoreContext, generateConfigLabel } from '../../../configStoreHelpers';
 import { CalcPicker } from './CalcPicker';
-import { isCalculationValue, defaultCalculationValue, type CalculationValue } from './calcHelpers';
+import { isCalculationValue, defaultCalculationValue, type CalculationValue } from '../../../calcHelpers';
 
 // ---------------------------------------------------------------------------
 // Types

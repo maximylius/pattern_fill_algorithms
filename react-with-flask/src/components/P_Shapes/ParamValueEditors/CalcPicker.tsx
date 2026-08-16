@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from "react";
-import type { RandomizerValue, RandomizersData, ParamInfo } from './parameterHelpers';
-import { isRandomizerValue } from './parameterHelpers';
-import type { ReactiveValue, LayerOption } from './reactiveHelpers';
-import { isReactiveValue } from './reactiveHelpers';
+import type { RandomizerValue, RandomizersData, ParamInfo } from '../../../parameterHelpers';
+import { isRandomizerValue } from '../../../parameterHelpers';
+import type { ReactiveValue, LayerOption } from '../../../reactiveHelpers';
+import { isReactiveValue } from '../../../reactiveHelpers';
 import ParamEditorModal from './ParamEditorModal';
-import { isCalculationValue, calcTokensToExpr } from './calcHelpers';
-import type { CalcToken, CalcTokenType, CalcTokenMode, CalculationValue } from './calcHelpers';
+import { isCalculationValue, calcTokensToExpr } from '../../../calcHelpers';
+import type { CalcToken, CalcTokenType, CalcTokenMode, CalculationValue } from '../../../calcHelpers';
 
 const FUNCTIONS = ["sin", "cos", "tan", "log", "exp", "round", "abs", "sqrt", "floor", "ceil"];
 const OPERATORS = ["+", "-", "*", "/", "^"];

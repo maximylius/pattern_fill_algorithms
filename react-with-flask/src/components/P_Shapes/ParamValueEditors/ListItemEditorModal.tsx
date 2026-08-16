@@ -1,6 +1,6 @@
 import { useState, useEffect, useContext } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
-import { SimpleInput, ModeSelect } from './ParameterRenderer';
+import { SimpleInput, ModeSelect } from '../../../ParameterRenderer';
 import {
     type SeqItem,
     type RandomizerValue,
@@ -11,12 +11,12 @@ import {
     isRandomizerValue,
     flattenListItems,
     pickBestRandomizer,
-} from './parameterHelpers';
+} from '../../../parameterHelpers';
 import { ReactivePicker } from './ReactivePicker';
-import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './reactiveHelpers';
-import { ConfigStoreContext, generateConfigLabel } from './configStoreHelpers';
+import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from '../../../reactiveHelpers';
+import { ConfigStoreContext, generateConfigLabel } from '../../../configStoreHelpers';
 import ParamEditorModal, { type ParamEditorTab } from './ParamEditorModal';
-import { isCalculationValue, type CalculationValue } from './calcHelpers';
+import { isCalculationValue, type CalculationValue } from '../../../calcHelpers';
 
 // ---------------------------------------------------------------------------
 // Types

@@ -3,7 +3,7 @@
 // ParameterRenderer.tsx (not exported from there) so that file only exports
 // components, keeping Fast Refresh working for it.
 // ---------------------------------------------------------------------------
-import type { ListItemTab } from './ListItemEditorModal';
+import type { ListItemTab } from './components/P_Shapes/ParamValueEditors/ListItemEditorModal';
 import { type ReactiveValue, isReactiveValue } from './reactiveHelpers';
 
 export type { ReactiveValue };

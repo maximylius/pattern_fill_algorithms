@@ -6,7 +6,7 @@ import {
     EASING_FUNCTIONS, EASING_LABELS, EASING_DESCRIPTIONS, EASING_EXTRA_PARAMS,
     REACTIVE_REL_LABELS, SUBTYPE_LABELS, type ReactiveOp, type LayerOption,
     defaultReactiveValue,
-} from './reactiveHelpers';
+} from '../../../reactiveHelpers';
 
 // ---------------------------------------------------------------------------
 // Shared styles

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useId } from 'react';
 import { Form, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import ListItemEditorModal, { type ListItemTab } from './ListItemEditorModal';
+import ListItemEditorModal, { type ListItemTab } from './components/P_Shapes/ParamValueEditors/ListItemEditorModal';
 import { type ReactiveValue, isReactiveValue } from './reactiveHelpers';
 import {
     type ParamInfo, type ParamMode, type NumberInputConfig,
