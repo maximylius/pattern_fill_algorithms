@@ -1,5 +1,66 @@
 # Changelog
 
+**Roadmap "Vector Path / Split Path / Brush system": fixed Split Path not firing at all, added split-naming scheme.**
+Direct user report: "the split path tool does not yet seem to do anything. i expect it to split
+the path when using the line tool." — filed right after the dedicated `splitPathMode` toggle
+was built (a previous entry in this file), so this was a same-session regression, not a stale
+complaint.
+
+**Root cause**: the toggle's visual/class-assignment code already correctly ORed
+`splitPathMode` in with `substractMode` (`P_Shapes.tsx`, `(substractMode || splitPathMode) ?
+'substract-shape' : ...`), so a drawn path *looked* right (dashed red, styled as a
+subtract/split shape) whether Split Path or Substract was on. But the actual finalize logic —
+the click-mode Vector Path right-click handler and the drag-mode Vector Path mouseup handler,
+both in the same drawing `useEffect` — gated the call to `performPathSplit()` on `substractMode`
+alone, never checking `splitPathMode`. So drawing a Vector Path with *only* Split Path toggled
+on (Substract off, the toggle's whole point per its own description: "regardless of Substract's
+own state") silently fell through to the plain `else` branch and finalized as an inert
+decorative line-shape — exactly "does not seem to do anything." Split Path only ever worked as
+advertised when Substract was *also* on, which defeats the purpose of giving it its own toggle.
+This was a plain oversight, not a stale closure — the drawing effect's dependency array already
+includes `splitPathMode`, so there was no staleness to chase.
+
+**Fix**: `P_Shapes.tsx` — the click-mode right-click handler's condition changed from
+`substractMode && isVectorPath` to `(substractMode || splitPathMode) && isVectorPath`; its
+downstream `stopDrawing` guard changed from `!substractMode || points.length < minPoints` to
+`!(substractMode || splitPathMode) || points.length < minPoints` (previously, finalizing a
+split-only path fell into `else` — `!substractMode` true — and additionally invoked
+`stopDrawing()` after the split had already fired, an inconsistency with the substract-only
+path which skips that call). The drag-mode mouseup handler's condition changed from
+`substractMode` to `substractMode || splitPathMode`.
+
+**Verification**: the backend was already known-good from the original implementation,
+re-confirmed with a direct curl against the running dev server (`POST /api/split-path` with a
+10x10 square and a line crossing it at y=5 correctly returns `split: true` with two 50-area
+pieces). The bug was entirely frontend-side (the backend was never reached when Split Path
+alone was on, since `performPathSplit()` was never called), so the fix plus a full code trace of
+the corrected click-to-replace chain (toggle → finalize handler → `performPathSplit()` → fetch →
+`setShapes` reconciliation) is the primary verification; no Playwright/browser-automation tool
+was available in this environment to click-draw a real Vector Path on-canvas, so a manual pass
+is still worth doing. `npx tsc --noEmit`: still exactly the 4 pre-existing baseline errors (2 in
+`line-polygon.ts`, 2 in `SmartShapeForm.tsx`), 0 new. `npx eslint src/P_Shapes.tsx
+src/utils/shapeLabels.ts`: identical pre-existing 13 `no-explicit-any` warnings in
+`P_Shapes.tsx` (0 errors), `shapeLabels.ts` clean, 0 new anywhere.
+
+**Split-naming scheme** (bundled feature, same code area, per exact user spec): splitting "Line
+1" now produces "Line 1 Split 1" / "Line 1 Split 2" instead of both pieces being generically
+auto-numbered off the same base. Splitting an already-split piece extends the existing suffix
+chain instead of restarting it: splitting "Line 1 Split 2" gives "Line 1 Split 2-1" / "Line 1
+Split 2-2", and splitting that again gives "Line 1 Split 2-2-1" / "Line 1 Split 2-2-2". New
+`nextSplitLabel(origLabel, pieceIndex, existingLabels)` helper added to `src/utils/
+shapeLabels.ts` alongside the existing `nextShapeLabel` (same file, same scoped-helper
+convention rather than inlining the regex logic into `performPathSplit()`): matches a trailing
+`" Split ((\d+-)*\d+)"` suffix on the original label and appends `-{pieceIndex}` to the matched
+number chain if found, otherwise appends `" Split {pieceIndex}"` fresh; falls back to
+`nextShapeLabel`-style de-duplication only if the computed label happens to collide with an
+existing one. `pieceIndex` is 1-based and works for the general N-piece case (a split isn't
+always exactly 2 pieces — a shape with multiple disjoint polygon parts can fan out more, per
+`/api/split-path`'s own documented behavior), not hardcoded to 2. `performPathSplit()` updated
+to call this instead of the previous generic `nextShapeLabel(...Split, usedLabels)` call.
+Verified standalone (mirroring the TS logic in a throwaway Node script) that three successive
+splits of the same lineage produce exactly the spec's example sequence: `Line 1 Split 1`/`Line 1
+Split 2` → `Line 1 Split 2-1`/`Line 1 Split 2-2` → `Line 1 Split 2-2-1`/`Line 1 Split 2-2-2`.
+
 **Brush tool: fixed round-tip-missing-under-rapid-clicks (confirmed bug), wired up taperStart/taperEnd (confirmed dead code).**
 Follow-up to the earlier round-tip fix (still correct and left in place — see the entry below,
 "Fixed the brush tool's round tip appearing inconsistent"), which explicitly flagged but did not
