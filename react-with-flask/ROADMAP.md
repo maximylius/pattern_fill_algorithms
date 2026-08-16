@@ -92,8 +92,30 @@ not here. Numbering (`section.item`) never changes, even as items move between f
     `shapesPerLayer`'s remaining smart-shape/chain-module/image-layer mutation call sites already
     flow through the same `setShapes`/`setShapesPerLayer` funnel, so no further call-site-by-
     call-site work is needed for this slice specifically.
-  - **Step 3, remaining** — component decomposition (LeftToolbar/MainCanvas/LayerSidebar consuming
-    the store directly) is the only piece of the original 4-point plan not yet done.
+  - **Component decomposition — superseded the original LeftToolbar/MainCanvas/LayerSidebar plan.**
+    Discussed in chat: with more layer types coming (a font-generator layer sharing most of the
+    shape layer's machinery was raised as a concrete example), a split by screen position would
+    force premature guesses about what's shared between layer types before that's actually known.
+    Landed on organizing `P_Shapes.tsx`'s internals by **resource category** instead (`VectorShape`,
+    `PixelImage`, `SmartShape`, `ZoomTools`, `LayerList`, `CanvasGrid`, `ParamValueEditors`, ...,
+    flat under `components/P_Shapes/<Category>/`, no shared/private split) — a layer type becomes a
+    *composition* of categories assembled where it's used, not a folder of its own. Full category
+    list, naming rationale (`ParamValueEditors` not `InputFields` — traced actual usage and found
+    everything reusable today is still Randomizer/Reactive/Calculation-value-specific, not
+    context-free), and the deliberately-still-open questions (where `ShapeFooter.tsx`/
+    `ParameterRenderer.tsx`/`TextToolPanel.tsx`/`svg_points.tsx` belong) are documented in
+    `react-with-flask/src/CLAUDE.md`.
+    **Done**: `ParamValueEditors`, `ZoomTools`, `LayerList`, `PixelImage`, `CanvasGrid` categories
+    extracted (10 files moved total), each move verified independently (`tsc` baseline unchanged,
+    `eslint` problem counts on moved files cross-checked byte-identical to pre-move via `git stash`
+    comparison, all 3 Playwright specs passing — a real runtime check of the import graph, since
+    `P_Shapes.tsx` transitively imports every moved file). Along the way, corrected a stale
+    `CLAUDE.md` claim that `UnifiedLayersPanel.tsx`/`useUnifiedLayers.ts`/`SvgImageLayers.tsx`/
+    `useImageLayers.ts` were "reused across multiple pages" — grepped `P_Repetition.tsx`/
+    `P_Stencil.tsx`/`P_ImageProcessing.tsx` and none of them actually import these; only
+    `P_Shapes.tsx` does today. **Not yet done**: `VectorShape`, `SmartShape`, `ChainModule`,
+    `LatticePattern`, `Transform`, `Selection`, `Toolbar`, `SidePanel` categories — the remaining
+    candidate list, not yet extracted.
 
 - the bbox helper effecively manipulate the svg object of a module but they dont chain the command to the module defintion. Or maybe i just cant reopen the module defintion - it should work when selecting its currently only openeing the props panel just as it would be a dump shape but it would be nice to open the module panel here again. Maybe its just the fact that i dont see the module chain that i dont see that it actually works.
 - new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.
