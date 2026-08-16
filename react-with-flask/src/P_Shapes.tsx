@@ -2382,7 +2382,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (substractMode) {
                 const pathBounds = getPathBoundingBox(polyPts.flat());
                 const affectedIds = Object.entries(shapesRef.current)
-                    .filter(([, rec]) => boundingBoxesIntersect(getShapeBoundingBox(rec.shapeInstance), pathBounds))
+                    .filter(([id, rec]) => !isShapeExemptFromSubtractErase(id as ShapeId, rec) && boundingBoxesIntersect(getShapeBoundingBox(rec.shapeInstance), pathBounds))
                     .map(([id]) => id as ShapeId);
                 if (affectedIds.length > 0) performHoleSubtraction(affectedIds, polyPts.flat());
             } else {
