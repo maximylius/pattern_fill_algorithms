@@ -8,7 +8,7 @@ import { CgSmartphoneChip } from 'react-icons/cg';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './SmartShapeForm';
 import { prepareArgsForApi } from './parameterHelpers';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
-import ChainModulesPanel from './ChainModulesPanel';
+import ChainModulesPanel from './components/P_Shapes/ChainModule/ChainModulesPanel';
 import ShapePropsPanel from './ShapePropsPanel';
 import LatticeElementPanel from './LatticeElementPanel';
 import type { CurvatureHandle } from './LatticeElementForm';

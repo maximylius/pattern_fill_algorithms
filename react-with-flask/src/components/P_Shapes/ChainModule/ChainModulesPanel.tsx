@@ -1,20 +1,20 @@
 import React, { useState, useRef, useEffect, useContext } from 'react';
-import { cachedFetch } from './apiCache';
-import { extractApiErrorMessage } from './utils/apiError';
+import { cachedFetch } from '../../../apiCache';
+import { extractApiErrorMessage } from '../../../utils/apiError';
 import { Form, Button } from 'react-bootstrap';
 import { GiRollingDices } from 'react-icons/gi';
 import { TbRotateClockwise2, TbChecks, TbTarget } from 'react-icons/tb';
 import { MdOutlineOpenWith } from 'react-icons/md';
-import { type ParamMode, isRandomizerValue, stripConfigIds } from './parameterHelpers';
-import { type RandomizersData, RandomizerPicker } from './SmartShapeForm';
-import { ReactivePicker } from './components/P_Shapes/ParamValueEditors/ReactivePicker';
-import { defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from './reactiveHelpers';
-import ParamEditorModal from './components/P_Shapes/ParamValueEditors/ParamEditorModal';
-import { isCalculationValue, defaultCalculationValue } from './calcHelpers';
-import { chainNodeToShapeModule } from './shapeModule';
-import type { ChainNodeData, ShapeModuleData, ShapeRings } from './types';
-import { ConfigStoreContext } from './configStoreHelpers';
-import { findLatticeCellAtPoint } from './latticeCellIndex';
+import { type ParamMode, isRandomizerValue, stripConfigIds } from '../../../parameterHelpers';
+import { type RandomizersData, RandomizerPicker } from '../../../SmartShapeForm';
+import { ReactivePicker } from '../ParamValueEditors/ReactivePicker';
+import { defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from '../../../reactiveHelpers';
+import ParamEditorModal from '../ParamValueEditors/ParamEditorModal';
+import { isCalculationValue, defaultCalculationValue } from '../../../calcHelpers';
+import { chainNodeToShapeModule } from '../../../shapeModule';
+import type { ChainNodeData, ShapeModuleData, ShapeRings } from '../../../types';
+import { ConfigStoreContext } from '../../../configStoreHelpers';
+import { findLatticeCellAtPoint } from '../../../latticeCellIndex';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -25,7 +25,7 @@ type OpParam =
   | { name: string; label?: string; type: 'enum';   default: string; options: string[] }
   | { name: string; label?: string; type: 'bool';   default: boolean };
 
-import type { ReactiveValue } from './reactiveHelpers';
+import type { ReactiveValue } from '../../../reactiveHelpers';
 type RandomizerValue = { __type__: string; [key: string]: unknown };
 type OpParamValue = number | string | boolean | RandomizerValue | ReactiveValue;
 
@@ -870,7 +870,7 @@ export type ChainModulesPanelProps = {
   onClose: () => void;
   shapeEntries: { id: string; label: string }[];
   /** Full shape data keyed by ID: {geom: rings} for simple, {origin} for smart/module */
-  shapesFullData: Record<string, { id: string; label: string; shapeClass: string; geom?: number[][][]; origin?: import('./types').ShapeOriginData }>;
+  shapesFullData: Record<string, { id: string; label: string; shapeClass: string; geom?: number[][][]; origin?: import('../../../types').ShapeOriginData }>;
   onInsert: (polygons: number[][][][], label: string, dumb?: boolean, module?: ShapeModuleData, chainNode?: ChainNodeData) => void;
   selectedShapeIds: string[];
   /** Default cell source shape ID for bind_to_cell (e.g. last inserted lattice center ID) */
@@ -1206,7 +1206,7 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
         setEditError(data.error);
       } else if (data.polygons?.length > 0) {
         const module = dumb ? undefined : chainNodeToShapeModule(editChain);
-        const chainNode = dumb ? undefined : editChain as unknown as import('./types').ChainNodeData;
+        const chainNode = dumb ? undefined : editChain as unknown as import('../../../types').ChainNodeData;
         onUpdateModule?.(data.polygons, 'Shape Module', dumb, module, chainNode);
       }
     } catch (e) {
@@ -1265,7 +1265,7 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
 
       if (polygons && polygons.length > 0) {
         const module = dumb ? undefined : chainNodeToShapeModule(chainToSend);
-        const chainNode = dumb ? undefined : chainToSend as unknown as import('./types').ChainNodeData;
+        const chainNode = dumb ? undefined : chainToSend as unknown as import('../../../types').ChainNodeData;
         onInsert(polygons, 'Shape Module', dumb, module, chainNode);
       } else {
         setError('No geometry produced. Check that input shapes are selected and the operation is valid.');
