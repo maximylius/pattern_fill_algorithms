@@ -417,17 +417,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const shapeLayerGroupsRef = useRef<Map<string, any>>(new Map());
     const [currentShape, setCurrentShape] = useState<SvgPolygon | null>(null);
-    const [shapesPerLayer, setShapesPerLayer] = useState<Record<string, ShapesDict>>({});
-    const [undoStack, setUndoStack] = useState<UndoableAction[]>([]);
-    const [redoStack, setRedoStack] = useState<UndoableAction[]>([]);
-    // cleanRedoStack is called from many drawing-tool event handlers set up by useEffects whose
-    // dependency arrays omit it (mostly gated on shapeType alone) -- without this ref, a stale
-    // closure over `redoStack` from an earlier render could discard()/miss the wrong actions if
-    // the user did some undo/redo without the effect re-subscribing in between. Reading via ref
-    // makes cleanRedoStack's own identity irrelevant to staleness, matching the ref-read pattern
-    // already used throughout this file for the same reason (shapesRef, selectedShapeIdsRef, ...).
-    const redoStackRef = useRef(redoStack);
-    useEffect(() => { redoStackRef.current = redoStack; }, [redoStack]);
+    const shapesPerLayer = useEditorStore(s => s.shapesPerLayer);
+    const setShapesPerLayer = useEditorStore(s => s.setShapesPerLayer);
+    const undoStack = useEditorStore(s => s.undoStack);
+    const setUndoStack = useEditorStore(s => s.setUndoStack);
+    const redoStack = useEditorStore(s => s.redoStack);
+    const setRedoStack = useEditorStore(s => s.setRedoStack);
     const shapeType = useEditorStore(s => s.shapeType);
     const setShapeType = useEditorStore(s => s.setShapeType);
     // Visible fetch-error surface for P_Shapes' own API calls (buffer/simplify/skeleton/union/
@@ -524,7 +519,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 [id]: typeof fn === 'function' ? fn(prev[id] ?? {}) : fn,
             }));
         },
-        []
+        [setShapesPerLayer]
     );
 
     /** Returns the svg.js G for the active shapes layer, or the root Svg as fallback. */
@@ -1079,7 +1074,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     };
 
     const cleanRedoStack = () => {
-        for (const action of redoStackRef.current) {
+        for (const action of useEditorStore.getState().redoStack) {
             action.discard?.();
         }
         setRedoStack([]);

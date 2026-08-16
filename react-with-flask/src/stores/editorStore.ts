@@ -2,12 +2,20 @@
 //
 // Step 2: done. `view` and `tool` slices are fully wired into P_Shapes.tsx/ZoomInput.tsx.
 //
-// Step 3 (this file's `shapes` slice): scaffold only, same as Step 1 was for view/tool.
-// `shapesPerLayer`/`undoStack`/`redoStack` are defined and typed here but P_Shapes.tsx still
-// owns the real useState calls -- nothing reads or writes this slice yet, so it has zero effect
-// on current behavior. Wiring it in is its own follow-up pass: ~15 mutation call sites across
-// smart shapes, chain modules, and image layers, plus the undo/redo stack itself, so it needs to
-// go call-site by call-site rather than as one sweep. Two decisions already made for this slice:
+// Step 3 (this file's `shapes` slice): `shapesPerLayer`/`undoStack`/`redoStack`, wired into
+// P_Shapes.tsx. Deliberately a thin mirror of the useState API it replaced (raw state + a
+// functional setter each) rather than baking stack push/pop semantics into the store: undoStack
+// pushes/pops at the END, but redoStack pushes/pops at the FRONT (`[action, ...prev]`) -- an
+// asymmetry only visible by reading the actual undoLast/redoLast logic, so the actual stack
+// operations (pushUndoableAction, undoLast, redoLast, cleanRedoStack) stay in P_Shapes.tsx
+// exactly as they were, just reading/writing through the store instead of useState.
+//
+// `currentShape` was scaffolded here originally and then dropped: it turned out to hold the
+// live in-progress SVG.js drawing instance (not a shape ID as assumed while scaffolding),
+// already tightly coupled to its own ref for the same reason every canvas-interaction ref in
+// this file exists -- wrong fit for a global store, left as local state.
+//
+// Two decisions made along the way:
 //  - No snapshot-based undo middleware (e.g. zundo): the existing UndoableAction type
 //    (types.ts) already holds `undo`/`redo` closures per action -- that's a manual, not a
 //    snapshot, undo model, so nothing about switching the surrounding state to Zustand changes
@@ -21,7 +29,7 @@
 //    functional updates with a shallow top-level spread (`{ ...prev, [layerId]: ... }`), never a
 //    deep in-place mutation, so immer wasn't actually buying anything here anyway.
 import { create } from 'zustand';
-import type { ShapeId, ShapesDict, UndoableAction } from '../types';
+import type { ShapesDict, UndoableAction } from '../types';
 
 export type OutlineTool = 'freehand' | 'click-poly';
 export type BrushTool = 'draw-brush' | 'click-brush';
@@ -49,29 +57,18 @@ interface ToolSlice {
     setVectorPathTool: (tool: VectorPathTool) => void;
 }
 
-// Not yet wired into P_Shapes.tsx -- see the Step 3 note at the top of this file. Kept here,
-// fully typed, so the eventual migration is a call-site-by-call-site swap rather than a
-// from-scratch design pass.
 interface ShapesSlice {
     shapesPerLayer: Record<string, ShapesDict>;
-    currentShape: ShapeId | null;
     undoStack: UndoableAction[];
     redoStack: UndoableAction[];
     setShapesPerLayer: (value: Record<string, ShapesDict> | ((prev: Record<string, ShapesDict>) => Record<string, ShapesDict>)) => void;
-    setCurrentShape: (id: ShapeId | null) => void;
-    pushUndo: (action: UndoableAction) => void;
-    /** Pops the top undo action and pushes it onto the redo stack -- does NOT call action.undo()
-     *  itself, since that's a side effect the caller (which has the actual shape-mutation logic)
-     *  must run against its own current state, not something this store can do generically. */
-    popUndo: () => UndoableAction | undefined;
-    /** Mirror of popUndo for the redo direction. */
-    popRedo: () => UndoableAction | undefined;
-    clearRedo: () => void;
+    setUndoStack: (value: UndoableAction[] | ((prev: UndoableAction[]) => UndoableAction[])) => void;
+    setRedoStack: (value: UndoableAction[] | ((prev: UndoableAction[]) => UndoableAction[])) => void;
 }
 
 export type EditorStore = ViewSlice & ToolSlice & ShapesSlice;
 
-export const useEditorStore = create<EditorStore>((set, get) => ({
+export const useEditorStore = create<EditorStore>((set) => ({
     zoom: 4,
     viewBoxCenter: { x: 0, y: 0 },
     isPanning: false,
@@ -95,36 +92,15 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     setVectorPathTool: (vectorPathTool) => set({ vectorPathTool }),
 
     shapesPerLayer: {},
-    currentShape: null,
     undoStack: [],
     redoStack: [],
     setShapesPerLayer: (value) => set((state) => ({
         shapesPerLayer: typeof value === 'function' ? value(state.shapesPerLayer) : value,
     })),
-    setCurrentShape: (currentShape) => set({ currentShape }),
-    pushUndo: (action) => set((state) => ({
-        undoStack: [...state.undoStack, action],
-        redoStack: [],
+    setUndoStack: (value) => set((state) => ({
+        undoStack: typeof value === 'function' ? value(state.undoStack) : value,
     })),
-    popUndo: () => {
-        const stack = get().undoStack;
-        const action = stack[stack.length - 1];
-        if (!action) return undefined;
-        set((state) => ({
-            undoStack: state.undoStack.slice(0, -1),
-            redoStack: [...state.redoStack, action],
-        }));
-        return action;
-    },
-    popRedo: () => {
-        const stack = get().redoStack;
-        const action = stack[stack.length - 1];
-        if (!action) return undefined;
-        set((state) => ({
-            redoStack: state.redoStack.slice(0, -1),
-            undoStack: [...state.undoStack, action],
-        }));
-        return action;
-    },
-    clearRedo: () => set({ redoStack: [] }),
+    setRedoStack: (value) => set((state) => ({
+        redoStack: typeof value === 'function' ? value(state.redoStack) : value,
+    })),
 }));

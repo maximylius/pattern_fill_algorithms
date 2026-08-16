@@ -52,10 +52,10 @@ not here. Numbering (`section.item`) never changes, even as items move between f
     (drawing tools, undo/redo), so this is a meaningful regression check, not just a compile check.
     This closes out the `view` and `tool` slices scaffolded in Step 1 — every field in
     `editorStore.ts` is now actually wired in.
-  - **Step 3 (full migration) — scaffolded, not wired.** `shapesPerLayer`, `currentShape`,
-    `undoStack`/`redoStack` added to `editorStore.ts` (same scaffold-first approach as Step 1),
-    fully typed but `P_Shapes.tsx` still owns the real `useState` calls — zero effect on current
-    behavior yet. Two decisions made while scaffolding:
+  - **Step 3 (full migration) — `shapesPerLayer`/`undoStack`/`redoStack` wired in.**
+    `shapesPerLayer`, `undoStack`, `redoStack` all now live in `editorStore.ts` and are read/
+    written from `P_Shapes.tsx` through it. Two decisions made while scaffolding (kept, still
+    correct once wired in):
     - **No snapshot-based undo middleware** (e.g. `zundo`). The existing `UndoableAction` type
       (`types.ts`) already holds `undo`/`redo` closures per action — that's a manual, not a
       snapshot, undo model already, so switching the surrounding state to Zustand doesn't change
@@ -68,10 +68,32 @@ not here. Numbering (`section.item`) never changes, even as items move between f
       for the full explanation). Matches how `setShapesPerLayer` already updates it today anyway:
       plain functional updates with a shallow top-level spread, never a deep in-place mutation —
       immer wasn't buying anything here. `zoom`/`tool` slices don't need it either (flat state).
-    Wiring this slice in (~15 mutation call sites across smart shapes, chain modules, image layers,
-    plus the undo/redo stack itself) is its own follow-up pass, going call-site by call-site rather
-    than as one sweep, given the blast radius. Component decomposition
-    (LeftToolbar/MainCanvas/LayerSidebar) comes after that.
+    A second surprise surfaced while actually wiring rather than scaffolding: `redoStack` isn't a
+    plain mirror-image of `undoStack` — it pushes/pops at the **front** (`[action, ...prev]`),
+    while `undoStack` pushes/pops at the **end**, an asymmetry only visible by reading
+    `undoLast`/`redoLast` directly. Rather than bake stack semantics into the store (which the
+    original scaffold's `pushUndo`/`popUndo`/`popRedo` design had started to do, incorrectly), the
+    store now just mirrors the old `useState` API exactly (raw state + a functional setter each),
+    and the actual stack operations (`pushUndoableAction`, `undoLast`, `redoLast`,
+    `cleanRedoStack`) stayed in `P_Shapes.tsx` untouched — a mechanical swap of the storage layer,
+    not a logic rewrite. Also dropped `currentShape` from the slice: it turned out to hold the
+    live in-progress SVG.js drawing instance (not a shape ID as assumed while scaffolding),
+    already tightly ref-coupled for the same reason every canvas-interaction ref in this file is —
+    wrong fit for a global store, left as local state. The `redoStackRef` mirror (existed to dodge
+    stale closures in `cleanRedoStack`) was deleted the same way `viewBoxCenterRef` was in the
+    view-slice migration — its one call site now reads `useEditorStore.getState().redoStack`
+    directly. Verified: `tsc`/`eslint` clean (no new warnings after adding the one missing
+    `setShapesPerLayer` dep to `setShapes`'s `useCallback`), all 3 committed Playwright specs pass,
+    plus a throwaway probe (deleted after use) specifically exercising multi-step undo **and**
+    redo across two shapes plus a new action after redo (front-push/front-pop `redoStack`
+    semantics, and the "new action after redo clears an already-empty redo stack without
+    erroring" edge case) — this was the highest-blast-radius change of the whole migration so far,
+    so it got the most scrutiny.
+    `shapesPerLayer`'s remaining smart-shape/chain-module/image-layer mutation call sites already
+    flow through the same `setShapes`/`setShapesPerLayer` funnel, so no further call-site-by-
+    call-site work is needed for this slice specifically.
+  - **Step 3, remaining** — component decomposition (LeftToolbar/MainCanvas/LayerSidebar consuming
+    the store directly) is the only piece of the original 4-point plan not yet done.
 
 - the bbox helper effecively manipulate the svg object of a module but they dont chain the command to the module defintion. Or maybe i just cant reopen the module defintion - it should work when selecting its currently only openeing the props panel just as it would be a dump shape but it would be nice to open the module panel here again. Maybe its just the fact that i dont see the module chain that i dont see that it actually works.
 - new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.
