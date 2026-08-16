@@ -23,6 +23,15 @@ export type StencilResult = {
   }>;
 };
 
+/** Minimal shape of a shapes layer, for the target-layer picker -- just enough to label a
+ * dropdown option, not the full `ShapesLayerMeta` from useUnifiedLayers.ts. */
+export type ShapesLayerOption = { id: string; name: string };
+
+/** Sentinel passed as `targetLayerId` to `onCreateShapesFromStencilLayers`/`onUseDetectedCandidate`
+ * meaning "create a new shapes layer first, then target that" -- resolved by the caller (P_Shapes.tsx),
+ * which is the only place that knows how to actually create one (`uniAddShapesLayer`). */
+export const NEW_LAYER_SENTINEL = '__new__';
+
 interface Props {
   selectedLayer: ImageLayer | null;
   selectedId: string | null;
@@ -30,17 +39,24 @@ interface Props {
   onLoadFromImageEl: (img: HTMLImageElement, fileName?: string) => void;
   onLoadFromUrl: (url: string) => void;
   onAddColorScoreLayer: (b64Image: string) => void;
+  /** Existing SHAPES layers (not image layers) to offer in the "Insert into" target-layer picker,
+   * shared by both Extract Stencil Layers and Detect Pattern's "Use this candidate". */
+  shapesLayers: ShapesLayerOption[];
   /** Turns the JSON returned by /api/image/infer-stencil-layers into real shapes on the canvas,
-   * positioned/scaled to match this image layer's current svgX/svgY/svgW/svgH placement. */
-  onCreateShapesFromStencilLayers?: (layer: ImageLayer, stencilData: StencilResult) => void;
+   * positioned/scaled to match this image layer's current svgX/svgY/svgW/svgH placement.
+   * `targetLayerId` is either an existing shapes-layer id from `shapesLayers`, or
+   * `NEW_LAYER_SENTINEL` to create a fresh one first. */
+  onCreateShapesFromStencilLayers?: (layer: ImageLayer, stencilData: StencilResult, targetLayerId: string) => void;
   /** "Use this candidate" on a Detect Pattern result -- opens the existing lattice-insert flow
    * pre-filled from the candidate's detected geometry (see P_Shapes.tsx's
-   * `handleUseDetectedCandidate`/`candidateToLatticeSelection` for exactly what's mapped). */
-  onUseDetectedCandidate?: (candidate: DetectCandidate) => void;
+   * `handleUseDetectedCandidate`/`candidateToLatticeSelection` for exactly what's mapped).
+   * `targetLayerId` is either an existing shapes-layer id from `shapesLayers`, or
+   * `NEW_LAYER_SENTINEL` to create a fresh one first. */
+  onUseDetectedCandidate?: (candidate: DetectCandidate, targetLayerId: string) => void;
 }
 
 export default function ImageFiltersPanel({
-  selectedLayer, selectedId,
+  selectedLayer, selectedId, shapesLayers,
   onApplyFilter, onLoadFromImageEl, onLoadFromUrl, onAddColorScoreLayer,
   onCreateShapesFromStencilLayers, onUseDetectedCandidate,
 }: Props) {
@@ -55,6 +71,21 @@ export default function ImageFiltersPanel({
   const [stencilNumColors, setStencilNumColors] = useState(4);
   const [stencilMinArea, setStencilMinArea] = useState(150);
   const [stencilMode, setStencilMode] = useState<'overlap' | 'jigsaw'>('overlap');
+  // Target shapes layer for both Extract Stencil Layers and Detect Pattern's "Use this
+  // candidate" -- shared by the two tools since both insert into "an existing or a new shape
+  // layer" per the same request. Defaults to the first existing shapes layer if any, else
+  // "+ New Layer"; re-defaults whenever the available layers go from none to some (e.g. first
+  // layer ever created) so a stale NEW_LAYER_SENTINEL choice doesn't linger once a real option
+  // exists -- but otherwise leaves the user's own choice alone, including across layer-list
+  // changes made elsewhere in the app while this panel stays open.
+  const [targetLayerId, setTargetLayerId] = useState<string>(shapesLayers[0]?.id ?? NEW_LAYER_SENTINEL);
+  const prevHadShapesLayers = useRef(shapesLayers.length > 0);
+  if (!prevHadShapesLayers.current && shapesLayers.length > 0) {
+    prevHadShapesLayers.current = true;
+    if (targetLayerId === NEW_LAYER_SENTINEL) setTargetLayerId(shapesLayers[0].id);
+  } else if (shapesLayers.length === 0) {
+    prevHadShapesLayers.current = false;
+  }
   // Filter params
   const [threshold,  setThreshold]  = useState(128);
   const [brightness, setBrightness] = useState(0);
@@ -142,7 +173,7 @@ export default function ImageFiltersPanel({
         const stencilData = data as StencilResult;
         const polyCount = stencilData.layers.reduce((n, l) => n + l.polygons.length, 0);
         setStencilInfo({ total_layers: stencilData.metadata.total_layers, polygons: polyCount });
-        onCreateShapesFromStencilLayers?.(selectedLayer, stencilData);
+        onCreateShapesFromStencilLayers?.(selectedLayer, stencilData, targetLayerId);
       }
     } catch (e) {
       setStencilError(String(e));
@@ -247,6 +278,14 @@ export default function ImageFiltersPanel({
       {!selectedId && <div className="text-muted" style={{ fontSize: '0.68rem' }}>Select a layer first.</div>}
 
       {sec('Detect / Extract')}
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Insert into</span>
+        <Form.Select size="sm" value={targetLayerId} onChange={e => setTargetLayerId(e.target.value)}
+          style={{ fontSize: '0.65rem' }}>
+          {shapesLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+          <option value={NEW_LAYER_SENTINEL}>+ New Layer</option>
+        </Form.Select>
+      </div>
       <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
         disabled={detecting || !selectedLayer?.dataUrl}
         onClick={runDetectPattern}>
@@ -268,7 +307,7 @@ export default function ImageFiltersPanel({
               </span>
               {onUseDetectedCandidate && (
                 <Button size="sm" variant="outline-primary" style={{ fontSize: '0.6rem', padding: '1px 5px', flexShrink: 0 }}
-                  onClick={() => onUseDetectedCandidate(c)}>
+                  onClick={() => onUseDetectedCandidate(c, targetLayerId)}>
                   Use
                 </Button>
               )}

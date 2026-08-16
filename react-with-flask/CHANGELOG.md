@@ -1,5 +1,69 @@
 # Changelog
 
+**Extract Stencil Layers / Detect Pattern: undo support + target-layer picker.** Two direct
+follow-ups on the roadmap freeform notes about the two new image-analysis tools: "the current
+rough estimation place the infer stencil stuff in a way that is not undo-able" and "both new
+tools need an option into which of the existing or a into a new shape layer their shapes shall
+be inserted."
+
+**Undo**: `insertStencilLayers()` (`P_Shapes.tsx`) previously called `createShapes(..., 'action')`
+once per color layer inside its loop — each call already pushed its own `CREATE_SHAPES` undo
+entry (so it wasn't literally un-undoable), but a multi-color extraction landed as N separate
+undo steps, meaning Ctrl+Z only peeled off the last color instead of reverting the whole batch in
+one press, which is what "not undo-able" was really pointing at (compare `insertSmartShape`/
+`handleInsertLatticeAsDumbShapes`, which already insert their whole result via one `createShapes`
+call). Fixed by restructuring the loop to build every color layer's SVG shape and `ShapeObjItem`
+first, then make exactly ONE `createShapes(..., shapeObjArr, 'action', targetLayerId, true)` call
+at the end covering all of them — `createShapes`'s own batching (one `CREATE_SHAPES` undo entry
+per call, for however many items are in `shapeObjArr`) now does the rest for free. Label
+uniquing was adjusted to track `usedLabels` locally across the loop (previously re-read
+`shapesRef.current` after each per-color insert, which would've gone stale between iterations of
+a single batched call).
+
+**Target-layer picker**: added an "Insert into" dropdown to `ImageFiltersPanel.tsx`'s "Detect /
+Extract" section, shared by both Extract Stencil Layers and Detect Pattern's "Use this candidate"
+— lists existing SHAPES layers only (filters out image layers, reusing the same
+`shapesLayerOptions` `useMemo` `P_Shapes.tsx` already computes for `CreatePatternPanel`'s output-
+layer dropdown) plus a "+ New Layer" option (`NEW_LAYER_SENTINEL` export). `ImageFiltersPanel`
+gained a required `shapesLayers: ShapesLayerOption[]` prop (P_Shapes.tsx wasn't passing its
+`uniLayers`-derived layer list down before this) and both insert callbacks now carry a
+`targetLayerId: string` argument. On the `P_Shapes.tsx` side: `insertStencilLayers()` gained an
+optional `targetLayerIdOverride` param; `handleInsertLatticeAsDumbShapes()` (the function the
+"Use this candidate" → Lattice-panel-prefill → Insert flow eventually calls) gained the same.
+Since "Use this candidate" only pre-fills the Lattice tab and opens it (the actual insert happens
+later when the user clicks Insert Center/Insert Lattice in the generic Lattice panel, which is
+also used for lattice inserts unrelated to Detect Pattern), the chosen target layer is stashed in
+a new `candidateInsertTargetLayerIdRef` — set by `handleUseDetectedCandidate`, read-and-cleared by
+`handleInsertCenterElementCb`/`handleInsertLatticeCb` the moment an insert actually fires, so it
+never leaks into a later, unrelated lattice insert done through the normal panel UI. Picking
+"+ New Layer" calls the existing `uniAddShapesLayer()` (same one the shapes-layer "+" button
+uses) up front in `P_Shapes.tsx`'s `ImageFiltersPanel` callbacks, then passes the freshly-created
+id down as the override. Because the SVG group for a brand-new layer is normally created by a
+`useEffect` keyed on `uniLayers` (so it wouldn't exist yet in the same synchronous tick as
+`uniAddShapesLayer()`'s return), added `getOrCreateShapeLayerGroup()` — creates the group
+immediately if the effect hasn't caught up yet (mirrors that effect's own group-creation code
+exactly, so the later effect pass is a no-op), used by both `insertStencilLayers` and
+`handleInsertLatticeAsDumbShapes` whenever an explicit target override is given.
+
+**Verification**: no Playwright/browser-automation tool was available in this environment
+(checked the deferred-tool search first), so this was verified via `npx tsc --noEmit` (still
+exactly the 4 pre-existing baseline errors, 2 in `utils/line-polygon.ts` + 2 in
+`SmartShapeForm.tsx`, neither touched) and `npx eslint` on both touched files (`P_Shapes.tsx`,
+`ImageFiltersPanel.tsx` — identical pre-existing baseline: 13 warnings in `P_Shapes.tsx`, 2
+pre-existing errors + 0 new in `ImageFiltersPanel.tsx`, confirmed by diffing against a
+`git stash`-based baseline run) plus a full code trace of both flows (stencil-loop batching →
+single `createShapes` call → single undo entry; dropdown selection → `targetLayerId`/
+`NEW_LAYER_SENTINEL` → resolved layer id → threaded through to the actual SVG-group/`createShapes`
+call in both `insertStencilLayers` and the lattice-insert path). A real click-through (extract
+into a specific non-active layer, confirm placement, Ctrl+Z the whole batch) is still worth doing
+manually.
+
+**Note**: this session ran alongside another concurrent agent editing the same file
+(`P_Shapes.tsx`, a Split Path finalize-condition fix — see the entry below) — several of this
+change's edits were silently overwritten mid-session by the other agent's un-coordinated writes
+and had to be redone from a fresh read; the final diff was checked file-by-file against `git diff`
+immediately before committing to confirm only this change's own lines are included.
+
 **Roadmap "Vector Path / Split Path / Brush system": fixed Split Path not firing at all, added split-naming scheme.**
 Direct user report: "the split path tool does not yet seem to do anything. i expect it to split
 the path when using the line tool." — filed right after the dedicated `splitPathMode` toggle

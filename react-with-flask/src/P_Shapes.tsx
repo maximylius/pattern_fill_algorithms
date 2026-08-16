@@ -30,7 +30,7 @@ import { findLatticeCellAtPoint } from './latticeCellIndex';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
 import CutOverlay from './CutOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
-import ImageFiltersPanel, { type DetectCandidate } from './components/P_Shapes/ImageFiltersPanel';
+import ImageFiltersPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/ImageFiltersPanel';
 import UnifiedLayersPanel from './components/UnifiedLayersPanel';
 import { useUnifiedLayers, type ImageLayerEntry } from './hooks/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
@@ -526,6 +526,27 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const getActiveContainer = () =>
         shapeLayerGroupsRef.current.get(uniActiveIdRef.current) ?? drawInstance.current!;
 
+    /** Returns the svg.js G for a specific shapes layer, creating it on the spot if the
+     *  layer-group-sync effect (keyed on `uniLayers`) hasn't run yet for it -- needed when a
+     *  caller targets a layer that was just created synchronously in the same tick (e.g.
+     *  "+ New Layer" in a target-layer picker calling uniAddShapesLayer() then immediately
+     *  inserting into it), since that effect only creates the actual SVG group after React
+     *  commits the new `uniLayers` entry. Mirrors that effect's own group-creation code exactly
+     *  so the eventual effect pass is a no-op (group already exists, `groups.has()` is true). */
+    const getOrCreateShapeLayerGroup = (layerId: string) => {
+        const groups = shapeLayerGroupsRef.current;
+        const existing = groups.get(layerId);
+        if (existing) return existing;
+        if (!drawInstance.current) return getActiveContainer();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const g = (drawInstance.current as any).group();
+        g.attr('id', `shapes-layer-${layerId}`);
+        g.node.classList.add('shapes-layer');
+        g.node.style.setProperty('--layer-opacity', '1');
+        groups.set(layerId, g);
+        return g;
+    };
+
     const [vertexRemovalRadius, setVertexRemovalRadius] = useState(20);
     const [substractMode, setSubstractMode] = useState(false);
     /** Split Path mode -- a dedicated 4th toggle alongside Add/Substract/Erase (not a variant of
@@ -643,6 +664,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // One-shot request to pre-select a lattice type (+ args) in LatticeElementForm, e.g. from
     // Detect Pattern's "Use this candidate" action -- see handleUseDetectedCandidate below.
     const [pendingLatticeSelection, setPendingLatticeSelection] = useState<{ name: string; args?: Record<string, unknown> } | null>(null);
+    // Target shapes layer for the next lattice insert triggered by "Use this candidate" (Detect
+    // Pattern), set from ImageFiltersPanel's target-layer picker. A ref (not state) since it's
+    // read from inside handleInsertCenterElementCb/handleInsertLatticeCb, which intentionally
+    // stay stable (empty deps) -- consumed and cleared the moment an insert actually happens, so
+    // it never leaks into an unrelated, later lattice insert done through the normal panel UI.
+    const candidateInsertTargetLayerIdRef = useRef<string | undefined>(undefined);
     const [preGeneratedLattices, setPreGeneratedLattices] = useState<Record<string, { polygons: number[][][][]; centered_index: number }>>({});
     /** Grouped dumb shapes whose parts should all move together on body-drag */
     const [unlockedGroupIds, setUnlockedGroupIds] = useState<Set<ShapeId>>(new Set());
@@ -4222,7 +4249,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setViewBoxCenter({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
     };
 
-    const handleInsertLatticeAsDumbShapes = (polygons: number[][][][], latticeName: string, centerOnly?: boolean, cellPositions?: [number, number, number][]) => {
+    const handleInsertLatticeAsDumbShapes = (polygons: number[][][][], latticeName: string, centerOnly?: boolean, cellPositions?: [number, number, number][], targetLayerIdOverride?: string) => {
         if (!drawInstance.current) return;
 
         const baseLabel = centerOnly
@@ -4245,7 +4272,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         }));
 
         const id = `shape_${Date.now()}`;
-        const shapeInstance = createSvgShape(getActiveContainer(), combinedShapeRings);
+        const container = targetLayerIdOverride ? getOrCreateShapeLayerGroup(targetLayerIdOverride) : getActiveContainer();
+        const shapeInstance = createSvgShape(container, combinedShapeRings);
         (shapeInstance.node as SVGElement).classList.add('lattice-shape');
         if (toInsertPositions && toInsertPositions.length === combinedShapeRings.length) {
             latticeCellPositionsByShapeIdRef.current[id] = toInsertPositions;
@@ -4265,7 +4293,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
         if (shapeObjArr.length > 0) {
             const syntheticEvent = new MouseEvent('click');
-            createShapes(syntheticEvent, shapeObjArr, 'action');
+            createShapes(syntheticEvent, shapeObjArr, 'action', targetLayerIdOverride);
             if (centerOnly) setLastLatticeCenterId(id);
             else setLastLatticeId(id);
         }
@@ -5175,12 +5203,16 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     }, []);
 
     const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => {
-        handleInsertLatticeAsDumbShapes(polygons, latticeName, true, cellPositions);
+        const targetLayerId = candidateInsertTargetLayerIdRef.current;
+        candidateInsertTargetLayerIdRef.current = undefined;
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, true, cellPositions, targetLayerId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => {
-        handleInsertLatticeAsDumbShapes(polygons, latticeName, false, cellPositions);
+        const targetLayerId = candidateInsertTargetLayerIdRef.current;
+        candidateInsertTargetLayerIdRef.current = undefined;
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, false, cellPositions, targetLayerId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -5308,16 +5340,23 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const insertStencilLayers = (imgLayer: ImageLayerEntry, stencilData: {
         metadata: { canvas_width: number; canvas_height: number };
         layers: Array<{ stack_order: number; hex_color: string; polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }> }>;
-    }) => {
+    }, targetLayerIdOverride?: string) => {
         if (!drawInstance.current) return;
         const { canvas_width, canvas_height } = stencilData.metadata;
         if (!canvas_width || !canvas_height) return;
         const scaleX = imgLayer.svgW / canvas_width;
         const scaleY = imgLayer.svgH / canvas_height;
-        const targetLayerId = uniActiveIdRef.current;
-        const container = shapeLayerGroupsRef.current.get(targetLayerId) ?? getActiveContainer();
+        const targetLayerId = targetLayerIdOverride ?? uniActiveIdRef.current;
+        const container = targetLayerIdOverride ? getOrCreateShapeLayerGroup(targetLayerId) : getActiveContainer();
 
         const sortedLayers = [...stencilData.layers].sort((a, b) => a.stack_order - b.stack_order);
+        // Build every color layer's shape first, then insert them all via ONE createShapes call
+        // below -- createShapes pushes a single CREATE_SHAPES undo entry per call covering every
+        // item in its shapeObjArr, so batching here (instead of the previous per-color
+        // createShapes call in this loop) is what makes the whole stencil-extraction result
+        // undo/redo as one Ctrl+Z step rather than one step per color layer.
+        const shapeObjArr: ShapeObjItem[] = [];
+        const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
         for (const sl of sortedLayers) {
             const toCanvasPoints = (points: [number, number][]) =>
                 points.map(([x, y]) => [imgLayer.svgX + x * scaleX, imgLayer.svgY + y * scaleY] as Point);
@@ -5342,8 +5381,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             (inst.node as SVGElement).classList.add('dumb-shape');
             (inst.node as SVGElement).setAttribute('fill', sl.hex_color);
             (inst.node as SVGElement).setAttribute('fill-rule', 'nonzero');
-            const uniqueLabel = nextShapeLabel(`Stencil ${sl.hex_color}`, Object.values(shapesRef.current).map(s => s.label ?? ''));
-            createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'dumb-shape', id: '', label: uniqueLabel }], 'action', targetLayerId, true);
+            const uniqueLabel = nextShapeLabel(`Stencil ${sl.hex_color}`, usedLabels);
+            usedLabels.push(uniqueLabel);
+            shapeObjArr.push({ shapeInstance: inst, shapeClass: 'dumb-shape', id: '', label: uniqueLabel });
+        }
+        if (shapeObjArr.length > 0) {
+            createShapes(new MouseEvent('click'), shapeObjArr, 'action', targetLayerId, true);
         }
     };
 
@@ -5358,7 +5401,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
      *  Lattice" maps onto 'Hexagon Lattice' by name only: that generator's params (rings/radius
      *  based, not edge-vector based) don't correspond to v1/v2 in any direct way, so only the
      *  TYPE is pre-selected there and cell size is left for the user to dial in manually. */
-    const handleUseDetectedCandidate = (candidate: DetectCandidate) => {
+    const handleUseDetectedCandidate = (candidate: DetectCandidate, targetLayerId?: string) => {
+        candidateInsertTargetLayerIdRef.current = targetLayerId;
         const rotation = Math.atan2(candidate.v1[1], candidate.v1[0]) * 180 / Math.PI;
         const isHex = candidate.lattice_type.startsWith('Hexagonal');
         setPendingLatticeSelection(isHex
@@ -6322,8 +6366,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     <ImageFiltersPanel
                         selectedLayer={activeImageLayer}
                         selectedId={isImageMode ? uniActiveId : null}
-                        onCreateShapesFromStencilLayers={(layer, data) => insertStencilLayers(layer as ImageLayerEntry, data)}
-                        onUseDetectedCandidate={handleUseDetectedCandidate}
+                        shapesLayers={shapesLayerOptions}
+                        onCreateShapesFromStencilLayers={(layer, data, targetLayerId) =>
+                            insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
+                        onUseDetectedCandidate={(candidate, targetLayerId) =>
+                            handleUseDetectedCandidate(candidate, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
                         onApplyFilter={uniApplyFilter}
                         onLoadFromImageEl={(img, fileName) => {
                             // Cover the current shapes (lattice) bounding box if shapes exist
