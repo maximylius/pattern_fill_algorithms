@@ -2,9 +2,9 @@ import { useState, useEffect, memo } from 'react';
 import { Button, Form, InputGroup } from 'react-bootstrap';
 import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
-import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './components/P_Shapes/SmartShape/SmartShapeForm';
-import type { LinePenOptions, LineStyleOptions } from './components/P_Shapes/utils/line-polygon';
-import type { Point, ShapeStyleOverride } from './types';
+import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from '../SmartShape/SmartShapeForm';
+import type { LinePenOptions, LineStyleOptions } from '../utils/line-polygon';
+import type { Point, ShapeStyleOverride } from '../../../types';
 
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'custom';

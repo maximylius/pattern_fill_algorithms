@@ -9,7 +9,7 @@ import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeP
 import { prepareArgsForApi } from './parameterHelpers';
 import CombinationPanel, { type CombinationOp } from './components/P_Shapes/VectorShape/CombinationPanel';
 import ChainModulesPanel from './components/P_Shapes/ChainModule/ChainModulesPanel';
-import ShapePropsPanel from './ShapePropsPanel';
+import ShapePropsPanel from './components/P_Shapes/SidePanel/ShapePropsPanel';
 import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeElementPanel';
 import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
