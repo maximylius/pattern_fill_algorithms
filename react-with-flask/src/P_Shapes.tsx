@@ -5,7 +5,7 @@ import type { Svg } from '@svgdotjs/svg.js';
 import '@svgdotjs/svg.draw.js';
 import { Col } from 'react-bootstrap';
 import { CgSmartphoneChip } from 'react-icons/cg';
-import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker } from './SmartShapeForm';
+import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './SmartShapeForm';
 import { prepareArgsForApi } from './parameterHelpers';
 import CombinationPanel, { type CombinationOp } from './CombinationPanel';
 import ShapeModulePanel from './ChainModulesPanel';
@@ -29,6 +29,7 @@ import RingOverlay from './RingOverlay';
 import { findLatticeCellAtPoint } from './latticeCellIndex';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
 import CutOverlay from './CutOverlay';
+import RingHandleOverlay from './RingHandleOverlay';
 import SvgImageLayers from './components/SvgImageLayers';
 import ImageFiltersPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/ImageFiltersPanel';
 import UnifiedLayersPanel from './components/UnifiedLayersPanel';
@@ -744,6 +745,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // 0.3) — reported up via onCutMarkersChange, rendered by CutOverlay. null when the form is
     // closed, editing an insert (not an already-placed shape), or the shape has < 2 cut boundaries.
     const [cutMarkers, setCutMarkers] = useState<CutMarker[] | null>(null);
+    // Draggable ring-radius handles + "+" add-cut/add-ring buttons for the currently-open
+    // SmartShapeForm in 'update' mode (ROADMAP 0.3, "improved handles" remaining pieces) —
+    // reported up via onRingMarkersChange/onAddMarkersChange, rendered by RingHandleOverlay. null
+    // under the same conditions as cutMarkers above (form closed, insert mode, or arg not present).
+    const [ringMarkers, setRingMarkers] = useState<RingMarker[] | null>(null);
+    const [addMarkers, setAddMarkers] = useState<AddMarker[] | null>(null);
     // Draggable curvature handle for the currently-open LatticeElementForm — reported up via
     // onCurvatureHandleChange, rendered by CurvatureHandleOverlay. null when the form is closed,
     // the lattice type has no curvature param, auto_curvature is on, or nothing's built yet.
@@ -6693,6 +6700,16 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             markers={cutMarkers}
                         />
                     )}
+                    {/* Draggable ring-radius handles + "+" add-cut/add-ring buttons (ROADMAP 0.3,
+                        remaining "improved handles" pieces) — rendered last, same foreground
+                        reasoning as CutOverlay above. */}
+                    {svgIsReady && drawInstance.current && (ringMarkers || addMarkers) && (
+                        <RingHandleOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            ringMarkers={ringMarkers}
+                            addMarkers={addMarkers}
+                        />
+                    )}
                 </div>
                 {/* Footer */}
                 <ShapeFooter
@@ -6798,6 +6815,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                                 viewBoxCenter={viewBoxCenter}
                                                 onOffsetMarkersChange={setOffsetMarkers}
                                                 onCutMarkersChange={setCutMarkers}
+                                                onRingMarkersChange={setRingMarkers}
+                                                onAddMarkersChange={setAddMarkers}
                                                 selectedLineOrigin={(() => {
                                                     if (selectedShapeIds.length !== 1) return undefined;
                                                     const rec = shapes[selectedShapeIds[0][0]];
@@ -6905,6 +6924,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                         collapsed={latticePanelCollapsed}
                                         setCollapsed={setLatticePanelCollapsed}
                                         preloadedLatticesData={preloadedLatticesData}
+                                        shapeEntries={loadedShapeEntries}
+                                        shapesFullData={shapesDataForPattern}
                                         onUpdate={handleLatticeUpdate}
                                         onInsertCenterElement={handleInsertCenterElementCb}
                                         onInsertLattice={handleInsertLatticeCb}

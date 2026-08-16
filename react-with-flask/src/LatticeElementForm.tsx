@@ -8,11 +8,33 @@ import { perfFetch } from './utils/perf';
 export type LatticeParams = ParamInfo[];
 export type LatticesData = Record<string, LatticeParams>;
 
+/** Minimal entry describing an existing on-canvas shape, for the face-element picker below —
+ *  same {id, label} shape ChainModulesPanel's ShapeSelector consumes. */
+export type FaceElementShapeEntry = { id: string; label: string };
+
+/** Full shape data needed to send a shape to /api/create-pattern as a face element — same shape
+ *  ShapeModulePanel's `shapesFullData` prop and CreatePatternPanel's `PatternShapeEntry` use. */
+export type FaceElementShapeData = {
+    id: string;
+    label: string;
+    shapeClass: string;
+    geom?: number[][][];
+    origin?: unknown;
+};
+
 type LatticeElementFormProps = {
     onClose?: () => void;
     onUpdate: (latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number; polygons?: number[][][][]; centered_index?: number; cell_positions?: [number, number, number][] }) => void;
     onInsertCenterElement?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => void;
     onInsertLattice?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => void;
+    /** All shapes currently on the canvas, for the "use an existing shape as the lattice's cell
+     *  content" picker (roadmap 2.32) -- listing follows the same {id,label} convention
+     *  ChainModulesPanel's ShapeSelector uses. */
+    shapeEntries?: FaceElementShapeEntry[];
+    /** Full per-id shape data (geometry or module/smart-shape origin) for whichever shape is
+     *  picked in that selector -- same shape ShapeModulePanel/CreatePatternPanel already send to
+     *  /api/create-pattern. Only the selected entry is actually used. */
+    shapesFullData?: Record<string, FaceElementShapeData>;
     /** Pre-fetched data — skips network requests when provided */
     preloadedLatticesData?: LatticesData;
     /** Called whenever the draggable curvature handle's position/value changes (or it stops
@@ -58,8 +80,12 @@ function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
 }
 
-export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
+export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, shapeEntries, shapesFullData, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
     const [anchorPickPending, setAnchorPickPending] = useState(false);
+    // roadmap 2.32 -- "use an existing shape as the lattice's cell content" picker + insert
+    const [faceElementId, setFaceElementId] = useState('');
+    const [isBuildingPattern, setIsBuildingPattern] = useState(false);
+    const [patternError, setPatternError] = useState<string | null>(null);
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
     const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -253,6 +279,57 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                     handleUpdate();
                 }
             });
+    };
+
+    /** Project the currently-picked existing shape into every cell of the just-built lattice
+     *  preview, via the same /api/create-pattern endpoint CreatePatternPanel/ShapeModulePanel
+     *  already use for face-element projection -- no new backend route needed. The lattice side
+     *  is synthesized in-memory from `lastPolygons` (already in the same rings-per-polygon /
+     *  SHAPE_SCALE convention as an on-canvas shape's `geom`, per api.py's generate-lattice
+     *  response) rather than requiring the lattice to already be inserted as a real canvas shape
+     *  first. Result is handed to the existing onInsertLattice callback, same as "Insert Lattice
+     *  Dumb", so it lands on canvas through the same insertion path. */
+    const handleInsertAsPattern = () => {
+        if (!lastPolygons || lastPolygons.length === 0 || !faceElementId || !onInsertLattice) return;
+        const faceEntry = shapesFullData?.[faceElementId];
+        if (!faceEntry) { setPatternError('Selected shape has no data available.'); return; }
+        setIsBuildingPattern(true);
+        setPatternError(null);
+        const LATTICE_KEY = '__lattice_preview__';
+        const shapes: Record<string, unknown> = {
+            [LATTICE_KEY]: { id: LATTICE_KEY, label: selectedLattice, shapeClass: 'lattice', geom: lastPolygons },
+            [faceElementId]: faceEntry,
+        };
+        perfFetch('lattice-insert-pattern', '/api/create-pattern', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                lattice: LATTICE_KEY,
+                face_element_repetition: [faceElementId],
+                proj_meth: 'auto',
+                shapes,
+                cell_positions: lastCellPositions ?? undefined,
+            }),
+        })
+            .then(async r => {
+                const data = await r.json();
+                if (!r.ok || data.error) { setPatternError(data.error ?? `HTTP ${r.status}`); return; }
+                const all: number[][][][] = [];
+                if (data.geoms_by_layer) {
+                    for (const layerData of Object.values(data.geoms_by_layer) as unknown[]) {
+                        if (Array.isArray(layerData)) all.push(...(layerData as number[][][][]));
+                        else if (layerData && typeof layerData === 'object' && 'cells' in layerData) {
+                            for (const cell of (layerData as { cells: { polygons: number[][][][] }[] }).cells) all.push(...cell.polygons);
+                        }
+                    }
+                } else if (Array.isArray(data.polygons)) {
+                    all.push(...(data.polygons as number[][][][]));
+                }
+                if (!all.length) { setPatternError('No geometry produced.'); return; }
+                onInsertLattice(all, `${selectedLattice} (${faceEntry.label})`, lastCellPositions ?? undefined);
+            })
+            .catch(e => setPatternError(String(e)))
+            .finally(() => setIsBuildingPattern(false));
     };
 
     const filteredLattices = Object.keys(latticesData).filter(name =>
@@ -527,6 +604,32 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 <>
                     <div style={{ borderTop: '1px solid #dee2e6', paddingTop: '1rem', marginTop: '1rem' }}>
                         <Form.Label style={{ fontWeight: 600, marginBottom: '0.75rem', display: 'block' }}>Insert as Shapes</Form.Label>
+                        {shapeEntries && shapeEntries.length > 0 && onInsertLattice && (
+                            <div className="mb-2">
+                                <Form.Label style={{ fontSize: '0.75rem', fontWeight: 500, marginBottom: '0.25rem' }}>
+                                    Face element (existing shape, optional)
+                                </Form.Label>
+                                <div className="d-flex gap-2 align-items-center">
+                                    <Form.Select size="sm" value={faceElementId}
+                                        onChange={e => setFaceElementId(e.target.value)}
+                                        style={{ fontSize: '0.8rem', flex: 1 }}>
+                                        <option value="">— use lattice cell shape —</option>
+                                        {shapeEntries.map(e => (
+                                            <option key={e.id} value={e.id}>{e.label}</option>
+                                        ))}
+                                    </Form.Select>
+                                    {faceElementId && (
+                                        <Button variant="outline-primary" size="sm" disabled={isBuildingPattern}
+                                            onClick={handleInsertAsPattern}>
+                                            {isBuildingPattern ? <Spinner animation="border" size="sm" /> : 'Insert as Pattern'}
+                                        </Button>
+                                    )}
+                                </div>
+                                {patternError && (
+                                    <div className="text-danger" style={{ fontSize: '0.7rem', marginTop: '0.25rem' }}>{patternError}</div>
+                                )}
+                            </div>
+                        )}
                         <div className="d-flex flex-column gap-2">
                             {onInsertCenterElement && (
                                 <Button variant="outline-success" size="sm" onClick={() => {

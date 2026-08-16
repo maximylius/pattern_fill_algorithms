@@ -1,5 +1,62 @@
 # Changelog
 
+**Roadmap 2.32: existing shapes selectable as a lattice's per-cell content (`LatticeElementForm`).**
+The roadmap row ("Shapes need to be selectable as lattice elements when creating them") was
+ambiguous, so first pinned down which of two distinct concepts it meant: `LatticeElementForm.tsx`'s
+own `el_index`/`onInsertCenterElement`/`onInsertLattice` flow (a lightweight lattice-preview-and-
+insert tool, where "element" means one of the lattice generator's own procedurally-produced
+sub-shapes per cell — e.g. Cairo-Pentagon Lattice's 4 sub-elements, selected via the `El` index
+field) vs. `CreatePatternPanel.tsx`'s full pattern build (`face_elements`/`face_element_repetition`,
+via `PatternModule`), which already lets you project an existing on-canvas shape/module into every
+cell of an already-materialized lattice shape. Confirmed by reading both files plus
+`api/py_patterns/models/pattern_module.py` and `/api/create-pattern` in `api/api.py`: lattice
+generator functions (`api/py_patterns/lattices/`) have no separate "decorative element" concept
+at all — `el_index` only ever picks between a lattice type's own multiple procedural cell shapes,
+never an arbitrary user shape. So the literal premise in the interpretation hint ("pick one of the
+lattice generator's own decorative element shapes") doesn't exist in the code; the closest sensible
+reading is bringing `CreatePatternPanel`'s "use an existing shape as cell content" capability into
+`LatticeElementForm`'s lighter preview/insert flow, **without** requiring the two-step
+materialize-lattice-then-open-CreatePatternPanel workflow that was previously the only way to do
+this.
+Implemented: `LatticeElementForm.tsx` now accepts two new optional props, `shapeEntries` (the
+`{id,label}[]` listing convention `ChainModulesPanel.tsx`'s `ShapeSelector` uses) and
+`shapesFullData` (the same per-shape `{id,label,shapeClass,geom?,origin?}` map
+`ShapeModulePanel`/`CreatePatternPanel` already send to `/api/create-pattern`) — both threaded
+through `LatticeElementPanel.tsx` and, in `P_Shapes.tsx`, populated from the exact same
+`loadedShapeEntries`/`shapesDataForPattern` values already passed to `ShapeModulePanel` and
+`CreatePatternPanel`, so no new frontend data plumbing was needed beyond passing existing values one
+level further down. A new "Face element (existing shape, optional)" dropdown appears in the "Insert
+as Shapes" section once a lattice has been previewed; picking a shape reveals an "Insert as Pattern"
+button. Its handler (`handleInsertAsPattern`) calls the **existing** `/api/create-pattern` route —
+deliberately no backend route changes — by synthesizing an in-memory lattice shape entry
+(`{id: '__lattice_preview__', geom: lastPolygons}`) from the just-generated lattice preview's
+`polygons` response, which turns out to need zero format conversion: `generate_lattice_element`'s
+response (`geom_to_coords(offset_geom)` in `api.py`) is byte-for-byte the same
+list-of-rings-per-polygon shape, at the same `SHAPE_SCALE`, that a real canvas shape's `geom` field
+already uses (verified by reading `geom_to_coords`/`rings_list_to_geom` in `api.py`). The request
+body pairs that synthetic lattice with the picked shape's `shapesFullData` entry as the sole
+`face_element_repetition` id and the lattice's own `cell_positions` (for correct row/col alignment).
+The response's `geoms_by_layer` cells are flattened into a flat polygon list and handed to the
+existing `onInsertLattice` callback — the same insertion path "Insert Lattice Dumb" already uses
+(`P_Shapes.tsx`'s `handleInsertLatticeAsDumbShapes` via `handleInsertLatticeCb`), so it lands on
+canvas exactly like any other lattice-panel insert, just with the projected shape as content instead
+of the raw lattice cell outlines.
+Verified: `npx tsc --noEmit` baseline unchanged (4 pre-existing errors, `line-polygon.ts` ×2 and
+`SmartShapeForm.tsx` ×2, neither touched); `eslint src/LatticeElementForm.tsx
+src/LatticeElementPanel.tsx` clean (only the same pre-existing `isUpdating`-unused error and two
+pre-existing warnings in `LatticeElementForm.tsx`, none introduced by this change). No
+Playwright/browser-automation tool was available this session (checked via search, not assumed), so
+the UI itself wasn't click-tested — instead verified the actual `/api/create-pattern` reuse
+end-to-end against the running dev server with a standalone curl/python script: generated a
+Quadrilateral Lattice preview (4×4, 16 cells) via `/api/load-interface/lattice-elements/generate`,
+fed its `polygons`/`cell_positions` straight into a synthetic-lattice `/api/create-pattern` request
+alongside a plain square as the face element, and confirmed all 16 cells came back with the square
+correctly projected into each cell's bounds — confirming the coordinate-format and scale assumption
+above holds against the real backend, not just by code reading. A manual click-through in the
+running app (pick a lattice, pick an existing shape from the new dropdown, click "Insert as
+Pattern", confirm it lands correctly) is still worth doing next time the app is open, same caveat
+this session's other un-clicked changes carry.
+
 **Nested modal randomizer/reactive/calc inputs: last remaining piece — `ListItemEditorModal`'s
 Randomizer tab.** This closes out the "Nested modal randomizer/reactive/calc/sequence inputs" item
 (Calc tokens + modal stacking + Calc's `seed` variable were already done in earlier passes).
