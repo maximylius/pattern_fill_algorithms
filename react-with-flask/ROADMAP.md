@@ -8,17 +8,26 @@ short-form duplicate lingering in this file. Postponed/shelved items live in `RO
 not here. Numbering (`section.item`) never changes, even as items move between files.
 
 
-- i noticed that P_Shapes has grown too large more than 6k lines now. so for that reason lets switch to a long term solution that allow to refactor it more easily into its subcomponents. before you implement it discuss improvements to this plan:
-"The features are highly interconnected, causing tight coupling. 
-
-Enforce the following architectural patterns during refactoring:
-1. State Separation: Extract all complex UI and editor state (layers, tools, history) out of the main TSX view into a centralized Reducer (or Zustand/Redux store) to eliminate monolithic event handlers.
-2. Context Architecture: Create a unified EditorContext to expose state and dispatch/actions globally. Eliminate all prop-drilling and heavy argument passing between sub-components.
-3. Component Decomposition: Break the main file into isolated, presentation-focused layout regions (e.g., LeftToolbar, MainCanvas, LayerSidebar) that consume the EditorContext directly.
-4. Custom Hooks: Offload complex mathematical canvas math, SVG/Canvas pointer tracking, and Flask API integration into dedicated hooks (e.g., useCanvasInteractions, useFlaskSync).
-
-When helping me write or refactor code, prioritize clean separation of business logic from UI rendering, maintain strong TypeScript types for the state actions, and suggest incremental extraction steps so the app doesn't break.
-". Maybe its a good idea to start small: first set up the architecture without actually interferring with the existing logic, then move maybe a few example state objects over and then finally do the big migration.
+- P_Shapes.tsx refactor / state management — **agreed plan, in progress.** Discussed in chat: using
+  Zustand (not Redux — no ecosystem tax needed for a single-user canvas editor; not a hand-rolled
+  Context+useReducer either, since a single big reducer/Context re-renders every consumer unless
+  you add selector ceremony, which is exactly the kind of thing that stalls migrations). Zustand's
+  selector-based subscriptions give the same "one place all mutations go through" discipline
+  without a Provider tree, so point 2 of the original plan (unified EditorContext) is dropped —
+  not needed with Zustand. Sequencing: custom hooks (point 4) can be extracted today with no
+  architecture change; component decomposition (point 3) comes after state migration, not before,
+  so it isn't redone once the store lands. Following your own suggested 3-step rollout:
+  - **Step 1 (scaffold, no behavior change) — done.** `src/stores/editorStore.ts` created with a
+    `view` slice (zoom, viewBoxCenter, isPanning) and `tool` slice (shapeType, outlineTool,
+    brushTool, vectorPathTool) fully typed, but nothing in `P_Shapes.tsx` imports it yet — the
+    existing `useState` calls are untouched, so this has zero effect on current behavior.
+    `tsc --noEmit` baseline unchanged (still exactly the 4 pre-existing errors).
+  - **Step 2 (migrate a few slices) — not started.** Plan: migrate `zoom`/`viewBoxCenter`/
+    `isPanning` and the tool-selection state first (small blast radius, easy to visually verify),
+    each its own commit; `shapes` + undo/redo deliberately last since they're the highest-coupling
+    state.
+  - **Step 3 (full migration) — not started.** `shapes`/undo-redo into the store, then component
+    decomposition (LeftToolbar/MainCanvas/LayerSidebar) consuming the store directly.
 
 - the bbox helper effecively manipulate the svg object of a module but they dont chain the command to the module defintion. Or maybe i just cant reopen the module defintion - it should work when selecting its currently only openeing the props panel just as it would be a dump shape but it would be nice to open the module panel here again. Maybe its just the fact that i dont see the module chain that i dont see that it actually works.
 - new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.
