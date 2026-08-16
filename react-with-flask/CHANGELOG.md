@@ -1,5 +1,38 @@
 # Changelog
 
+**Nested modal randomizer/reactive/calc inputs: last remaining piece — `ListItemEditorModal`'s
+Randomizer tab.** This closes out the "Nested modal randomizer/reactive/calc/sequence inputs" item
+(Calc tokens + modal stacking + Calc's `seed` variable were already done in earlier passes).
+`ListItemEditorModal.tsx` (the list-element picker opened from `ListEditor`/`ParameterRenderer.tsx`
+— a *different* modal from `ParamEditorModal.tsx`, used when adding/editing one element of a
+`list[...]`-typed param) has its own Randomizer tab that shows the chosen randomizer type's own
+sub-params (e.g. `RandomizerUniform`'s `low`/`high`). Those sub-params previously rendered via the
+plain `SimpleInput` component (`ParameterRenderer.tsx`) — a flat number/bool/text input with no way
+for a sub-param itself to be a nested Randomizer/Reactive/Calc value. Replaced that with the same
+mechanism `ParamEditorModal.tsx`/`CalcPicker.tsx` already use for their own nested tokens/params,
+reusing `ParamEditorModal.tsx` directly rather than duplicating the stacked-modal logic:
+each sub-param row now derives its mode (`static`/`random`/`reactive`/`calc`) straight from the
+current value's shape (`isRandomizerValue`/`isReactiveValue`/`isCalculationValue`, mirroring
+`InputWithRandom`'s `detectCommitMode`/`CalcPicker`'s `isNestedValue` pattern) instead of tracking a
+separate mode field. Selecting a non-static mode from the new `ModeSelect` dropdown opens
+`ParamEditorModal` at `nestLevel + 1` (a `nestLevel` prop was added to
+`ListItemEditorModalProps`, default `0`, threaded straight through — its one current caller in
+`ParameterRenderer.tsx` doesn't pass it, so it stays at the correct top-level `0` there and the new
+sub-param editor opens one level deeper at `1`); once set, the sub-param renders as a colored pill
+(`Rndm`/`React`/`Calc`, same styling as `InputWithRandom`'s pill) that re-opens the same modal to
+edit the nested value, with a `×` button that resets it back to the param's static default. The
+`nested-modal-lvl-*`/`nested-modal-backdrop` CSS classes in `index.css` already apply generically to
+any `Modal` using `ParamEditorModal`'s `dialogClassName`/`backdropClassName` wiring, so the visual
+depth-offset cue works immediately with no CSS changes needed. `tsc --noEmit` baseline unchanged (4
+pre-existing errors, `components/P_Shapes/utils/line-polygon.ts` ×2 and `SmartShapeForm.tsx` ×2,
+neither touched); `eslint src/ListItemEditorModal.tsx` clean. No Playwright/browser-automation tool
+was available in this session (confirmed via search, not assumed), so verification was via code
+review only: traced the sub-param mode derivation, the `nestLevel + 1` threading into
+`ParamEditorModal`, and confirmed the existing nested-modal CSS applies without changes — worth a
+manual click-through (open a list item's Randomizer tab, set a sub-param like `low` to Reactive,
+confirm the stacked modal opens offset and commits back into the sub-param) next time the app is
+running.
+
 **Image Processing page: per-layer default for the SVG overlay toggle (Roadmap 1.7).**
 Investigated the existing "show shapes" toggle on `/repetition`-adjacent `P_ImageProcessing.tsx`
 first: it was a single page-wide `showShapesOverlay` boolean (footer toolbar button, `TbVectorTriangle`

@@ -1,11 +1,12 @@
 import { useState, useEffect, useContext } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
-import { SimpleInput } from './ParameterRenderer';
+import { SimpleInput, ModeSelect } from './ParameterRenderer';
 import {
     type SeqItem,
     type RandomizerValue,
     type RandomizersData,
     type ParamInfo,
+    type ParamMode,
     isSeqItem,
     isRandomizerValue,
     flattenListItems,
@@ -14,6 +15,8 @@ import {
 import { ReactivePicker } from './ReactivePicker';
 import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from './reactiveHelpers';
 import { ConfigStoreContext, generateConfigLabel } from './configStoreHelpers';
+import ParamEditorModal, { type ParamEditorTab } from './ParamEditorModal';
+import { isCalculationValue, type CalculationValue } from './calcHelpers';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -47,6 +50,10 @@ export type ListItemEditorModalProps = {
      *  randomizer type opens by default (see pickBestRandomizer), instead of always the first
      *  entry in randomizersData. */
     elementType?: string;
+    /** How many modals deep this one is (0 = top-level) — passed through +1 to the nested
+     *  sub-param editor so a Randomizer-inside-a-list-item's own sub-params stay visually
+     *  distinguishable when they themselves open a further-nested modal. */
+    nestLevel?: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -102,6 +109,7 @@ export default function ListItemEditorModal({
     elementDefault = null,
     elementIsInt = false,
     elementType,
+    nestLevel = 0,
 }: ListItemEditorModalProps) {
     const randTypes = Object.keys(randomizersData);
     const hasRandomizers = randTypes.length > 0;
@@ -139,6 +147,13 @@ export default function ListItemEditorModal({
     // ── Link / Copy state ─────────────────────────────────────────────────────
     const [linkCopyMode, setLinkCopyMode] = useState<'none' | 'link' | 'copy'>('none');
     const [selectedConfigId, setSelectedConfigId] = useState('');
+
+    // ── Nested sub-param editor state (Randomizer tab) ───────────────────────
+    // A Randomizer's own sub-params (e.g. RandomizerUniform's low/high) can themselves be a
+    // nested Randomizer/Reactive/Calc value — mirrors the mechanism ParamEditorModal already
+    // uses for top-level params, reusing ParamEditorModal itself as the nested-modal editor
+    // (nestLevel + 1) rather than duplicating the stacked-modal logic here.
+    const [editingSubParam, setEditingSubParam] = useState<{ key: string; initialTab: ParamEditorTab } | null>(null);
 
     // ── Initialise / reset on open ───────────────────────────────────────────
     useEffect(() => {
@@ -403,17 +418,49 @@ export default function ListItemEditorModal({
                                 ))}
                             </Form.Select>
                         </div>
-                        {/* Sub-params (exclude size — handled below) */}
-                        {randomizersData[randValue.__type__]?.filter(p => p.name !== 'size').map(p => (
-                            <div key={p.name} className="d-flex align-items-center gap-2 mb-2">
-                                <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>{p.name}</span>
-                                <SimpleInput
-                                    info={p}
-                                    val={randValue[p.name] ?? p.default}
-                                    onChange={v => setRandValue(prev => prev ? { ...prev, [p.name]: v } : prev)}
-                                />
-                            </div>
-                        ))}
+                        {/* Sub-params (exclude size — handled below). Each sub-param can itself be
+                            static or a nested Randomizer/Reactive/Calc value — mode derived
+                            directly from the current value's shape, matching the established
+                            ParamEditorModal/CalcPicker pattern. */}
+                        {randomizersData[randValue.__type__]?.filter(p => p.name !== 'size').map(p => {
+                            const subVal = randValue[p.name] ?? p.default;
+                            const subMode: ParamMode = isCalculationValue(subVal) ? 'calc'
+                                : isRandomizerValue(subVal) ? 'random'
+                                : isReactiveValue(subVal) ? 'reactive' : 'static';
+                            const modeToTab = (m: ParamMode): ParamEditorTab =>
+                                m === 'random' ? 'rand' : m === 'calc' ? 'calc' : 'reactive';
+                            const pillColor = subMode === 'random' ? '#7c3aed' : subMode === 'reactive' ? '#0f766e' : '#b45309';
+                            const pillLabel = subMode === 'random' ? 'Rndm' : subMode === 'reactive' ? 'React' : 'Calc';
+                            return (
+                                <div key={p.name} className="d-flex align-items-center gap-2 mb-2">
+                                    <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>{p.name}</span>
+                                    {subMode === 'static' ? (
+                                        <>
+                                            <SimpleInput
+                                                info={p}
+                                                val={subVal}
+                                                onChange={v => setRandValue(prev => prev ? { ...prev, [p.name]: v } : prev)}
+                                            />
+                                            <ModeSelect mode={subMode} onChange={m => {
+                                                if (m === 'static') return;
+                                                setEditingSubParam({ key: p.name, initialTab: modeToTab(m) });
+                                            }} />
+                                        </>
+                                    ) : (
+                                        <div className="d-flex align-items-center gap-1 border rounded px-2 flex-grow-1"
+                                            style={{ background: '#fff', minHeight: '1.8rem', fontSize: '0.75rem', fontFamily: 'monospace', cursor: 'pointer' }}
+                                            onClick={() => setEditingSubParam({ key: p.name, initialTab: modeToTab(subMode) })}>
+                                            <span style={{ color: pillColor }}>{pillLabel}</span>
+                                            <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); setRandValue(prev => prev ? { ...prev, [p.name]: p.default ?? null } : prev); }}
+                                                onClick={e => e.stopPropagation()}
+                                                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: 'auto' }}>
+                                                ×
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
                         {/* Size — how many copies to insert */}
                         <div className="d-flex align-items-center gap-2 mb-1">
                             <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>size</span>
@@ -433,6 +480,35 @@ export default function ListItemEditorModal({
                 {tab === 'reactive' && (
                     <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
                 )}
+
+                {/* ── Nested editor for a Randomizer sub-param ─────────────── */}
+                {editingSubParam && randValue && (() => {
+                    const subParamInfo = randomizersData[randValue.__type__]?.find(pp => pp.name === editingSubParam.key);
+                    const currentSubVal = randValue[editingSubParam.key];
+                    const isNested = isRandomizerValue(currentSubVal) || isReactiveValue(currentSubVal) || isCalculationValue(currentSubVal);
+                    return (
+                        <ParamEditorModal
+                            show={!!editingSubParam}
+                            onHide={() => setEditingSubParam(null)}
+                            onCommit={v => {
+                                setRandValue(prev => prev ? { ...prev, [editingSubParam.key]: v } : prev);
+                                setEditingSubParam(null);
+                            }}
+                            value={isNested ? (currentSubVal as RandomizerValue | ReactiveValue | CalculationValue) : undefined}
+                            initialTab={editingSubParam.initialTab}
+                            randomizersData={randomizersData}
+                            paramInfo={subParamInfo}
+                            paramType={subParamInfo?.type}
+                            paramDefault={subParamInfo?.default}
+                            paramName={editingSubParam.key}
+                            moduleName={moduleName}
+                            imageLayers={resolvedImageLayers}
+                            shapeLayers={resolvedShapeLayers}
+                            title={`Set: ${editingSubParam.key}`}
+                            nestLevel={nestLevel + 1}
+                        />
+                    );
+                })()}
             </Modal.Body>
 
             <Modal.Footer style={{ padding: '6px 14px', borderTop: '1px solid #dee2e6' }}>
