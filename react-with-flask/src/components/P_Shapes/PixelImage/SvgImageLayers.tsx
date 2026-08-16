@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useRef } from 'react';
-import type { ImageLayer } from '../hooks/useImageLayers';
-import type { ImageLayerEntry } from '../hooks/useUnifiedLayers';
+import type { ImageLayer } from './useImageLayers';
+import type { ImageLayerEntry } from '../LayerList/useUnifiedLayers';
 
 interface Props {
   svgRef: SVGSVGElement;

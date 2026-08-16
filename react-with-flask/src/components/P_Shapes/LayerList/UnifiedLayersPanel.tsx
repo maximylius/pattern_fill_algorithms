@@ -2,7 +2,7 @@ import { useState, useRef } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import { FaEye, FaEyeSlash, FaTrash, FaCopy, FaArrowUp, FaArrowDown } from 'react-icons/fa';
 import { TbPhoto, TbVectorTriangle } from 'react-icons/tb';
-import type { UnifiedLayer, ImageLayerEntry, ShapesLayerMeta } from '../hooks/useUnifiedLayers';
+import type { UnifiedLayer, ImageLayerEntry, ShapesLayerMeta } from './useUnifiedLayers';
 
 function hexToRgbString(hex: string): string {
   const r = parseInt(hex.slice(1, 3), 16);

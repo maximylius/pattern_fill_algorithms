@@ -22,7 +22,7 @@ import ShapesList from './ShapesList';
 import { useEditorStore } from './stores/editorStore';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap/dist/js/bootstrap.bundle.min.js';
-import SvgGrid from './svg_grid';
+import SvgGrid from './components/P_Shapes/CanvasGrid/svg_grid';
 import SvgPoints from './svg_points';
 import BoundingBoxOverlay from './BoundingBoxOverlay';
 import RingOverlay from './RingOverlay';
@@ -30,11 +30,11 @@ import { findLatticeCellAtPoint } from './latticeCellIndex';
 import OffsetPointsOverlay from './OffsetPointsOverlay';
 import CutOverlay from './CutOverlay';
 import RingHandleOverlay from './RingHandleOverlay';
-import SvgImageLayers from './components/SvgImageLayers';
-import ImageFiltersPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/ImageFiltersPanel';
-import UnifiedLayersPanel from './components/UnifiedLayersPanel';
-import { useUnifiedLayers, type ImageLayerEntry } from './hooks/useUnifiedLayers';
-import { computeImageSvgLayout, uid as imgUid } from './hooks/useImageLayers';
+import SvgImageLayers from './components/P_Shapes/PixelImage/SvgImageLayers';
+import ImageFiltersPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageFiltersPanel';
+import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPanel';
+import { useUnifiedLayers, type ImageLayerEntry } from './components/P_Shapes/LayerList/useUnifiedLayers';
+import { computeImageSvgLayout, uid as imgUid } from './components/P_Shapes/PixelImage/useImageLayers';
 import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, transformRings, allExteriorPoints, cloneRings } from './svg_shape';
 import type { PatternCell } from './svg_shape';
 import type { ShapeRings, SvgShape } from './types';
@@ -5123,7 +5123,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const shapesLayerOptions = useMemo<ShapeLayerOption[]>(
         () => uniLayers
             .filter(l => l.kind === 'shapes')
-            .map(l => ({ id: l.id, name: l.name, color: (l as import('./hooks/useUnifiedLayers').ShapesLayerMeta).color })),
+            .map(l => ({ id: l.id, name: l.name, color: (l as import('./components/P_Shapes/LayerList/useUnifiedLayers').ShapesLayerMeta).color })),
         [uniLayers]
     );
 

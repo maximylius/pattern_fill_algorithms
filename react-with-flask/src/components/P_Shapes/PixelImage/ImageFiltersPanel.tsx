@@ -5,7 +5,7 @@ import {
   applyGrayscale, applyInvert, applyThreshold, applyBrightnessContrast,
   applyBlur, applyEdgeDetection, applyPixelToDiscrete, applyResize,
   type Category, type ImageLayer, uid,
-} from '../../hooks/useImageLayers';
+} from './useImageLayers';
 
 const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'gray', 'hot', 'cool', 'RdYlGn'];
 

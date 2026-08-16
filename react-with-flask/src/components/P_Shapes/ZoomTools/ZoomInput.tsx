@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, memo, useCallback } from 'react';
 import { OverlayTrigger, Tooltip, Button } from 'react-bootstrap';
 import { FaExpand } from 'react-icons/fa';
-import { useEditorStore } from './stores/editorStore';
+import { useEditorStore } from '../../../stores/editorStore';
 
 // Zoom bounds for the joystick-style rate slider (log-scale range: 0.01x - 100x).
 const ZOOM_MIN = 0.01;

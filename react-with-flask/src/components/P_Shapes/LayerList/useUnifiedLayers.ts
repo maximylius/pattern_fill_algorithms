@@ -2,8 +2,8 @@ import { useState, useCallback, useRef } from 'react';
 import {
   type ImageLayer, uid, cloneImageData, pixelsToDataUrl,
   computeImageSvgLayout,
-} from './useImageLayers';
-import { lowestUnusedLabel } from '../utils/labelUtils';
+} from '../PixelImage/useImageLayers';
+import { lowestUnusedLabel } from '../../../utils/labelUtils';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 

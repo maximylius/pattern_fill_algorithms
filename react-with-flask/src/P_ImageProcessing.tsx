@@ -415,7 +415,7 @@ function P_ImageProcessing() {
     }
   };
 
-  // useCallback-wrapped (unlike previously) to match hooks/useImageLayers.ts's shared pattern —
+  // useCallback-wrapped (unlike previously) to match components/P_Shapes/PixelImage/useImageLayers.ts's shared pattern —
   // ESLint's exhaustive-deps flagged fitSelectedLayer's memoization as broken by this function
   // being a fresh closure every render.
   const updateLayerProps = useCallback((id: string, props: Partial<Layer>) => {
