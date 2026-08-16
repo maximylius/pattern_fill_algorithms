@@ -1,5 +1,90 @@
 # Changelog
 
+**Brush tool: fixed round-tip-missing-under-rapid-clicks (confirmed bug), wired up taperStart/taperEnd (confirmed dead code).**
+Follow-up to the earlier round-tip fix (still correct and left in place — see the entry below,
+"Fixed the brush tool's round tip appearing inconsistent"), which explicitly flagged but did not
+chase a speed-dependent theory: `getCap()`'s `getArc()` call always passes `cw=true`, and its
+tip-lookup-table indices vary with the stroke's per-segment angles. Chased that theory this pass
+with a standalone numeric test (walking `lut` index deltas along both a left-curving and a
+right-curving synthetic path): it's **not a bug** — `cw=true` on the right offset side / `cw=false`
+on the left is intentional and correct, the "long way around" the tip that happens on whichever
+side is the convex/outer side of a turn is exactly what a proper round join needs (confirmed
+`maxRightCwSteps`/`maxLeftCcwSteps` swap symmetrically between left- and right-curving paths, as
+expected for a correct offset-curve join). **The actual root cause of "missing rounded tips under
+too many clicks"**: rapid mousemove/click events (coalesced/duplicate browser events, or two clicks
+landing on the same pixel) can hand `computeLinePolygon` consecutive path points that are identical
+or a fraction of a pixel apart. A zero-length segment makes `Math.atan2(0, 0)` return a valid-looking
+but totally arbitrary angle (0, "pointing right") instead of NaN/undefined — nothing in the code
+detects this, so that bogus angle gets looked up in `lut`, injecting a random `leftIdx`/`rightIdx`
+pair into the middle of an otherwise-smooth index walk. This corrupts `lastIdx` for every subsequent
+segment (including the one the end cap is built from), producing spiky/self-intersecting geometry
+exactly where the round tip should be. Verified via a standalone Node test (esbuild-bundled
+`line-polygon.ts`, run outside the browser since no Playwright/browser-automation tool was available
+this pass): feeding the pre-fix code 50 identical points followed by one real move produced 201
+polygon points (garbage loops from repeatedly reprocessing the bogus angle=0 index) vs. 5 points
+after the fix — same test against dense-path-with-duplicates input dropped from 9973 to 4493 output
+points. Fix: added `dedupePath()`, which strips consecutive points closer than `1e-6` apart before
+any angle math runs, called at the top of both `computeLinePolygon` and `getDashSegments` (the
+latter also builds a cumulative-distance array from raw points; a repeated distance there could
+produce a NaN interpolation factor in `interpolateSubPath`'s `getPointAt`, a second failure mode
+from the same root cause). **Separately, `taperStart`/`taperEnd`**: declared on `LinePenOptions`
+with UI sliders in both `ShapeToolbar.tsx` (live brush options, 0–2 range) and
+`ShapePropsPanel.tsx` (editing a placed line, 0–1 range), but `computeLinePolygon`'s tapering step
+never read either — it hardcoded its own `fadeRange = 5` (points) at each end regardless of what
+the sliders said, so moving them visibly did nothing, matching the report exactly ("taper start and
+taper end absolutely have zero effect"). Fixed by reading `opts.taperStart`/`opts.taperEnd` as a
+fraction of the stroke's point count to fade over at that end (0 = no taper, 1 = fade across the
+whole available half of the stroke, clamped so the two fade windows can't individually exceed half
+the path — a value above 1, allowed by `ShapeToolbar`'s 0–2 range, just means "the whole available
+half"), replacing the hardcoded constant. This is an inferred semantic (no explicit spec existed for
+what "taper start/end" was supposed to mean beyond "0 to ~1/2 range slider"); verified via the same
+standalone test harness that `taperStart=0` vs. `taperStart=1` on an otherwise-identical straight
+stroke produces a measurably different width near the stroke's start (20.0 vs. 2.0 in the test's
+crude near-start-width measurement) — the same test run against the pre-fix code confirms the
+widths were identical (0 measurable effect) before the change, so the test is meaningful, not
+vacuously passing. `tsc --noEmit` baseline unchanged (exactly 4 pre-existing errors total, 2 of
+which are in this file — the known `getCap` call-arity mismatch, untouched). `eslint` on
+`line-polygon.ts` unchanged (10 pre-existing problems: 2 `prefer-const` errors + 8 `no-explicit-any`
+warnings, none new). No Playwright/browser-automation tool was available in this environment this
+pass, so verification is the standalone Node unit test described above plus `tsc`/`eslint`, not a
+live click-through — worth a manual rapid-clicking test in the real app to confirm the visual fix.
+
+**Fixed regression: subtracting with the Brush tool could cut into the background lattice again.**
+Per your report — "the problem has reappeared that i can substract from the background lattice
+again" — traced this to a single missed call site rather than anything wrong with the exemption
+mechanism itself. `isShapeExemptFromSubtractErase(shapeId, shapeRecord)` (the helper added when
+this was first fixed — see the "Lattice shapes: not clickable in canvas until selected via Shapes
+List" / `pointer-events: none` entry below, and the `findLatticeCellAtPoint` bind-to-cell entries)
+is called correctly at every subtract/erase/split site *except* the Brush tool's own subtract-mode
+finalize handler (the `if (substractMode) { ... performHoleSubtraction(affectedIds, ...) }` block
+that runs when a Brush stroke finishes while Substract is toggled on): that one block built
+`affectedIds` from a bare `boundingBoxesIntersect` filter with no exemption check at all, so any
+shape (hidden shapes too, not just the lattice — same gap) whose bounding box the brush stroke
+crossed was fair game for the hole-subtraction call, lattice included. Every other subtract/erase/
+split path (click-drawn subtract polygon, drag-drawn subtract polygon, Vector Path split in both
+click and drag mode, both Eraser sub-modes) already threaded the exemption check through — this
+was the one leftover from before `isShapeExemptFromSubtractErase` was introduced as a shared
+helper; the Brush tool's subtract branch predates that refactor and was never migrated onto it.
+Fix: added the same `!isShapeExemptFromSubtractErase(id, rec)` guard to that filter
+(`P_Shapes.tsx`, the `// SUBTRACT MODE LOGIC` block in the Brush finalize handler). Also
+re-verified the second half of your report — a plain click on the background lattice (no pick mode
+active) shouldn't select it, hover it, or otherwise register — by code tracing rather than a live
+Playwright run (no browser-automation tool was available in this environment this pass): the
+`.lattice-shape` CSS rule (`pointer-events: none` until `.selected`, from the original fix) is
+still intact and still matches the lattice's actual DOM position (one `<g class="shapes-layer">`
+deep, matching the `& > g > path` selector — checked this specifically since a nesting-depth
+change was the most plausible way that rule could have silently stopped matching), the delegated
+click handler has its own redundant `hit.el.classList.contains('lattice-shape')` early-return as a
+second line of defense, `selectShapesLocally` (rectangle/freehand selection) unconditionally
+excludes `.lattice-shape` regardless of selection state, and the bind-to-cell pick-mode listener
+(`pickingForChain` effect) already intercepts clicks in the capture phase with
+`stopPropagation()`/`preventDefault()` before any other handler sees them, so pick-mode and normal
+tool interaction remain mutually exclusive. Didn't find evidence this half had actually regressed —
+flagging that it was checked via code review only, not click-tested, in case a live pass surfaces
+something the trace missed. `tsc --noEmit` and `eslint` on `P_Shapes.tsx` show no new
+errors/warnings from this change (the file's existing 13-warning `no-explicit-any` baseline is
+unchanged).
+
 **Roadmap "Vector Path / Split Path / Brush system": Brush rename, dedicated Split Path mode, endpoint snapping.**
 Three of the remaining pieces from this large item (priority-ordered per the roadmap note); "Add
 Nodes" scoped down and left open, see below.

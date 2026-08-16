@@ -199,6 +199,9 @@ function interpolateSubPath(
 
 function getDashSegments(path: Point[], ts: number[], style: LineStyleOptions): {path: Point[], ts: number[], roundStart: number, roundEnd: number}[] {
     if (style.type === 'solid') return [{ path, ts, roundStart: 0, roundEnd: 0 }];
+    // Zero-length segments would also make `distances` contain repeated values below, which can
+    // produce a NaN interpolation factor `t` in interpolateSubPath's getPointAt -- dedupe first.
+    ({ path, ts } = dedupePath(path, ts));
 
     // 1. Muster definieren
     let elements: DashElement[] = [];
@@ -255,6 +258,32 @@ function getDashSegments(path: Point[], ts: number[], style: LineStyleOptions): 
     return segments;
 }
 
+// Rapid mousemove/click events (the "overwhelming the system with too many clicks" report) can
+// hand us consecutive path points that are identical or a fraction of a pixel apart (duplicate
+// coordinates from stacked/coalesced events, or two clicks landing on the same pixel). A
+// zero-length segment makes Math.atan2(0, 0) return 0 -- NOT NaN/undefined, but a perfectly valid
+// yet totally arbitrary "pointing right" direction that has nothing to do with the stroke's real
+// heading. That bogus angle gets looked up in `lut`, injecting a random leftIdx/rightIdx pair into
+// the middle of an otherwise-smooth index walk, which corrupts `lastIdx` for the next real segment
+// and for the end cap -- producing spiky/self-intersecting geometry right where the round tip
+// should be, i.e. exactly the "missing rounded tip under rapid clicks" symptom. Filtering
+// near-duplicate points out before any angle math runs removes the bad input at the source.
+const MIN_SEGMENT_DIST = 1e-6;
+function dedupePath(path: Point[], ts: number[]): { path: Point[], ts: number[] } {
+    if (path.length < 2) return { path, ts };
+    const outPath: Point[] = [path[0]];
+    const outTs: number[] = [ts[0]];
+    for (let i = 1; i < path.length; i++) {
+        const prev = outPath[outPath.length - 1];
+        const dist = Math.hypot(path[i][0] - prev[0], path[i][1] - prev[1]);
+        if (dist > MIN_SEGMENT_DIST) {
+            outPath.push(path[i]);
+            outTs.push(ts[i]);
+        }
+    }
+    return { path: outPath, ts: outTs };
+}
+
 const getArc = (center: Point, tip: Point[], start: number, end: number, cw: boolean, n: number): Point[] => {
     const seg: Point[] = [];
     let curr = start;
@@ -291,8 +320,11 @@ const getCap = (p: Point, tip: Point[], startIdx: number, endIdx: number, roundF
 };
     
 export function computeLinePolygon(path: Point[], ts: number[], opts: any, tipCacheRef: any): Point[] {
+    // See MIN_SEGMENT_DIST / dedupePath comment above -- strip zero/near-zero-length segments
+    // (duplicate consecutive points from rapid mousemove/click events) before any angle math runs.
+    ({ path, ts } = dedupePath(path, ts));
     if (path.length < 2) return [];
-    
+
     const { tipPoints: baseTip, lut } = getPreparedTip(opts, tipCacheRef);
     const n = baseTip.length;
     const dynamics = opts.pressureDynamics ?? 0.5; 
@@ -312,13 +344,23 @@ export function computeLinePolygon(path: Point[], ts: number[], opts: any, tipCa
     });
 
     // --- 2. Tapering ---
+    // taperStart/taperEnd were declared on LinePenOptions and exposed as sliders in both
+    // ShapeToolbar.tsx (live brush options) and ShapePropsPanel.tsx (editing a placed line), but
+    // this function used to ignore both entirely and always fade over a hardcoded 5-point window
+    // at each end -- so moving either slider visibly did nothing ("zero effect" bug report).
+    // Treat each as a fraction of the stroke's point count to fade over at that end (0 = no taper
+    // at all, 1 = fade across the whole half of the stroke); clamp so the two fade windows can't
+    // individually exceed half the path (a slider value above 1, allowed by ShapeToolbar's 0-2
+    // range, still just means "fade across the whole available half").
+    const maxFade = Math.max(1, (path.length - 1) / 2);
+    const fadeRangeStart = Math.min(maxFade, Math.max(0, (opts.taperStart ?? 0.5) * (path.length - 1)));
+    const fadeRangeEnd = Math.min(maxFade, Math.max(0, (opts.taperEnd ?? 0.5) * (path.length - 1)));
     const finalScales = rawScales.map((s, i) => {
         let taper = 1.0;
-        const fadeRange = 5;
-        if (i < fadeRange) taper = i / fadeRange;
-        if (i > path.length - 1 - fadeRange) taper = (path.length - 1 - i) / fadeRange;
-        
-        const dynamicS = s * Math.max(0.1, taper); 
+        if (i < fadeRangeStart) taper = i / fadeRangeStart;
+        if (i > path.length - 1 - fadeRangeEnd) taper = Math.min(taper, (path.length - 1 - i) / fadeRangeEnd);
+
+        const dynamicS = s * Math.max(0.1, taper);
         return 1.0 * (1 - dynamics) + dynamicS * dynamics;
     });
 
