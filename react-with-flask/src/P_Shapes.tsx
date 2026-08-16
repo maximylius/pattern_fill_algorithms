@@ -18,7 +18,6 @@ import ShapeToolbar from './ShapeToolbar';
 import TextToolPanel from './TextToolPanel';
 import { svgPathDToRings } from './textToRings';
 import ShapeFooter from './ShapeFooter';
-import { ZoomBridge } from './ZoomInput';
 import ShapesList from './ShapesList';
 import { useEditorStore } from './stores/editorStore';
 import 'bootstrap/dist/css/bootstrap.min.css';
@@ -569,16 +568,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [shapesInteractable, setShapesInteractable] = useState<boolean>(true);
     const [showGrid, setShowGrid] = useState<boolean>(true);
     const [showImageBackground, setShowImageBackground] = useState<boolean>(true);
-    const [zoom, setZoom] = useState<number>(4);
+    const zoom = useEditorStore(s => s.zoom);
+    const setZoom = useEditorStore(s => s.setZoom);
     const [, setZoomStr] = useState('4');
     const zoomInputActiveRef = useRef(false);
-    // Bridges to the REAL zoom source of truth: ZoomProvider's context state, which lives inside
-    // ShapeFooter (below this component in the tree, see ZoomBridge). This file's own local
-    // `zoom` state above is a separate, legacy value that nothing keeps in sync with the actual
-    // zoom slider -- driving zoom from here (e.g. the wheel handler below) MUST go through this
-    // ref, not that local state or a raw --zoom CSS var write, or it'll be invisible to (or get
-    // silently overwritten by) the real context state the whole rest of the app actually reads.
-    const zoomSetterRef = useRef<((zoom: number | ((prev: number) => number)) => void) | null>(null);
     const viewBoxCenter = useEditorStore(s => s.viewBoxCenter);
     const setViewBoxCenter = useEditorStore(s => s.setViewBoxCenter);
     const isPanning = useEditorStore(s => s.isPanning);
@@ -3530,10 +3523,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             const rect = drawingArea.getBoundingClientRect();
             const vb = drawInstance.current!.viewbox();
             // Derived from the SVG's own live viewbox (vbSize = 10000 / zoom, same relationship
-            // used everywhere else) rather than the --zoom CSS var: this file's local `zoom`
-            // state and the real ZoomProvider context state (which actually owns --zoom) are two
-            // disconnected values, and reading the CSS var here would silently pick up whichever
-            // one last happened to win that race instead of the SVG's actual current zoom.
+            // used everywhere else) rather than the --zoom CSS var, so this stays correct even if
+            // a render hasn't flushed the CSS var write yet.
             const currentZoom = 10000 / vb.width;
             const newZoom = Math.max(0.1, Math.min(20, currentZoom * factor));
             const newVbSize = 10000 / newZoom;
@@ -3546,19 +3537,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 y: svgMouseY + newVbSize * (0.5 - mouseY / rect.height),
             };
             setViewBoxCenter(newCenter);
-            // This file's own local `zoom` state drives the "sync viewbox to [zoom,
-            // viewBoxCenter]" effect a bit further down -- it MUST be updated here too, or that
-            // effect re-fires off the viewBoxCenter change above using the OLD zoom value and
-            // clobbers the size back to whatever it was (confirmed directly: an earlier version
-            // of this handler set the viewbox imperatively here, and it got silently overwritten
-            // a render later by exactly that effect, because only the center had changed as far
-            // as local `zoom` was concerned). Setting both local zoom AND the real ZoomProvider
-            // context zoom (via zoomSetterRef, see its declaration comment) in the same handler
-            // keeps every consumer of "the current zoom" -- the viewbox-sync effect, the zoom
-            // slider, and every --zoom-dependent CSS effect (grid dot size, tick opacity, hatch
-            // pattern scale) -- agreeing, instead of picking one and silently desyncing the rest.
+            // zoom lives in the shared editor store now, so this single setZoom call is picked
+            // up by the viewbox-sync effect below, the zoom slider, and every --zoom-dependent
+            // CSS effect (grid dot size, tick opacity, hatch pattern scale) -- one source of
+            // truth, no separate bridge needed.
             setZoom(newZoom);
-            zoomSetterRef.current?.(newZoom);
         };
 
         drawingArea.addEventListener('mousedown', handleMouseDown);
@@ -3572,7 +3555,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             drawingArea.removeEventListener('mouseup', handleMouseUp);
             drawingArea.removeEventListener('wheel', handleWheel);
         };
-    }, [isPanning, shapeType, setIsPanning, setViewBoxCenter]);
+    }, [isPanning, shapeType, setIsPanning, setViewBoxCenter, setZoom]);
 
     // Fade out a temporary substract-mode shape and remove it once the fade animation
     // genuinely finishes, instead of guessing its duration with a fixed setTimeout — which
@@ -5185,18 +5168,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // shapes is already scoped to the active layer — no filter needed
     const activeLayerShapes = shapes;
 
-    const handleZoomChange = useCallback((zoom: number) => {
-        if (drawInstance.current) {
-            const vbSize = 10000 / zoom;
-            drawInstance.current.viewbox(
-                viewBoxCenter.x - vbSize / 2,
-                viewBoxCenter.y - vbSize / 2,
-                vbSize,
-                vbSize
-            );
-        }
-    }, [viewBoxCenter]);
-
     const handleCombinationHoverShape = useCallback((id: ShapeId | null) => {
         Object.values(shapesRef.current).forEach(shape => {
             const hovered = shape.id === id;
@@ -6723,11 +6694,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     onFitToShapes={fitToShapes}
                     showImageBackground={isImageMode ? undefined : showImageBackground}
                     setShowImageBackground={isImageMode ? undefined : setShowImageBackground}
-                    onZoomChange={handleZoomChange}
                     cursorPosRef={cursorPosRef}
-                >
-                    <ZoomBridge onReady={fn => { zoomSetterRef.current = fn; }} />
-                </ShapeFooter>
+                />
             </Col>
 
        {/* RIGHT PANEL */}

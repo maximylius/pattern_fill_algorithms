@@ -26,17 +26,24 @@ not here. Numbering (`section.item`) never changes, even as items move between f
     store; the now-redundant `viewBoxCenterRef` mirror (kept in sync via its own `useEffect`,
     existed only to dodge stale closures in event handlers) was deleted entirely — its two call
     sites now read `useEditorStore.getState().viewBoxCenter` directly, which is exactly the kind of
-    ref-mirror Zustand is meant to make unnecessary. `tsc` baseline unchanged (still the 4
-    pre-existing errors) and all 3 Playwright specs pass. **`zoom` deliberately not included in this
-    slice** — turns out it's more tangled than expected: `P_Shapes.tsx`'s local `zoom` state and a
-    separate `ZoomProvider` React Context (mounted inside `ShapeFooter`, a descendant component)
-    are two disconnected sources of truth today, bridged via a `zoomSetterRef` because `P_Shapes.tsx`
-    isn't a descendant of the provider and can't call `useZoom()` directly — the existing code
-    comments already flag this as fragile. Migrating `zoom` to the store is a good opportunity to
-    retire that whole Context/bridge indirection (any component can read/write a Zustand store
-    regardless of tree position), but it's real surgery across `P_Shapes.tsx`, `ShapeFooter.tsx`,
-    `ZoomInput.tsx`, `zoomContext.ts` — planned as its own follow-up commit, not bundled into this
-    one. Tool-selection state (`shapeType`, `outlineTool`, `brushTool`, `vectorPathTool` — already
+    ref-mirror Zustand is meant to make unnecessary.
+    **`zoom` also migrated, and the dual-source-of-truth bug it had is fixed**: `P_Shapes.tsx`'s
+    local `zoom` state and the separate `ZoomProvider` React Context (mounted inside `ShapeFooter`,
+    a descendant component P_Shapes.tsx couldn't reach directly) were bridged via a `zoomSetterRef`
+    workaround — now both read/write the same `useEditorStore` zoom field directly, so the whole
+    Context/Provider/bridge indirection is retired: `zoomContext.ts` deleted, `ZoomProvider` and
+    `ZoomBridge` removed from `ZoomInput.tsx`, `ShapeFooter.tsx` no longer wraps its children in a
+    provider or takes an `onZoomChange` prop, and `P_Shapes.tsx`'s redundant `handleZoomChange`
+    (duplicated the existing `[zoom, viewBoxCenter]` viewbox-sync effect) is gone along with
+    `zoomSetterRef`. The `--zoom` CSS var write (read by `svg_grid.tsx` for grid/tick/hatch scaling)
+    now lives in a single `useEffect` in `ZoomInputUI`. Verified: `tsc --noEmit` baseline unchanged
+    (still the 4 pre-existing errors), `eslint` shows no new warnings, all 3 committed Playwright
+    specs pass, plus a throwaway probe confirming both the zoom slider button and canvas
+    wheel-zoom correctly update the shared `--zoom` var end-to-end (deleted after use, per
+    convention). Noticed but **not touched** (pre-existing, out of scope for this migration): the
+    wheel-zoom handler clamps to 0.1–20x while the slider/joystick clamp to 0.01–100x — an existing
+    inconsistency, not introduced by this change.
+    Tool-selection state (`shapeType`, `outlineTool`, `brushTool`, `vectorPathTool` — already
     scaffolded in the store) still to be wired in next.
   - **Step 3 (full migration) — not started.** `shapes`/undo-redo into the store, then component
     decomposition (LeftToolbar/MainCanvas/LayerSidebar) consuming the store directly.

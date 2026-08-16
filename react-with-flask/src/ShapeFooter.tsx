@@ -2,7 +2,7 @@ import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaUndo, FaRedo } from 'react-icons/fa';
 import { TbGrid4X4 } from 'react-icons/tb';
 import { VscDebugBreakpointData } from 'react-icons/vsc';
-import ZoomProvider, { ZoomInputUI } from './ZoomInput';
+import { ZoomInputUI } from './ZoomInput';
 import './styles/zoom-slider.css';
 
 interface ShapeFooterProps {
@@ -17,7 +17,6 @@ interface ShapeFooterProps {
     onUndo: React.MouseEventHandler;
     onRedo: React.MouseEventHandler;
     onFitToShapes: () => void;
-    onZoomChange?: (zoom: number) => void;
     showImageBackground?: boolean;
     setShowImageBackground?: (v: boolean) => void;
     cursorPosRef?: React.RefObject<HTMLSpanElement | null>;
@@ -30,14 +29,13 @@ export default function ShapeFooter({
     shapesInteractable, toggleShapesInteractable,
     canUndo, canRedo, onUndo, onRedo,
     onFitToShapes,
-    onZoomChange,
     showImageBackground,
     setShowImageBackground,
     cursorPosRef,
     children,
 }: ShapeFooterProps) {
     return (
-        <ZoomProvider onZoomChange={onZoomChange}>
+        <>
             {children}
             <div className="d-flex align-items-center justify-content-center gap-2 px-2 border-top bg-light"
                 style={{ flexShrink: 0, height: '2.5rem' }}>
@@ -89,6 +87,6 @@ export default function ShapeFooter({
                     <span ref={cursorPosRef} />
                 </div>
             </div>
-        </ZoomProvider>
+        </>
     );
 }

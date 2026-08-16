@@ -1,50 +1,7 @@
-import { useEffect, useState, useRef, ReactNode, memo, useCallback, useMemo } from 'react';
+import { useEffect, useState, useRef, memo, useCallback } from 'react';
 import { OverlayTrigger, Tooltip, Button } from 'react-bootstrap';
 import { FaExpand } from 'react-icons/fa';
-import { ZoomContext, useZoom, type ZoomContextType } from './zoomContext';
-
-/** ZoomProvider mounts inside ShapeFooter, below the canvas in the component tree -- P_Shapes.tsx
- *  itself can't call useZoom() directly since it isn't a descendant. Rendered as a ShapeFooter
- *  `children` (which ShapeFooter mounts INSIDE ZoomProvider), this bridges the context's real
- *  setZoom back up to P_Shapes via a plain callback ref, so e.g. a canvas wheel-zoom handler can
- *  drive the same single source of truth the zoom slider uses instead of fighting it. */
-export function ZoomBridge({ onReady }: { onReady: (setZoom: ZoomContextType['setZoom']) => void }) {
-    const { setZoom } = useZoom();
-    useEffect(() => { onReady(setZoom); }, [setZoom, onReady]);
-    return null;
-}
-
-interface ZoomProviderProps {
-    children: ReactNode;
-    onZoomChange?: (zoom: number) => void;
-}
-
-export default function ZoomProvider({ children, onZoomChange }: ZoomProviderProps) {
-    const [zoom, setZoomState] = useState<number>(4);
-
-    // Update --zoom CSS variable when zoom changes
-    useEffect(() => {
-        document.documentElement.style.setProperty('--zoom', String(zoom));
-        onZoomChange?.(zoom);
-    }, [zoom, onZoomChange]);
-
-    // Stable setZoom function using useCallback to prevent context value recreation on every render
-    const setZoom = useCallback((newZoom: number | ((prev: number) => number)) => {
-        setZoomState(prev => {
-            const nextZoom = typeof newZoom === 'function' ? newZoom(prev) : newZoom;
-            return nextZoom;
-        });
-    }, []);
-
-    // Memoize context value to prevent unnecessary re-renders of consumers
-    const contextValue = useMemo(() => ({ zoom, setZoom }), [zoom, setZoom]);
-
-    return (
-        <ZoomContext.Provider value={contextValue}>
-            {children}
-        </ZoomContext.Provider>
-    );
-}
+import { useEditorStore } from './stores/editorStore';
 
 // Zoom bounds for the joystick-style rate slider (log-scale range: 0.01x - 100x).
 const ZOOM_MIN = 0.01;
@@ -55,9 +12,17 @@ const JOYSTICK_MAX_DOUBLINGS_PER_SEC = 3;
 const JOYSTICK_RANGE = 50;
 
 export const ZoomInputUI = memo(function ZoomInputUI({ onFitToShapes }: { onFitToShapes: () => void }) {
-    const { zoom, setZoom } = useZoom();
+    const zoom = useEditorStore(s => s.zoom);
+    const setZoom = useEditorStore(s => s.setZoom);
     const [inputValue, setInputValue] = useState<string>('');
     const [joystickValue, setJoystickValue] = useState<number>(0);
+
+    // svg_grid.tsx and every other --zoom-dependent CSS effect (grid dot size, tick opacity,
+    // hatch pattern scale) reads this as a plain CSS var, not through React -- keep it synced
+    // here since this component is always mounted alongside the canvas.
+    useEffect(() => {
+        document.documentElement.style.setProperty('--zoom', String(zoom));
+    }, [zoom]);
 
     // Mutable refs so the rAF loop always reads the latest joystick position / timestamp
     // without needing to be restarted on every change.

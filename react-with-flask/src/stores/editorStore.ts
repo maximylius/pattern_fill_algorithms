@@ -1,11 +1,9 @@
 // Zustand store for P_Shapes editor state — see ROADMAP.md item 11 for the migration plan.
 //
-// Step 1 (this file): scaffold only. Slices are defined and fully typed but P_Shapes.tsx
-// still owns the real useState calls — nothing here is wired in yet, so this file has zero
-// effect on current behavior. Step 2 will migrate a few low-coupling slices (starting with
-// `view` and `tool` below) over to this store one at a time, each its own verified commit.
-// `shapes` + undo/redo history are deliberately left for last (step 3) since they're the
-// highest-coupling, highest-risk state in the editor.
+// Step 2 (in progress): migrating low-coupling slices over one at a time, each its own
+// verified commit. `view` slice is fully wired (P_Shapes.tsx, ZoomInput.tsx). `tool` slice is
+// scaffolded but not yet wired. `shapes` + undo/redo history are deliberately left for last
+// (step 3) since they're the highest-coupling, highest-risk state in the editor.
 import { create } from 'zustand';
 
 export type OutlineTool = 'freehand' | 'click-poly';
@@ -18,7 +16,7 @@ interface ViewSlice {
     zoom: number;
     viewBoxCenter: Point;
     isPanning: boolean;
-    setZoom: (zoom: number) => void;
+    setZoom: (zoom: number | ((prev: number) => number)) => void;
     setViewBoxCenter: (center: Point | ((prev: Point) => Point)) => void;
     setIsPanning: (panning: boolean) => void;
 }
@@ -40,7 +38,9 @@ export const useEditorStore = create<EditorStore>((set) => ({
     zoom: 4,
     viewBoxCenter: { x: 0, y: 0 },
     isPanning: false,
-    setZoom: (zoom) => set({ zoom }),
+    setZoom: (zoom) => set((state) => ({
+        zoom: typeof zoom === 'function' ? zoom(state.zoom) : zoom,
+    })),
     setViewBoxCenter: (center) => set((state) => ({
         viewBoxCenter: typeof center === 'function' ? center(state.viewBoxCenter) : center,
     })),
