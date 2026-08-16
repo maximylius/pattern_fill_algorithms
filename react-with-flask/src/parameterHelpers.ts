@@ -123,6 +123,15 @@ export function stripConfigIds(v: unknown): unknown {
     return v;
 }
 
+// A visually-empty list is a valid editor state (see ListEditor.removeItem in ParameterRenderer.tsx),
+// but several backend consumers (e.g. lattice cut_angles/progress, ring point lists) don't tolerate
+// an actually-empty list and the request just fails. Substitute a single-element `[0]` placeholder
+// for any array that's still empty right before it goes out, rather than blocking the UI from
+// reaching empty in the first place. Applied uniformly (no per-param "is empty actually fine"
+// metadata available here) -- a param that genuinely wants to send `[]` will instead send `[0]`,
+// an accepted tradeoff per explicit request.
+const emptyArrayFallback = (arr: unknown[]): unknown[] => arr.length > 0 ? arr : [0];
+
 /** Recursively flatten SeqItems in args (handles lists and dicts of lists).
  *  Scalar randomizers with a stored realization are replaced by their concrete value
  *  so the backend receives a plain number instead of a randomizer object. */
@@ -132,12 +141,12 @@ export function prepareArgsForApi(args: Record<string, unknown>): Record<string,
         if (isRandomizerValue(v) && v.realization !== undefined && v.realization !== null) {
             return [k, v.realization];
         }
-        if (Array.isArray(v)) return [k, flattenListItems(v).map(stripConfigIds)];
+        if (Array.isArray(v)) return [k, emptyArrayFallback(flattenListItems(v).map(stripConfigIds))];
         if (v && typeof v === 'object' && !isSeqItem(v)) {
             // e.g. wiggle_args dict whose values are lists
             return [k, stripConfigIds(Object.fromEntries(
                 Object.entries(v as Record<string, unknown>).map(([dk, dv]) =>
-                    [dk, Array.isArray(dv) ? flattenListItems(dv).map(stripConfigIds) : dv]
+                    [dk, Array.isArray(dv) ? emptyArrayFallback(flattenListItems(dv).map(stripConfigIds)) : dv]
                 )
             ))];
         }

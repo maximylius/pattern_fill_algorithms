@@ -146,15 +146,13 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
     }, []);
 
     const addValue = (v: unknown) => onChange([...items, v]);
-    // Removing the last remaining item used to leave the field holding a bare `[]` — several
-    // backend consumers (e.g. lattice cut_angles/progress lists) don't tolerate an empty list and
-    // the request would just fail rather than falling back to any sensible default (unlike a
-    // scalar NumericInput, `value ?? param.default` never kicks back in here since `[]` is neither
-    // null nor undefined). Snap back to the param's own default array instead of going empty.
-    const removeItem = (i: number) => {
-        const next = items.filter((_, idx) => idx !== i);
-        onChange(next.length > 0 ? next : (defaultArr ?? []));
-    };
+    // A visually-empty list is a legitimate UI state (per explicit feedback: don't force it back
+    // to non-empty on removing the last chip) -- the placeholder text below already shows
+    // "Default: X" so the user can see what an empty list will be treated as. The actual
+    // empty-list-breaks-the-backend problem is handled at send time instead (prepareArgsForApi in
+    // parameterHelpers.ts substitutes `[0]` for any still-empty array right before the request
+    // goes out), not by hiding the empty state from the editor.
+    const removeItem = (i: number) => onChange(items.filter((_, idx) => idx !== i));
 
     const commitDraft = () => {
         if (!draft.trim()) return;
