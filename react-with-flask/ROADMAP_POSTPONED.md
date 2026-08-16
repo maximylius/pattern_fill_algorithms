@@ -1,4 +1,6 @@
 # Postponed / Shelved
+- increase max zoom level from 100x to 1000x.
+- "Fit to Shapes" zoom button should fit to selected shapes - if no shapes are selected it zoom to fit all shapes (just like it is working now)
 
 | # | Item | Why postponed / shelved |
 |---|---|---|
@@ -11,6 +13,8 @@
 | 2.23 | Let users write custom Randomizer/Reactive functions from browser-typed code, prepopulated with `np.random`/`math` helpers. | Postponed per your note — means the server executes user-supplied code, a real tradeoff even single-user-local. |
 | **Drawing tools & canvas interaction** | | |
 | — | Idea: track dumb shapes back to the smart-shape params that generated them. | Postponed per your note. |
+| **Lattice & pattern** | | |
+| new | Cairo lattice: do we track (or have the option to track) vertex order for the transformation, so the shape follows correctly under rotation? Needs investigation, not just a lookup. | Low priority per your note. |
 | — | Merging simple shapes that include brush-drawn (`draw-line`) parts loses the ability to modify those lines' attributes afterward — even if the line is recent enough to still be in the undo stack. | Postponed per your note. |
 | **Lattice & pattern** | | |
 | 2.33 | Iterative lattice deformation function (formula given, with an inner-radius interpolation and a border-allowed-to-be-negative param). | Postponed per your note. |

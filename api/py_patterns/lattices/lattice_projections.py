@@ -297,11 +297,11 @@ def transform_to_cell(points, target_params, origin_params=None, preserve_rot=Fa
         if len(origin_params) == 9 or proj_meth == 'homography' or proj_meth == 'auto':
             points_uv = get_uv_homography(pts_flat, vertices, preserve_rot=preserve_rot, clip=clip)
         elif proj_meth == 'mvc':
-            points_uv = get_uv_radial(pts_flat, vertices, preserve_rot=preserve_rot, clip=clip)
+            points_uv = get_uv_mvc(pts_flat, vertices, preserve_rot=preserve_rot, clip=clip)
         elif proj_meth == 'bounds':
             points_uv = map_uv_to_bounds(pts_flat, vertices)
         else:
-            points_uv = get_uv_mvc(pts_flat, vertices, preserve_rot=preserve_rot, clip=clip)
+            points_uv = get_uv_radial(pts_flat, vertices, preserve_rot=preserve_rot, clip=clip)
     else:
         points_uv = points
 
