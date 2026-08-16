@@ -1,5 +1,17 @@
 # Changelog
 
+**Fix `wiggle_args` crash in Circle Sectors / Circle Rays / N-gon smart shapes.** All three
+generators called `make_wiggly_param_variants(**wiggle_args)`, which requires `wiggle_args` to be a
+mapping, but the parameter was declared `Annotated[list, ...] = []` — so the auto-generated frontend
+form rendered it as a list editor, and populating it with any value produced a plain Python `list`,
+raising `TypeError: ... argument after ** must be a mapping, not list` at generation time. Fixed by
+changing the annotation/default to `Annotated[dict, ...] = {}` in `circle_sectors.py`,
+`circle_rays.py`, and `ngon.py`; the frontend already has a working `DictEditor` dispatched on
+`param.type === 'dict'`, so no frontend change was needed — the type fix alone redirects the form
+and makes the `**`-unpack always valid. Verified via direct backend execution of all three
+generators (default empty dict and a populated wiggle dict) and via `get_detailed_params()` now
+reporting `'type': 'dict'` for the param.
+
 **Roadmap 0.3: ring-radius drag handles, anchor→concentric_offset tick marks, and "+" add-cut/
 add-ring buttons — the three remaining pieces of "Improved handles for smart shapes."** Cut-line
 dragging (axis-shift + angle-explode) was already done in an earlier pass; this pass finished the

@@ -32,7 +32,7 @@ def create_circle_sectors(
     concentric_offset_x: Annotated[float, "Inner-ring funnel offset x (factor of radius) — the outer ring always stays on the true circle; inner rings funnel toward this point as radius shrinks"] = 0.,
     concentric_offset_y: Annotated[float, "Inner-ring funnel offset y (factor of radius)"] = 0.,
     clip: Annotated[bool, "Clip sectors to the true outer circle. When False, sectors can extend beyond it (e.g. with a large vanishing_point offset)"] = True,
-    wiggle_args: Annotated[list, "Parameters for organic edge distortion"] = [],
+    wiggle_args: Annotated[dict, "Parameters for organic edge distortion"] = {},
     avoid_touch: Annotated[bool, "Prevents overlapping during wiggle/taming"] = True,
     n_segements: Annotated[int, Ge(3), "Resolution of arcs"] = 360,
     center_sector: Annotated[bool, "Centers geometry on angular steps"] = True,

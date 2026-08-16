@@ -30,7 +30,7 @@ def create_ngon(
     cut_angles: Annotated[Union[float, List[float]], "Individual angles for each cut axis"] = 0.0,
     keep_first: Annotated[bool, "Start with solid segment"] = True,
     # Geometry variations
-    wiggle_args: Annotated[list, "Parameters for organic distortion"] = [],
+    wiggle_args: Annotated[dict, "Parameters for organic distortion"] = {},
     avoid_touch: Annotated[bool, "Prevent edge self-intersection"] = True,
     concentric_offset_x: Annotated[float, "Relative center offset x (factor of scale)"] = 0.,
     concentric_offset_y: Annotated[float, "Relative center offset y (factor of scale)"] = 0.,
