@@ -450,6 +450,49 @@ def detect_pattern_crop_tile_route():
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
 
+@app.route('/api/image/edge-extend', methods=['POST'])
+def image_edge_extend_route():
+    """ROADMAP item 50: "Pixel Extension / Edge Padding" -- buffer-tool equivalent for image
+    layers. Extends the uploaded image outward by `pad_px` on all four sides (BORDER_REPLICATE by
+    default; optionally shuffled per-edge for an organic, non-repeating fringe instead of a
+    perfectly stretched one -- see `extend_image_edges`'s own docstring).
+
+    Request: {image: dataURL, pad_px: int, shuffle?: bool, seed?: int}
+    Response: {image: dataURL} (PNG) of the extended image, new dimensions grown by
+    2*pad_px in each axis -- the frontend is responsible for repositioning/resizing the image
+    layer's own svgX/svgY/svgW/svgH to keep it centered on the same spot after this grows it.
+    """
+    import base64 as _b64
+    try:
+        import cv2 as _cv2
+        import numpy as _np
+        from py_patterns.image_edge_extend import extend_image_edges
+
+        data = request.get_json()
+        image_b64 = data.get('image', '')
+        pad_px = data.get('pad_px')
+        shuffle = bool(data.get('shuffle', False))
+        seed = data.get('seed')
+        if not image_b64 or not isinstance(pad_px, (int, float)) or pad_px <= 0:
+            return jsonify({'error': 'Missing image or a positive pad_px'}), 400
+
+        raw = _b64.b64decode(image_b64.split(',')[-1])
+        img_arr = _cv2.imdecode(_np.frombuffer(raw, dtype=_np.uint8), _cv2.IMREAD_UNCHANGED)
+        if img_arr is None:
+            return jsonify({'error': 'Could not decode image'}), 400
+
+        extended = extend_image_edges(img_arr, int(pad_px), shuffle=shuffle, seed=seed)
+
+        ok, buf = _cv2.imencode('.png', extended)
+        if not ok:
+            return jsonify({'error': 'Failed to encode extended image'}), 500
+        extended_b64 = _b64.b64encode(buf.tobytes()).decode()
+        return jsonify({'image': f'data:image/png;base64,{extended_b64}'})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
+
 @app.route('/api/image/infer-stencil-layers', methods=['POST'])
 def infer_stencil_layers_route():
     """Wires up py_patterns/infer_stencil_layers_new.py -- the rewritten, more principled stencil

@@ -1,5 +1,24 @@
 # Changelog
 
+**New feature: Image "Pixel Extension / Edge Padding"** (item 50, partial) -- a buffer-tool
+equivalent for image layers. New `extend_image_edges()` (`api/py_patterns/image_edge_extend.py`)
+extends an image outward by N px on all four sides via `cv2.copyMakeBorder(BORDER_REPLICATE)` by
+default; when "shuffle" is enabled, each new border pixel instead samples from a random position
+along the image's own edge strip (top/bottom rows shuffle sideways, left/right columns shuffle
+along the outward direction) for an organic, non-repeating fringe instead of a perfect stretch --
+corners are approximate (whichever pass runs last wins the overlap), not a dedicated 2D corner
+treatment. New `POST /api/image/edge-extend` route (mirrors the existing crop-tile route's
+dataURL-in/dataURL-out contract). New "Edge Padding" section in `ImageLayerPanel.tsx` (amount
+slider, shuffle checkbox, Extend Edges button) -- lands as a new "Edge Extended" layer rather than
+mutating the original in place, same convention as Cropped Tile/Color Score (sidesteps having to
+recompute svgX/Y/W/H to keep the original content visually anchored after the image grows).
+Verified three ways: a direct Python check on the extend function (center pixels unchanged, correct
+output shape for both modes), a live end-to-end HTTP round-trip against the running Flask server
+with the real test photo (751x1000 -> 831x1080 for a 40px pad), and a full Playwright UI pass
+(load image -> Extend Edges -> new "Edge Extended" layer appears in the Layers panel, zero console
+errors). `tsc` clean, backend import clean. Not done: the separate manual crop option and
+"pushed to the back of the canvas" z-order placement mentioned in the same ROADMAP item.
+
 **New simple shape: Lozenge** (item 35, partial) -- a diamond touching each bounding-box edge
 midpoint (follows the box's own width/height ratio, distinct from a rotated square). Added as a
 new `'lozenge'` `DumbShapeKind`: point construction in `shapeGeometry.ts`, toolbar entry/icon in

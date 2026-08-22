@@ -15,17 +15,48 @@ interface Props {
   onUpdateLayerProps: (id: string, props: Partial<ImageLayer>) => void;
   onFitToLayer?: (id: string) => void;
   onExportLayer?: (layer: ImageLayer, format: 'png' | 'jpg', fileName?: string) => void;
+  /** ROADMAP 50: "Pixel Extension / Edge Padding" -- receives the extended image as a data URL,
+   *  lands as a new layer (same convention as Cropped Tile/Color Score) rather than mutating this
+   *  one in place. */
+  onEdgeExtend?: (dataUrl: string) => void;
 }
 
 export default function ImageLayerPanel({
   selectedLayer, selectedId, onLoadFromImageEl, onLoadFromUrl, onUpdateLayerProps, onFitToLayer,
-  onExportLayer,
+  onExportLayer, onEdgeExtend,
 }: Props) {
   const [loadedFileName, setLoadedFileName] = useState('No file chosen');
   const [saveAsName, setSaveAsName] = useState('');
   const [saveAsFormat, setSaveAsFormat] = useState<'png' | 'jpg'>('png');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
+  const [edgePad, setEdgePad] = useState(50);
+  const [edgeShuffle, setEdgeShuffle] = useState(false);
+  const [edgeExtending, setEdgeExtending] = useState(false);
+  const [edgeError, setEdgeError] = useState<string | null>(null);
+
+  const runEdgeExtend = async () => {
+    if (!selectedLayer?.dataUrl || !onEdgeExtend) return;
+    setEdgeExtending(true);
+    setEdgeError(null);
+    try {
+      const res = await fetch('/api/image/edge-extend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: selectedLayer.dataUrl, pad_px: edgePad, shuffle: edgeShuffle }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setEdgeError(data.error ?? `Request failed (${res.status})`);
+      } else if (data.image) {
+        onEdgeExtend(data.image);
+      }
+    } catch (e) {
+      setEdgeError(String(e));
+    } finally {
+      setEdgeExtending(false);
+    }
+  };
 
   const sec = (title: string) => (
     <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#999', textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: '10px', marginBottom: '3px' }}>
@@ -133,6 +164,33 @@ export default function ImageLayerPanel({
           {onFitToLayer && (
             <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%' }}
               onClick={() => onFitToLayer(selectedLayer.id)}>Fit to Size</Button>
+          )}
+
+          {/* ROADMAP 50: "Pixel Extension / Edge Padding" -- buffer-tool equivalent for image
+              layers. Extends the image outward on all four sides, either by simply stretching
+              the edge pixels (default) or shuffling them for an organic, non-repeating fringe.
+              Lands as a new "Edge Extended" layer (see onEdgeExtend's own doc comment for why). */}
+          {onEdgeExtend && selectedLayer.pixels && (
+            <>
+              {sec('Edge Padding')}
+              <div className="d-flex align-items-center gap-1 mb-1">
+                <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Amount</span>
+                <Form.Range min={1} max={500} step={1}
+                  value={edgePad}
+                  onChange={e => setEdgePad(Number(e.target.value))}
+                  style={{ flex: 1 }} />
+                <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>{edgePad}px</span>
+              </div>
+              <Form.Check type="checkbox" id="edge-shuffle" className="mb-1"
+                checked={edgeShuffle}
+                onChange={e => setEdgeShuffle(e.target.checked)}
+                label={<span style={{ fontSize: '0.7rem' }}>Randomly shuffle the padded pixels (instead of a plain stretch)</span>} />
+              {edgeError && <div className="text-danger mb-1" style={{ fontSize: '0.68rem' }}>{edgeError}</div>}
+              <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', width: '100%' }}
+                disabled={edgeExtending} onClick={runEdgeExtend}>
+                {edgeExtending ? 'Extending…' : 'Extend Edges'}
+              </Button>
+            </>
           )}
 
           {/* ROADMAP 1.1 -- one combined Save-As control (name + type), at the bottom of this tab

@@ -1358,6 +1358,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     }, [activeImageLayer, viewBoxCenter, zoom, setUniLayers, uniSetActive, imgPushAction]);
     const addColorScoreLayer = useCallback((b64Image: string) => addAnalysisImageLayer(b64Image, 'Color Score', true), [addAnalysisImageLayer]);
     const addCroppedTileLayer = useCallback((b64Image: string) => addAnalysisImageLayer(b64Image, 'Cropped Tile', false), [addAnalysisImageLayer]);
+    // ROADMAP 50: "Pixel Extension / Edge Padding" -- same "lands as a new layer, not an in-place
+    // mutation" convention as Cropped Tile/Color Score above (sidesteps having to recompute
+    // svgX/svgY/svgW/svgH to keep the original content visually anchored after the image grows).
+    const addEdgeExtendedLayer = useCallback((b64Image: string) => addAnalysisImageLayer(b64Image, 'Edge Extended', false), [addAnalysisImageLayer]);
 
     // Load image from URL into active image layer
     const imgLoadFromUrl = useCallback((url: string) => {
@@ -3743,6 +3747,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                     onFitToLayer={handleFitToLayer}
                                     onExportLayer={(layer, format, fileName) =>
                                         uniExportLayer({ ...layer, kind: 'image' }, format, fileName)}
+                                    onEdgeExtend={addEdgeExtendedLayer}
                                 />
                             )}
                             {activeImageTab === 'filters' && (
