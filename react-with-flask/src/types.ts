@@ -200,7 +200,7 @@ export type ShapeOriginData =
   // doubles as the lookup key, same convention 'smart'.shapeName already uses.
   | { type: 'lattice'; latticeElementType: string; args: Record<string, unknown>; centerOnly?: boolean };
 
-export type DumbShapeKind = 'rectangle' | 'circle' | 'ellipse' | 'square' | 'triangle-eq' | 'triangle-right';
+export type DumbShapeKind = 'rectangle' | 'circle' | 'ellipse' | 'square' | 'triangle-eq' | 'triangle-right' | 'lozenge';
 export type SelectionMode = 'touched' | 'contained' | 'majority';
 
 export type OriginType = 'action' | 'undo' | 'redo';

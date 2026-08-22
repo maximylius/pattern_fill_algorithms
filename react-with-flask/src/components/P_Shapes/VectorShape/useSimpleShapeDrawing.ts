@@ -45,7 +45,7 @@ export function useSimpleShapeDrawing(args: UseSimpleShapeDrawingArgs) {
     useEffect(() => {
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
-        if (shapeType !== 'rectangle' && shapeType !== 'circle' && shapeType !== 'ellipse' && shapeType !== 'square' && shapeType !== 'triangle-eq' && shapeType !== 'triangle-right') return;
+        if (shapeType !== 'rectangle' && shapeType !== 'circle' && shapeType !== 'ellipse' && shapeType !== 'square' && shapeType !== 'triangle-eq' && shapeType !== 'triangle-right' && shapeType !== 'lozenge') return;
 
         const getCoords = (e: MouseEvent): Point => {
             const svgEl = drawInstance.current!.node as SVGSVGElement;
@@ -55,7 +55,7 @@ export function useSimpleShapeDrawing(args: UseSimpleShapeDrawingArgs) {
             const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
             return [svgP.x, svgP.y];
         };
-        const isDumb = (shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'square' || shapeType === 'triangle-eq' || shapeType === 'triangle-right');
+        const isDumb = (shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'square' || shapeType === 'triangle-eq' || shapeType === 'triangle-right' || shapeType === 'lozenge');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let poly: any = null;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -75,7 +75,7 @@ export function useSimpleShapeDrawing(args: UseSimpleShapeDrawingArgs) {
         let centerPreview: any = null;
         const wantsBboxPreview =
             shapeType === 'circle' || shapeType === 'ellipse' ||
-            shapeType === 'triangle-eq' || shapeType === 'triangle-right' ||
+            shapeType === 'triangle-eq' || shapeType === 'triangle-right' || shapeType === 'lozenge' ||
             ((shapeType === 'rectangle' || shapeType === 'square') && Math.abs(rotationDumb % 90) > 1e-6);
         const updateBboxPreview = (points: Point[]) => {
             if (!wantsBboxPreview || points.length === 0) return;

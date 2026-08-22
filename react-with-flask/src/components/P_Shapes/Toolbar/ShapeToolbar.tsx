@@ -21,6 +21,12 @@ const DUMB_SHAPES: { kind: DumbShapeKind; label: string; icon: React.ReactNode }
     { kind: 'square',         label: 'Square',             icon: <MdOutlineSquare /> },
     { kind: 'triangle-eq',    label: 'Equi Triangle',  icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 9,9 1,9" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
     { kind: 'triangle-right', label: '90° Triangle',   icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="1,1 9,9 1,9" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
+    // ROADMAP 35: "browsable simple-shapes tool" -- Lozenge added as a distinct, certain
+    // construction (diamond touching each bounding-box edge midpoint, following the box's own
+    // aspect ratio rather than being forced square). Regular n-gons (pentagon, hexagon, ...) are
+    // already reachable via the existing Circle shape's own "n Segments" slider, so not
+    // duplicated here as separate catalog entries.
+    { kind: 'lozenge',        label: 'Lozenge',            icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 9,5 5,9 1,5" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
 ];
 
 type LatticeElementType = 'Square' | 'Hexagon' | 'Triangle' | 'Cairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | '';
@@ -59,7 +65,7 @@ const SELECTION_MODE_ICONS: Record<SelectionMode, React.ReactNode> = {
     ),
 };
 
-const DUMB_SHAPE_KINDS = ['circle', 'ellipse', 'rectangle', 'square', 'triangle-eq', 'triangle-right'] as const;
+const DUMB_SHAPE_KINDS = ['circle', 'ellipse', 'rectangle', 'square', 'triangle-eq', 'triangle-right', 'lozenge'] as const;
 
 /** Shared inline styles for dropdown menu items */
 function menuItemStyle(active: boolean): React.CSSProperties {

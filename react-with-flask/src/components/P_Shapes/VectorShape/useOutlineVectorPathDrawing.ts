@@ -77,7 +77,7 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
         if (!drawingArea || !drawInstance.current) return;
         if (['pan',
             'eraser',
-            'rectangle', 'circle', 'ellipse', 'square', 'triangle-eq', 'triangle-right',
+            'rectangle', 'circle', 'ellipse', 'square', 'triangle-eq', 'triangle-right', 'lozenge',
             'draw-brush', 'click-brush'].includes(shapeType)) return;
 
             // Screen-space snap radius (px) for connecting a new Vector Path point to an existing

@@ -65,6 +65,13 @@ export function dumbShapePointsUnrotated(kind: DumbShapeKind, ax: number, ay: nu
         // Right-angle triangle: right angle at anchor (top-left), hypotenuse diagonal.
         return [[ax, ay], [cx, ay], [ax, cy], [ax, ay]];
     }
+    if (kind === 'lozenge') {
+        // Diamond touching the midpoint of each bounding-box edge (ROADMAP: browsable
+        // simple-shapes -- distinct from a rotated square since it follows the box's own
+        // width/height ratio rather than being forced square).
+        const midX = (ax + cx) / 2, midY = (ay + cy) / 2;
+        return [[midX, ay], [cx, midY], [midX, cy], [ax, midY], [midX, ay]];
+    }
     // rectangle
     return [[ax, ay], [cx, ay], [cx, cy], [ax, cy], [ax, ay]];
 }

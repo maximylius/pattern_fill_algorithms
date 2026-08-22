@@ -1,5 +1,18 @@
 # Changelog
 
+**New simple shape: Lozenge** (item 35, partial) -- a diamond touching each bounding-box edge
+midpoint (follows the box's own width/height ratio, distinct from a rotated square). Added as a
+new `'lozenge'` `DumbShapeKind`: point construction in `shapeGeometry.ts`, toolbar entry/icon in
+`ShapeToolbar.tsx`, and threaded through every allowlist that gated the existing simple shapes
+(`useSimpleShapeDrawing.ts`'s three shape-type checks, `useOutlineVectorPathDrawing.ts`'s bail-out
+list, `ShapeToolbar.tsx`'s `DUMB_SHAPE_KINDS`). Confirmed regular n-gons (pentagon, hexagon, ...)
+are already reachable via the existing Circle shape's own "n Segments" slider, so didn't duplicate
+those as separate catalog entries -- matches the "keep the original simple-shapes and those where
+you know for sure how to do them" instruction. `tsc` clean; confirmed live via Playwright that
+Lozenge actually draws a shape with no console errors. Not done: the broader browsable/searchable
+catalog UI and promoting inner/outer-ratio shapes (stars, etc.) to real smart shapes -- separate,
+larger pieces of the same ROADMAP item.
+
 **Removed a stale Zustand-migration leftover: `shapeTypeRef`** (`P_Shapes.tsx`) -- `shapeType`
 already lives in the Zustand store (`useEditorStore(s => s.shapeType)`), but a
 `shapeTypeRef = useRef(shapeType)` mirror (manually synced every render) still existed alongside
