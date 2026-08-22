@@ -1,286 +1,138 @@
-# Roadmap. This file should not include the finished itmes - those should be moved to CHANGELOG.md!
+# Roadmap. This file should not include the finished items - those should be moved to CHANGELOG.md!
 
-Single list of everything open. `❓` in the **#** column means I need an answer from you before I
-can act — reply inline after "Answer:" (or just tell me in chat). Everything else is actionable and
-I'll work through it on my own judgment. Once an item is done, its row is removed here entirely (not
-trimmed to a pointer) — `CHANGELOG.md` is the single place finished work is described, so there's no
-short-form duplicate lingering in this file. Postponed/shelved items live in `ROADMAP_POSTPONED.md`,
-not here. Numbering (`section.item`) never changes, even as items move between files.
+Single list of everything open, consolidated from the former `ROADMAP.md` + `ROADMAP_POSTPONED.md` +
+`ROADMAP_SEPTEMBER.md` + `ROADMAP_OCTOBER.md` into one file, grouped thematically, freshly numbered
+(old per-file numbers are not preserved — refer to items by their new number below). `ROADMAP_3D.md`
+(a 3D heightmap-brush brainstorming doc) and `ROADMAP_DATABASE.md` (the persistence/schema deep-dive)
+stay separate — both are large, self-contained references, not item lists.
+
+Sections, in the order they're worked:
+- **Active / actionable** — small-to-medium, no blockers, worked through directly.
+- **Large, but do anyway** — real, unambiguous asks that are just big. Size alone isn't a reason
+  to defer these (explicit instruction) — worked through same as Active, just slower and each
+  ideally getting its own focused pass with real verification rather than a shallow pass.
+- **Too Large** — deferred for now: either a genuinely separate sub-project (the 3D app), a
+  fundamental data-model rearchitecture better done as its own dedicated effort, or blocked on
+  infrastructure (`ROADMAP_DATABASE.md`) that doesn't exist yet.
+- **Open Questions** — needs your input before I act: either marked `❓` inline, or a real
+  design/security tradeoff (e.g. executing user-supplied code server-side) I don't think I should
+  just decide unilaterally.
+- **Answered** — was an open question; resolved (with reasoning), even where the underlying
+  work described is still open or was intentionally not done.
+- **Postponed / Shelved** — explicitly parked by you rather than actively worked.
+
+Once an item is done, its row is removed here entirely; `CHANGELOG.md` is the single place
+finished work is described.
+
+## Active / 
+- current "preview palettes" and "force layer colors" are not connected. Also preview layer colors does not make a lot of sense - there is nothing driving one pallette to be visually distinct from another pallette. also i am wondering: does our color selection function somehow favor brown-tones? **Partially investigated**: "Preview Palettes" and the "use target colors" (force specific colors into the palette) checkbox ARE already wired together correctly -- `runPreviewPalettes` in `ImageServicesPanel.tsx` sends the same `target_colors` derived from `useTargetColors`/`stencilTargetColors` that the real extraction call uses, so the preview should already reflect forced colors. There's no literal "force layer colors" setting anywhere in the codebase (grepped both frontend and backend, zero matches) -- not sure if you mean that target-colors checkbox, or the separate per-shape/layer color-priority hierarchy discussed in the Style & visuals section (item 45, "which of the 3 shall win among default shape type color, layer color, individual shape color") -- those are two very different features and I don't want to build the wrong one. On brown-tone bias: traced `run_kmeans`/`generate_palette_candidates` in `infer_stencil_layers_new.py` -- it's a plain `cv2.kmeans` over LAB pixels with no color-family weighting or bias toward brown/warm tones in the code itself. Most likely explanation: the specific test photo (architectural brick/stone/wood) is genuinely brown/tan-dominant, so K-means correctly clusters into brown-ish centers -- that's the image's real content, not an algorithmic bias. If you're seeing this on other, non-brown-dominant images too, that would actually be a real finding worth flagging with an example.
+- when the color fill tool is active the other drawing tool shall be deactivated. Investigated, couldn't reproduce: verified live that clicking Color Fill already fully switches `shapeType` away from whatever was active (toolbar's own active-highlight correctly moves, brush/outline/etc. go visibly inactive) -- `shapeType` is a single exclusive value, so only one tool can be "active" at a time already. If something's still actually wrong, a screenshot or exact repro steps (which two tools, what you clicked, what you expected vs. saw) would help pin it down.
+- the bbox handle for skewness -- inversion question still open (see below), but **sensitivity is fixed**: found the real cause while looking at this again -- `dx` was measured in SVG WORLD units (after CTM-inverse), which scale with 1/zoom, so the exact same screen-space mouse drag produced a bigger skew angle the further zoomed OUT you were. That's likely most of what read as "way too sensitive" (worse at some zoom levels than others, not a constant feel). Switched both skew-drag sites (`useTransformHandles.ts`'s live-preview branch and its on-commit smart-shape-origin branch) to measure `e.clientX - drag.startX` in raw screen pixels instead, with a new flat 0.05 deg/px factor -- now the same physical mouse movement gives the same skew everywhere regardless of zoom. `tsc` clean. **Inversion question still unresolved**: the shear formula itself (`x + tan(angle)*(y - pivotY)`) is unchanged and was already confirmed correctly oriented on paper and shared with the Python `shapely.affinity.skew()` path -- still needs a screenshot or precise repro (which shape, before/after) to find a real discrepancy if one exists, now that the sensitivity confound is out of the way.
+- Color Groups already does "force on same layer" / "force on different layers" today, just via the group mechanism rather than a separate toggle: putting two colors in the SAME group forces one shared layer; putting them in DIFFERENT groups (even two singleton one-color groups) guarantees they stay on separate layers, because every entered color across every group becomes its own explicit K-means seed before classification runs. UI already has an inline note explaining this (`ImageServicesPanel.tsx`, right under the group list). If this isn't what you meant, say more about what's missing.
+- also in extract stencil layers there shall be the "show detail-smootheness-map" (toggles to hide). and it shall bring that image up. The image must be saved as proper image with same dimensions as the original in the project folder (or the general images folder). It shall be named "{project}{imagelayer}_ds_map.jpg". 
+
+### Smart shapes
+- Axis ticks — move every `.axis-tick` attribute into `index.css`-controllable custom properties/classes; add an additional CSS class to every 5th/25th/125th/725th tick for later per-zoom-level styling.
+
+### Lattice & pattern
+- also the lattice shall receive the same bbox handles as smart shapes: rotate, rescale, skew, anchor both when inserting via preview and when modify later on. After you have done that i want to have a second handle for the curvature. which shall be a straight line dotted and a curved solid line (only straight if curvature =0) that describe the path of the curvature that line can be grabbed on and be bend to adjust the curvature parameter (for this the frontend need to be aware of the math for the curvature.) or maybe the curvatur is acutally a vanishing point? i am not sure how it would need to be represeted geometrically. 
+
+## Large, but do anyway
+
+### Lattice & pattern
+- 31. A canvas-interaction mode where everything drawn reappears according to the pattern in every
+  other lattice element, wrapping back in from the opposite side when a stroke extends outward
+  past the center cell (e.g. leaving to the left in a quad lattice reappears on the right).
+  Related: deform the lattice cell so removing material from the bottom adds it to the top.
+  **Why here, not Active**: a new drawing-tool mode (cursor teleport-on-exit, live per-lattice-type
+  wraparound geometry, propagating the stroke to every other cell) spanning all 5 lattice types. its a question on where in the UI you would activate and deactivate it and where to choose the cell you want to draw in.
+
+### Drawing tools & canvas interaction
+19. Brush tool needs real improvement: settings UI is still ugly, and it isn't very stable / doesn't handle complex tip shapes well. Worth researching best practices (Bezier/Chaikin smoothing, "lazy mouse" stabilization, pressure-based tapering + velocity-based stroke-end caps, RDP path simplification on mouseup — accounting for tracked pen speed so same-speed points on the same line get merged, not others — parallel multi-stroke "ribbon"/sketchy-pencil effects). See CHANGELOG for what's already implemented (tip shapes, pressure sensitivity, dashed/dotted styles).
+
+### Smart shapes
+35. Make the simple-shapes tool browsable with more options (e.g. Lozenge), organized under `#name-tag` categories — all regular n-gons can be generated via the circle-with-n-segments primitive (may need rotation so they're always flat-side up or down). Consider whether some (e.g. adjustable inner/outer ratio) are worth promoting to real smart shapes. See the shape-names reference table below for family/construction ideas. Answer: implement it but for now keep the original simple-shapes and those where you know for sure how to do them.
+
+### Chain modules & shape operations
+
+### Style & visuals
+45. **Layer color-priority modal: done.** Right-clicking a shapes-layer's color swatch (`UnifiedLayersPanel.tsx`) opens a modal with face color, edge color, and a "which color wins" select (individual shape color / this layer's color / the shape-type default, e.g. smart=green, dumb=blue, module=orange) -- the face-color picker that used to sit inline in the layer row moved into this modal too, leaving just the opacity slider and the swatch itself there. New `ShapesLayerMeta.edgeColor`/`colorPriority` fields (`useUnifiedLayers.ts`); `useShapesLayerGroups.ts`'s CSS-var sync now skips setting `--layer-color-*` when priority is `'type'` (so the layer's remembered color can't leak through that cascade); a new effect in `P_Shapes.tsx` resolves the effective per-shape color whenever priority isn't the default `'individual'`, forcing the layer's color (mode `'layer'`) or clearing both colors entirely so the type default's CSS class rule shows through (mode `'type'`). `tsc` clean; verified live via Playwright all three modes actually change the rendered shape's computed fill (individual default, forced red via layer mode, forced back to the dumb-shape default blue via type mode). **Still open** (the rest of item 45, not touched this pass): the lattice-element-config "Style" section, the "apply to future dumb/smart/module shapes" persistent-default-store concept, and rendering `cmap` (gradient/colormap fills) -- these are separate asks from the color-priority modal and weren't part of this fix.
+
+### Image / Detect Pattern / Extract Stencil Layers
+50. Image bbox "Pixel Extension / Edge Padding" — buffer-tool equivalent for image layers, plus a crop option, ideally pushed to the back of the canvas so it doesn't overlay other images. (Distinct from Detect Pattern's own "Crop to tile," already done.) Maybe that tool needs to understand how many pixel inwards it shall pick up to be stretched and whether the shall be random shuffling in the pixels (along the outwards direction and sideways.)
+- **Extract Stencil Layers: paintable per-pixel detail/smoothness map + preview-before-insert.** Full spec below (from conversation + clarifying answers), not yet started.
+  - **Preview-before-insert workflow**: Extract Stencil Layers results become a canvas preview (not immediately real shapes) once generated; the "Insert into" layer-target dropdown moves to sit BELOW the preview/results area, with an explicit "Insert into Layer" action needed to actually commit the previewed shapes into the chosen shapes layer. Applies to Extract Stencil Layers only (confirmed: not Detect Pattern, which has a different insert flow already).
+  - **New brush tool: paint a per-pixel "detail/smoothness" intensity map onto the image layer**, same resolution as the source image, always synced in position with it (like a heightmap-style auxiliary raster). Brush controls: size, tip shape (square vs. circle), fade-out (abrupt to smooth falloff), intensity, and direction (two-way: "more detail" / "more smooth"). While actively painting this layer, the real image's rendered opacity is halved. A new list lets you toggle visibility of these detail/smoothness maps per image layer; by default a map is only shown while the Extract Stencil Layers tab is actually open/in use.
+  - **Backend semantics for painted intensity, per your answers** (`api/py_patterns/infer_stencil_layers_new.py`, needs a new per-pixel map param threaded through `process_stencil_pipeline`/`PipelineConfig`):
+    - "More detail" in a region: (a) locally reduce/skip the bilateral pre-blur before color segmentation so edges stay crisper going in, AND (b) locally lower the min-area threshold so smaller regions survive the tiny-region filter there, AND (c) locally increase how tightly the vectorized polygon boundary is allowed to deviate from the raw pixel signal (see below).
+    - "More smooth" in a region: (a) locally increase the bilateral pre-blur, AND (b) a post-hoc curvature-preserving corner-rounding pass on that region's resulting polygon boundaries (separate from the pre-segmentation blur), AND (c) locally loosen how tightly the boundary must follow the raw pixel signal (see below).
+    - **The "how tightly does the boundary follow the pixel signal" knob doesn't fully exist yet as a real, working control** -- `PipelineConfig.boundary_error_fraction` is the field that WAS originally meant to be this (a max-geometric-deviation tolerance for the since-removed global Douglas-Peucker simplification stage), but `adaptive_simplify_contour()` now unconditionally returns the raw contour and ignores it entirely (see CHANGELOG for why global/uniform simplification was removed -- it structurally can't be size-fair). Reactivating this as a real, per-region-controllable knob (not a single global value, and NOT a repeat of the old global-cap mistake) is the missing piece this item needs before "detail"/"smooth" can actually modulate boundary adherence: likely a spatially-varying simplification that only runs Douglas-Peucker on the sub-runs of a contour whose points fall in a "smoother" painted zone (with epsilon proportional to local paint intensity), leaving points in neutral/"detail" zones fully raw -- must not become a repeat of the per-polygon vertex-count-cap mistake.
+  - Not yet investigated: exactly how the map is spatially sampled per region/per-contour-point (nearest-pixel lookup vs. area-averaged over each candidate region before the min-area/blur decisions), and the concrete UI home for the new brush (own mode within the Image layer? part of the Filters tab? a new tab alongside Detect Pattern/Extract Stencil/Color Score?).
+  - **Same brush component, reused for layer-assignment nudging** (your own follow-up): a second use of this same brush infrastructure, painting which color/layer a region should be nudged toward instead of detail/smoothness -- N-way (one color per layer) instead of the detail map's 2-way (detail/smooth) direction. Challenge you flagged: this can't be pixel-perfect additive painting (that would fight against segmentation instead of describing intent) -- it has to work at the REGION level, i.e. once a coherent region is determined by segmentation, the pixels the brush touched within it nudge that whole region's classification toward the painted color, not per-pixel. You also noted the detail map itself needs a neutral/"white" brush value to flatten a region back toward center/default easily. Not yet designed how "coherent region" is determined relative to brush strokes (before or after segmentation runs?).
 
 
-- P_Shapes.tsx refactor / state management — **agreed plan, in progress.** Discussed in chat: using
-  Zustand (not Redux — no ecosystem tax needed for a single-user canvas editor; not a hand-rolled
-  Context+useReducer either, since a single big reducer/Context re-renders every consumer unless
-  you add selector ceremony, which is exactly the kind of thing that stalls migrations). Zustand's
-  selector-based subscriptions give the same "one place all mutations go through" discipline
-  without a Provider tree, so point 2 of the original plan (unified EditorContext) is dropped —
-  not needed with Zustand. Sequencing: custom hooks (point 4) can be extracted today with no
-  architecture change; component decomposition (point 3) comes after state migration, not before,
-  so it isn't redone once the store lands. Following your own suggested 3-step rollout:
-  - **Step 1 (scaffold, no behavior change) — done.** `src/stores/editorStore.ts` created with a
-    `view` slice (zoom, viewBoxCenter, isPanning) and `tool` slice (shapeType, outlineTool,
-    brushTool, vectorPathTool) fully typed, but nothing in `P_Shapes.tsx` imports it yet — the
-    existing `useState` calls are untouched, so this has zero effect on current behavior.
-    `tsc --noEmit` baseline unchanged (still exactly the 4 pre-existing errors).
-  - **Step 2 (migrate a few slices) — in progress.** `viewBoxCenter`/`isPanning` migrated to the
-    store; the now-redundant `viewBoxCenterRef` mirror (kept in sync via its own `useEffect`,
-    existed only to dodge stale closures in event handlers) was deleted entirely — its two call
-    sites now read `useEditorStore.getState().viewBoxCenter` directly, which is exactly the kind of
-    ref-mirror Zustand is meant to make unnecessary.
-    **`zoom` also migrated, and the dual-source-of-truth bug it had is fixed**: `P_Shapes.tsx`'s
-    local `zoom` state and the separate `ZoomProvider` React Context (mounted inside `ShapeFooter`,
-    a descendant component P_Shapes.tsx couldn't reach directly) were bridged via a `zoomSetterRef`
-    workaround — now both read/write the same `useEditorStore` zoom field directly, so the whole
-    Context/Provider/bridge indirection is retired: `zoomContext.ts` deleted, `ZoomProvider` and
-    `ZoomBridge` removed from `ZoomInput.tsx`, `ShapeFooter.tsx` no longer wraps its children in a
-    provider or takes an `onZoomChange` prop, and `P_Shapes.tsx`'s redundant `handleZoomChange`
-    (duplicated the existing `[zoom, viewBoxCenter]` viewbox-sync effect) is gone along with
-    `zoomSetterRef`. The `--zoom` CSS var write (read by `svg_grid.tsx` for grid/tick/hatch scaling)
-    now lives in a single `useEffect` in `ZoomInputUI`. Verified: `tsc --noEmit` baseline unchanged
-    (still the 4 pre-existing errors), `eslint` shows no new warnings, all 3 committed Playwright
-    specs pass, plus a throwaway probe confirming both the zoom slider button and canvas
-    wheel-zoom correctly update the shared `--zoom` var end-to-end (deleted after use, per
-    convention). Noticed but **not touched** (pre-existing, out of scope for this migration): the
-    wheel-zoom handler clamps to 0.1–20x while the slider/joystick clamp to 0.01–100x — an existing
-    inconsistency, not introduced by this change.
-    **Tool-selection state migrated too**: `shapeType`, `outlineTool`, `brushTool`,
-    `vectorPathTool` now all read/write `useEditorStore`. `setShapeType` accepts a value or
-    updater function (matches `setViewBoxCenter`/`setZoom`'s pattern) to preserve the existing
-    functional-update call site in the drag/click-mode toggle effect. Verified the same way:
-    `tsc`/`eslint` clean (no new warnings after adding the now-stable store setters to two
-    `useEffect` dep arrays), all 3 Playwright specs pass — these exercise `shapeType` directly
-    (drawing tools, undo/redo), so this is a meaningful regression check, not just a compile check.
-    This closes out the `view` and `tool` slices scaffolded in Step 1 — every field in
-    `editorStore.ts` is now actually wired in.
-  - **Step 3 (full migration) — `shapesPerLayer`/`undoStack`/`redoStack` wired in.**
-    `shapesPerLayer`, `undoStack`, `redoStack` all now live in `editorStore.ts` and are read/
-    written from `P_Shapes.tsx` through it. Two decisions made while scaffolding (kept, still
-    correct once wired in):
-    - **No snapshot-based undo middleware** (e.g. `zundo`). The existing `UndoableAction` type
-      (`types.ts`) already holds `undo`/`redo` closures per action — that's a manual, not a
-      snapshot, undo model already, so switching the surrounding state to Zustand doesn't change
-      how undo/redo works, and snapshot middleware on top would be redundant.
-    - **`immer` middleware tried, then dropped** — this is the one real surprise from actually
-      attempting it: `ShapeRecord` (`types.ts`) holds a live SVG.js instance wrapping a real DOM
-      node, and immer's `Draft<T>` type tries to recursively make that whole live DOM object graph
-      (`NamedNodeMap`, `HTMLElement`, `ShadowRoot`, ...) "writable" — TypeScript can't resolve
-      this (a real type error, not a workaround-able one; see the `editorStore.ts` header comment
-      for the full explanation). Matches how `setShapesPerLayer` already updates it today anyway:
-      plain functional updates with a shallow top-level spread, never a deep in-place mutation —
-      immer wasn't buying anything here. `zoom`/`tool` slices don't need it either (flat state).
-    A second surprise surfaced while actually wiring rather than scaffolding: `redoStack` isn't a
-    plain mirror-image of `undoStack` — it pushes/pops at the **front** (`[action, ...prev]`),
-    while `undoStack` pushes/pops at the **end**, an asymmetry only visible by reading
-    `undoLast`/`redoLast` directly. Rather than bake stack semantics into the store (which the
-    original scaffold's `pushUndo`/`popUndo`/`popRedo` design had started to do, incorrectly), the
-    store now just mirrors the old `useState` API exactly (raw state + a functional setter each),
-    and the actual stack operations (`pushUndoableAction`, `undoLast`, `redoLast`,
-    `cleanRedoStack`) stayed in `P_Shapes.tsx` untouched — a mechanical swap of the storage layer,
-    not a logic rewrite. Also dropped `currentShape` from the slice: it turned out to hold the
-    live in-progress SVG.js drawing instance (not a shape ID as assumed while scaffolding),
-    already tightly ref-coupled for the same reason every canvas-interaction ref in this file is —
-    wrong fit for a global store, left as local state. The `redoStackRef` mirror (existed to dodge
-    stale closures in `cleanRedoStack`) was deleted the same way `viewBoxCenterRef` was in the
-    view-slice migration — its one call site now reads `useEditorStore.getState().redoStack`
-    directly. Verified: `tsc`/`eslint` clean (no new warnings after adding the one missing
-    `setShapesPerLayer` dep to `setShapes`'s `useCallback`), all 3 committed Playwright specs pass,
-    plus a throwaway probe (deleted after use) specifically exercising multi-step undo **and**
-    redo across two shapes plus a new action after redo (front-push/front-pop `redoStack`
-    semantics, and the "new action after redo clears an already-empty redo stack without
-    erroring" edge case) — this was the highest-blast-radius change of the whole migration so far,
-    so it got the most scrutiny.
-    `shapesPerLayer`'s remaining smart-shape/chain-module/image-layer mutation call sites already
-    flow through the same `setShapes`/`setShapesPerLayer` funnel, so no further call-site-by-
-    call-site work is needed for this slice specifically.
-  - **Component decomposition — superseded the original LeftToolbar/MainCanvas/LayerSidebar plan.**
-    Discussed in chat: with more layer types coming (a font-generator layer sharing most of the
-    shape layer's machinery was raised as a concrete example), a split by screen position would
-    force premature guesses about what's shared between layer types before that's actually known.
-    Landed on organizing `P_Shapes.tsx`'s internals by **resource category** instead (`VectorShape`,
-    `PixelImage`, `SmartShape`, `ZoomTools`, `LayerList`, `CanvasGrid`, `ParamValueEditors`, ...,
-    flat under `components/P_Shapes/<Category>/`, no shared/private split) — a layer type becomes a
-    *composition* of categories assembled where it's used, not a folder of its own. Full category
-    list, naming rationale (`ParamValueEditors` not `InputFields` — traced actual usage and found
-    everything reusable today is still Randomizer/Reactive/Calculation-value-specific, not
-    context-free), and the deliberately-still-open questions (where `ShapeFooter.tsx`/
-    `ParameterRenderer.tsx`/`TextToolPanel.tsx`/`svg_points.tsx` belong) are documented in
-    `react-with-flask/src/CLAUDE.md`.
-    **Done**: `ParamValueEditors`, `ZoomTools`, `LayerList`, `PixelImage`, `CanvasGrid` categories
-    extracted (10 files moved total), each move verified independently (`tsc` baseline unchanged,
-    `eslint` problem counts on moved files cross-checked byte-identical to pre-move via `git stash`
-    comparison, all 3 Playwright specs passing — a real runtime check of the import graph, since
-    `P_Shapes.tsx` transitively imports every moved file). Along the way, corrected a stale
-    `CLAUDE.md` claim that `UnifiedLayersPanel.tsx`/`useUnifiedLayers.ts`/`SvgImageLayers.tsx`/
-    `useImageLayers.ts` were "reused across multiple pages" — grepped `P_Repetition.tsx`/
-    `P_Stencil.tsx`/`P_ImageProcessing.tsx` and none of them actually import these; only
-    `P_Shapes.tsx` does today.
-    **Also done**: `ChainModule` (`ChainModulesPanel.tsx` — also fixed a real file/export name
-    mismatch, `ShapeModulePanel` → `ChainModulesPanel`, that had been half-renamed and left
-    inconsistent), `LatticePattern` (5 files, including `CurvatureHandleOverlay.tsx` which
-    corrects an earlier category-planning guess — it's lattice-coupled, not smart-shape-coupled),
-    and `SmartShape` (`SmartShapeForm.tsx`, `ParameterRenderer.tsx`, and the ring/cut/offset
-    overlay files — `RandomizerConfigStore.tsx` was considered but turned out to be genuinely
-    app-wide via `App.tsx`, so stayed shared). The `SmartShape` move touched a file
-    (`ShapePropsPanel.tsx`) that has unrelated uncommitted work sitting on it from earlier this
-    session — the required one-line import fix landed on the same lines as that other work and
-    couldn't be cleanly isolated, so it's applied in the working tree but deliberately left
-    uncommitted; see `CLAUDE.md` for the note to whoever picks that file up next.
-    **Also done**: `VectorShape` (partial — `ShapesList.tsx`, `CombinationPanel.tsx`,
-    `TextToolPanel.tsx`, `textToRings.ts`; resolves the earlier open `TextToolPanel` placement
-    question, decided pragmatically as vector-path-producing today rather than waiting on
-    font-generator design), `Transform` (`BoundingBoxOverlay.tsx`), a new `Selection` category
-    (`svg_points.tsx`, resolving that open question), and `Toolbar` (`ShapeToolbar.tsx` +
-    `ToolBtn.tsx` + `ShapeFooter.tsx`, resolving the `ShapeFooter.tsx` placement question —
-    composition-heavy chrome files default to `Toolbar`).
-    **Unblocked and finished**: turned out the uncommitted work on `svg_shape.ts`/
-    `ShapePropsPanel.tsx` was mine from earlier in this session, not yours — committed it as its
-    own logical piece (a complete per-shape Line Style editing UI, plus `ShapeStyleOverride`
-    type/helper scaffolding that isn't wired to any UI yet — flagged as such, not claimed as a
-    finished feature), then moved both files: `svg_shape.ts` completes `VectorShape`, and
-    `ShapePropsPanel.tsx` becomes the first (only) file in a new `SidePanel` category. All 13
-    category folders under `components/P_Shapes/` are now populated — the file-relocation phase
-    of this restructure is done.
-    **Net effect on `P_Shapes.tsx` itself**: still ~7,000 lines, unchanged — every category
-    relocated already-separate sibling files rather than extracting inline code. Real size
-    reduction requires pulling state/handlers/JSX *out of* `P_Shapes.tsx`, which is the next
-    phase and hasn't started.
+### Process / testing / infra
 
-- the bbox helper effecively manipulate the svg object of a module but they dont chain the command to the module defintion. Or maybe i just cant reopen the module defintion - it should work when selecting its currently only openeing the props panel just as it would be a dump shape but it would be nice to open the module panel here again. Maybe its just the fact that i dont see the module chain that i dont see that it actually works.
-- new | Reactive-input easing range hint — **`index` case done** (per your spec + follow-up: show it in `CreatePatternPanel` once a real lattice is picked, not earlier in `ReactivePicker` where lattice dims aren't knowable yet). See CHANGELOG. **Still open**: `coords` (coordinate-range hint, needs anchor + subtype) and `pixel` (rgb-distance min/max, possibly needs a cheap heuristic instead of a full-image scan) — you said Shape Layer/Shape Itself can stay unhelped for now.
-- Improved handles for smart shapes — large multi-part request. Bbox-handle scale sync and
-  rotation/skew data-sync are implemented (see CHANGELOG for the pivot-delta math and undo/redo
-  details); both are code/type-verified but not live-verified in a real browser session — worth a
-  manual check next time you're in the app: drag a bbox corner or the rotate handle, reselect the
-  shape, confirm the Transform section's Scale/rotation value updated, then Ctrl+Z to confirm it
-  reverts. Ring visualization (part 3) has its read-only ring display done, cut-line dragging
-  (axis-shift + angle-change endpoints, with the cut_angles "explode" logic) is done, and this pass
-  finished all three of the remaining pieces: draggable ring-radius handles (`RingHandleOverlay.tsx`
-  + `RingMarker` in `SmartShapeForm.tsx`), read-only tick marks along the anchor→concentric_offset
-  line in `OffsetPointsOverlay.tsx`, and "+" add-cut/add-ring buttons at the current largest gap
-  (`AddMarker`, same overlay/component as the ring handles) — see roadmap item 0.3 and CHANGELOG for
-  the full writeup. No longer any open piece of this item.
-- new | Transform section position/indicator + live handle→panel sync — **mostly done**. The Transform section was already the last block after a shape's own params (confirmed by re-reading the render order), so "move to bottom" was already true; added the actually-missing piece — a small rotating ▶/▼ arrow instead of the bare +/− text, matching a more standard expand/collapse convention. **Root cause of "handle changes only show up after closing and reopening the panel" found and fixed**: `SmartShapeForm`'s `args` state was seeded from the `initialArgs` prop exactly once, in a mount-only effect — so a bbox/rotate/skew handle drag on the canvas *did* correctly write the new value into `shape.origin.args` (verified: all three already build proper new objects through `setShapes`, not in-place mutation), but the open edit panel never re-read it. Added a `useEffect` keyed on `initialArgs` (skipped on the initial mount, which already seeds correctly) that re-syncs `args` whenever `mode === 'update'` and the prop reference actually changes. Covers bbox-scale, rotate, and skew. **Still open**: buffer-handle drag doesn't write to `origin.args.buffer` at all (not just a stale-panel issue) — it goes through a generic ring-buffer backend endpoint (`/api/shapes/transform`, `operation: 'buffer'`) operating on raw geometry, not through `apply_geom_transforms`'s own `buffer` arg; wiring it into args risks double-buffering (once via the generic endpoint, again if the shape ever regenerates from args) unless the buffer-handle commit path is changed to regenerate via the smart-shape's own `buffer` arg instead — deliberately not attempted, since that's a different, riskier change than the scale/rotate/skew pattern. Also not attempted: consolidating the props panel's "top section intended for dumb shapes" into the Transform section for smart-shape edits — needs a closer look at what that top section actually contains before restructuring it. | Well currently when selecting a single smart shape we see the same top section we see when selecting a dumb-shape. infact we dont need any of this though - as its 100% duplication once the show more option is emebeded into the transform section. And because you havent done that yet: move the transform section to the bottom (so below concentric offset). |
-- lets reorganize the image layer: lets have it follow the same layout as the shape layer with a task bar on the left and panels on the right with tabs. THe first item is the image item itself that has the functionality to load in an image, resize and the rotation and svg width functionality (that currently are in the layers tab). The second item in that list is the image filter tab which will contain: contrast, brightness, point wise, threshold, blur, pixel to discrete. then there shall be the services tab which should include pixel color score, detect pattern and extract stencil layers
 
-| # | Item | Notes / what I need from you |
-|---|---|---|
-| **Smart shapes** | | |
-| 0.3 | CircleSegment: drag to change the arc, keeping its two vertices fixed. Cut lines visible when smart shape is selected, endpoints adjustable (angle + cut position), full cut line draggable along the cut axis. — **cut-line dragging, angle-explode math, foreground z-order, auto-update, undo, and the "Update Dumb" removal are all done**, see CHANGELOG for the full writeup. In `ShapePropsPanel`'s "Edit Smart Shape" section (the panel that opens when a smart shape is selected): dragging a cut's midpoint/body shifts it along its own axis and "lights up" while shifting; dragging either outermost endpoint rotates that individual cut's angle, exploding `cut_angles` from a cycled/abbreviated value to one explicit entry per cut first so other cuts keep their previous effective angles; both write straight into `args` and ride a newly-generalized auto-update mechanism (any args change now auto-applies to the canvas shape once its debounced preview settles, in `mode==='update'`) rather than needing a manual "Update" click — Ctrl+Z undoes an unwanted result, reusing `updateSmartShape`'s existing single-undo-entry-per-call machinery unchanged. The "Update" button is gone in update mode (kept for insert mode); "Update Dumb" is removed outright. **This pass also finished the remaining three "improved handles" pieces**: draggable ring-radius handles (`RingMarker`/`RingHandleOverlay.tsx`, same anchor-relative math as the cut markers — drag distance from anchor / `rOuter` becomes the new `rings` fraction, funneled toward `concentric_offset` for rendering only), read-only tick marks along the anchor→concentric_offset line (`OffsetPointsOverlay.tsx`, always visible now, not just during an active drag like the existing full-circle ring preview), and "+" add-cut/add-ring buttons at the current largest gap (`AddMarker`, computed alongside the ring/cut markers in `SmartShapeForm.tsx`) — clicking bisects the largest gap between existing boundaries (including the 0/1 domain edges) and inserts a new one; for add-cut this re-explodes `cut_angles` by matching each existing cut back to its own previous angle *by value*, not by re-cycling the angle list over the new length, so a prior custom per-cut angle (set via the endpoint-drag) survives an insertion elsewhere in the array — the new cut itself defaults to the average of its two new neighbors' angles. **Still open**: the "drag to change the arc keeping its two vertices fixed" framing in this row's own first sentence (a distinct interaction — reshaping the enclosing arc/sector itself, not a linear cut) was not attempted, only the cuts/cut_angles interaction described in your own longer note was; cut-boundary reordering when a drag crosses a neighboring boundary isn't handled (no mid-drag re-sort) — same for ring-radius drags crossing a neighboring ring; the ring-drag and tick-mark math inherit the same documented approximation as the cut markers, for both a large `concentric_offset` (drag math is anchor-distance-based, ignoring the funnel, same as cuts) and a non-zero global rotation/scale/skew (real geometry always comes from the backend's own recompute on commit); not live-Playwright-verified (no browser-automation tool available in this session, confirmed via deferred-tool search) — code/math-reviewed only, a manual test of a ring drag and both "+" buttons on a real CircleSegment/circle_sectors shape is still worth doing. |
-| **Chain modules & shape operations** | | |
-| 2.34 | Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed. | I dont understand what you mean here. |
-| 2.46 | Nested shape groups for patterns — **merged-path-by-default done**. `SvgNestedGroupShape._buildDOM()` now builds ONE merged multi-subpath `<path>` (`fill-rule: evenodd`) at insert time instead of one `<g>`+`<path>` per cell — a large lattice pattern went from hundreds of DOM elements to one. `Ungroup` (`ungroupShape` in `P_Shapes.tsx`) already read `.cells` data directly rather than walking the DOM, so it explodes into real per-cell shapes unchanged regardless of which representation was rendered — verified by reading its implementation, no behavior change needed there. `tsc` clean; verified live that the app loads with zero console errors after the change; not verified via an actual pattern-insert-then-ungroup click-through (same recurring toolbar-navigation Playwright limitation). **Still open**: per-cell seed reuse (matching the live-preview element's seed for the `centered_index` cell) only becomes meaningful once a pattern is actually unlocked/ungrouped into addressable per-cell shapes — not attempted this pass. | Well implement that. |
-| **Randomizer / Reactive / Calc inputs** | | |
-| — | Random-seed propagation + the "reactive values always resolve to default" bug — **done**, see CHANGELOG for the per-cell `input_lookup` key fix. | — |
-| **Drawing tools & canvas interaction** | | |
-| new | **Vector Path / Split Path / Brush system** — the single largest item left. Vector Path tool (true 1D lines, renamed from an earlier "Cut Line" misnomer, drawn as an open `<polyline>` not an auto-closing `<polygon>`) is done and live-verified — see CHANGELOG. Splitting a polygon where a Vector Path crosses it is done (`/api/split-path` via `shapely.ops.split` + `performPathSplit()` in `P_Shapes.tsx`). "Draw Line" → "Brush" rename, the dedicated `splitPathMode` toggle (`tool-mode-split-path` in `ShapeToolbar.tsx`), and endpoint snapping were all built in an earlier pass (see CHANGELOG). **Latest pass: fixed the reported "split path tool does not seem to do anything" bug** — root cause was that the toggle's own class-assignment/highlighting logic already ORed `splitPathMode` in with `substractMode`, but the actual finalize handlers that call `performPathSplit()` (the click-mode right-click handler and the drag-mode mouseup handler, both in `P_Shapes.tsx`'s Vector Path drawing `useEffect`) only ever checked `substractMode`, never `splitPathMode` — so turning on Split Path alone (Substract off) silently fell through to the plain "finalize as a decorative line-shape" branch instead of splitting. Fixed both finalize checks to `(substractMode || splitPathMode)`. Also implemented the requested split-naming scheme (see CHANGELOG for `nextSplitLabel()`): splitting "Line 1" now yields "Line 1 Split 1"/"Line 1 Split 2", and splitting an already-split piece extends the chain ("Line 1 Split 2" → "Line 1 Split 2-1"/"Line 1 Split 2-2", etc.) instead of restarting it. Confirmed working via a direct `/api/split-path` curl against the running dev server (the bug was frontend-only, so this mainly re-confirms the backend half is sound) plus a full code trace of the corrected click-to-replace chain; no Playwright/browser-automation tool was available in this environment so no live canvas click-through was done — worth a manual pass. **Still open**: "Add Nodes" toggle (deferred, spec unclear); backend `LineString` serialization for `/api/process-shapes` (unrelated no-op stub, not touched); true vector (SVG/DXF) export (still PNG/JPG raster only, not touched). | — |
-| new | Universal drag/click-mode toggle — **Vector Path drag mode done**, matching your feedback. Added a `vectorPathTool` state (`'draw-vector-path' | 'vector-path'`, mirroring `outlineTool`/`lineTool`) wired into the same global drag/click toggle, and a new mousedown/mousemove/mouseup handler branch for `'draw-vector-path'` in `P_Shapes.tsx`'s drawing effect — modeled directly on Outline/Brush's existing drag block, producing the same open, non-closing `<polyline>` (red dashed styling) the click variant already produces, minimum 2 points, ends on mouse-up. `tsc` baseline unchanged, `eslint` shows zero new errors on either touched file. Not fully live-verified — a Playwright drag simulation ran with zero console errors but I couldn't confirm a shape actually landed (0 matches on a `path.line-shape` selector after the simulated drag), which may be a real gap or just the same recurring canvas-mouse-simulation limitation noted elsewhere this session; worth a real manual drag-draw test. **Still open**: simple shapes (rectangle/circle/square/triangle — drag-only, no click-mode variant exists) and selection tools (freehand/rectangle-selection — same) still only support one interaction mode each. | Well i feel that for the vector path you kind of reinvented the wheel no? So functionally the drawing of the line is no different than the brush or draw outline tools - so it could easily adopt their eventlistener structure to listen to mousemove while mousedown or to listen to the mouse positions at clicks only with right click endeing the shape. |
-| ❓ new | Axis ticks — took my own screenshot this time (`svg_grid.tsx`'s tick geometry, `index.css`'s `.axis-tick` rules) instead of guessing blind. Findings: (1) the "blurry square" at (0,0) isn't a position bug — it's the coordinate-axis line (1.5px stroke) plus the x-tick and y-tick major ("10th-level") strokes (3px each) all legitimately crossing exactly at true world origin, which reads as a dense blob at a glance; I did NOT find an actual coordinate offset in the tiling math (pattern tiles are phase-aligned to world 0 for every zoom level I checked, `-svg_units/2` divides evenly into `tileW`). (2) Per-level sizing (`10th`=3px, `5th`=2.25px, `normal`=1.5px stroke-width) IS present and did look differentiated in my screenshot (the origin tick reads visibly chunkier than its neighbors) — so "every 5th bigger" may already be working; possibly your report predates a fix, or you're seeing a specific zoom level I didn't check. Since `vector-effect: non-scaling-stroke` keeps stroke width in fixed screen-pixels per CSS level rather than continuously scaling with zoom, "size responsive to zoom" can only ever be steppy (3 discrete levels), not smooth — flagging in case that's the actual complaint rather than a bug. Didn't touch the geometry — the "move up/left by half" fix as literally described would shift the pattern's tile-internal line positions, but I couldn't confirm there's a real offset to correct without risking making it worse. | Can you send an actual screenshot (ideally zoomed on the origin) showing what looks wrong versus what I found? Without one I'd be guess-editing coordinates. |
-| **Selection & editing** | | |
-| 1.10 | Sync "hide all"/"show all" between the layers panel and the shapes list — per your answer, redesign as a single toggle button: "Hide all other layers" / "Show all other layers" (relative to whichever layer is currently active), replacing the old two-model hide-all behavior. | — |
-| new | Edit Line (PROPS panel) further work: expose `lineStyle` (the dash-pattern editor) in the same panel — not done in this session's rework (bigger nested editor, not a simple slider). | Implement it. it is not that hard to copy the UI here. |
-| **Lattice & pattern** | | |
-| new | Double-check whether each lattice's helper functions are actually relied upon and up to date — possible cause of lattices not reprojecting to the same shape even in the home cell. | Check but relatively low priority to the more frontend oriented stuff |
-| ❓ new | `transform_to_cell()`'s `mvc`/`radial` dispatch typo is fixed (`proj_meth == 'mvc'` now calls `get_uv_mvc()`, not `get_uv_radial()`, and vice versa — verified directly). One thing remains: the backward (UV→world) step for both uses `map_uv_to_world_generic()`, a linear bounding-box remap that isn't the true inverse of either method's nonlinear forward math — this doesn't visibly break the home cell (where the forward/backward mismatch happens not to matter for a rectangle) but would show up as distortion reprojecting into non-rectangular cells. | Should I write proper nonlinear inverse functions for `mvc`/`radial`'s backward step, or leave the linear approximation as-is? |
-| ❓ new | Shading mechanism for quadrilateral lattice looks worse than it used to. Couldn't diagnose from the diff alone (shading math unchanged since the last commit), so it's either from further back than what's diffable, or a specific parameter combination that used to look different. | Which `shading_mode`/settings looked cooler before, or an old export/screenshot to compare against? |
-| **Style & visuals** | | |
-| 2.20 | Expandable "Style" section (lattice element config + ShapePropsPanel): cmap/color/edgecolor/linewidth/linestyle/opacity, apply-to-selected vs. apply-to-more (current/future/dumb/smart/module checkboxes), CSS override so specified colors win over defaults — cascade rule per your answer: wherever the user explicitly specifies a style value, it overwrites the default; unspecified fields keep falling through to the default/CSS-variable placeholder already in place. | — |
-| new | `apply_geom_transforms`: custom pivot — **`SmartShapeForm` origin dropdowns done**. The backend already accepted a `(x, y)` tuple for `rotation_origin`/`scale_origin`/`skew_origin` (`Union[str, Tuple[float, float]]` in `apply_geom_transforms`), so this was a pure frontend gap. `renderOriginSelect()` gained a `custom` option; picking it shows a pair of number inputs storing `[x, y]` into `args[key]` directly. Not live-verified (same recurring toolbar/param-panel Playwright navigation limitation — couldn't script opening a smart shape's param form to reach the select), verified via `tsc`/`eslint` instead. **Still open**: no equivalent added to `ShapePropsPanel` for editing an already-placed shape's transform after the fact, and the rotate/skew handle data-sync still only writes `'centroid'` as its pivot, not a custom point. | Well it does not seem so hard to allow a custom tuple instead of these strings to implement that. so go ahead and omplement. If no equivalent is done - then do the equivalent. doesnt seem hard. |
-| **Data model & architecture (large, deferred)** | | |
-| — | Data-model/database planning lives in `DATABASE_ROADMAP.md` (15 data types mapped, relationships, persistence status). The two former ❓s (JS shape data rework / Pydantic-SQLite rewrite) are answered — SQLite persistence work started: `api/db/` (migrations runner, `pattern_modules`/`shape_modules`/`smart_shapes`/`dependencies` schema), `PatternModule` save/reload wired into `/api/create-pattern` + `GET /api/patterns/<id>`. Still multi-session — most types remain in-memory-only; see DATABASE_ROADMAP.md's "## 5. Implementation status" section for exact status and next steps. | — |
-| ❓ 0.1 | New "Create Module" page: build/load/modify a module (shape exposing slider inputs). Two bundled proposals: (1) rename "Shape Module"/Chain Module → "Shape Chain" everywhere; (2) a new "Module" concept — a shape with named, semantically-typed input channels (e.g. a 0-100% progress channel controlling thickness). | You said you're not sure anymore — parked as-is, ping whenever it's clearer. |
-| **Process / testing / infra** | | |
-| 2.3 | Preview caching — **caching itself already implemented** in all 3 preview-generating panels (`SmartShapeForm.tsx`, `ChainModulesPanel.tsx`, `CreatePatternPanel.tsx`), each with its own cache-key-match short-circuit + in-flight-promise dedup (`CreatePatternPanel.tsx` additionally has an `AbortController`). **Stale-preview-after-unmount bug fixed**: `CreatePatternPanel.tsx` already cleared its preview (`onPreviewUpdate(null)`) in an unmount-only effect; `SmartShapeForm.tsx` and `ChainModulesPanel.tsx` didn't — both only cleared their debounce timer on unmount, never the visible ghost preview itself, so closing either panel (Escape, switching tools) left the last-fetched shape/chain preview rendered on the canvas indefinitely. Fixed both to match `CreatePatternPanel.tsx`'s pattern: an `onPreviewUpdateRef` synced via its own effect (so the unmount effect can call the latest callback without pulling `onPreviewUpdate` into its own deps) plus an unmount-only effect calling `onPreviewUpdateRef.current([])`. `tsc` baseline unchanged, `eslint` clean (no new warnings), live Playwright smoke test confirms zero console errors. **Still open, not attempted**: the 3 implementations remain independent hand-rolled copies (the code-quality-backlog item below) — this pass fixed the shared bug across all 3 without unifying them into one hook yet. | — |
-| 2.21 | Extract allowed value-range per function arg via a helper (e.g. `val: float = {'min':0.0,'max':1.0,'default':0.1}['default']`). | — |
-| 2.22 | Automated UI testing that exercises every option / shape-creation path. *(In progress — `react-with-flask/tests/`, Playwright, `npm run test:e2e`; foundation exists, not full coverage.)* | — |
-| new | `api.py`'s own 22 route handlers still aren't covered by `backend_overview.md` (everything else in `py_patterns/` is) — would need a dedicated route-by-route pass. | — |
-| LOW | Pattern-detection-from-image tool — first slice wired end-to-end (upload → ranked lattice-type candidates), see CHANGELOG. Target-layer picker and hover-to-preview-lattice UI are now **done** (see CHANGELOG's "Detect Pattern / Extract Stencil Layers: hover preview, one-tile button, seam quality, target colors, score tooltip" entry). **Still not done** (matches the item's own scope): auto-crop to the minimal repeating extent, `n_reps_vert`/`n_reps_hori` bounds + repetition-pattern checklist. | — |
+### 3D / GIFs / low-priority creative
+71. Think about how to create animations (GIFs) by animating shapes, e.g. spinning them around.
+72. Add different lighting presets (red light, green light, etc.) to preview how a stencil/motif looks under different shading — a few switchable presets for quick comparison.
+74. Stencil layers spaced depth-wise, each with its own depth.
 
-## Frontend code-quality backlog (from an earlier audit pass — untriaged remainder)
+## Too Large
+- 41. Rework reactiveInputs/randomizer inputs by introducing a new mediator type called **channels**: each shape gets a list of channels (can be empty), which are the "external" inputs a shape receives (pixel image, lattice index, coordinates, shape itself, shapes layer) — everything the reactiveInput table has today except Easing Function/Start Value/Factor/Default/Resolution Order. Adding a reactive value means picking an existing channel (default-named "Channel Reactive 1", "Channel Reactive 2", ..., renameable) or creating a new one; must be visually clear which inputs belong to a channel vs. a reactive value. Random values become their own channel type too ("Channel Random 1",...), so the same random values can be reused with different scaling. Watch for float→int rounding where needed. The modal needs reworking since the Randomizer tab would otherwise be swallowed by the Reactive tab. **Why too large**: a fundamental rearchitecture of the Randomizer/Reactive data model touching every smart shape's param UI, not a bounded feature. The next two items belong to it basically, as they should refer to channels now aswell. 
+39. Pixel Image / Shape Layer / self: collapsed-by-default nested-operations section at the end (like ShapeModule's), but without Reactive Inputs allowed.
+40. Nested Randomizer/Reactive support — a Randomizer's own params (or a Reactive's) might themselves be Reactive or Randomizer values.
 
-Everything else from that audit is either fixed (see CHANGELOG) or re-investigated and found not to
-be a real issue (also in CHANGELOG). These are the genuine remaining items:
 
-- **`P_ImageProcessing.tsx` reimplements the same layer/undo machinery as `hooks/useImageLayers.ts`,
-  already drifted** — its own action-union/undo-stack instead of the shared hook. The concrete
-  `updateLayerProps` memoization bug is fixed (see CHANGELOG). **Still open**: the fuller
-  unification onto `hooks/useImageLayers.ts` itself — `Layer` shapes differ (`anchor`/`zoom` vs.
-  `svgX/svgY/svgW/svgH`) and `P_ImageProcessing.tsx`'s action-union undo stack (`ImgAction`) isn't
-  a drop-in match for the shared hook's undo shape either, so a real merge needs a deliberate
-  design pass on reconciling both the layer geometry model and the undo action shape, not a
-  mechanical refactor.
-- **Debounced-preview logic hand-rolled independently 3x** — `SmartShapeForm.tsx`,
-  `ChainModulesPanel.tsx`, `CreatePatternPanel.tsx` each reimplement "debounce a live-preview fetch
-  via setTimeout+useRef," already diverged (`CreatePatternPanel.tsx` has an `AbortController` +
-  result cache the others lack). Fix: extract a shared hook (not a pure copy-paste). Medium.
-- **Scattered `any` worth opportunistic tightening** (separate from `svg_shape.ts`'s ~25 deliberate,
-  individually-justified `any` casts around the untyped `svg.js` library, which are fine as-is):
-  `svg_grid.tsx:11-13` (4 `any` params, cheap in a small file), plus a long tail across
-  `P_Shapes.tsx`. Small per-file, not worth a dedicated pass.
+## Open Questions
 
-## Data structures
+- 25. ❓ Lattice reprojection mismatch fix options: (a) use bilinear for both encode and decode, (b) use homography for both — or should this wait on the `mvc`/`radial` backward-step question since it's the same class of problem? (`transform_to_cell` in `lattice_projections.py` — full diagnosis still in the item text below, unchanged.) `transform_to_cell` is imported by all 5 active generators (`quad_lattice.py`, `hex_lattice.py`, `trgl_lattice.py`, `cairo_lattice.py`, `octa_sq_lattice.py`) but only actually *called* by `quad_lattice.py` — the other four each have their own inline `transform_to_*_cell_vec`/`transform_to_pentagon_cell` reimplementation instead (dead import in those 4). For `quad_lattice.py` itself: `transform_to_cell`'s World→UV encode uses a **projective** homography (`get_uv_homography`, SVD-solved), but its UV→World decode for quads uses **bilinear** interpolation (`p_bot`/`p_top` lerp) — not the inverse of the homography. Projective and bilinear parameterizations of a quad only agree at the four corners and edges, diverging in the interior for any non-parallelogram cell.
 
-- this section can be moved to the ohter DATABASE_ROADMAP no?
+- 64. Wiggle seed relative to parent seed — an option for wiggle's own seed to derive from the shape's "parent" seed instead of being fully independent. Needs a design decision on what "relative" resolves to numerically; ties into the still-unbuilt "representation seed vs. user-set seed" idea in `ROADMAP_DATABASE.md`.
 
-The current (not-yet-rewritten) shape data model, split across frontend and backend. Frontend types
-live in `src/types.ts`; backend in `api/py_patterns/models/`. This is a short primer — for the full
-persistence-focused deep-dive (every data type, fields, relationships, what a DB schema would need),
-see `DATABASE_ROADMAP.md`.
+## Answered
 
-**Frontend — one shape as drawn on the canvas:**
-- `ShapeRecord` (`types.ts`) — `{ id, shapeClass, shapeInstance, label?, layerId?, origin?, skeleton? }`.
-  `shapeInstance` is always an `SvgPathShape` (`svg_shape.ts`) wrapping a single
-  `<path fill-rule="evenodd">` — `rings: ShapeRings` holds the actual geometry.
-- `ShapeRings = PolygonRings[]`, `PolygonRings = { exterior: Point[]; holes: Point[][] }` —
-  multi-element for multipolygon shapes, single-element for simple ones. `Point = [number, number]`.
-- `origin?: ShapeOriginData` — the generation recipe, letting a shape be re-edited later:
-  `{ type: 'smart', shapeName, args }` | `{ type: 'module', module: ShapeModuleData, chainNode }` |
-  `{ type: 'text', textParams }` | `{ type: 'line', lineParams }`. Dumb/freehand shapes have no
-  `origin` — geometry is the only source of truth for those.
-- `ShapesDict = Record<ShapeId, ShapeRecord>` — one dict per shapes layer (`shapesPerLayer` in
-  `P_Shapes.tsx`); the `shapes` a component sees is always just the active layer's dict.
+- Ring wiggle "not working nicely" / hard breaks -- **real root cause found and fixed**, likely what earlier "wiggle direction seems wrong" reports were actually seeing: you correctly guessed the mechanism (too many circle segments, each segment's wiggle unaware of the previous segment's endpoint permutation). Reproduced directly and numerically confirmed: `make_artistic_curve`'s per-segment noise (`freq1`/`freq2`/`phase1`/`phase2`) was drawn INDEPENDENTLY per segment, so at any shared vertex where `anchor_strictness < 1.0` (not fully pinning both ends to the original vertex), segment i's noise value at its own end had no relationship to segment i+1's value at its start -- confirmed a real, precise value MISMATCH at every internal joint. Fixed in `curve_modifications.py`'s `make_artistic_curve` by chaining `phase1`/`phase2` sequentially (segment i's starting phase continues exactly from segment i-1's ending phase at its own frequency), computed once as a small sequential loop before the vectorized noise matrix. Verified directly: the noise value at each segment joint now matches to floating-point precision (was previously arbitrary/mismatched). This affects every wiggle feature that goes through this shared function (`edge_wiggle`/`ring_wiggle`/`cut_wiggle` across all 4 smart shape families) -- all get smoother results at internal joints now, not just `ring_wiggle`. Backend import + a live `create_circle_segments(ring_wiggle=...)` smoke test both clean. Known remaining gap, honestly flagged: for a CLOSED ring this only guarantees continuity at internal joints -- the single seam where the last segment meets the first can still show a residual discontinuity (perfect closure would require abandoning the per-segment frequency variety that gives the wiggle its organic look), and the `noise_style="jagged"` variant has the same class of per-segment-independent-randomness issue, not addressed in this pass (secondary/less-common style, lower priority).
+- Discuss item #41 (channels rearchitecture) and whether/how to implement it -- **recommendation given, waiting on you to greenlight**: worth doing eventually (reusing one random draw or one reactive binding across multiple params is real value the current flat per-param table can't express without duplicating config), but it's correctly filed as Too Large -- it touches the data model, every smart shape's param UI, the Randomizer/Reactive modal, and persistence all at once. If you want to move on it, recommended scope: (1) design the `Channel` type + per-shape channel list in isolation first, no UI yet; (2) build channel CRUD UI standalone, unwired; (3) migrate Random channels only end-to-end first (simpler, no easing/pixel-sampling), verify undo/redo and save/load survive it; (4) only then extend to Reactive channels and the modal rework. Say the word to start step 1.
+- Codebase improvements / best practices / Zustand cleanup / P_Shapes size discussion -- **concrete findings given, waiting on you to pick a direction**: `P_Shapes.tsx` is 4089 lines (down from ~7,000 per the category-folder restructure, but that restructure's "next phase" -- extracting inline state/handlers, not just relocating sibling files -- was never started). Found a real, live Zustand-migration leftover: `shapeType` already lives in the Zustand store (`useEditorStore(s => s.shapeType)`) but a `shapeTypeRef = useRef(shapeType)` mirror still exists alongside it (`colorFillPatchRef` looks like the same pattern) -- exactly the "ref mirror to dodge stale closures" pattern the migration was meant to replace with `useEditorStore.getState().shapeType` reads inside callbacks. Didn't remove it unprompted since other code may depend on its exact update timing. On guidelines: the existing CLAUDE.md hierarchy (root -> per-page -> per-category) is the right mechanism and is what kept me oriented all session -- the gap is process (updating it every time a file is touched), not tooling. Tell me if you want the `shapeTypeRef` cleanup done, or the P_Shapes extraction "next phase" started, and I'll pick it up as a real pass.
+- Should the outermost ring get `ring_wiggle`, or should there be a separate `edge_wiggle`? -- **traced directly, this is deliberate, not an oversight, and it's inconsistent across shapes in a way worth knowing about**: in every shape that has `ring_wiggle` (`circle_segments.py`/`circle_sectors.py`/`ngon.py`/`circle_rays.py`), the wiggle loop explicitly gates on `s < 1.0`, skipping the `s == 1.0` (true outer) ring on purpose -- and `circle_segments.py` additionally always clips the final result back to the perfect `outer_boundary` circle when `clip=True` (the default), so even a wiggled outer ring would get clipped straight again regardless. This matches a real, documented invariant several OTHER things already depend on: `concentric_offset`'s own docstring ("the outer ring always stays on the true circle"), and the frontend's ring-marker/offset math (`SmartShapeForm.tsx`) assumes the true outer boundary is exact. Separately: `ngon.py`/`circle_rays.py`/`circle_sectors.py` already HAVE an `edge_wiggle` param, but it wiggles a different thing per shape (ngon's own straight polygon edges; circle_rays'/circle_sectors' radial spoke/sector-boundary lines) -- none of them wiggle the outer ARC boundary, and `circle_segments.py` has no `edge_wiggle` at all. Adding a genuine "wiggle the true outer circle" option would mean relaxing the clip invariant (or making it conditional) and would need its own design decision about what should still assume an exact outer boundary vs. what should tolerate a wiggled one -- didn't want to guess and break something several other features rely on. Let me know if you want that invariant relaxed for a specific shape/use case and I'll scope it properly.
+- Lattice melding into one shape via Smart Shapes but staying separate via the Lattice tab -- **the toggle you're asking for already exists**: `create_quad_lattice`/`create_hex_lattice`/etc. are registered as ordinary Smart Shapes (`func_interface.py`'s `get_smart_shapes_function_map()`), and like every smart shape they return ONE Shapely geometry (a MultiPolygon, one part per cell) -- the Lattice tab's own generator instead produces one polygon PER CELL directly and the frontend inserts each as its own dumb shape, a fundamentally different insertion granularity by design, not a bug. But `SmartShapeForm.tsx` already has a lock/unlock button right next to Insert ("Multi-part results insert as one combined path (locked, default). Click to unlock (separate, individually-selectable sub-shapes)," `keepPartsSeparate` state) -- unlocking it before inserting a lattice-as-smart-shape splits its MultiPolygon into separate, individually-selectable shapes, same as the Lattice tab's own per-cell shapes. No code change needed; let me know if that button isn't doing what you expect and I'll take another look.
+- "densify" (`make_artistic_curve`) not having a visible effect -- **traced directly, working as designed, but the effect is genuinely subtle, not a bug**: `densify` raises `max_pts_needed`, which lowers `avg_seg_dist` (points get closer together); the smoothing step's `window_size = round(abs_smooth_dist / avg_seg_dist)` then grows in lockstep, so the ACTUAL real-world smoothing bandwidth (`window_size * avg_seg_dist ≈ abs_smooth_dist`) stays constant regardless of `densify` -- by design, so the smoothing radius always means the same physical distance, not "however many points happen to be nearby." What `densify` DOES change is how finely the underlying noise sine wave gets sampled before that smoothing/rotation step, so a real effect exists (confirmed numerically: at `smoothness=0`, `densify=5` vs `1` moved the peak amplitude by 1-8% depending on frequency, always slightly higher, never a different shape) -- but a sine wave's peak is already well-approximated even with sparse sampling (error shrinks fast, ~1/n²), so that correction is inherently small and easy to not notice at typical amplitude values. If what you actually want is "rounder/more dampened transitions between the wiggle and the straight anchor points," that's `smoothness` and `anchor_strictness`, not `densify` -- `densify` is specifically an anti-aliasing knob for a narrow case (very high frequency + very low smoothness undersampling the noise), not a general roundness control. Let me know if you want a genuinely different `densify` semantic (e.g. actually adding real geometric detail rather than finer noise-sampling) -- happy to design one, just didn't want to guess at a replacement without knowing what result you're after.
 
-**Frontend — undo/redo:** `UndoableAction = { label, undo(), redo(), discard?() }` — a self-contained
-closure pair built at the point each action happens, not a `{type, data}` record replayed by a
-central dispatcher.
+## Postponed / Shelved
 
-**Frontend — chain modules / smart-shape recipes:** `ShapeModuleData` mirrors the backend
-`ShapeModule` class 1:1 — `{ shape: ShapeModuleData | string, operation: string | null, args, kwargs,
-skeleton, shapeClass: 'ShapeModule' | 'dumb-shape' | 'smart-shape', shapeInstance? }`. `shape` nests
-recursively (a chain of operations), `args`/`kwargs` can themselves contain nested `ShapeModuleData`
-for binary ops (e.g. `union(a, b)`), and `shapeInstance` (the built geometry) is only populated at the
-outermost level after a successful build.
+These were explicitly parked rather than actively worked — revive by moving back up, or just say so.
+- it would be nice if the frontend would know according to the inputs how many vertices a shape will have to prevent the user from creating shapes with millions of vertices (it would be nice if the number of vertices then get more red to warn the user). Especially when making things wiggly the number of vertices can skyrocket (also to a degree where the backenend cant handle it). Thus it would be usefull to have a cap somewhere in the frontend that keep it below - say 1Million or 100k vertices per smart shape.
+- Right-clicking on an area where multiple features are close by should pop up a dropdown to select which one you meant.
+13. Integrate geometry avoidance to cover negative layers.
+14. Integrate a stability feature showing where shapes become unstable (and clearly show holes).
+15. Integrate a ruler tool (measure) + scaling tool (convert to real cutting units). Low priority — after the P_Shapes refactor.
+16. Integrate a magic-wand tool (like Photopea) on the image layer.
 
-**Backend — `ShapeModule` (`api/py_patterns/models/shape_module.py`):** the Python counterpart to
-`ShapeModuleData`. Key attributes: `shape` (nested `ShapeModule` or a base-shape reference),
-`operation`/`args`/`kwargs` (what to do to it), `skeleton`, `id`/`label`/`path` (position in the
-overall recursive tree), `cell` (lattice cell this instance belongs to, if any), `seed`
-(auto-generated unless explicitly set — `_seed_user_set` tracks which), and `inputs` (any
-`ReactiveInput`s found in args/kwargs, driving `inputs_resolved`/`is_dependent`/`is_random`). Building
-resolves the tree bottom-up into a Shapely `Polygon`/`MultiPolygon`, cached per-instance in
-`_build_cache`.
+27. Cairo lattice: do we track (or have the option to track) vertex order for the transformation, so the shape follows correctly under rotation? Needs investigation, not just a lookup.
+29. Tool to deform the unit cell
+30. Make "isometric cube pattern" an out-of-the-box pattern.
+### Chain modules & shape operations
+37. Merging simple shapes that include brush-drawn (`draw-line`) parts loses the ability to modify those lines' attributes afterward — even if the line is recent enough to still be in the undo stack.
+38. "Conformal Mask" coordinate transform (e^z, Escher grid, doubly-periodic/elliptic functions) — map a polygon inside a lattice cell to u,v ∈ [0,1]. Low priority.
+- 44. New "Create Module" page: build/load/modify a module (a shape exposing slider inputs). Two bundled proposals: (1) rename "Shape Module"/Chain Module → "Shape Chain" everywhere; (2) a new "Module" concept — a shape with named, semantically-typed input channels (e.g. a 0–100% progress channel controlling thickness). ❓ Not sure anymore — ping whenever it's clearer.
+- 43. Let users write custom Randomizer/Reactive functions from browser-typed code, prepopulated with `np.random`/`math` helpers. **Security tradeoff**: means the server executes user-supplied code — a real tradeoff even single-user-local. Same question as #60.
+- 60. Let users upload a custom `.py` script (smart shapes / lattices / chain modules) with a function checklist UI, imported server-side. **Security tradeoff**: means the server dynamically imports/executes uploaded code. Want me to go ahead despite that, or scope it down (e.g. a vetted/sandboxed subset)? 
+51. Image collage — combine multiple images into one larger image; also allow colored (opacity-capable) background shapes on a pixel image.
+57. Add functionality to show material dimensions (one ratio per project, consistent across layers) and material type (dropdown of materials you might use) on the canvas.
 
-**Backend — smart shapes:** plain Python functions in `api/py_patterns/smart_shapes/*.py`, one file
-per shape kind (`ngon.py`, `circle_sectors.py`, `circle_rays.py`, `circle_segments.py`), each
-returning ring/point data. Their type signatures (including `Annotated[...]` constraint metadata) are
-introspected via `get_detailed_params` to auto-generate the frontend's parameter forms — there's no
-separate schema to keep in sync.
+58. Brainstorm: stencil-specific constraints (enforcing min gaps, min bridges, preventing islands) applied to shapes — closely related to the shapes layer; may make sense to fully integrate rather than bolt on.
+69. Feedback workflow: click "give feedback," click the object to comment on, type feedback, then a button to copy feedback to clipboard + delete, or submit (or just make the feedback item deletable).
+- 70. Tutorial system: track tutorial completion; on the first N app starts, if incomplete, prompt "click here for tutorial" with a full-tutorial or chapter-select option. Snapshot state before the tutorial starts so it can be restored exactly afterward. Each chapter is its own project loaded in with the right shapes already on canvas — e.g. select the Brush tool (highlight it), prompt "now draw a line," listen for mouse-down→mouse-up, then branch to "Learn more about lines" (e.g. post-process into a dotted line) or "Go to next chapter (Vector Path)" / "End tutorial." **Why too large**: a full onboarding subsystem (state snapshotting/restore, per-chapter scripted interaction listening, branching UX) — its own project.
 
-**Backend — shape operations:** `api/py_patterns/shape_operations.py` holds `ext_*` functions
-(`ext_scale`, `ext_rotate`, `ext_translate`, `ext_mirror`, ...) registered in `SHAPE_OPERATIONS`, the
-dispatch table chain modules pick from.
+- 73. Work on the 3D application: multiple scenes (instead of layers), with settable perspective/angle per layer and layer positioning. See `ROADMAP_3D.md` for the heightmap-brush-tool brainstorming behind this. **Why too large**: `ROADMAP_3D.md` itself frames this as a separate application, not a feature of this one.
+- idea for the 3D tool: each cell of a lattice could be colored in a different shade - this way you could match them back precisley to their origin.
 
-**Randomizer / Reactive / Calculation values** — not shapes, but travel through the same `args`/
-`kwargs` slots wherever a param accepts one: `RandomizerValue = { __type__, ...paramsForThatType }`
-(backend classes in `api/py_patterns/models/randomizer.py`, e.g. `RandomizerUniform(low, high, seed,
-size)`); `ReactiveValue`/`CalculationValue` (frontend-only so far, `ReactivePicker.tsx`/
-`CalcPicker.tsx`) resolve against other shapes' outputs or a small expression tree respectively.
 
 ## About this file
 
-Items are numbered `section.item` from the original list (e.g. "implement 1.2, 1.3 and 2.4") so
-they're easy to refer to in conversation — numbering never changes, even as items move between this
-file and `CHANGELOG.md`/`ROADMAP_POSTPONED.md`. Freeform items you type directly (no number yet) are
-tagged `new` until triaged. One table, sorted thematically, open/actionable items only — once an item
-is done, its row is removed here entirely; `CHANGELOG.md` is the single source for what happened and
-how, keyed by the same numbering. `❓` in the **#** column is the only place open questions are
-tracked — no separate summary kept anywhere else.
+Numbering is fresh as of this consolidation (old per-file numbers from `ROADMAP.md`/
+`ROADMAP_POSTPONED.md`/`ROADMAP_SEPTEMBER.md`/`ROADMAP_OCTOBER.md` are not preserved). One list,
+grouped thematically, open/actionable items only — once an item is done, its row is removed here
+entirely; `CHANGELOG.md` is the single source for what happened and how. `❓` marks an open question.

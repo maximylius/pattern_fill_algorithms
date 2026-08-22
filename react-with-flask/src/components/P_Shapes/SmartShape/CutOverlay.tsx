@@ -16,6 +16,7 @@ interface CutOverlayProps {
 const DRAG_THROTTLE_MS = 60;
 
 type DragKind = 'angle' | 'position';
+type DragState = { marker: CutMarker; kind: DragKind; endpointIndex: 0 | 1; lastCall: number };
 
 /** On-canvas draggable cut-line editing for a selected CircleSegment-family smart shape
  *  (ROADMAP 0.3): each cut boundary renders as a line across the shape with two draggable
@@ -27,7 +28,7 @@ type DragKind = 'angle' | 'position';
  *  into the same svgRef), so these handles sit in the foreground relative to the bbox handles. */
 export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
     const [dragging, setDragging] = useState<{ key: string; kind: DragKind } | null>(null);
-    const dragRef = useRef<{ marker: CutMarker; kind: DragKind; lastCall: number } | null>(null);
+    const dragRef = useRef<DragState | null>(null);
 
     if (!markers || markers.length === 0) return null;
 
@@ -40,8 +41,8 @@ export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
         return { x: p.x, y: p.y };
     };
 
-    const startDrag = (marker: CutMarker, kind: DragKind) => {
-        dragRef.current = { marker, kind, lastCall: 0 };
+    const startDrag = (marker: CutMarker, kind: DragKind, endpointIndex: 0 | 1) => {
+        dragRef.current = { marker, kind, endpointIndex, lastCall: 0 };
         setDragging({ key: marker.key, kind });
 
         const handleMouseMove = (e: MouseEvent) => {
@@ -51,7 +52,7 @@ export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
             if (now - drag.lastCall < DRAG_THROTTLE_MS) return;
             drag.lastCall = now;
             const svgPt = toSvgPoint(e.clientX, e.clientY);
-            if (drag.kind === 'angle') drag.marker.onDragAngle(svgPt.x, svgPt.y);
+            if (drag.kind === 'angle') drag.marker.onDragAngle(svgPt.x, svgPt.y, drag.endpointIndex);
             else drag.marker.onDragPosition(svgPt.x, svgPt.y);
         };
         const handleMouseUp = (e: MouseEvent) => {
@@ -61,7 +62,7 @@ export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
                 // debounced fetchPreview in SmartShapeForm then auto-applies it as a single
                 // committed change (and a single undo entry) once it resolves.
                 const svgPt = toSvgPoint(e.clientX, e.clientY);
-                if (drag.kind === 'angle') drag.marker.onDragAngle(svgPt.x, svgPt.y);
+                if (drag.kind === 'angle') drag.marker.onDragAngle(svgPt.x, svgPt.y, drag.endpointIndex);
                 else drag.marker.onDragPosition(svgPt.x, svgPt.y);
             }
             dragRef.current = null;
@@ -83,13 +84,13 @@ export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
                             to shift the cut along its own axis. Highlights while shifting. */}
                         <line
                             x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2}
-                            className={'cut-line' + (isActive && dragging?.kind === 'position' ? ' cut-line-shifting' : '')}
+                            className={'cut-line' + (isActive ? ' cut-line-shifting' : '')}
                             style={{ pointerEvents: 'stroke', cursor: 'ns-resize' }}
                             strokeWidth="calc(24px / var(--zoom, 1))"
                             onMouseDown={e => {
                                 if (e.button !== 0) return;
                                 e.preventDefault(); e.stopPropagation();
-                                startDrag(m, 'position');
+                                startDrag(m, 'position', 0);
                             }}
                         />
                         {/* Midpoint handle — visual affordance for the axis-shift drag above. */}
@@ -101,22 +102,23 @@ export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
                             onMouseDown={e => {
                                 if (e.button !== 0) return;
                                 e.preventDefault(); e.stopPropagation();
-                                startDrag(m, 'position');
+                                startDrag(m, 'position', 0);
                             }}
                         />
                         {/* Outermost-ring endpoint handles — drag either one to change this
-                            individual cut's angle. */}
-                        {[{ x: m.x1, y: m.y1 }, { x: m.x2, y: m.y2 }].map((pt, i) => (
+                            individual cut's angle, keeping the OTHER endpoint fixed in place
+                            (ROADMAP). 3x larger than before (36px -> 108px) for easier grabbing. */}
+                        {([{ x: m.x1, y: m.y1 }, { x: m.x2, y: m.y2 }] as const).map((pt, i) => (
                             <circle
                                 key={i}
                                 cx={pt.x} cy={pt.y}
-                                r="calc(36px / var(--zoom, 1))"
+                                r="calc(108px / var(--zoom, 1))"
                                 className={'cut-endpoint-handle' + (isActive && dragging?.kind === 'angle' ? ' cut-endpoint-active' : '')}
                                 style={{ pointerEvents: 'auto', cursor: 'grab' }}
                                 onMouseDown={e => {
                                     if (e.button !== 0) return;
                                     e.preventDefault(); e.stopPropagation();
-                                    startDrag(m, 'angle');
+                                    startDrag(m, 'angle', i as 0 | 1);
                                 }}
                             />
                         ))}

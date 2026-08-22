@@ -34,3 +34,28 @@ export function nextSplitLabel(origLabel: string, pieceIndex: number, existingLa
     if (!existingLabels.includes(label)) return label;
     return nextShapeLabel(label, existingLabels);
 }
+
+/** Human-readable base label for auto-naming new shapes, keyed by the drawing-tool/shapeClass
+ *  string that created them. Moved here (from `P_Shapes.tsx`) so extracted handlers under
+ *  `components/P_Shapes/` can import it without a circular import back to `P_Shapes.tsx` itself. */
+export function toDefaultLabel(toolType: string): string {
+    switch (toolType) {
+        case 'freehand':            return 'Freehand';
+        case 'click-poly':          return 'Click';
+        case 'draw-brush':          return 'Brush';
+        case 'click-brush':         return 'Brush';
+        case 'vector-path':         return 'Vector Path';
+        case 'draw-vector-path':    return 'Vector Path';
+        case 'rectangle':           return 'Rectangle';
+        case 'square':              return 'Square';
+        case 'circle':              return 'Circle';
+        case 'ellipse':             return 'Ellipse';
+        case 'freehand-selection':
+        case 'rectangle-selection':
+        case 'click-only-selection': return 'Selection';
+        case 'dumb-shape':          return 'Shape';
+        case 'smart-shape':         return 'Shape';
+        case 'module-shape':        return 'Module';
+        default:                    return toolType.replace(/-/g, ' ');
+    }
+}

@@ -9,8 +9,8 @@ import traceback
 import time
 import threading
 from functools import wraps
-from shapely.geometry import Polygon, MultiPolygon, LinearRing, LineString
-from shapely.ops import split as shapely_split
+from shapely.geometry import Polygon, MultiPolygon, LinearRing, LineString, Point
+from shapely.ops import split as shapely_split, substring, linemerge
 from api.py_patterns.models.shape_operations import (
     ext_buffer, 
     ext_simplify, 
@@ -47,6 +47,54 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 app = Flask(__name__)
 CORS(app)
+
+# ============================================================================
+# Daily soft-delete sweep (ROADMAP_DATABASE.md open question 4's answer: "a
+# minute after app start up (s.t. there are no lag spikes at loading) [run] a
+# query that deletes all entries that are flagged with soft delete since more
+# than x days"). delete_project()'s cascade only soft-deletes resources that
+# lost their last project link (see api/db/persistence.py); this sweep is
+# what actually purges them later, giving a recovery window in between.
+#
+# Deliberately simple (a self-rescheduling threading.Timer, not a real job
+# scheduler dependency) given the app's single-process/single-user dev-server
+# scope — this fires once, a minute after the module loads (i.e. app
+# startup), then every 24h after that for as long as the process stays up.
+# Started unconditionally at import time (module level, not inside
+# `if __name__ == '__main__'`) because this app is normally launched via
+# `flask run`, which imports this module directly without ever executing
+# that guard. Uses the shared default dev database (api/db/app.sqlite) via
+# get_db(); a persistence-layer exception here is logged and swallowed, same
+# "never take down the app" convention the rolling error log below follows.
+_SOFT_DELETE_SWEEP_DELAY_SECONDS = 60
+_SOFT_DELETE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
+_SOFT_DELETE_SWEEP_DAYS = 7
+
+
+def _run_soft_delete_sweep_and_reschedule():
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import sweep_soft_deleted
+        conn = get_db()
+        try:
+            purged = sweep_soft_deleted(conn, days=_SOFT_DELETE_SWEEP_DAYS)
+            if any(purged.values()):
+                print(f"[soft-delete sweep] purged: {purged}")
+        finally:
+            conn.close()
+    except Exception:
+        traceback.print_exc()
+    finally:
+        # Reschedule regardless of success/failure above -- a single bad sweep
+        # (e.g. a locked db file) shouldn't permanently stop future ones.
+        t = threading.Timer(_SOFT_DELETE_SWEEP_INTERVAL_SECONDS, _run_soft_delete_sweep_and_reschedule)
+        t.daemon = True  # never blocks process shutdown
+        t.start()
+
+
+_initial_sweep_timer = threading.Timer(_SOFT_DELETE_SWEEP_DELAY_SECONDS, _run_soft_delete_sweep_and_reschedule)
+_initial_sweep_timer.daemon = True
+_initial_sweep_timer.start()
 
 # ============================================================================
 # Rolling error log — last N lines of every 5xx response, regardless of which
@@ -323,16 +371,18 @@ def serve_local_image():
 @app.route('/api/image/detect-pattern', methods=['POST'])
 def detect_pattern_route():
     """Analyze an uploaded/data-URL image for repeating-lattice candidates. Roadmap LOW item:
-    load a pattern picture -> detect likely lattice vectors/type. Draft pipeline already existed
-    in py_patterns/detect_pattern.py (autocorrelation-based, cv2/scipy/skimage) but was never
-    reachable from the frontend -- this route + candidates_to_json() is that wiring. Auto-crop,
-    n_reps_vert/hori bounds, and the repetition-pattern checklist from the full roadmap spec are
-    NOT implemented here; this is the first slice (upload -> ranked lattice-type candidates)."""
+    load a pattern picture -> detect likely lattice vectors/type. Autocorrelation-based (cv2/
+    scipy/skimage) pipeline in py_patterns/detect_pattern_new.py -- a from-scratch rewrite of the
+    original detect_pattern.py's draft pipeline (kept alongside, unused, for reference), with
+    per-candidate multi-location reconstruction validation (robust_translation_error/
+    validate_lattice) instead of single-point peak correlation. Auto-crop is now a second route
+    (see detect_pattern_crop_tile_route below); n_reps_vert/hori bounds and the repetition-pattern
+    checklist from the full roadmap spec are still NOT implemented."""
     import base64 as _b64
     try:
         import cv2 as _cv2
         import numpy as _np
-        from py_patterns.detect_pattern import run_lattice_pipeline, candidates_to_json
+        from py_patterns.detect_pattern_new import run_lattice_pipeline, candidates_to_json
 
         data = request.get_json()
         image_b64 = data.get('image', '')
@@ -351,18 +401,91 @@ def detect_pattern_route():
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
 
+@app.route('/api/image/detect-pattern/crop-tile', methods=['POST'])
+def detect_pattern_crop_tile_route():
+    """Roadmap LOW item "auto-crop to the minimal repeating extent" -- second slice of Detect
+    Pattern, on top of the candidate-ranking route above. Crops the uploaded image down to one
+    tile's bounding box for a chosen candidate's v1/v2 vectors (see crop_to_tile's own docstring
+    for what "bounding box" means for a sheared/rhombic lattice, and what's NOT attempted here
+    -- automatic clean-seam origin search, n_reps_vert/hori bounds, the repetition-pattern
+    checklist).
+
+    Request: {image: dataURL, v1: [x,y], v2: [x,y], origin?: [x,y]} (v1/v2 straight from a
+    candidate this session's own /api/image/detect-pattern call already returned; origin
+    defaults to the image's top-left corner if omitted).
+
+    Response: {image: dataURL} (PNG) of the cropped tile, or {error} if the computed crop region
+    is degenerate/off-image.
+    """
+    import base64 as _b64
+    try:
+        import cv2 as _cv2
+        import numpy as _np
+        from py_patterns.detect_pattern_new import crop_to_tile
+
+        data = request.get_json()
+        image_b64 = data.get('image', '')
+        v1 = data.get('v1')
+        v2 = data.get('v2')
+        origin = data.get('origin')
+        if not image_b64 or not v1 or not v2:
+            return jsonify({'error': 'Missing image, v1, or v2'}), 400
+
+        raw = _b64.b64decode(image_b64.split(',')[-1])
+        img_arr = _cv2.imdecode(_np.frombuffer(raw, dtype=_np.uint8), _cv2.IMREAD_COLOR)
+        if img_arr is None:
+            return jsonify({'error': 'Could not decode image'}), 400
+
+        cropped = crop_to_tile(img_arr, v1, v2, origin)
+        if cropped is None:
+            return jsonify({'error': 'Computed crop region is empty or off-image'}), 400
+
+        ok, buf = _cv2.imencode('.png', cropped)
+        if not ok:
+            return jsonify({'error': 'Failed to encode cropped tile'}), 500
+        cropped_b64 = _b64.b64encode(buf.tobytes()).decode()
+        return jsonify({'image': f'data:image/png;base64,{cropped_b64}'})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
+
 @app.route('/api/image/infer-stencil-layers', methods=['POST'])
 def infer_stencil_layers_route():
-    """Wires up py_patterns/infer_stencil_layers.py (K-means multi-layer graffiti-stencil
-    pipeline) -- existed on disk but was never reachable from the frontend until this route.
-    Unlike detect-pattern's underlying functions (which were extended to accept an in-memory
-    decoded array), process_stencil_pipeline() only takes a file path, and wasn't touched here
-    to keep this route additive -- so the decoded upload is written to a NamedTemporaryFile and
-    the path handed in, then the file is removed in a finally block either way."""
+    """Wires up py_patterns/infer_stencil_layers_new.py -- the rewritten, more principled stencil
+    pipeline (relative/fraction-based thresholds, scored palette candidates, semantic
+    must-separate constraints, guaranteed-coverage validation+repair) that replaced the older,
+    more ad-hoc py_patterns/infer_stencil_layers.py behind this same route/contract so the
+    frontend didn't need to change. The old module is kept on disk (not deleted, still has its
+    own __main__ sandbox) but is no longer imported anywhere live.
+
+    Like the old pipeline, process_stencil_pipeline() only takes a file path, so the decoded
+    upload is written to a NamedTemporaryFile and the path handed in, then the file is removed in
+    a finally block either way.
+
+    Contract differences from the old pipeline that this route papers over:
+      - The old pipeline's `min_area_pixels` was an absolute pixel-area cutoff; the new pipeline
+        works in `PipelineConfig.min_region_area_fraction` (fraction of image area) instead, so
+        it stays meaningful across the new pipeline's own internal downscaling. Converted here by
+        dividing by the *original* (pre-downscale) image's pixel area -- an approximation, since
+        the new pipeline's own `max_dimension` downscale changes the working resolution the
+        fraction actually gets applied at, but close enough for a human-tuned "keep tiny
+        speckles or not" knob.
+      - 'overlap'/'jigsaw' `mode` maps 1:1 to the new pipeline's own `mode` param (same
+        expand-background-layers-under-foreground vs. exact-boundary semantics).
+      - The new pipeline's output JSON has additional top-level keys (`palette`, `segmentation`,
+        `coverage`, `analysis`) and additional per-layer/per-polygon fields (`area`,
+        `vertex_count`, `palette_center_hex`, ...) beyond what the frontend's `StencilResult` type
+        reads -- passed through as-is; extra fields are ignored by the frontend, not stripped.
+    """
     import base64 as _b64
     import tempfile as _tempfile
     try:
-        from py_patterns.infer_stencil_layers import process_stencil_pipeline
+        import cv2 as _cv2
+        import numpy as _np
+        from py_patterns.infer_stencil_layers_new import (
+            process_stencil_pipeline, PipelineConfig,
+        )
 
         data = request.get_json()
         image_b64 = data.get('image', '')
@@ -370,11 +493,125 @@ def infer_stencil_layers_route():
             return jsonify({'error': 'Missing image'}), 400
 
         num_colors = int(data.get('num_colors', 4))
-        min_area_pixels = int(data.get('min_area_pixels', 150))
+        min_area_pixels = data.get('min_area_pixels', 150)
         mode = data.get('mode', 'overlap')
+        # 'jigsaw' re-enabled: repair_coverage()'s two real bugs (a degenerate-zero-area gate
+        # silently dropping 1px-wide/isolated-pixel patches, and hole polygons being subtracted
+        # globally per-layer so a valid patch could land inside an unrelated hole and get punched
+        # back out) are both fixed -- verified against a real photo, coverage now 99.99%, well
+        # within the documented hole-rounding tolerance, previously failed the coverage invariant
+        # outright at ~93-98%. See infer_stencil_layers_new.py's repair_coverage() for the story.
         # Optional roadmap addition: explicit target colors instead of letting K-means pick
         # arbitrary starting centers -- list of [r,g,b] triples, or None/empty to keep the
         # original auto-palette behavior.
+        target_colors = data.get('target_colors') or None
+        # Optional: pick one of the palette candidates surfaced by
+        # /api/image/infer-stencil-palette-preview instead of letting the pipeline default to
+        # its highest-scoring candidate.
+        selected_candidate_id = data.get('selected_candidate_id')
+        if selected_candidate_id is not None:
+            selected_candidate_id = int(selected_candidate_id)
+        # Optional roadmap addition: user-drawn "must not collapse into the same layer" polygons.
+        segmentation_constraints = data.get('segmentation_constraints') or None
+        # Optional roadmap addition: "this shade and this shade should be one/separate layers,"
+        # entered as literal RGB colors (not drawn regions -- see apply_color_group_constraints()'s
+        # docstring in infer_stencil_layers_new.py for why these are two distinct mechanisms).
+        # [{"id": str, "colors": [[r,g,b], ...]}, ...]. Every entered color across every group is
+        # fed into target_colors below (unless the caller already set its own explicit
+        # target_colors) so each requested shade gets its own guaranteed-distinct K-means seed --
+        # without that, two colors in different groups could still get merged by K-means before
+        # this ever runs, and there'd be no way to un-merge them after the fact. num_colors is
+        # bumped up to fit every requested color if it wasn't already large enough.
+        color_groups = data.get('color_groups') or None
+        if color_groups and not target_colors:
+            all_group_colors = [c for group in color_groups for c in group.get('colors', [])]
+            if all_group_colors:
+                target_colors = all_group_colors
+                num_colors = max(num_colors, len(all_group_colors))
+        # Optional roadmap addition: explicit user-chosen stacking order (list of layer indices).
+        explicit_layer_order = data.get('explicit_layer_order') or None
+
+        raw = _b64.b64decode(image_b64.split(',')[-1])
+
+        img_arr = _cv2.imdecode(_np.frombuffer(raw, dtype=_np.uint8), _cv2.IMREAD_COLOR)
+        if img_arr is None:
+            return jsonify({'error': 'Could not decode image'}), 400
+        orig_h, orig_w = img_arr.shape[:2]
+
+        # Advanced PipelineConfig overrides (ROADMAP: expose more of the pipeline's own settings
+        # to the UI -- previously only min_area_pixels/mode/num_colors/target_colors were
+        # reachable, the rest silently used PipelineConfig's dataclass defaults no matter what).
+        # All optional; a field absent from the request keeps that dataclass default, same
+        # pattern min_region_area_fraction already used before this change.
+        config_kwargs = {
+            'min_region_area_fraction': float(min_area_pixels) / float(max(1, orig_w * orig_h)),
+        }
+        # No max_vertices_per_polygon here -- that field was removed from PipelineConfig
+        # entirely after causing a verified coverage-invariant regression on a real photo, see
+        # infer_stencil_layers_new.py's PipelineConfig/adaptive_simplify_contour for the story.
+        _ADVANCED_INT_FIELDS = ('max_dimension',)
+        _ADVANCED_FLOAT_FIELDS = (
+            'boundary_smoothing_fraction', 'tiny_region_area_fraction',
+            'max_auto_repair_gap_fraction', 'final_coverage_tolerance_fraction',
+        )
+        _ADVANCED_BOOL_FIELDS = ('smooth_boundaries', 'require_full_coverage', 'repair_coverage_gaps')
+        for field in _ADVANCED_INT_FIELDS:
+            if data.get(field) is not None:
+                config_kwargs[field] = int(data[field])
+        for field in _ADVANCED_FLOAT_FIELDS:
+            if data.get(field) is not None:
+                config_kwargs[field] = float(data[field])
+        for field in _ADVANCED_BOOL_FIELDS:
+            if data.get(field) is not None:
+                config_kwargs[field] = bool(data[field])
+
+        config = PipelineConfig(**config_kwargs)
+
+        tmp_path = None
+        try:
+            with _tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tmp:
+                tmp.write(raw)
+                tmp_path = tmp.name
+            payload_json = process_stencil_pipeline(
+                tmp_path, num_colors=num_colors, mode=mode,
+                target_colors=target_colors,
+                segmentation_constraints=segmentation_constraints,
+                color_groups=color_groups,
+                explicit_layer_order=explicit_layer_order,
+                selected_candidate_id=selected_candidate_id,
+                config=config,
+            )
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+        return jsonify(json.loads(payload_json))
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
+
+@app.route('/api/image/infer-stencil-palette-preview', methods=['POST'])
+def infer_stencil_palette_preview_route():
+    """Lightweight companion to /api/image/infer-stencil-layers: runs only image load +
+    preprocessing + palette-candidate scoring (py_patterns.infer_stencil_layers_new
+    .generate_palette_preview) at the pipeline's smaller preview resolution, without generating
+    production geometry. Lets the frontend show selectable palette-candidate cards (plus a
+    preview image) before committing to the slower full stencil extraction -- implements the
+    FRONTEND TODO on generate_palette_candidates() in infer_stencil_layers_new.py. The frontend
+    then passes the chosen candidate's `candidate_id` back as `selected_candidate_id` to the main
+    route."""
+    import base64 as _b64
+    import tempfile as _tempfile
+    try:
+        from py_patterns.infer_stencil_layers_new import generate_palette_preview
+
+        data = request.get_json()
+        image_b64 = data.get('image', '')
+        if not image_b64:
+            return jsonify({'error': 'Missing image'}), 400
+
+        num_colors = int(data.get('num_colors', 4))
         target_colors = data.get('target_colors') or None
 
         raw = _b64.b64decode(image_b64.split(',')[-1])
@@ -383,9 +620,8 @@ def infer_stencil_layers_route():
             with _tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tmp:
                 tmp.write(raw)
                 tmp_path = tmp.name
-            payload_json = process_stencil_pipeline(
-                tmp_path, num_colors=num_colors, min_area_pixels=min_area_pixels, mode=mode,
-                target_colors=target_colors,
+            payload_json = generate_palette_preview(
+                tmp_path, num_colors=num_colors, target_colors=target_colors,
             )
         finally:
             if tmp_path and os.path.exists(tmp_path):
@@ -735,6 +971,18 @@ def generate_lattice_element():
             call_kwargs = dict(clean_args)
             if 'return_type' in inspect.signature(func).parameters:
                 call_kwargs['return_type'] = list
+            # anchor_x/anchor_y ("weird for lattices", confirmed): applied as a uniform
+            # whole-lattice shift INSIDE the generator, they have zero visible effect -- step 6
+            # below always re-centers the target cell to (0,0) by subtracting its own centroid,
+            # which shifted by that exact same uniform amount, cancelling it out. Force them to 0
+            # in the generator call and apply the user's real values as the actual final placement
+            # offset instead, after that re-centering, where they're no longer self-cancelling.
+            func_params = inspect.signature(func).parameters
+            anchor_x = call_kwargs.pop('anchor_x', 0.0) or 0.0
+            anchor_y = call_kwargs.pop('anchor_y', 0.0) or 0.0
+            if 'anchor_x' in func_params:
+                call_kwargs['anchor_x'] = 0.0
+                call_kwargs['anchor_y'] = 0.0
             result_raw = func(**call_kwargs)
             _t_generate = time.perf_counter()
 
@@ -807,6 +1055,8 @@ def generate_lattice_element():
 
             all_geom = ext_MultiPolygon(processed_polygons)
             offset_geom = ext_translate(all_geom, xoff=-target_centroid.x, yoff=-target_centroid.y)
+            if anchor_x or anchor_y:
+                offset_geom = ext_translate(offset_geom, xoff=anchor_x, yoff=anchor_y)
             _t_normalize = time.perf_counter()
 
         response = jsonify({
@@ -829,6 +1079,35 @@ def generate_lattice_element():
         )
         return response
 
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/load-interface/lattice-elements/infer-from-polygon', methods=['POST'])
+def infer_lattice_from_polygon_route():
+    # ROADMAP: "interpret a given polygon as a lattice cell and infer the lattice
+    # parameters (assuming a regular lattice)." Body: {"points": [[x, y], ...]} (exterior
+    # ring, closing point optional). Response: {"lattice_name": "create_trgl_lattice"|
+    # "create_quad_lattice"|"create_hex_lattice", "args": {...params}} -- `args` matches
+    # what /api/load-interface/lattice-elements/generate expects for that lattice_name.
+    from flask import request, jsonify
+    from py_patterns.lattices.lattice_inference import infer_lattice_from_polygon
+    try:
+        data = request.get_json() or {}
+        points = data.get('points', [])
+        result = infer_lattice_from_polygon(points)
+        name_by_type = {
+            'trgl': 'create_trgl_lattice',
+            'quad': 'create_quad_lattice',
+            'hex': 'create_hex_lattice',
+        }
+        return jsonify({
+            'lattice_name': name_by_type[result['lattice_type']],
+            'args': result['params'],
+        })
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     except Exception as e:
         traceback.print_exc()
         return jsonify({'error': str(e)}), 500
@@ -984,7 +1263,7 @@ def skeleton_shape():
         try:
             if not poly.is_valid:
                 poly = poly.buffer(0)
-            result = skeleton_guess(
+            result = generate_skeleton_guess(
                 poly,
                 progress=float(kwargs.get('progress', 0.01)),
                 hole_bias=float(kwargs.get('hole_bias', 1.0)),
@@ -1175,11 +1454,12 @@ def subtract_hole():
 
 @app.route('/api/split-path', methods=['POST'])
 def split_path():
-    """Cut each given shape's polygon(s) along an open LineString (a finalized Vector Path)
-    using shapely.ops.split -- the Roadmap "Vector Path as a subtract/split shape" core
-    deliverable: a line that fully crosses a polygon's boundary splits it into two (or more)
-    separate polygons, rather than the polygon-vs-polygon hole subtraction /api/subtract-hole
-    does.
+    """AREA split, used by Substract-mode + Vector Path (not the "Split Path" toggle -- despite
+    the similar name, that's a distinct operation, see /api/open-along-path below). Cuts each
+    given shape's polygon(s) along an open LineString (a finalized Vector Path) using
+    shapely.ops.split: a line that fully crosses a polygon's boundary splits it into two (or
+    more) separate closed polygons, rather than the polygon-vs-polygon hole subtraction
+    /api/subtract-hole does.
 
     Request: {shapes: [{shapeId, rings}], path: [[x,y], ...]} (rings in the same
     [exterior, hole1, ...] / {exterior, holes} formats rings_to_polygon already accepts).
@@ -1267,6 +1547,193 @@ def split_path():
     except Exception as e:
         import traceback
         print(f"[ERROR] Split path failed: {e}", file=sys.stderr)
+        print(traceback.format_exc(), file=sys.stderr)
+        return jsonify({'error': str(e), 'type': type(e).__name__}), 500
+
+
+# Two intersection points closer than this (in world units) are treated as the same break point
+# -- guards against near-duplicate crossings from floating-point noise or the cut line grazing a
+# vertex. Shared by _open_ring below.
+_OPEN_RING_MERGE_TOLERANCE = 1e-6
+
+
+def _nearest_vertex_distance_along_ring(ring, point):
+    """The along-ring distance of `ring`'s own vertex closest to `point` (used by Split Path's
+    "don't insert new vertices" mode -- ROADMAP: "it would create a gap between the first vertex
+    before and the first after the cut ... we don't add new vertices"). Snapping each crossing to
+    an existing vertex position means `substring` below lands exactly on that vertex instead of
+    interpolating a brand-new point at the precise geometric intersection."""
+    coords = list(ring.coords)
+    cum = 0.0
+    best_d, best_dist = 0.0, float('inf')
+    for i in range(len(coords) - 1):
+        vx, vy = coords[i]
+        dist = ((vx - point.x) ** 2 + (vy - point.y) ** 2) ** 0.5
+        if dist < best_dist:
+            best_dist, best_d = dist, cum
+        cum += Point(coords[i]).distance(Point(coords[i + 1]))
+    return best_d
+
+
+def _open_ring(ring, cut_line, snap_to_vertices=False):
+    """Cuts a single closed LinearRing into open arcs at every point `cut_line` crosses it, via
+    shapely.ops.substring -- the core primitive /api/open-along-path applies to both a polygon's
+    exterior AND each of its interior (hole) rings, treated identically and independently (see
+    that route's own docstring for why holes get the same treatment rather than being dropped).
+    Returns a list of LineString arcs (empty if the ring isn't actually cut into 2+ pieces, e.g.
+    the cut line only touches/misses it or grazes a single point without crossing through).
+
+    `snap_to_vertices` (ROADMAP "Split Path tool: ... two modes"): False (default) is the precise
+    mode -- cuts exactly where the line crosses, inserting a new vertex there if it doesn't land
+    on an existing one. True snaps each crossing to the nearest EXISTING vertex instead, so the
+    resulting arcs use only original vertices -- the segment between the vertex just before and
+    just after the cut is simply dropped, no new points added."""
+    if not cut_line.intersects(ring):
+        return []
+    inter = cut_line.intersection(ring)
+    if inter.is_empty:
+        return []
+    pts = list(inter.geoms) if hasattr(inter, 'geoms') else [inter]
+    pts = [g for g in pts if isinstance(g, Point)]
+    if not pts:
+        # Crossing detected but not as clean points (e.g. an overlapping collinear segment) --
+        # leave this ring untouched rather than guess.
+        return []
+
+    if snap_to_vertices:
+        distances = sorted({_nearest_vertex_distance_along_ring(ring, p) for p in pts})
+    else:
+        tol = _OPEN_RING_MERGE_TOLERANCE
+        distances = sorted({round(ring.project(p) / tol) * tol for p in pts})
+    ring_length = ring.length
+
+    arcs = []
+    for i in range(len(distances)):
+        d0 = distances[i]
+        d1 = distances[(i + 1) % len(distances)]
+        if d1 > d0:
+            arc = substring(ring, d0, d1)
+        else:
+            # Wraps past the ring's own start/end seam -- stitch the tail and head segments into
+            # one continuous arc.
+            tail = substring(ring, d0, ring_length)
+            head = substring(ring, 0, d1)
+            arc = linemerge([tail, head]) if d1 > 0 else tail
+        if arc.is_empty or arc.length < 1e-9:
+            continue
+        arcs.append(arc)
+    return arcs
+
+
+@app.route('/api/open-along-path', methods=['POST'])
+def open_along_path():
+    """The actual "Split Path" tool deliverable: "opens" a closed polygon into one or more open
+    Vector Paths by cutting its boundary ring(s) at the points where a finalized Vector Path
+    crosses them -- NOT an area split into closed polygon pieces (that's Substract + Vector Path,
+    see /api/split-path above; the two were previously wired to the same backend call, which was
+    the actual bug -- Split Path never had its own distinct implementation).
+
+    Geometrically: each polygon part's exterior ring AND every interior (hole) ring is treated as
+    its own independent closed LineString and processed through the same _open_ring cut (see
+    above) -- every point where the cut line crosses a given ring becomes a break point, and that
+    ring is cut into open arcs between consecutive break points (wrapping around from the last
+    back to the first). A ring crossed at exactly 2 points (the common case -- a line entering and
+    exiting through a shape) yields exactly 2 open arcs, e.g. cutting a circle's boundary with a
+    chord gives two arcs. A ring crossed at 1 point yields a single open arc spanning the whole
+    original ring (a single "puncture" is enough to stop it auto-closing). A ring the cut line
+    never crosses is left untouched (closed) and returned as its own standalone closed piece.
+
+    Holes are NOT dropped (a v1 gap in an earlier version of this route, fixed): once the
+    exterior is opened, there is no more well-defined "hole cut out of a filled area" to speak
+    of, so each hole ring is treated exactly like the exterior -- opened into its own arc(s) if
+    the cut line crosses it too, otherwise returned as its own independent closed ring (visually
+    now a standalone loop, not a hole, since nothing is being subtracted from anymore). For a
+    MultiPolygon shape, only the parts (and, within a part, only the specific rings) the cut line
+    actually crosses are opened; untouched rings come back unchanged (still closed) -- the caller
+    is responsible for keeping everything together as one shape's worth of result if desired,
+    matching /api/split-path's own multi-part tradeoff.
+
+    Request: {shapes: [{shapeId, rings}], path: [[x,y], ...]} (rings in the same
+    [exterior, hole1, ...] / {exterior, holes} formats rings_to_polygon already accepts).
+
+    Response: {results: [{shapeId, opened: bool, paths?: [[x,y],...][], closed_pieces?:
+    [[[x,y],...]][]}]} -- one entry per input shape. `paths` are open point-arrays (one per
+    resulting Vector Path arc, from either the exterior or a hole ring). `closed_pieces` are any
+    untouched rings (exterior or hole), each a single-ring point-array (own standalone loop, no
+    longer nested as a hole inside anything). A shape the cut line never crosses at all (no ring
+    on any part touched) comes back with opened: false and is left untouched by the caller.
+    """
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({'error': 'No JSON data provided'}), 400
+
+        shapes_data = data.get('shapes', [])
+        path_points = data.get('path', [])
+        # ROADMAP "Split Path tool: ... two modes" -- False (default) is the precise mode (insert
+        # a new vertex exactly where the cut crosses); True snaps to the nearest existing vertex
+        # on either side instead, so no new vertices are added (see _open_ring's own doc comment).
+        snap_to_vertices = bool(data.get('snap_to_vertices', False))
+
+        if not path_points or len(path_points) < 2:
+            return jsonify({'error': 'Split path must have at least 2 points'}), 400
+
+        cut_line = LineString(path_points)
+        if not cut_line.is_valid or cut_line.length == 0:
+            return jsonify({'error': 'Split path is degenerate'}), 400
+
+        results = []
+
+        for shape_data in shapes_data:
+            shape_id = shape_data.get('shapeId')
+            rings = shape_data.get('rings', [])
+
+            polygons = []
+            for ring in rings:
+                p = rings_to_polygon(ring)
+                if p is not None and not p.is_empty:
+                    polygons.append(p)
+
+            if not polygons:
+                results.append({'shapeId': shape_id, 'opened': False})
+                continue
+
+            paths = []
+            closed_pieces = []
+            any_opened = False
+
+            for poly in polygons:
+                # Exterior + every hole, each an independent ring to open or leave closed.
+                all_rings = [LinearRing(poly.exterior.coords)] + [LinearRing(h.coords) for h in poly.interiors]
+                for ring in all_rings:
+                    try:
+                        arcs = _open_ring(ring, cut_line, snap_to_vertices)
+                        if not arcs:
+                            closed_pieces.append([list(map(list, ring.coords))])
+                            continue
+                        any_opened = True
+                        for arc in arcs:
+                            coords = list(arc.coords) if isinstance(arc, LineString) else list(linemerge(arc).coords)
+                            paths.append([list(pt) for pt in coords])
+                    except Exception as e:
+                        print(f"Error opening polygon ring: {e}", file=sys.stderr)
+                        closed_pieces.append([list(map(list, ring.coords))])
+
+            if not any_opened:
+                results.append({'shapeId': shape_id, 'opened': False})
+                continue
+
+            results.append({
+                'shapeId': shape_id,
+                'opened': True,
+                'paths': paths,
+                'closed_pieces': closed_pieces,
+            })
+
+        return jsonify({'results': results})
+    except Exception as e:
+        import traceback
+        print(f"[ERROR] Open-along-path failed: {e}", file=sys.stderr)
         print(traceback.format_exc(), file=sys.stderr)
         return jsonify({'error': str(e), 'type': type(e).__name__}), 500
 
@@ -1433,7 +1900,13 @@ def _chain_node_to_module_data(node):
             current = {'shape': current, 'operation': operation, 'args': [], 'kwargs': params, 'skeleton': None, 'shapeClass': 'ShapeModule'}
 
     if isinstance(current, str):
-        return {'shape': current, 'operation': None, 'args': [], 'kwargs': {}, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+        current = {'shape': current, 'operation': None, 'args': [], 'kwargs': {}, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+
+    # Root-only seed passthrough (ROADMAP 2.46 per-cell seed reuse): `node['seed']` is only ever
+    # set on the outermost ChainNodeData (see ShapeOriginData's 'module' variant / ungroupShape),
+    # never on a nested `secondaryInput`, so this can't leak onto an inner node.
+    if node.get('seed') is not None:
+        current['seed'] = node['seed']
     return current
 
 
@@ -1541,6 +2014,9 @@ def _shape_module_data_to_py(module_data, shapes_data, origin_shapes=None):
         operation=operation,
         args=resolved_args,
         kwargs=resolved_kwargs,
+        # Root-only (see _chain_node_to_module_data): reseeds numpy at construction time so a
+        # reconstructed chain reproduces the exact geometry captured for it (ROADMAP 2.46).
+        seed=module_data.get('seed'),
     )
 
 
@@ -1591,6 +2067,13 @@ def execute_chain():
 
     try:
         result = _eval_chain_node(chain, shapes_data, origin_shapes)
+        # A chain resolving to None (e.g. a leaf shape id that no longer exists -- a stale
+        # live-preview request racing a canvas reset, confirmed live) is a legitimate "nothing to
+        # build" case, not a server error -- the debug print below used to crash on it
+        # (AttributeError: 'NoneType' object has no attribute 'area'), turning an empty result
+        # into a spurious 500. Return an empty-polygons response instead.
+        if result is None:
+            return jsonify({'polygons': [], 'error': 'Chain resolved to no geometry (missing or deleted input shape).'})
         print("result.area",result.area,flush=True)
         return jsonify({'polygons': scale_coords(geom_to_coords(result))})
     except Exception as e:
@@ -1621,7 +2104,9 @@ def create_pattern():
             value (including the other 14 named wallpaper groups) currently falls back to
             the p1 no-op — see PatternModule._group_transform_for_cell.
         custom_transforms: for repetition_group='custom' — dict keyed by cell index
-            (stringified) or "row,col", mapping to {"rotation": degrees, "reflect": bool}.
+            (stringified) or "row,col", mapping to {"rotation": degrees, "reflect_angle":
+            degrees | None}. reflect_angle is the actual mirror-axis angle (None = no
+            reflection) — not a bool at a hardcoded 90° like an earlier version of this.
     Returns:
         polygons: list of polygon ring lists
     """
@@ -1773,14 +2258,19 @@ def create_pattern():
                     for part in geom_to_coords(geom)
                 ]
                 if cell_polys:
-                    serialized_cells.append({'cell_id': cell['cell_id'], 'polygons': cell_polys})
+                    serialized_cells.append({
+                        'cell_id': cell['cell_id'],
+                        'polygons': cell_polys,
+                        'source_id': cell.get('source_id'),
+                        'seed': cell.get('seed'),
+                    })
             by_layer_grouped[layer_id] = {
                 'pattern_id': layer_data.get('pattern_id', ''),
                 'cells': serialized_cells,
             }
 
         # Persist the recipe this pattern was built from (§3/§5 of
-        # DATABASE_ROADMAP.md's highest-value near-term win: PatternModule.id was
+        # ROADMAP_DATABASE.md's highest-value near-term win: PatternModule.id was
         # always assigned but never round-tripped anywhere — now it is). Best-effort:
         # a persistence failure must never break the actual pattern-build response.
         try:
@@ -1843,6 +2333,313 @@ def get_pattern(pattern_id):
         deps = get_dependencies(conn, pattern_id)
         conn.close()
         return jsonify({'pattern': pattern, 'dependencies': deps})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/smart-shapes/save', methods=['POST'])
+def save_smart_shape_route():
+    """
+    Explicit save of a SmartShape recipe (ROADMAP_DATABASE.md §1.2 / "Prioritized
+    next-session list" item 3 — wire the persistence helpers built last session
+    into an actual route). Deliberately its OWN dedicated route rather than
+    piggybacked onto /api/load-interface/smart-shapes/generate the way
+    save_pattern_module rides along inside /api/create-pattern: that generate
+    route fires on every live-preview keystroke (SmartShapeForm's debounced
+    fetch), not just on a real insert, so auto-persisting there would write a
+    DB row per keystroke. A caller (e.g. a future "Save" action) POSTs here only
+    when it actually wants a recipe persisted.
+
+    Body: { shape_id, shape_name, args, label?, seed?, path? }
+    Returns: { shape_id }
+    """
+    import traceback as _tb
+    try:
+        data = request.get_json()
+        shape_id = data.get('shape_id')
+        shape_name = data.get('shape_name')
+        args = data.get('args', {})
+        if not shape_id or not shape_name:
+            return jsonify({'error': 'shape_id and shape_name are required'}), 400
+
+        from api.db.connection import get_db
+        from api.db.persistence import save_smart_shape
+        conn = get_db()
+        save_smart_shape(
+            conn,
+            shape_id=shape_id,
+            func=shape_name,
+            label=data.get('label'),
+            path=data.get('path'),
+            seed=data.get('seed'),
+            args=args,
+        )
+        conn.close()
+        return jsonify({'shape_id': shape_id})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/smart-shapes/<shape_id>', methods=['GET'])
+def get_smart_shape_route(shape_id):
+    """Reload a previously-saved SmartShape recipe by id (the id passed to
+    POST /api/smart-shapes/save). Returns the stored recipe JSON, not rebuilt
+    geometry — same "recipe inspection, not auto-rebuild" contract GET
+    /api/patterns/<id> already establishes."""
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import get_smart_shape
+        conn = get_db()
+        shape = get_smart_shape(conn, shape_id)
+        conn.close()
+        if shape is None:
+            return jsonify({'error': 'Smart shape not found.'}), 404
+        return jsonify({'smart_shape': shape})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/shape-modules/save', methods=['POST'])
+def save_shape_module_route():
+    """
+    Explicit save of a ShapeModule recipe — same rationale as
+    /api/smart-shapes/save (dedicated route, not auto-persisted on every
+    build/preview call).
+
+    Body: { module_id, label?, operation?, path?, seed?, args?, kwargs?,
+            shape_ref?, skeleton_ref?, dependencies? }
+    `dependencies`, if given, is a list of {id, type} used to record
+    `dependencies` edges for this module's nested references (see
+    save_shape_module_dependencies's docstring for the {id, type} shape).
+    Returns: { module_id }
+    """
+    import traceback as _tb
+    try:
+        data = request.get_json()
+        module_id = data.get('module_id')
+        if not module_id:
+            return jsonify({'error': 'module_id is required'}), 400
+
+        from api.db.connection import get_db
+        from api.db.persistence import save_shape_module, save_shape_module_dependencies
+        conn = get_db()
+        save_shape_module(
+            conn,
+            module_id=module_id,
+            label=data.get('label'),
+            operation=data.get('operation', 'simplify'),
+            path=data.get('path'),
+            seed=data.get('seed'),
+            args=data.get('args'),
+            kwargs=data.get('kwargs'),
+            shape_ref=data.get('shape_ref'),
+            skeleton_ref=data.get('skeleton_ref'),
+        )
+        deps = data.get('dependencies')
+        if deps:
+            save_shape_module_dependencies(conn, module_id, deps)
+        conn.close()
+        return jsonify({'module_id': module_id})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/shape-modules/<module_id>', methods=['GET'])
+def get_shape_module_route(module_id):
+    """Reload a previously-saved ShapeModule recipe by id, plus its
+    `dependencies` edges — same "recipe inspection, not auto-rebuild" contract
+    as GET /api/patterns/<id> / GET /api/smart-shapes/<id>."""
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import get_shape_module, get_dependencies
+        conn = get_db()
+        module = get_shape_module(conn, module_id)
+        if module is None:
+            conn.close()
+            return jsonify({'error': 'Shape module not found.'}), 404
+        deps = get_dependencies(conn, module_id)
+        conn.close()
+        return jsonify({'shape_module': module, 'dependencies': deps})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/presets/save', methods=['POST'])
+def save_preset_route():
+    """
+    Explicit save of a smart-shape preset (ROADMAP_DATABASE.md §1.11 / "Prioritized
+    next-session list" item 7). Schema mirrors the frontend's own `Preset` type
+    (SmartShapeForm.tsx) field-for-field — {id, name, shapeName, args, modes} —
+    so this is a straight save of what the frontend already builds, not a
+    reshaped payload.
+
+    Body: { preset_id, name, shape_name, args, modes?, project_id? }
+    Returns: { preset_id }
+    """
+    import traceback as _tb
+    try:
+        data = request.get_json()
+        preset_id = data.get('preset_id')
+        name = data.get('name')
+        shape_name = data.get('shape_name')
+        if not preset_id or not name or not shape_name:
+            return jsonify({'error': 'preset_id, name and shape_name are required'}), 400
+
+        from api.db.connection import get_db
+        from api.db.persistence import save_preset
+        conn = get_db()
+        save_preset(
+            conn,
+            preset_id=preset_id,
+            name=name,
+            shape_name=shape_name,
+            args=data.get('args', {}),
+            modes=data.get('modes'),
+            project_id=data.get('project_id'),
+        )
+        conn.close()
+        return jsonify({'preset_id': preset_id})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/presets', methods=['GET'])
+def list_presets_route():
+    """List presets, optionally filtered by ?shape_name=...&project_id=... (matches
+    SmartShapeForm.tsx's own shape-filtered preset dropdown)."""
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import list_presets
+        conn = get_db()
+        presets = list_presets(
+            conn,
+            shape_name=request.args.get('shape_name'),
+            project_id=request.args.get('project_id'),
+        )
+        conn.close()
+        return jsonify({'presets': presets})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/presets/<preset_id>', methods=['GET'])
+def get_preset_route(preset_id):
+    """Reload a single previously-saved preset by id."""
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import get_preset
+        conn = get_db()
+        preset = get_preset(conn, preset_id)
+        conn.close()
+        if preset is None:
+            return jsonify({'error': 'Preset not found.'}), 404
+        return jsonify({'preset': preset})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/presets/<preset_id>', methods=['DELETE'])
+def delete_preset_route(preset_id):
+    """Delete a single preset by id."""
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import delete_preset
+        conn = get_db()
+        deleted = delete_preset(conn, preset_id)
+        conn.close()
+        if not deleted:
+            return jsonify({'error': 'Preset not found.'}), 404
+        return jsonify({'deleted': True})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+# ============================================================================
+# Whole-project save/load (0005_layers.sql / ROADMAP_DATABASE.md's File-menu
+# follow-up) -- "everything on canvas": layers, and every dumb shape/lattice/
+# smart shape/shape module on each one. GET /api/patterns/<id> and the
+# smart-shapes/shape-modules routes above return one recipe at a time; these
+# two are the "load a whole project in one request" / "save a whole project
+# in one request" routes a File-menu Open/Save action needs, rather than
+# making the frontend issue one request per shape.
+# ============================================================================
+
+@app.route('/api/projects', methods=['GET'])
+def list_projects_route():
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import list_projects
+        conn = get_db()
+        projects = list_projects(conn)
+        conn.close()
+        return jsonify({'projects': projects})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/projects/<project_id>', methods=['GET'])
+def get_project_snapshot_route(project_id):
+    """"Open Project" — the full canvas state for one project: every layer,
+    and every dumb_shape/lattice/smart_shape/shape_module on it, in z-order.
+    Returns recipe JSON as stored, same "inspection/rebuild data, not a
+    server-side rebuild" contract as GET /api/patterns/<id>."""
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import get_project, get_project_snapshot
+        conn = get_db()
+        if get_project(conn, project_id) is None:
+            conn.close()
+            return jsonify({'error': 'Project not found.'}), 404
+        snapshot = get_project_snapshot(conn, project_id)
+        conn.close()
+        return jsonify(snapshot)
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/projects/save', methods=['POST'])
+def save_project_snapshot_route():
+    """"Save Project" / "Save Project As" — persists the whole payload (project
+    meta + every layer + everything on each one) in one request. See
+    save_project_snapshot()'s own docstring for the exact expected body shape.
+    Body must at minimum have {project_id, name}; layers/their contents are
+    all optional (an empty project is a valid save). "Save As" is the same
+    route with a fresh project_id — no separate endpoint needed."""
+    import traceback as _tb
+    try:
+        data = request.get_json()
+        if not data or not data.get('project_id'):
+            return jsonify({'error': 'project_id is required'}), 400
+
+        from api.db.connection import get_db
+        from api.db.persistence import save_project_snapshot
+        conn = get_db()
+        project_id = save_project_snapshot(conn, data)
+        conn.close()
+        return jsonify({'project_id': project_id})
+    except Exception as e:
+        return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
+
+
+@app.route('/api/projects/<project_id>', methods=['DELETE'])
+def delete_project_route(project_id):
+    import traceback as _tb
+    try:
+        from api.db.connection import get_db
+        from api.db.persistence import delete_project
+        conn = get_db()
+        deleted = delete_project(conn, project_id)
+        conn.close()
+        if not deleted:
+            return jsonify({'error': 'Project not found.'}), 404
+        return jsonify({'deleted': True})
     except Exception as e:
         return jsonify({'error': str(e), 'traceback': _tb.format_exc()}), 500
 

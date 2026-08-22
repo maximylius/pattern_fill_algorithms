@@ -19,7 +19,7 @@ from py_patterns.lattices.cairo_lattice import create_cairo_lattice
 from py_patterns.lattices.octa_sq_lattice import create_octa_sq_lattice
 from py_patterns.lattices.spiral_quad_lattice import create_spiral_lattice
 from py_patterns.lattices.einstein_tile import create_einstein_tile_lattice
-from py_patterns.geom_helpers.curve_modifications import make_wiggly, make_wiggly_param_variants
+from py_patterns.geom_helpers.curve_modifications import make_artistic_curve, make_artistic_curve_param_variants
 
 # Ensure "." is used as decimal separator everywhere
 try:
@@ -45,6 +45,12 @@ def _type_name(annotation):
     """Return a plain string name for a type annotation."""
     if annotation is inspect.Parameter.empty:
         return ''
+    if annotation is type(None):
+        return 'None'
+    if get_origin(annotation) is Union:
+        # "Union" alone tells the user nothing about what's actually accepted (e.g. a seed field's
+        # int | None) — spell out the member types instead, e.g. "int | None".
+        return ' | '.join(_type_name(a) for a in get_args(annotation))
     return getattr(annotation, '__name__', str(annotation))
 
 
@@ -283,6 +289,11 @@ def get_detailed_params(func):
             # produce, which fell through to a plain text input with no dropdown.
             lit_args = get_args(inner)
             effective_type = _type_name(type(lit_args[0])) if lit_args else 'str'
+        elif get_origin(inner) is Union:
+            # "Union" alone tells the user nothing about what's actually accepted (e.g. a seed
+            # field's int | None) — spell out the member types instead of collapsing to the
+            # generic Union origin.
+            effective_type = _type_name(inner)
         else:
             effective_type = _type_name(get_origin(inner) or inner)
 
@@ -403,8 +414,8 @@ def get_smart_shapes():
 
 
 def get_make_wiggly_interface():
-    variants_params = get_detailed_params(make_wiggly_param_variants)
-    element_params = get_detailed_params(make_wiggly)
+    variants_params = get_detailed_params(make_artistic_curve_param_variants)
+    element_params = get_detailed_params(make_artistic_curve)
     for name in variants_params:
         if name in element_params:
             variants_params[name]['element_type'] = element_params[name]['type']

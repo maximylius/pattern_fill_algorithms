@@ -3,7 +3,7 @@ import shapely
 from shapely.geometry import Polygon, MultiPolygon
 from ..models.randomizer import resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
-from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress
+from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress, apply_lattice_transforms
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval
 
@@ -111,9 +111,17 @@ def create_quad_lattice(
     progress: Annotated[List[float], Interval(ge=0, le=1), "Scaling factor per cell"] = [1.0],
     scale: Annotated[float, Gt(0), "Overall scale of the lattice"] = 1500.0,
     aspect_ratio: Annotated[float, Gt(0), "Aspect ratio of the scaling"] = 1.0,
-    rotation: Annotated[float, "Total rotation of the lattice in degrees"] = 0.0,
+    rotation: Annotated[float, "Rigid rotation of the whole lattice in degrees, around the center of its center cell"] = 0.0,
+    cell_rotations: Annotated[List[float], "Per-cell rotation in degrees, around each cell's own center, cycled across cells like progress"] = [0.0],
     anchor_x: Annotated[float, "Rigid whole-lattice offset x"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-lattice offset y"] = 0.,
+    scale_x: Annotated[float, "Post-hoc horizontal scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    scale_y: Annotated[float, "Post-hoc vertical scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    skew_x: Annotated[float, "Post-hoc skew angle along x (Transform group, applied after generation)"] = 0.0,
+    skew_y: Annotated[float, "Post-hoc skew angle along y (Transform group, applied after generation)"] = 0.0,
+    buffer: Annotated[float, "Per-cell outline buffer distance, positive grows/negative shrinks (Transform group)"] = 0.0,
+    scale_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for scale_x/scale_y ('center', 'centroid', or (x,y))"] = 'center',
+    skew_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for skew_x/skew_y ('center', 'centroid', or (x,y))"] = 'center',
     curvature: Annotated[float, "Curvature strength for projection"] = 0.0,
     auto_curvature: Annotated[bool, "Automatic curvature calculation"] = False,
     shading_repeat_h: Annotated[float, Ge(0), "Horizontal shading repetitions"] = 0.0,
@@ -218,6 +226,17 @@ def create_quad_lattice(
     offsets = np.array([anchor_x, anchor_y])
     scaled_nodes = grid_nodes * scales
 
+    # ROADMAP fix: `rotation` used to pivot each cell around its OWN center, so the lattice
+    # never actually rotated as a whole -- each quad just spun in place, which from a distance
+    # read as random per-cell jitter, not a coherent rotation. `rotation` now pivots around the
+    # center of the lattice's own CENTER CELL (not the overall bbox -- picked so `rotation`
+    # keeps that one cell roughly in place while everything else swings around it, matching
+    # what "rotate the whole lattice" reads as visually). The old per-cell-spin behavior is
+    # still available, explicitly, as `cell_rotations` below (cycled per cell like `progress`).
+    r_c, c_c = nrows // 2, ncols // 2
+    lattice_pivot = scaled_nodes[[r_c, r_c, r_c + 1, r_c + 1], [c_c, c_c + 1, c_c + 1, c_c]].mean(axis=0)
+    cell_rotations_arr = cycle_list(cell_rotations, nrows * ncols, np.array).reshape(nrows, ncols)
+
     # --- CHOOSE PATHWAY BASED ON SHADING REQUIREMENTS ---
     if not has_shading:
         # --- HIGH-SPEED VECTORIZED PATHWAY (NO SHADING) ---
@@ -235,11 +254,22 @@ def create_quad_lattice(
         progress_arr = np.array(progress).reshape(nrows, ncols, 1, 1)
         quads = centers + (quads - centers) * progress_arr
 
-        # Apply spatial rotations
+        # Per-cell rotation around each cell's own center (restores the old "spin in place"
+        # behavior as an explicit, opt-in feature) -- via complex-number rotation so it
+        # vectorizes cleanly across the (nrows, ncols, 4) corner grid.
+        if np.any(cell_rotations_arr != 0):
+            theta_cell = np.radians(cell_rotations_arr)[..., None]
+            rel = quads - centers
+            rel_c = (rel[..., 0] + 1j * rel[..., 1]) * np.exp(1j * theta_cell)
+            quads = centers + np.stack([rel_c.real, rel_c.imag], axis=-1)
+
+        # Apply spatial rotations -- around the single shared lattice_pivot (whole-lattice rigid
+        # rotation), NOT the per-cell `centers` computed above (that's only used for `progress`
+        # scaling, which legitimately IS per-cell).
         if abs(rotation) > 1e-6:
             theta = np.radians(rotation)
             rot = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
-            quads = (quads - centers) @ rot.T + centers
+            quads = (quads - lattice_pivot) @ rot.T + lattice_pivot
 
         # Apply projection curvature warping curves. Must go through the shared warp_points
         # helper (same one hex/cairo lattices use) rather than a from-scratch polar formula:
@@ -277,13 +307,18 @@ def create_quad_lattice(
                     scaled_nodes[r+1, c]
                 ])
 
-                cp = progress[r * ncols + c]
+                cp = progress[(r * ncols + c) % len(progress)] if progress else 1.0
                 if cp < 0.999999999:
                     cell_center = np.mean(f, axis=0)
                     f = cell_center + (f - cell_center) * cp
 
+                if cell_rotations_arr[r, c] != 0:
+                    f = rotate_points(f, np.radians(cell_rotations_arr[r, c]), np.mean(f, axis=0))
+
                 if abs(rotation) > 1e-6:
-                    f = rotate_points(f, np.radians(rotation), np.mean(f, axis=0))
+                    # Whole-lattice pivot, not this cell's own center -- see lattice_pivot's
+                    # doc comment above (same fix as the no-shading pathway).
+                    f = rotate_points(f, np.radians(rotation), lattice_pivot)
 
                 cell_params = np.append(f.flatten(), curvature)
 
@@ -353,6 +388,8 @@ def create_quad_lattice(
                 res += offsets
                 polys[poly_idx] = Polygon(res) if len(res) >= 3 else Polygon()
                 poly_idx += 1
+
+    polys = apply_lattice_transforms(polys, scale_x, scale_y, skew_x, skew_y, buffer, scale_origin, skew_origin)
 
     # 5. RENDER GRAPHICS PREVIEWS
     if plot:

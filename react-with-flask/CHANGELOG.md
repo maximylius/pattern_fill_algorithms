@@ -1,5 +1,2255 @@
 # Changelog
 
+**Ring/edge/cut wiggle "hard breaks" fixed at the root** (`curve_modifications.py`'s
+`make_artistic_curve`, shared by every wiggle feature across all 4 smart shape families) -- your
+own hypothesis was exactly right: with many circle segments, each segment's wiggle noise was
+generated independently, unaware of the previous segment's endpoint. Reproduced and confirmed
+numerically: `freq1`/`freq2`/`phase1`/`phase2` were drawn independently per segment, so at any
+shared vertex where `anchor_strictness < 1.0`, segment i's noise value at its own end had no
+relationship to segment i+1's value at its start -- a real, measurable value mismatch at every
+internal joint (only `anchor_strictness == 1.0`, which forces both ends to exactly 0, accidentally
+hid this). Fixed by chaining `phase1`/`phase2` sequentially so each segment's starting phase
+continues exactly from the previous segment's ending phase (at its own frequency) -- a small
+sequential loop (cheap relative to the vectorized matrix work) before the noise computation.
+Verified directly: noise value at every segment joint now matches to floating-point precision,
+was previously arbitrary. Backend import clean; live `create_circle_segments(ring_wiggle=...)`
+smoke test still produces valid geometry. Known remaining gap: closed rings can still show one
+residual seam where the last segment meets the first (full closure would need abandoning
+per-segment frequency variety), and the `noise_style="jagged"` variant has the same class of issue,
+not addressed here.
+
+**Pan tool now disables shape interactions while active** (`P_Shapes.tsx`) -- the "turn off
+pointer-events when busy" effect already existed (used by the manual `shapesInteractable`
+lock-shapes toggle in `ShapeFooter.tsx`) but only checked that toggle, not the current tool; a
+stale commented-out attempt nearby showed this was considered before but never finished. Extended
+the same condition to also go non-interactive when `shapeType === 'pan'`. Panning itself is
+unaffected since it's handled by `drawingAreaRef`'s own listener on the wrapping div, not the SVG
+root that goes `pointer-events: none`. `tsc` clean; confirmed live via Playwright that the
+drawing SVG's computed `pointer-events` becomes `none` specifically when the Pan tool is selected.
+
+**Item 45 (partial): layer color-priority modal** -- right-clicking a shapes-layer's color swatch
+(`UnifiedLayersPanel.tsx`) now opens a modal with face color, edge color, and a "which color wins"
+select: individual shape color (default, current behavior unchanged), this layer's color always,
+or the shape-type default from `index.css` always (smart=green, dumb=blue, module=orange). The
+face-color picker that used to sit inline in the expanded layer row moved into this modal, per
+your ask -- only the opacity slider and the swatch stay in the row itself. New
+`ShapesLayerMeta.edgeColor`/`colorPriority` fields (`useUnifiedLayers.ts`). `useShapesLayerGroups.ts`'s
+existing `--layer-color-*` CSS-var sync now skips setting those vars when priority is `'type'`, so
+the layer's own remembered color can't leak through the CSS class cascade in that mode. New effect
+in `P_Shapes.tsx` resolves the actual per-shape color whenever a layer's priority isn't the default
+`'individual'`: `'layer'` forces the layer's color/edgeColor as an inline style override (inline
+always beats the CSS class cascade, so it correctly wins over any individual shape choice);
+`'type'` clears color/edgecolor entirely so the shape falls through to its type-default CSS class
+rule. Confirmed live via Playwright: all three modes actually change the rendered shape's computed
+fill (individual default untouched, forced to red via layer mode, forced back to the dumb-shape
+default blue `rgb(106,146,255)` via type mode). `tsc` clean. Scope note: this is only the
+color-priority piece of item 45 -- the lattice-element "Style" section, the persistent
+apply-to-future-shapes default-store concept, and `cmap` gradient rendering are separate, still
+untouched parts of that same ROADMAP item.
+
+**Item 86 fixed: n-gon ring/cut handles no longer land ~14x too far out** (`SmartShapeForm.tsx`) --
+the single `rOuter` value (`args['radius'] ?? args['scale']`) was used for two conflicting
+purposes: (1) computing anchor/vanishing-point/concentric-offset ABSOLUTE positions, where it
+correctly equals `scale` (`ngon.py` itself defines `anchor_x`/`anchor_y` as "factor of scale"),
+and (2) converting a ring/cut FRACTION (0.0=center, 1.0=edge) into a pixel distance, where for
+circle-family shapes `radius` legitimately is the true outer radius but for an n-gon `scale` is
+NOT (confirmed: a default 4-gon at `scale=1000` has a true circumradius of ~70.7, a ~14x
+mismatch) -- exactly why ring/cut handles landed so far outside the visible shape. Rather than
+re-deriving `ngon.py`'s own vertex-construction math in JS (side_lengths/angles/equilateral/
+parallel all interact), added a new `rTrue`: the max distance from the anchor to any vertex in
+the last real geometry the backend actually returned (`currentPolygons`) -- correct for every
+shape family (circle-family included, where it trivially equals `radius` already) without needing
+to know which family it is. Split every `rOuter` usage across offsetMarkers/cutMarkers/
+ringMarkers/addMarkers into two categories: anchor-relative POSITIONING (left on `rOuter`/scale,
+confirmed correct) vs. ring/cut FRACTION-to-pixel conversion (moved to `rTrue`) -- about a dozen
+call sites total. `tsc` clean. Verified two ways: a direct Python check confirms the 70.7-vs-1000
+mismatch is real, and a live Playwright check on a freshly-inserted default n-gon (`n=4,
+scale=1000`) with Rings enabled shows ring-handle `cy` values from 0 to ~53 -- inside the true
+~70.7 circumradius, not anywhere near the old buggy ~1000 range.
+
+**Shape creation/last-modified date tracking added** -- `ShapeRecord` gained `createdAt`/`updatedAt`
+(ISO 8601, `types.ts`). `createdAt` is set once at the single real shape-creation choke point
+(`useCreateShapes.ts`) and explicitly carried forward (not reset) when an existing smart shape gets
+edited -- `useSmartShapeInsertion.ts`'s `updateSmartShape` replaces the whole `ShapeRecord` under a
+brand-new id on every edit, which would otherwise have made every edit look like a fresh creation.
+`updatedAt` is now touched at every real geometry/property commit point found in the codebase:
+smart-shape edits (`updateSmartShape`), line/brush-parameter commits (`useCommitLineParams.ts`),
+rename (`renameShape`), style-override apply (`applyStyleToIds`), and -- via `updateShapes`, the
+single shared choke point behind them all -- transform-handle commits (rotate/scale/skew/buffer),
+skeleton/simplify/densify operations, and style undo/redo. Body-drag (whole-shape move) and
+vertex-drag commits in `useTransformHandles.ts` got their own direct `updatedAt` touch since they
+build their `setShapes` updates independently of `updateShapes`. Displayed in `ShapePropsPanel.tsx`
+under the selection header for a single selected shape ("Created: ... · Modified: ..."). Confirmed
+live via Playwright twice: a freshly drawn/selected shape shows its Created timestamp, and
+dragging that shape (MOVE_SHAPES) updates Modified to a later timestamp while Created stays fixed.
+Remaining known gap: a handful of narrower mutation paths (module-shape op-chain rebuilds outside
+the `updateShapes`/`updateSmartShape` funnels, any direct-ref shapeInstance mutations not covered
+above) may still not touch `updatedAt` -- the common, everyday edit actions all do now, but this
+isn't claimed as literally exhaustive.
+
+**ROADMAP 87 (Cuts/rings UI overhaul) finished** -- all three remaining sub-items done:
+1. Rings/Cuts toggles now read as real collapsible section headings (`SmartShapeForm.tsx`): their
+   gated params (`rings`/`ring_wiggle`, `cuts`/`cut_angles`/`cut_axis`/`keep_first`/`cut_wiggle`)
+   are excluded from the main flat param list entirely now and rendered as their own indented,
+   nested block directly under the switch instead -- only while that switch is on -- rather than
+   just conditionally revealing rows that stayed scattered at their normal schema-order position.
+   Extracted the per-param row JSX into a shared `renderParamRow` helper so both the main list and
+   the two new nested sections use identical rendering.
+2. `cut_angles`'s default changed from a bare `0.0` to `[0.0]` (`circle_segments.py`, `ngon.py`,
+   and the shared `apply_linear_cuts` decorator in `smart_shape_helpers.py`) so it's consistently
+   list-shaped like `cuts`/`rings` rather than sometimes-scalar. Backend import + a live
+   `create_ngon`/`create_circle_segments`/`create_circle_rays` smoke test confirmed clean.
+3. **Cut-axis endpoint is now draggable on-canvas** (`SmartShapeForm.tsx`, `OffsetPointsOverlay.tsx`):
+   `cut_axis` is the whole cut assembly's own shared rotation (on top of each individual cut's own
+   `cut_angles` entry, which `CutMarker` already let you drag) -- added as one more marker on the
+   same anchor-pivoted circle at radius `rOuter`, positioned at angle `cut_axis`; dragging
+   recomputes the angle via `atan2` around the anchor and writes `cut_axis` directly. New "X"
+   scissors-style icon in `OffsetPointsOverlay.tsx` distinguishes it from anchor/vanishing-point/
+   concentric-offset. Only rendered while the Cuts toggle is on. `tsc` clean; confirmed live via
+   Playwright that the marker (`.offset-marker-cut_axis`) renders with no console errors.
+
+**Found and fixed a second real drag-inversion bug while touching this code**: the concentric-
+offset ring composite's own draggable center-dots (`onDragRing` in `SmartShapeForm.tsx`) moved
+opposite to the mouse, exactly as reported. Root cause: `projectFraction` returns `t` (0 at
+anchor, 1 at the concentric_offset point, growing as you drag AWAY from anchor), but a ring's
+actual displayed position is `anchor + (concentric-anchor) * (1 - fraction)` -- i.e.
+`t = 1 - fraction`, so `fraction = 1 - t`, which DECREASES as `t` increases. The old code added
+the raw `t`-delta directly onto the existing fraction with no sign flip, so dragging away from
+anchor pushed the fraction the wrong way. Fixed by negating the delta (and using `1 - curFraction`
+for the absolute/no-start-position case). `tsc` clean.
+
+**Shape skew-handle "too sensitive" bug found and fixed** (`useTransformHandles.ts`) -- the drag
+distance driving the skew angle was measured in SVG world units (post CTM-inverse), which scale
+with 1/zoom: the exact same screen-space mouse movement produced a bigger skew angle the further
+zoomed out the canvas was, which is what actually read as "way too sensitive" (inconsistent across
+zoom levels, not a flat too-strong constant). Fixed both skew-drag call sites (the live-preview
+branch and the on-commit smart-shape-origin branch) to measure `e.clientX - drag.startX` in raw
+screen pixels instead, with a new flat 0.05 deg/px factor -- same physical mouse movement now
+gives the same skew regardless of zoom. The reported "inverted" direction is still unresolved
+(the shear formula itself is unchanged, already confirmed correctly oriented and shared with the
+Python `shapely.affinity.skew()` path -- still needs a real repro). `tsc` clean.
+
+**Concentric-offset marker is now grouped under the Rings toggle** (`SmartShapeForm.tsx`) --
+`concentric_offset` only means anything when rings actually exist (it funnels inner rings toward
+a point; with no rings there's nothing to funnel), but its param row and canvas marker/connecting
+line/ring-funnel overlay rendered unconditionally regardless of the Rings toggle -- `ringFractions`
+(derived from `args['rings']`) stayed a truthy (empty) array even with Rings switched off, so the
+old `t.key === 'concentric_offset' && ringFractions` gate never actually excluded it. Fixed by
+filtering the concentric_offset triple out of both the param-row list and the canvas-overlay
+memo (`offsetMarkers`) unless `ringsEnabled && ringFractions.length > 0`, same gating convention
+`rings`/`ring_wiggle` already use. `tsc` clean (baseline-only errors).
+
+**Insert-into-layer dropdown (Extract Stencil Layers / Detect Pattern) now re-validates its
+target layer on every render** (`ImageServicesPanel.tsx`) -- `targetLayerId` was only ever
+re-defaulted on the none-to-some transition (first shapes layer ever created); if the layer it
+pointed at was later removed, or a project reload swapped in fresh layer ids for what looked like
+the same named layers, the stale id lingered in state. The `<Form.Select>` would then show
+nothing selected, and submitting would call `getOrCreateShapeLayerGroup(staleId)`, which happily
+fabricates a brand-new orphan SVG group under that dead id -- shapes would land in a layer nothing
+in the Layers panel points at, matching the reported "seems to create a new shapes layer" symptom.
+Fixed by checking on every render whether the current `targetLayerId` (when not the "+ New Layer"
+sentinel) still names a real entry in `shapesLayers`, snapping back to the first existing layer (or
+the sentinel, if none exist) when it doesn't -- same conditional-setState-during-render idiom the
+adjacent none-to-some re-default already used. `tsc` clean (baseline-only errors); not reproduced
+live (needs a delete-layer-then-reopen-panel or project-reload repro to trigger the stale state,
+more setup than warranted for a fix this mechanically certain to matter), so flagged for the user
+to confirm the actual symptom is gone next time it's hit.
+
+**Image-layer bbox handles now show the same rotation (↻) / skew (◫) symbols as the shapes bbox
+handles** (`SvgImageLayers.tsx`) -- previously the image rotate/skew handles were plain unlabeled
+circles, while the shape editor's own `BoundingBoxOverlay.tsx` already draws a centered `<text>`
+symbol on each transform handle; added the matching `<text>` elements at the same handle
+positions (scaled off `Math.max(layer.svgW, layer.svgH)`, matching how the image handles'
+own circle radii are already sized, rather than the shape editor's `--zoom`-based CSS calc since
+image-layer handles use a different sizing convention). `tsc` clean (baseline-only errors).
+
+**Brush width is now a joystick-style rate slider, matching the zoom control** (new
+`utils/JoystickSlider.tsx`, wired into `ShapeToolbar.tsx`'s brush-menu width control and
+`ShapePropsPanel.tsx`'s "Edit Line" width control) -- replaces the old plain `<input type="range"
+min="1" max="200">` (a hard, awkwardly-scaled 200px ceiling) with a center-snapping joystick:
+drag away from center to scale the current width up/down at a rate proportional to deflection
+(multiplicative per frame, mirroring `ZoomTools/ZoomInput.tsx`'s already-tested rAF/ref-based
+mechanic without touching that file), release to stop and snap back to center. New effective
+range 0.1px-5000px (previously hard-capped at 200px), same 100px default as before. The
+`ShapePropsPanel.tsx` instance keeps the existing live-preview-while-dragging /
+commit-once-on-release split (`onChange`/`onCommit` map onto its existing `preview`/`commit`
+functions) so undo history still only gets one entry per drag session, not one per tick.
+`tsc` clean (baseline's 4 pre-existing unrelated errors only); confirmed via Playwright that the
+control renders with its label/value and the slider input is present and interactive.
+
+**Lattice/smart-shape canvas previews no longer leak into image-layer mode** (`P_Shapes.tsx`) --
+`SvgGrid`'s `showLatticeElement` prop was driven by `activeTab==='lattice'` alone, but `activeTab`
+just stays whatever it last was after switching to an image layer (the Lattice/Smart/Vector tabs,
+and their owning panels, simply aren't rendered there per the `!isImageMode` gate) -- the on-canvas
+preview overlay was a separate render path that never checked `isImageMode` itself, so it kept
+showing a stale lattice preview on top of the image with no panel in view. Fixed by requiring
+`!isImageMode` too. Applied the same defensive fix to the four smart-shape canvas overlays
+(`RingOverlay`/`CutOverlay`/`RingHandleOverlay`/`OffsetPointsOverlay`) for the same bug class --
+their own gating state (`selectedShapeIds`/`cutMarkers`/`ringMarkers`/`offsetMarkers`) isn't
+guaranteed to clear just because `SmartShapeForm` unmounts on switching to an image layer.
+Verified live via Playwright: switching to an image layer while the Lattice tab was active leaves
+no lattice-preview element behind and zero console/page errors. `tsc` clean (one JSX-comment
+placement mistake caught immediately by the dev server's own error overlay and fixed before this
+verification ran).
+
+**Removed dead "Face element -> Insert as Pattern" shortcut from the Lattice tab**
+(`LatticeElementForm.tsx`, `LatticeElementPanel.tsx`, `P_Shapes.tsx`) -- investigated per your own
+suspicion ("probably an old idea before the Pattern tab existed"): confirmed it was a strict
+subset of `CreatePatternPanel.tsx` (the dedicated Pattern tab), which supports the full `proj_meth`
+choice (homography/radial/mvc/bounds/auto), multiple face elements via `repetition`, output layers,
+background fitting, tile size, color aggregation, custom transforms, and seed -- the Lattice tab's
+version only ever did a single face element at a fixed `proj_meth: 'auto'`. Reachable via the
+completely ordinary "Insert Lattice Dumb" (kept, unaffected) + Pattern tab workflow instead, so
+removed as dead weight rather than kept as a redundant, more limited shortcut. Also removed the
+now-fully-unused `shapeEntries`/`shapesFullData` props this fed through `LatticeElementPanel.tsx`
+from `P_Shapes.tsx` (the `FaceElementShapeEntry`/`FaceElementShapeData` *types* themselves stay --
+still genuinely used by `ImageServicesPanel.tsx` and others). `tsc` clean; live Playwright check
+confirms the "Face element"/"Insert as Pattern" controls are gone while "Insert Lattice Dumb" and
+"Insert Center Element Dumb" still work, zero console errors.
+
+**Region-constraint shape picker is now a dropdown, not checkboxes** (`ImageServicesPanel.tsx`) --
+the "Segmentation Constraints (by shape/region)" group editor's shape list is now a native
+multi-select `<select multiple>` (ctrl/cmd-click or shift-click for a range) instead of one
+checkbox per shape. Verified live via Playwright: dropdown renders with the drawn shape as an
+option, selecting it via `selectOption` works, zero console errors.
+
+**"Color Groups": the color-based ask the previous "Segmentation Constraints" UI didn't cover**
+(`infer_stencil_layers_new.py`, `api.py`, `ImageServicesPanel.tsx`).
+
+- Clarified via a follow-up question: the earlier region-based constraints (shapes drawn over the
+  image, assigned to a group) weren't what was meant by "color based segmentation and grouping" --
+  the actual ask was operating directly on entered RGB values: "this shade and this shade should
+  be one layer" / "this shade and this shade should be separate layers," independent of any drawn
+  region. Implemented as a genuinely new mechanism (new `apply_color_group_constraints()`): every
+  entered color is matched to its nearest current palette center by LAB distance; colors in the
+  SAME named group get their centers merged onto one shared label (a literal label-remap, not a
+  mask union); colors in DIFFERENT groups are guaranteed to stay apart because `api.py` now feeds
+  every entered color (across every group) into `target_colors` before K-means even runs when the
+  caller hasn't set explicit target colors of its own -- without that, two different-group shades
+  could still get silently merged by K-means before any of this ever ran, with no way to un-merge
+  them after the fact (this function only ever merges, never splits, for exactly that reason).
+  `num_colors` is auto-bumped to fit every requested color.
+- Caught and fixed a real bug while testing this: a merged-away palette center still showed up as
+  a phantom "layer" (a real color, zero polygons, a meaningless average color computed over an
+  empty mask) -- `total_layers` even over-counted it. Fixed by dropping any layer with zero
+  polygons at the very end of packaging (safe there since every earlier layer-index-based lookup
+  already ran in the original, unfiltered index space). Verified against the real photo: grouping
+  two of its four natural shades together correctly drops the reported layer count from 4 to 3,
+  with no phantom entry.
+- New "Color Groups" UI section (color swatches per named group) added alongside the existing
+  shape-based one, which is kept (now relabeled "Segmentation Constraints (by shape/region)" for
+  clarity) since it's a real, working, distinct mechanism for a distinct ask ("this AREA, regardless
+  of its color, must/must not share a layer with that area"). Verified live via Playwright: the
+  Color Groups section opens, a group can be added, and a color swatch can be added to it, zero
+  console errors. `tsc`/backend import clean, and a live HTTP round-trip through the real
+  `/api/image/infer-stencil-layers` route confirmed the whole request→merge→response path works.
+
+**Image layer skew handle was skewing itself** (`SvgImageLayers.tsx`) -- the bbox rect, resize
+handles, rotate stick, and the skew stick+handle were all children of one `<g>` that applied BOTH
+rotation and skew, so as skewX grew the skew handle visually sheared away from its own drag math
+(`toSvgPt()` converts the mouse position into plain unskewed SVG coordinates, but the handle's
+displayed position kept drifting under its own accumulating transform) -- exactly the "too
+sensitive, and it skews the bbox handles too" complaint. Fixed by splitting the transform: the
+outer `<g>` now only carries rotation (a rigid transform, so handles rotating with the layer stays
+correct/expected, matching the already-fine rotate-handle behavior), while skew is applied
+directly to the `<image>` element alone -- the bbox outline and every handle, including skew's
+own, now stay in a stable, predictable frame regardless of accumulated skew. `tsc` clean; not yet
+verified live (a freshly-added blank image layer renders nothing until a real image is loaded via
+file upload, more setup than this fix warranted -- confidence here is from the structural
+correctness of the change, not a pixel-level live check).
+
+**Advanced settings "Max dimension" clarified** (`ImageServicesPanel.tsx`) -- relabeled to "Max
+side (px)" with a tooltip explaining it's the longer side in pixels (not width×height), since it
+maps directly to `PipelineConfig.max_dimension`'s own `max(original_h, original_w) > max_dimension`
+check.
+
+**Inactive shapes layers now show their shape count** in the layer list (`UnifiedLayersPanel.tsx`,
+`P_Shapes.tsx`) -- only for inactive ones, since the active layer's shapes are already visible in
+the Shapes List panel; the count is new `shapeCountByLayerId` (a memo over `shapesPerLayer`),
+computed in `P_Shapes.tsx` and passed down. Verified live via Playwright: switching to a second
+shapes layer shows "1 shape" next to the first one, `tsc` clean.
+
+**Extract Stencil Layers naming**: inserted shapes are now named `"{img_name} {hexcolor}"` (space-
+separated, bare, no number) instead of `"{img_name}{hexcolor} 1"` -- `nextShapeLabel()`'s own
+always-numbered convention is deliberate and used everywhere else, so this call site
+(`useStencilDetection.ts`) now only falls back to it when the bare name is already taken, same
+"bare first, numbered only on collision" idiom `nextSplitLabel` already uses nearby for the same
+reason. `tsc` clean (baseline-only errors).
+
+**Fixed: deleting a layer (or a shape), then saving, didn't actually delete it -- it came back on
+reload** (`api/db/persistence.py`).
+
+- `save_project_snapshot()` previously only ever inserted/updated whatever was in the payload and
+  explicitly documented deletions as "a separate reconciliation concern, not attempted here" --
+  but the frontend has no separate per-layer/per-shape delete call at all, only this one
+  full-snapshot save route. So deleting a layer on canvas, saving, and reloading brought the
+  deleted layer (and its shapes) right back, since nothing ever told the backend it was gone.
+  Fixed by having the save itself reconcile: any layer under the project not present in the new
+  payload is soft-deleted via the existing `delete_layer()` helper (which already cascades to that
+  layer's own dumb_shapes/lattices/smart_shapes/shape_modules); within each surviving layer, any
+  shape/lattice/smart_shape/module row still attached to that layer but missing from this save's
+  own list for it is soft-deleted the same way (new `_reconcile_deleted_rows()` helper) -- the
+  same bug class, just at the shape level instead of the layer level, and not yet separately
+  reported but clearly the same root cause. Verified directly against a real SQLite DB (not just
+  reasoned about): saved a 2-layer project, re-saved with one layer omitted, confirmed it actually
+  disappeared from both `list_layers()` and a full project reload -- same test repeated for a
+  single shape deleted from an otherwise-still-existing layer. All 52 pre-existing `api/db` tests
+  still pass, plus a live round-trip through the real `/api/projects/save`/`/api/projects/<id>` GET
+  routes (not just the persistence-layer functions directly) confirmed the same behavior.
+
+**Extract Stencil Layers: "keep separate" / "group together" color constraints exposed in the UI**
+(`infer_stencil_layers_new.py`, `ImageServicesPanel.tsx`, `P_Shapes.tsx`).
+
+- Backend already had a `must_separate` segmentation-constraint mechanism (each named region
+  forced onto its own distinct palette layer) but no frontend caller. Realized "group together"
+  needs no new backend concept at all: `build_constraint_masks()` extended to accept a `"polygons"`
+  (plural) list per constraint id, in addition to the existing singular `"polygon"` -- giving
+  multiple disjoint regions the SAME id unions them into one shared mask/layer (group together);
+  giving them different ids keeps them apart (the existing must_separate behavior). Verified
+  directly: a request with one id spanning two disjoint polygons and another id with one polygon
+  correctly produced two distinct assigned layers, one of them backed by the unioned pair.
+- New `scale_segmentation_constraints()` rescales incoming constraint polygons by the pipeline's
+  own `load_image()`-computed downscale ratio, so the frontend can send coordinates in plain
+  original-image pixel space regardless of whether `max_dimension` ends up downscaling that
+  particular image (a no-op for images under the 1600px default, which covers most real photos).
+- **New "Segmentation Constraints" UI** in the Extract Stencil Layers tab (collapsed by default):
+  reuses existing on-canvas shapes as region markers instead of building a new freehand-drawing
+  tool -- draw a normal shape over the image (on a shapes layer), then assign it to a named group
+  here; shapes in the same group get forced onto one shared layer, shapes in different groups
+  never collapse onto the same layer. Only dumb/vector shapes (with real `geom` rings) are usable
+  as constraint regions -- smart/module shapes are filtered out of the picker since they have no
+  concrete geometry to convert. Coordinate conversion (SVG canvas units back to source-image pixel
+  space) is the exact algebraic inverse of the transform `insertStencilLayers` already uses to go
+  the other way. Wired `shapeEntries`/`shapesFullData` (already computed in `P_Shapes.tsx` for
+  other panels) into `ImageServicesPanel` for this. Verified: `tsc`/backend import clean, live
+  Playwright check confirms a drawn shape is correctly recognized as a usable constraint-group
+  member end-to-end (draw shape -> add group -> shape appears in the group's checkbox list -> can
+  be checked), zero console/page errors.
+
+**Jigsaw mode's coverage bug fixed and re-enabled** (`infer_stencil_layers_new.py`, `api.py`,
+`ImageServicesPanel.tsx`).
+
+- Two independent, real bugs in `repair_coverage()`'s "guarantee full coverage" last-resort pass,
+  both confirmed directly against `pattern_pngs/bofill-3.jpg` (jigsaw mode was previously failing
+  its coverage invariant outright at ~93-98%): (1) the raw-patch fallback validated each patch via
+  `polygon_is_valid()`, which requires a strictly positive shoelace-formula area -- a 1px-wide
+  sliver or an isolated single pixel (exactly what a thin boundary-seam residual gap commonly is)
+  has exactly 0.0 area, so it was silently skipped rather than patched. Fixed by rasterizing
+  residual gap components into pixel-accurate unit rectangles (`_component_to_unit_rects()`)
+  instead of relying on `findContours` + a shoelace-area check -- a rectangle can't ever have zero
+  area, so nothing is silently dropped anymore. (2) Separately, `rasterize_polygons()` subtracts
+  every hole polygon of a layer globally rather than per-parent-exterior, so even a valid patch
+  could land inside some unrelated hole of the same layer and get punched right back out on the
+  next coverage recompute. Fixed by clipping back (shrinking/splitting/removing) any existing hole
+  that geometrically overlaps a residual patch before adding it -- bounded to each patch's own
+  tiny local bounding box rather than the full image (an image-sized rasterize-per-hole-per-patch
+  first attempt was correct but took minutes; the local-ROI version is correct and fast). Verified:
+  jigsaw mode on the same real photo now reaches 99.99% coverage (42 uncovered pixels, well within
+  the documented small hole-boundary rounding tolerance) instead of hard-failing, both `overlap`
+  and `jigsaw` modes still succeed with no regressions, `tsc`/backend import clean. Re-enabled
+  jigsaw in both the frontend dropdown and `api.py` (previously hard-rejected server-side).
+
+**Large features really were rendering oversimplified -- previous "fixed" claim was wrong, and
+the follow-up fix also needed a correction after real-photo testing** (`infer_stencil_layers_new.py`),
+**and the Image Layer "Services" tab is now 3 real sub-tabs with more PipelineConfig settings
+exposed** (`ImageServicesPanel.tsx`, `api.py`).
+
+- **Root-caused in two passes, the first one incomplete**: the main contour-simplification path
+  (`adaptive_simplify_contour`) really was already disabled (kept full raw-pixel-boundary
+  resolution) from earlier work -- but a second path, the `max_vertices_per_polygon` "emergency
+  cap" (default 300), was still running the exact same distance-budget `approxPolyDP`
+  simplification the main path was disabled specifically to avoid, and its own doc comment's
+  claim that this "essentially never triggers" was never actually checked. Confirmed directly: a
+  plain 400px-radius circle's raw pixel boundary already has ~2260 points -- comfortably over the
+  300 cap -- and the old cap collapsed it to just 20 vertices (visibly faceted). First fix
+  attempt switched the cap to uniform-stride decimation instead of a distance budget (evenly
+  spaced points instead of a perpendicular-error budget) -- this fixed the synthetic circle test,
+  but testing against a real photo (`pattern_pngs/bofill-3.jpg`) exposed that the cap itself was
+  simply the wrong idea: that image's background layer legitimately needs ~3500 vertices to
+  thread its boundary around ~300 other foreground regions it borders, and decimating it to any
+  fixed cap lost enough detail to fail the coverage invariant outright (95.6% vs. the required
+  ~100%, confirmed: `RuntimeError` with 32690 uncovered pixels). A background/large-area layer
+  bordering many other regions is completely ordinary for real photos, not a pathological input
+  -- there's no cap value simultaneously small enough to bound SVG size and safe for every real
+  image, since a genuinely complex boundary's true vertex need has no fixed upper bound. **Final
+  fix: removed `max_vertices_per_polygon` entirely** rather than raising it again -- 
+  `adaptive_simplify_contour` now unconditionally returns the raw contour, full stop. Verified
+  against the real photo: 100% coverage (up from the 95.6% failure), all 4 layers produced
+  cleanly. The `~6.5%` jigsaw-mode coverage gap (`repair_coverage()`) remains open and is
+  confirmed unrelated to this cap -- reproduced directly against the same real photo (97.75%
+  coverage failure in jigsaw mode, independent of the vertex-cap removal above).
+- **Image Layer "Services" tab split into 3 sub-tabs** (Detect Pattern / Extract Stencil / Color
+  Score) instead of one long scrolling panel with plain section-header dividers -- each tool's
+  controls now only render while its own tab is active.
+- **More `PipelineConfig` settings exposed to the UI** for Extract Stencil Layers, in a
+  collapsed-by-default "Advanced settings" block: max processing dimension, tiny-region area %,
+  boundary smoothing (toggle + %), require-full-coverage
+  toggle, max auto-repair-gap %, and final coverage tolerance %. Previously only `num_colors`,
+  min-area %, `mode`, and target colors were reachable from the UI; everything else silently used
+  the pipeline's own dataclass defaults no matter what. `api.py`'s route only applies a field when
+  it's actually present in the request body (same pattern `min_region_area_fraction` already
+  used), so leaving a field blank in the UI keeps the pipeline default unchanged. Verified: `tsc`
+  clean (baseline-only errors), backend import clean, live Playwright check confirms all 3 tabs
+  switch correctly, the Advanced settings section expands with all 5 new controls, and there are
+  zero console/page errors throughout.
+
+**Lattice anchor was a no-op; lattices now get a Transform group like smart shapes** (`api.py`,
+`lattice_projections.py`, `quad_lattice.py`/`hex_lattice.py`/`trgl_lattice.py`/`cairo_lattice.py`/
+`octa_sq_lattice.py`, `LatticeElementForm.tsx`).
+
+- **Root cause of "the anchor is a bit weird for lattices" found and fixed**: `anchor_x`/
+  `anchor_y` were applied as a uniform whole-lattice shift INSIDE the generator, but
+  `generate_lattice_element()` in `api.py` always re-centers the user-picked target cell to
+  `(0,0)` afterward by subtracting that cell's own centroid -- which had shifted by the exact
+  same uniform amount, cancelling the anchor out completely. Confirmed directly: before the fix,
+  `anchor_x=500, anchor_y=-300` produced byte-identical output to `anchor_x=0, anchor_y=0`.
+  Fixed by forcing anchor to 0 inside the generator call and applying the user's real anchor
+  value as the actual final placement offset, after the re-centering step, where it's no longer
+  self-cancelling -- verified the returned geometry now shifts by exactly the requested amount.
+- **Transform group added** to all 5 active lattice generators, matching the "look" of
+  smart shapes' own collapsed Transform section: new `scale_x`/`scale_y`/`skew_x`/`skew_y`/
+  `buffer` params (each scale/skew pair sharing a `scale_origin`/`skew_origin` pivot selector --
+  `'center'`/`'centroid'`/custom `(x,y)`, same convention smart shapes' `rotation_origin` etc.
+  already use), applied via a new shared `apply_lattice_transforms()` helper in
+  `lattice_projections.py` as a post-hoc step over each generator's flat list of already-built
+  cell polygons -- per-polygon, not on a unioned whole, so buffer/scale/skew act on each cell
+  individually instead of merging touching cells into one blob. The existing native `rotation`
+  and `anchor_x`/`anchor_y` params were kept as-is (already correct: rotation pivots on the
+  lattice's own center cell, anchor now fixed above) rather than replaced, since they carry
+  real, already-validated pivot semantics specific to each generator. `LatticeElementForm.tsx`
+  gained a collapsed-by-default "Transform" section (rotation + the new params), mirroring
+  `SmartShapeForm.tsx`'s own section including its origin-select widget. Verified: `tsc` clean
+  (baseline-only errors), backend import clean, direct script test confirms `scale_x=2` exactly
+  doubles bounding-box width across all 5 lattice types with height unchanged, and a live
+  Playwright check confirms the section renders, all 5 new fields + both origin selects appear,
+  and editing `scale_x` in the UI round-trips correctly to the generate request with zero
+  console/page errors.
+- Item 62 (lattice vs. smart-shape input-field consolidation) analysis, folded in as part of
+  this same pass: the two forms' actual generation-param UX is already close in practice --
+  both go through the same generic `ParameterRenderer` for list/float/int/bool params. The real
+  divergence is the Randomizer/Reactive/Wiggle *value-editing* machinery (`renderInput`/`modes`/
+  `handleArgChange` in `SmartShapeForm.tsx`) which lattices don't have a UI for at all today,
+  even though the backend already supports it (`@apply_on_params(resolveRandomizer)` on every
+  lattice generator) -- unifying that would mean lifting that whole mode-switching system out of
+  `SmartShapeForm.tsx` into something both forms share, a real (if bounded) follow-up, not done
+  in this pass since it's a distinct chunk of work from the Transform-group addition above.
+
+**Toolbox reorganization** (`ShapeToolbar.tsx`/`P_Shapes.tsx`).
+
+- Add/Substract/Erase/Split, Auto-merge, and the Drag-vs-Click toggle are now one consolidated
+  ModeTool group sitting right after Simple Shapes (previously Auto-merge and Drag-Click lived
+  all the way at the bottom, separated from Add/Substract/Erase by the entire InsertTools/Lattice/
+  Pattern block). Add/Substract, Auto-merge, and the Drag-Click toggle grey out (and stop
+  responding to clicks) unless a Draw tool (Outline/Brush/Vector Path/Simple Shape) is currently
+  selected -- Erase itself stays always-clickable like Brush/Outline (it's a tool switch, not a
+  modifier flag; gating it the same way would've greyed the whole group out the instant you picked
+  Erase, with no way to click back to Add/Substract). Split Path is greyed out unless Vector Path
+  is already the active tool (was previously a one-click switch-and-enable from any tool).
+- New auto-Pan behavior: activating an InsertTool (Smart Shape/Shape Module/Lattice/Create
+  Pattern) auto-switches to Pan; leaving it restores whichever tool was active before. Text isn't
+  covered (it opens its own separate modal state, not the `activeTab` mechanism the others share)
+  -- a known, flagged gap, not silently swallowed. One real ordering bug caught and fixed while
+  building this: an "abandon the pending restore on manual tool pick" safeguard was keyed on both
+  `shapeType` and `activeTab`, so moving between two InsertTools with no actual tool change (e.g.
+  Smart Shape to Create Pattern) wrongly cancelled the pending restore before you ever left them --
+  fixed by keying that safeguard on `shapeType` alone. Verified live via Playwright: greying/
+  ungreying on tool switch, Split Path's stricter gate, auto-Pan on entering an InsertTool, staying
+  Pan across two InsertTools, and the correct tool restored on leaving.
+
+**Cut axis was pivoting on the wrong point for `ngon.py` and `circle_segments.py`.**
+
+- You noticed the cut axis didn't run through the shape's own anchor point but through the
+  concentric-offset point instead. Confirmed directly: with `rings` active and a non-zero
+  `concentric_offset`, `ngon.py`'s cuts rotated around `poly.centroid` (the RING-FUNNELED result's
+  centroid) instead of the shape's actual anchor -- measured concretely (anchor at `(30,-20)`,
+  `poly.centroid` at `(28.48,-20)` with `concentric_offset_x=0.6`). `circle_segments.py` had the
+  exact same bug in its own final `cut_axis` rotation, pivoting on `(cx, cy)` (the funnel point)
+  while every per-cut angle rotation right above it already correctly used `(0, 0)`. Both fixed to
+  rotate around the shape's own anchor point (`ngon.py`: `center`; `circle_segments.py`: `(0, 0)`,
+  matching its own per-cut convention) -- `circle_rays.py`/`circle_sectors.py` (the shared
+  `apply_linear_cuts` decorator) already did this correctly, so only these two needed the fix.
+
+**Lattice rotation/cell_rotations, polygon→lattice-cell inference, Rings/Cuts bool toggles, Background Element, and a round of smaller answered items.**
+
+- **Lattice rotation fixed twice, plus a new `cell_rotations` param**: `rotation` used to pivot each cell around its own center (spinning in place, not rotating the lattice as a whole); first fix pivoted on the whole lattice's bbox center instead, which technically rotated the whole thing but with nothing anchored in place still read as "each cell spins separately" from a glance. Re-fixed across all 5 generators (`quad_lattice.py`, `hex_lattice.py`, `cairo_lattice.py`, `trgl_lattice.py`, `octa_sq_lattice.py`) to pivot on the center of the lattice's own **center cell**, so that cell visibly stays put while the rest swings around it (verified: center-cell centroid unchanged under rotation to 1e-6). The old per-cell-spin behavior is preserved as an explicit, opt-in `cell_rotations` param (list of degrees, cycled per cell like `progress`, default `[0.0]`) on all 5 generators. Caught and fixed a real bug mid-pass: `trgl_lattice.py`'s first cut of this had a broadcasting-shape mistake (`[..., None, None]` instead of `[..., None]`) that silently scrambled rotation across unrelated cells instead of erroring.
+- **New function: infer lattice parameters from a polygon cell** — `api/py_patterns/lattices/lattice_inference.py::infer_lattice_from_polygon(vertices)`. 3 vertices → triangular, 4 → quad, 6 → hex; solves `scale`/`aspect_ratio`/`rotation`/shear/`anchor_x`/`anchor_y` so the generator's own single default cell reproduces the given polygon, accounting for each generator's actual rotation pivot (a single cell's own bbox center, not its vertex centroid). Verified by round-tripping through the real generators across many scale/aspect/rotation/shear/orientation combinations — reproduces original coordinates to floating-point precision. Wired to `POST /api/load-interface/lattice-elements/infer-from-polygon`; not yet wired to a frontend UI button.
+- **Lattice UI**: `plot_range` (python-only debug param) hidden from the lattice element form. Curvature/auto_curvature merged into one row (curvature input + an inline "auto" toggle button that greys out the input when on).
+- **Split Path tool's second mode**: `snap_to_vertices` on `/api/open-along-path` — each crossing snaps to its nearest existing ring vertex instead of the precise intersection point, dropping the segment between them instead of inserting new vertices. Toolbar sub-toggle, only visible while Split Path is active.
+- **Cuts/rings UI overhaul**: `cut_axis` (renamed from `slice_angle`) is now adjustable for every smart shape family (added to the shared `apply_linear_cuts` decorator for `circle_rays`/`circle_sectors`, and directly to `ngon.py`'s own inline cuts logic). New "Rings"/"Cuts" bool toggles in `SmartShapeForm.tsx` gate `rings`/`ring_wiggle` and `cuts`/`cut_angles`/`cut_axis`/`keep_first`/`cut_wiggle` respectively — auto-ON only when the shape's current value already differs from its schema default (so an already-configured shape shows the toggle on when reopened); OFF resets to `[]` (no effect); ON seeds a `Seq(0, 1, 5 steps)` chip. Two real bugs found and fixed while building this: (1) a Seq chip must be wrapped as a list element (`[Seq(...)]`), not sent as a bare value, or it skips the frontend's list-flattening step and reaches the backend unexpanded (confirmed via a live 500 in `circle_sectors.py`); (2) found by accident — the Smart Shape insert panel's "default to Circle Sectors" fallback checked a function-name key against a response keyed by display name only, so it always silently fell through to whichever shape name happened to sort first instead.
+- **Background Element**: new `isBackground` flag on `ShapeRecord`/`ShapeObjItem`. Background shapes are click/hover-through on the canvas (same convention as decorative `lattice-shape`-classed elements). `ShapePropsPanel.tsx` gained a "Background Element" toggle for the current selection; `CreatePatternPanel.tsx`'s Lattice-tab pattern flow gained an "Insert as Background" checkbox (default ON) that flows through to all 3 of its insertion call sites.
+- **Detect Pattern candidate/adjust modal**: ‹/› arrows to step through candidates ranked by confidence, loading each one's v1/v2 as the current X/Y selection (alongside the existing pooled-vector-list picker, not replacing it).
+- **Answered, no code change**: Cairo lattice vertex order under rotation (traced the pipeline + verified empirically — coordinates carried as plain arrays through jitter/progress/rotation, no reordering, no gaps/overlaps at any rotation angle); `transform_to_cell()`'s `mvc`/`radial` backward step (two real bugs fixed in `lattice_projections.py` — non-uniform angular segments, and an 8-value origin-vertex read hardcoded to 4 vertices); the `create_shaded_grid` git-history dig (survives byte-identical since the first commit, but turned out to be an unfinished sketch with several unused params, not a working reference to restore from); `SHAPE_SCALE`'s hardcoded-1 question (mix-up with the unrelated `scale_x`/`scale_y` smart-shape input group); `SvgNestedGroupShape` DOM-bloat (same structural issue the lattice-cell fix addressed, no evidence it matters in practice); the "Background Lattice" dropdown option (a non-functional placeholder, unrelated to the live LATTICE tab despite the name); cuts-as-decorator vs. `ngon.py`'s inline cuts (pros/cons written up for an eventual consolidation, not yet acted on); Extract Stencil Layers' drag-and-drop layer-order/low-confidence-region/must-separate-constraint UI (deferred — backend already accepts the params, no frontend built yet).
+
+**Detect Pattern: a round of robustness/correctness/speed fixes on top of the
+`detect_pattern_new.py` swap above, prompted by a design discussion covering minimal-tile
+selection, reconstruction verification, speed, and a frontend scale bug.**
+
+- **Lattice inserted way too small (real bug, found via the discussion, not guessed)**:
+  `useStencilDetection.ts`'s `handleUseDetectedCandidate` set the lattice generator's `scale` arg
+  directly to the candidate's `length_v1` -- which is in SOURCE-IMAGE PIXEL units, an entirely
+  independent coordinate system from the canvas's SVG units, related only by the image layer's
+  own `svgW/svgH` vs its pixel dimensions (the exact conversion `insertStencilLayers` already
+  applies a few lines above it, for the unrelated stencil-extraction path). Fixed by threading the
+  active image layer through to `handleUseDetectedCandidate` and applying that same scale factor.
+- **`validate_lattice`'s diagonal cross-check had a real, confirmed implementation bug**: it
+  tests v1, v2, v1+v2, and v1-v2, but each direction picked its OWN patch size scaled from its
+  own vector length -- since the diagonals (v1+v2/v1-v2) are always longer than v1/v2 themselves,
+  they always got a bigger patch, which left less room for samples away from the image's edge.
+  This measurably penalized the diagonal checks for reasons having nothing to do with whether the
+  candidate was actually correct, and could make the TRUE minimal tile of a perfectly periodic,
+  noise-free synthetic test image lose to a larger/sheared candidate purely from this effect
+  (confirmed live by walking through the exact patch-size/sample-position math with the user).
+  Fixed by computing one shared patch size (from v1/v2's own lengths) and passing it explicitly to
+  all four directional checks.
+- **Sample positions switched from a plain evenly-spaced grid to deterministic stratified
+  (Latin-Hypercube-style) jitter** (`_stratified_unit_square_samples`, algorithm supplied by the
+  user) -- a regular grid sampling a genuinely periodic image risks landing every sample on the
+  same relative phase of the repeat unit, systematically over/under-representing that one phase.
+  Every row/column of the sample grid still gets exactly one sample, but jittered within its cell.
+- **Primitive-vector / minimal-tile bias** (`reduce_to_primitive`, `generate_lattice_candidates`):
+  after a candidate basis validates, each of v1/v2 is tested against its own smallest valid
+  sub-multiple (divisor search down to 1/6, held to the same reconstruction bar the original
+  cleared) and replaced if a smaller one also validates -- biases the whole pipeline toward the
+  minimal repeating tile instead of an arbitrary harmonic (2x/3x/...) of it. Only runs on the
+  post-dedup survivors, not every raw O(peaks²) candidate pair (see speedups below).
+  **Known limitation, not fully solved**: this reliably finds the true minimal tile for
+  larger/more-repeated tiles (verified: a 40px tile x 8x10 repeats, noise-free), but smaller tiles
+  (~30px, fewer repeats) still sometimes lock onto a clean multiple on one axis for a
+  not-yet-understood reason -- a genuinely deeper issue than the diagonal-patch-size bug,
+  deliberately left unfixed rather than chased further this session (see the test suite's own
+  "known limitation" test and `ROADMAP.md`).
+- **Full-image reconstruction confirmation pass** (`run_lattice_pipeline`'s `full_verify_top_n`):
+  after ranking, the top 3 candidates get a much denser resampling (`samples_per_axis=12`, ~144
+  samples per direction vs the 25 used during the main O(peaks²) sweep) and are re-sorted by that
+  stronger result -- a real "how good is this at reproducing the WHOLE image" signal on the
+  candidates that matter, without paying that cost on all of them. Exposed to the frontend as the
+  new optional `full_reconstruction_error` field.
+- **Confidence score was uninformative** -- `1/(1+evidence_score)` saturates to ~0.999 for
+  essentially any real image, and the frontend's `.toExponential()` display rendered every
+  candidate as the same "1.0e+0", indistinguishable to a user (confirmed in a live screenshot: all
+  three shown candidates read identically). Rescaled to a proper within-this-image min-max
+  normalization (best candidate = 100%, worst of the shown batch = 0%) matching what the
+  frontend's own tooltip already claimed the score meant. Frontend display switched from
+  exponential notation to a percentage.
+- **Oblique/Rhombic 3x3 preview used axis-aligned rectangular boxes for a skewed lattice** (user
+  report: "displayed in rectangular boxes which would not make any sense"). `buildCandidatePreview`
+  (`ImageServicesPanel.tsx`) now clips each of the 9 tiles to its TRUE parallelogram shape (not a
+  bounding-box crop, which pulled in slivers of the wrong neighboring tile at the corners) and
+  positions them on a grid sheared by the same v1/v2 offsets instead of a rectangular grid with
+  gaps -- reduces to the exact old rectangular layout for an orthogonal (Square/Rectangular)
+  candidate, and now genuinely tiles for a skewed one.
+- **Speedups**: (1) `generate_lattice_candidates`'s per-candidate seam check called
+  `robust_translation_error` a second time for v1/v2 even though `validate_lattice` already
+  computed the exact same thing internally -- now reused, roughly halving the single most
+  expensive step's cost. (2) `normalized_autocorrelation`'s two energy terms were computed via
+  `fftconvolve` against an all-ones kernel -- since that's just a sliding sum, not a real
+  convolution, replaced with an integral-image (summed-area table) computation
+  (`_sliding_full_overlap_sum`), cutting this function from 3 FFT convolutions to 1 (~3x faster,
+  benchmarked; verified numerically identical to the FFT version, see the test suite). (3) the
+  dedup step's `bases_equivalent` recomputed `lattice_geometry()` from scratch for every pairwise
+  comparison even though every candidate already has it on hand -- now reuses it directly
+  (`_bases_equivalent_geometry`). (4) primitive-vector reduction moved to run only on deduped
+  survivors instead of every raw candidate pair. (5) a cheap single-sample pre-check
+  (`_quick_reject`) rejects obviously-bad pairs before paying for the full 4-direction x
+  25-sample validation. (6) `max_translation_peaks` default lowered from 100 to 50 after
+  benchmarking against a deliberately adversarial (random-noise-tile) synthetic image: cut a ~52s
+  detection to ~17s with no observed correctness cost in the worst case tried. Combined effect on
+  that same adversarial 320x400 test image: ~52s down to ~17s end-to-end.
+- **Hexagonal classification tightened**: previously only checked angle~=60deg and |v1|~=|v2|,
+  which describes any 60deg rhombus, not necessarily a true hexagonal/honeycomb lattice. Now also
+  checks that |v1-v2| (the implied triangle's third edge, already computed elsewhere via
+  `validate_lattice`'s own diagnostics) matches the other two within the same tolerance.
+- **`boundary_discontinuity` robustness**: previously sampled a single fixed 4px strip at the
+  image's literal edge to establish the "natural boundary" baseline every candidate's seam
+  quality gets compared against -- a single strip position/width is an easy target for one
+  atypically busy or quiet edge to give a misleading baseline. Now averages over several strip
+  widths (3/6/10px).
+- **Dead duplicate function definitions removed** (`lattice_geometry`, `rank_candidates`,
+  `preprocess_image`, `normalized_autocorrelation` were each defined twice, identically, back to
+  back -- Python silently used the second copy; harmless today but a real hazard for a future
+  edit landing on the shadowed dead one).
+- **New test suite** (`api/py_patterns/tests/test_detect_pattern_new.py`, 11 tests, runnable via
+  `python -m pytest` or directly): pins the primitive-tile-detection fix against a real
+  deterministic case, the hexagonal-classification tightening, the box-filter/FFT numerical
+  equivalence, the confidence-score relative scaling, `crop_to_tile`, and the
+  `candidates_to_json` frontend contract. Includes an explicit "known limitation" test for the
+  still-unsolved small-tile case (documents current behavior without asserting it's correct).
+- Verified live at every layer throughout: direct pipeline runs against synthetic images (both
+  the original bug-reproduction case and the fix), a raw HTTP round-trip against the running
+  Flask server, and a full Playwright pass through the actual Detect Pattern UI (including the
+  expanded modal showing the new percentage confidence score, `full_reconstruction_error`, and
+  the corrected parallelogram 3x3 preview).
+
+**Detect Pattern now runs on `detect_pattern_new.py`, a from-scratch rewrite of the autocorrelation
+pipeline, replacing the original draft `detect_pattern.py` (`api/py_patterns/`).** The new
+pipeline validates each candidate lattice basis via multi-location reconstruction testing
+(`robust_translation_error`/`validate_lattice` — sampling many patch comparisons across the image
+and taking the worst-tail error, not just one peak-correlation number) plus a boundary-aware
+ranking (`candidate_evidence_score`/`rank_candidates` compares seam quality against the image's
+own natural, uncut edge discontinuity before applying any lattice-type preference).
+
+- The new file was missing two functions `api.py`'s routes need (`candidates_to_json`,
+  `crop_to_tile`) — `crop_to_tile` ported verbatim (purely a function of the image array + two
+  vectors, no dependency on either pipeline's candidate-dict shape); `candidates_to_json` rewritten
+  against the new candidate schema (nested `geometry` dict instead of flat fields) but kept
+  producing the SAME JSON field names the frontend (`ImageServicesPanel.tsx`'s `DetectCandidate`
+  type) already expects, so no frontend changes were needed. A few of the old pipeline's diagnostic
+  fields (`translation_score`, `corr_v1`/`corr_v2`/etc.) don't have a direct equivalent in the new
+  scoring approach (`reconstruction_error`/`evidence_score`/`boundary_ratio` instead) — all were
+  already optional on the frontend type, so they're simply omitted rather than mapped to a
+  misleading substitute. `seam_quality_v1`/`v2` (mean_corr/corr_uniformity/good-uneven-poor) are
+  derived from the new pipeline's own `robust_translation_error` output via a new adapter
+  (`_translation_error_to_seam_quality`) rather than dropped, since the frontend surfaces them
+  prominently (sort/summary badges, not just a detail row).
+- `api.py`'s two Detect Pattern routes now import from `detect_pattern_new` instead of
+  `detect_pattern`; the old file is left in place, unimported, for reference (`backend_overview.md`
+  updated to reflect the swap).
+- Verified live at every layer: a direct Python smoke test of the new pipeline against a synthetic
+  tiled image, a raw HTTP round-trip against both routes on the running Flask server, and a full
+  Playwright pass through the actual UI (load image → Services tab → Detect Pattern → real
+  candidate cards with lattice type/dimensions/angle/score/seam-quality badges, no console errors).
+
+**Split Path is now its own dedicated toolbar tool, plus a new "Convert to Vector Path"/"Convert
+to Polygon" Properties-panel action** (`ROADMAP.md`). Previously Split Path was a
+sticky boolean modifier (`splitPathMode`) you had to toggle on top of the separately-selected
+Vector Path tool — a two-step activation, and the flag could stay on after switching to an
+unrelated tool. Now a single dedicated `ToolBtn` (`ShapeToolbar.tsx`) both switches to Vector
+Path's drawing interaction (respecting the current drag/click mode) and turns split mode on in
+one click; a `useEffect` in `P_Shapes.tsx` resets the flag whenever `shapeType` moves away from
+`vector-path`/`draw-vector-path` by any path, so it can never linger. The old 4-button stacked
+Add/Substract/Erase/Split-Path group is back to 3 (Split Path had never really belonged there —
+it only ever did anything while ALSO on the Vector Path tool, unlike the other three). Also built
+Combine Path's explicitly-permitted simpler alternative (full "close gaps between separate open
+paths" stayed postponed): a Properties-panel button that toggles a selected polygon/Vector Path
+between the two in place (same id/rings/label, just flips `SvgPathShape`'s `isLine` flag and
+re-creates the instance), gated to single-ring hole-free shapes only (`convertPathPolygonEligible`
+in `P_Shapes.tsx`) since a closed polygon with holes has nowhere to put them as an open
+LineString. Verified live via Playwright: draw a rectangle, convert to Vector Path (becomes a
+`.line-shape`), convert back to Polygon (becomes a visible `.dumb-shape` again) — full round trip.
+
+**Layers panel: fixed the bottom of a long layer list being silently clipped instead of
+scrollable, and made the ShapesList/Layers split resizable.** The LOWER AREA wrapper in
+`P_Shapes.tsx` (hosting `ShapesList` + `UnifiedLayersPanel`) had `maxHeight: '50%'` +
+`overflow: hidden` but no *definite* height of its own — with no fixed size to distribute, its
+`flex: 1` children just grew to fit however much content they had (as many layers as existed),
+and once that exceeded the 50vh cap the excess was silently hard-clipped with no scrollbar at
+all, rather than each section's own `overflowY: auto` ever getting a bounded height to actually
+scroll within. Fixed by giving the LOWER AREA a real, non-growing size (`flex: '0 0 45%'`) so its
+children's flex-grow can actually divide up bounded space. Also added the requested resize/expand
+control: a drag handle between ShapesList and the Layers panel (`layersSplitPct` state, dragging
+adjusts the split in real time, clamped 15–85%) that also toggles between a 50/50 default and an
+85% "expanded" Layers view on a plain click (no drag). Verified live via Playwright: added 12
+layers, confirmed the panel now has real `scrollHeight > clientHeight` overflow, scrolling to the
+bottom brings the last layer into the viewport (previously would've stayed clipped off-screen),
+and clicking the handle visibly grows the Layers panel from ~2 to ~6 visible rows.
+- **Follow-up fix (same day)**: the first pass introduced a second real bug — mouse wheel
+  couldn't scroll the Layers list at all. Cause: the new wrapper around `UnifiedLayersPanel` kept
+  `overflowY: 'auto'` from the original code, but `UnifiedLayersPanel` already manages its own
+  internal scrolling (fixed header + independently scrollable list, via its own `height: 100%`
+  root) — nesting a second `overflow: auto` container directly around a component that already
+  owns its own scroll region left an ambiguous/redundant scroll boundary that could swallow wheel
+  events before they reached the actual list. Fixed by changing the wrapper to `overflow: hidden`
+  (pure sizing/clipping frame only) and leaving all scroll behavior to `UnifiedLayersPanel`'s own
+  internal list. Verified live: a precisely-targeted mouse wheel over the list now moves
+  `scrollTop` (0 → 289 of a 415 `scrollHeight`, 126 `clientHeight`) as expected.
+
+**Fixed a layer bug found right after the three id bugs below: reopening a project could leave
+an orphan empty "Shapes Layer 1" behind, and/or silently keep a real layer's auto-generated name
+instead of its saved one.** Two compounding causes, both the same stale-`layersRef` class of bug
+already seen once this session in a different hook:
+
+- `openProjectFromBackend` resets the canvas to one placeholder layer, then adds the project's
+  real layers on top without ever removing the placeholder — a genuine orphan once at least one
+  real layer exists. Fixed by having `resetCanvasForNewOrOpenProject` return the placeholder's id
+  and removing it via `uniRemoveLayer` once the real layers are in.
+- `useUnifiedLayers.ts`'s `updateLayerProps`/`removeLayer` both read `layersRef.current` (a plain
+  `layersRef.current = layers` mirror, refreshed only on re-render) to look up the target layer —
+  fine for a user click, but `openProjectFromBackend` calls `uniAddShapesLayer()` then
+  `uniUpdateLayerProps()` (and, per the fix above, `uniRemoveLayer()`) back-to-back in the same
+  synchronous tick with no render in between, so the ref was still one batch behind. `
+  updateLayerProps` bailed out entirely (`if (!prev) return`) when it couldn't find the
+  just-added layer in the stale ref, silently dropping the rename — a reopened layer kept its
+  auto-generated "Shapes Layer N" name. `removeLayer` had the same staleness on its "keep at
+  least one layer" length check, and — worse — could fire while the ref still reported the
+  *pre-batch* single-placeholder state, taking the "replace everything with one fresh layer"
+  branch and wiping out the just-added real layers entirely (confirmed live: a reopened 2-layer
+  project collapsed to a single layer named "Shapes Layer 1"). Fixed by deriving everything
+  (index, target layer, "is this the last one", next active id) inside the `setLayers` functional
+  updater against the live array it receives, not the stale ref — undo-tracking side effects
+  (`pushAction`/`setActiveId`) are read back out via an outer ref written during that same
+  updater call rather than fired from inside it, since StrictMode double-invokes updater
+  functions in dev and those two must fire exactly once.
+- Also wrapped the `dumb_shapes` reconstruction loop in `openProjectFromBackend` in a try/catch
+  (it was the one loop of the four not already doing this) — one malformed row previously threw
+  uncaught, silently aborting the rest of that layer's shapes AND every layer after it in the
+  same Open call, which is how the orphan-layer symptom above first got noticed during testing.
+- Verified live via Playwright against a 2-layer project seeded directly through
+  `POST /api/projects/save`: reopening now shows exactly "Layers 2" with both saved names
+  ("Background Details", "Foreground Cuts") intact, no orphan "Shapes Layer 1".
+
+**Fixed three real reopened-project bugs found by live testing, all traced to one root cause:
+`get_project_snapshot` (`api/db/persistence.py`) returned each dumb-shape/smart-shape/lattice/
+shape-module row keyed `id` (straight off `SELECT * FROM <table>`), not the `shape_id`/
+`lattice_id`/`module_id` the documented API contract (and `openProjectFromBackend`) actually
+expect — every reconstructed shape silently got `id: undefined` on reopen instead of its real
+saved id.**
+
+- **#1 "smart shape appears in the SVG but isn't listed / isn't interactable"**: `createShapes`
+  only skips minting a fresh id when the caller passes `id: ''`; `id: undefined` (from the
+  `shape_id`-key mismatch above) was treated as a real, already-final id and used verbatim as the
+  `elementToShapeIdRef` WeakMap key — so click/hover resolution (`resolveShape` walking up from
+  `e.target`) could never match it (`if (shapeId)` is falsy for `undefined`), and the Shapes List
+  (keyed by real id) never saw the entry either. Root-caused live via Playwright: added temporary
+  stack-trace logging to `addHoverListeners`, confirmed the reconstructed shape registered under
+  `id: undefined` while `handleClick`'s lookup came back `null`.
+- **#2 "lattice reopens as a plain dumb shape, loses its Background-lattice treatment"**: two
+  compounding bugs. (a) same `id` vs `lattice_id` key mismatch as above meant
+  `handleInsertLatticeAsDumbShapes`'s new `idOverride` param never got the saved id. (b) a real,
+  independent, pre-existing bug in `LatticeElementPanel.tsx`: it wraps `onInsertCenterElement`/
+  `onInsertLattice` before forwarding them to `LatticeElementForm`, and the wrapper only forwarded
+  `(polygons, latticeName)` — silently dropping the `cellPositions`/`args` arguments the form
+  actually passes. Without `args`, `handleInsertLatticeAsDumbShapes` never attaches
+  `origin: {type: 'lattice', ...}` to the freshly-inserted shape at all (not just on reopen — any
+  fresh "Insert Lattice Dumb"/"Insert Center Element Dumb" click was affected), so
+  `buildProjectSnapshot` had nothing to recognize as a lattice and saved it as a bare dumb shape
+  from the very first Save. Fixed by widening `LatticeElementPanel`'s prop types and forwarding
+  both extra arguments through.
+- **#3 "shape module chain reinserts with the right shapes/svg but wrong composition — a leaf's
+  name doesn't resolve, shows a raw id instead"**: the `module_id` version of the same key
+  mismatch — a shape_module's `chain_node.shapes`/`leaf_shapes` reference other shapes BY ID, and
+  since dumb/smart/lattice ids were all going out as `undefined` on reopen (per the root cause
+  above), any module referencing them dangled. Verified the actual fix (not just the symptom)
+  with a project seeded directly via `POST /api/projects/save` (a union of two dumb-shape leaves)
+  round-tripped through `GET /api/projects/<id>` and then opened live in the browser: the module
+  shape reappears, is click-selectable, and its `chain_node`/`leaf_shapes` ids now match the
+  reloaded leaves' real ids exactly.
+- **Fix**: `get_project_snapshot` now rekeys every resource dict (`id` → `shape_id`/`lattice_id`/
+  `module_id`) before returning, matching the docstring's own long-documented contract that the
+  frontend was already coded against.
+
+**Shape Module (operation-chain) shapes now save/open their full, still-editable recipe —
+not just baked geometry.** Direct follow-up to the previous entry's explicit scope cut: "shape
+module chains... can depend on other smart shapes or dumb shapes or modules, they can also depend
+on multiple in various input fields" (a module's primary `.shape`, plus each op's own
+`secondaryInput`, which can itself be an arbitrarily nested sub-chain).
+
+- **Backend** (`api/db/migrations/0006_shape_module_recipe.sql`): two new columns on
+  `shape_modules` — `chain_node_json` (the frontend's `ChainNodeData`, already fully
+  self-contained recursively: every op's `secondaryInput` is itself a complete `ChainNodeData`,
+  all the way down) and `leaf_shapes_json` (every shape id the chain references anywhere,
+  resolved to either `{geom}` or `{origin}` — exactly the request shape `POST /api/chain/execute`
+  already expects for its own `shapes` field). Deliberately NOT a generalized recursive
+  dependency graph across rows — the migration's own comment explains why that's unnecessary here
+  given `ChainNodeData`'s self-contained structure. `persistence.py`'s `save_shape_module`/
+  `get_shape_module` extended; 2 new tests plus an extended full-snapshot round-trip test, suite
+  now 52/52 passing.
+- **Frontend** (`shapeModule.ts`): new `collectChainNodeLeafIds(chain)` — walks `chain.shapes`
+  plus every op's `secondaryInput` recursively, deduped. `P_Shapes.tsx`'s `buildProjectSnapshot`
+  now handles `origin.type === 'module'` shapes as their own category (previously fell through to
+  the baked-dumb-shape fallback along with text/line origins): resolves every leaf id via a fresh
+  `allShapesById` map built from live state (not the closed-over params — same stale-closure
+  class of bug already fixed once this session, avoided here from the start), preferring a real
+  `{origin}` for a smart-shape leaf and falling back to baked `{geom}` for anything else (dumb,
+  lattice, or another module shape — a leaf that's itself a module isn't recursively re-expanded,
+  a documented depth-1 scope cut, still 100% faithful to this module's own current build result).
+  `openProjectFromBackend` rebuilds each saved module via the same `/api/chain/execute` call the
+  Insert button already uses, then re-attaches `{type: 'module', module, chainNode}` so the
+  reopened shape is genuinely re-editable, not just a picture of one.
+- **A real pre-existing bug found and fixed while testing this live**: `execute_chain()`
+  (`api.py`) crashed with `AttributeError: 'NoneType' object has no attribute 'area'` whenever a
+  chain resolved to no geometry (e.g. a stale live-preview request racing a canvas reset — hit
+  directly during this session's own Playwright testing, unrelated to the save/open feature
+  itself, just surfaced by it) — a debug `print(result.area)` had no None-guard before the real
+  error handling. Now returns a graceful `{polygons: [], error: '...'}` instead of a 500.
+- Verified live end-to-end via Playwright: select an existing shape as a module's input (no
+  operation needed — even a bare leaf reference exercises the new persistence path), Insert, Save,
+  New Project (clears canvas, confirmed), Open the saved project — the module shape's geometry
+  reappears AND the Module panel shows the exact same chain configuration, fully editable again,
+  not a frozen snapshot.
+- **Still scoped out, unchanged from before**: text/line-origin shapes still save as baked
+  geometry only (a font/text recipe is separate work, per `DATABASE_ROADMAP.md` §1.13's own
+  note); a leaf that's itself a module shape doesn't recursively carry its own chain forward.
+
+**File menu is live in the UI: New/Open/Save/Save As project, with full "everything on
+canvas" round-tripping.** Direct follow-up to the File-menu spec scoped out (not built) in the
+previous entry — the user asked for it to actually be visible and working, plus for dumb shapes,
+layers, lattices, and image layers to all be saved, with layers owning shapes rather than shapes
+pointing at a project directly.
+
+- **Backend** (`api/db/migrations/0005_layers.sql`): new `layers` table (a project's shapes/image
+  layers, kind-specific fields in a `props_json` bag per §0's convention), `dumb_shapes` table
+  (JSON `rings`, answering the still-open "what format for dumb-shape coordinates" question —
+  same convention as everything else in this schema), `lattices` table (structurally identical to
+  `smart_shapes` but kept separate — see the migration's own comment for why that split IS the
+  "was this inserted via Lattice tab or Smart Shape tab" distinction the user asked for, no extra
+  flag column needed), and a `layer_id` column added to `smart_shapes`/`shape_modules` (the more
+  specific home over the 0002/0004 `project_id`, per the user's explicit preference). `projects`
+  also gained a `props_json` bag for the New Project modal's laser-specific fields (workspace
+  dimensions, base material/thickness). `persistence.py`: full CRUD for all three new tables,
+  `get_project_snapshot()`/`save_project_snapshot()` for whole-project read/write in one call
+  each, `delete_project()` extended to hard-delete a project's layers (and everything on them) —
+  layers can't be shared across projects the way a `smart_shape` can, so there's no "soft-delete
+  only if now unreferenced" check for them, just a direct cascade. 12 new tests, suite now 50/50
+  passing. New routes: `GET`/`POST /api/projects`, `GET`/`DELETE /api/projects/<id>`. All
+  live-verified against the restarted Flask dev server (including the delete-cascade FK issue
+  this surfaced and fixed: `layers.project_id` is `NOT NULL`, unlike the resource tables, so it
+  needed a real hard-delete, not a null-out).
+- **Frontend recipe gap closed**: Lattice-tab insertions (`useLatticeInsertion.ts`) previously
+  carried NO recipe at all (`shapeClass: 'dumb-shape'`, baked geometry only) — new
+  `ShapeOriginData` variant `{type: 'lattice', latticeElementType, args, centerOnly}` threaded
+  through from `LatticeElementForm.tsx`'s own `args` state, through both "Insert Lattice
+  Dumb"/"Insert Center Element Dumb" buttons, so these shapes are now regeneratable from their
+  params like a smart shape, not just baked coordinates.
+- **`FileMenu.tsx`** (new, rendered in `App.tsx`'s top nav, left of "Editor" per the spec): New
+  Project modal (name, workspace width/height, material/thickness), Open Project modal (lists
+  `GET /api/projects`, click to load), Save/Save As, quick-action Save/Open icons next to the
+  menu, Ctrl+N/O/S and Shift+Ctrl+S shortcuts. Talks to `P_Shapes.tsx` (the only place with real
+  shape/layer data) via a new `fileMenuHandlers` slot on `useEditorStore` rather than prop-drilling
+  through the 3 simultaneously-mounted pages App.tsx shows/hides via CSS — P_Shapes registers its
+  actual Save/Open/New logic there on mount; the menu is disabled whenever nothing's registered
+  (i.e. off the Editor page).
+- **Save** (`buildProjectSnapshot`/`saveProjectToBackend` in `P_Shapes.tsx`) walks every layer and
+  classifies each shape by its `origin` type: `smart`/`lattice` origins save as a real recipe
+  (func+args); everything else (dumb shapes, and — explicit scope cut — `module`/`text`/`line`
+  origins too) saves as baked-geometry rings. Reconstructing a full `ShapeModuleData` tree or a
+  text/font recipe through this same path is real additional work, not attempted here — flagged
+  rather than silently dropped.
+- **Open** (`openProjectFromBackend`) resets the canvas, then rebuilds: dumb shapes insert
+  directly from their saved rings; smart shapes and lattices are regenerated via the same
+  `/api/load-interface/smart-shapes/generate` / `/api/load-interface/lattice-elements/generate`
+  calls Re-roll and the Lattice tab already use, then inserted with their origin re-attached;
+  image layers restore their placement/rotation props and decode the saved data URL back into
+  live pixel data the same way `addAnalysisImageLayer` already does for Color Score/Cropped Tile.
+- **A real stale-closure bug found and fixed during live testing**: `buildProjectSnapshot` was a
+  `useCallback` depending on `[uniLayers, shapesPerLayer]` — its closure freezes at creation time,
+  but `onNew` deliberately waits a tick after resetting the canvas before saving (so the reset's
+  state update has a chance to land). Waiting does NOT refresh an already-created closure, only an
+  actual re-render does — so the deferred save was still reading the PRE-reset layers/shapes,
+  confirmed live: a shape drawn in a brand new project silently ended up saved into the NEXT "New
+  Project" click's row instead of its own. Fixed by reading `uniLayersRef.current` (a ref mirrored
+  every render, same established pattern as `uniActiveIdRef` elsewhere in this file) and
+  `useEditorStore.getState().shapesPerLayer` instead of the closed-over params — `buildProjectSnapshot`
+  is now a stable, deps-free callback that always reads current state regardless of when it's
+  actually invoked. Verified live end-to-end via Playwright afterward: draw a shape → Save → New
+  Project (clears canvas, confirmed 0 shapes) → Open the saved project → the shape reappears.
+- **Not attempted, explicitly scoped out**: `shape_modules`/text/line origin round-tripping (see
+  above); an asset-storage rework for image data URLs (still inline base64 in `props_json`, not
+  yet the "copy into a managed resource folder" scheme from the earlier ROADMAP_DATABASE.md
+  decision); reconciling a save against what was deleted since the last one (save only ever
+  inserts/updates what it's given, never deletes rows for shapes removed from the canvas since —
+  a real gap for a shape-deletion workflow, not hit by anything tested here since these are all
+  fresh-project scenarios).
+
+**Database: `delete_project` now cascades correctly (ROADMAP_DATABASE.md open question 4) —
+many-to-many project-resource linking, soft-delete, and a daily cleanup sweep.** Answers "we
+want multiple projects to point to the same resources; deleting a project should only delete
+resources not shared with another project; soft-delete with a daily sweep a minute after startup."
+New migration `api/db/migrations/0004_project_resources.sql`: a `project_resources(project_id,
+resource_type, resource_id)` many-to-many join table replaces the single nullable `project_id`
+column (0002) as the authoritative scoping mechanism — a resource can now be linked to any number
+of projects, which one column could never represent — plus a `deleted_at` soft-delete column on
+`smart_shapes`/`shape_modules`/`pattern_modules`. `persistence.py` gains
+`link_project_resource`/`unlink_project_resource`/`get_project_resources`/`get_resource_projects`;
+`delete_project()` rewritten to unlink the target project from everything it references, then
+soft-delete only resources that just lost their *last* remaining link (a resource still linked to
+another project survives untouched); `sweep_soft_deleted(days=7)` hard-deletes anything past the
+cutoff, cleaning up its `dependencies`/`project_resources` rows too. `api.py` gets a
+self-rescheduling daemon `threading.Timer`-based sweep (60s after startup, then every 24h,
+deliberately no new scheduler dependency given the single-process dev-server scope) — started at
+module import time (not inside `if __name__`) since the app normally runs via `flask run`, which
+never executes that guard. 7 new tests (resource shared by two projects survives deleting one;
+last-link loss soft-deletes; re-linking recovers a soft-deleted resource; unlinking one resource
+directly does NOT trigger the cascade; sweep purges only past-cutoff rows; sweep cleans up
+dependency/link rows too) — suite now 38/38 passing. Live-verified: Flask restart applies the
+migration cleanly, the sweep runs error-free against the real dev database (correctly a no-op —
+no soft-deleted rows exist yet). ROADMAP_DATABASE.md's "Open questions" section rewritten into a
+"Decided" section recording every answer given this session (frontend rework priority, save
+timing, operations lookup table, this cascade/sweep design, GC scope, asset-folder strategy for
+images vs. the still-deferred font data type) — the substantial File-menu/New-Open-Save-project UI
+ask was scoped out into its own "## 6. Frontend project UI" section rather than attempted; it's a
+real multi-part feature, not a small hook, and depends on a "project = everything on the canvas"
+save/load flow that doesn't exist yet.
+
+**Color Fill tool (ROADMAP) + Extract Stencil Layers colored by default.** New
+toolbar tool (`ShapeToolbar.tsx`, paint-bucket icon, right-click for its fill/border color
+popover with independent "None" = transparent buttons for each, same convention as the Style
+panel's own color pickers) — while active, clicking a shape on canvas OR in the Shapes List
+applies the configured color to it instead of selecting it, so a sequence of clicks paints
+several shapes in a row without re-opening the Style panel each time. Implementation reuses the
+existing `ShapeStyleOverride`/`applyShapeStyleOverride` system end-to-end rather than adding a
+parallel one: `P_Shapes.tsx`'s Style-panel apply handler was split into a general
+`applyStyleToIds(ids, patch)` (Style panel's own `handleApplyStyle` is now a thin wrapper calling
+it with the current selection), and the delegated canvas click handler / `ShapesList`'s
+`onSelectShape` both branch on `shapeType === 'color-fill'` to call it with just the one clicked
+shape instead of going through `selectShapes`. Verified live via Playwright: painting a
+freshly-drawn shape via canvas click and via a Shapes-List-row click both correctly update the
+shape's actual rendered fill.
+
+**`createShapes()` now accepts an initial `styleOverride` per shape**, applied through
+`applyShapeStyleOverride` and recorded on the `ShapeRecord` exactly like a Style-panel edit
+(undoable, visible/editable there afterward) — previously `styleOverride` was declared on
+`ShapeObjItem`'s type but silently never read by `createShapes()` itself. Used to close the
+second half of the ROADMAP ask ("once you have done that you can also implement it
+that the extract stencil layers are by default colored in their layer color"):
+`insertStencilLayers` (`useStencilDetection.ts`) now sets `styleOverride: { color: hex_color }`
+per color-layer shape instead of a raw `fill` DOM attribute the rest of the styling system never
+knew about — verified live that all 4 layers of a synthetic 4-color test image still render with
+their correct distinct colors after the switch, and that the color is now visible/editable via
+the Style panel like any other shape's fill (not a one-off invisible-to-the-UI attribute).
+
+**Fixed a second, independent bug in the same code path: batch-creating multiple new shapes
+in one `createShapes()` call silently dropped all but the last one from state.** Follow-up to
+the "orphaned from React state" fix directly below — after that fix, Extract Stencil Layers on a
+4-color image still only showed 1 of the 4 color-group shapes. Root cause: `useCreateShapes.ts`
+assigned every new shape's id via `Date.now().toString()`, which has millisecond resolution —
+`insertStencilLayers` builds one shape per color layer and creates all of them in a single
+`createShapes()` call, and a synchronous JS loop runs far more than one iteration per millisecond,
+so multiple shapes in the same batch got the IDENTICAL id. `setShapes`' own update loop
+(`updatedShapes[id] = {...}`) then silently overwrote earlier entries with later ones sharing the
+same key, leaving only the last shape of the batch in state — the others existed correctly in the
+SVG DOM (Phase 1, unaffected) but were never in React's tracked `shapes` dict at all. This wasn't
+stencil-specific either: any caller batch-creating more than one `id: ''` shape in a single call
+would have hit it. Fixed with a module-level monotonic counter appended to the timestamp
+(`` `${Date.now()}_${++_newShapeIdCounter}` ``), guaranteeing uniqueness regardless of how many
+shapes get created within the same millisecond. Verified live via Playwright against a synthetic
+4-color tiled fixture: all 4 color layers (`#c83c3c`, `#3c78c8`, `#32b45a`, `#fafafa`) now appear
+as separate, correctly-labeled entries in the Shapes List, badge correctly reads "Shapes 4".
+
+**Fixed a real, significant bug: inserting shapes into an explicitly-chosen layer other than
+the currently active one (Extract Stencil Layers' / Detect Pattern's "Insert into" target-layer
+picker) silently orphaned them from React state entirely.** Reported as "shapes appear in the
+SVG but aren't in the Shapes List and can't be clicked or deleted." Root cause, found live via
+Playwright (`document.elementFromPoint` + direct DOM ancestor-chain inspection confirmed the
+shape's DOM node was correctly placed inside the right layer's `<g>` group, while the Shapes
+List's own badge stayed at "Shapes 0"): `P_Shapes.tsx`'s `setShapes` — the setter every
+shape-creation path goes through — always wrote into `shapesPerLayer[uniActiveIdRef.current]`
+(whichever layer happened to be active AT THE MOMENT the state update actually ran), completely
+ignoring the explicit `layerId` argument `createShapes()` already threads through and records on
+each `ShapeRecord.layerId` field. That field turned out to be pure metadata with no effect on
+which per-layer bucket the record actually landed in — a real gap left over from the Zustand
+`shapesPerLayer` migration (flat `shapes` dict → per-layer buckets) noted in this session's
+earlier work. Extract Stencil Layers/Detect Pattern's "Use" are triggered from the Image
+Processing panel while an IMAGE layer is active, so their target shapes layer is essentially
+always a *different* layer than the active one at call time — meaning this bug was not an edge
+case for these two flows, it fired on every single use. Fixed: `setShapes` now takes an optional
+second `targetLayerId` param (defaults to the active layer, so every other caller — there are
+over a dozen across the P_Shapes hooks — is unaffected); `useCreateShapes.ts`'s `createShapes`
+passes its own `layerId` param through on both the initial write and the `redo` undo-stack
+closure (redo previously would have silently redone into whatever's active at redo time instead
+of the original target layer — same bug class, fixed alongside). Also added: `insertStencilLayers`
+and `handleUseDetectedCandidate` (`useStencilDetection.ts`) now call `uniSetActive(targetLayerId)`
+after a successful insert, so the app actually leaves image-editing mode and shows the target
+shapes layer immediately — without this, even with the state bug fixed, the Shapes List panel
+doesn't render at all while still in image mode (`!isImageMode` gate) and canvas clicks resolve
+to image tools, not shape selection, so the result would still have looked completely inert.
+Verified end-to-end live via Playwright: Extract Stencil Layers → Shapes List badge shows the
+real count and label immediately (no manual layer switch needed) → clicking the shape on canvas
+produces a real `.selected-shapes-bbox` selection outline.
+
+**Detect Pattern: 3×3 tile preview, an expanded modal with score breakdown, and "Crop to
+tile" finally wired up.** `ImageServicesPanel.tsx`: `buildCandidatePreview` now builds a real
+3×3 grid (was 3 tiles: base + one right + one below) — each of the 9 cells offset by `i*v1 + j*v2`
+for i,j ∈ {-1,0,1} from the same source pixels, so drift across MULTIPLE repeats is visible in a
+way a single join could hide (a tile that's ~95% of the true period can still look plausible at
+one seam but drifts noticeably by the third). New expand button per candidate row opens a
+`react-bootstrap` `Modal` showing that same grid at up to 6× scale, plus a score breakdown
+(`translation_score`, `mean/min_translation_corr`, `corr_v1`/`corr_v2`/`corr_v1±v2`, `cell_area`)
+the improved backend pipeline now returns but the compact row has no room for. The modal has its
+own copy of the "Insert into" target-layer picker (shared state with the inline row) and a
+"Use — open Lattice tab prefilled" button, so a candidate can be inspected and committed without
+closing it first. Also picked up the leftover `crop_to_tile()`/`POST
+/api/image/detect-pattern/crop-tile` route (backend-only since an earlier session, no frontend
+caller) — new "Crop to tile" button in the modal lands the result as a brand-new "Cropped Tile"
+image layer (`addCroppedTileLayer` in `P_Shapes.tsx`, mirrors `addColorScoreLayer`'s ADD-as-new-
+layer pattern but always recomputes its own SVG layout from the crop's actual — smaller — pixel
+dimensions instead of reusing the source layer's, which would have stretched it).
+
+**Fixed a real bug found while wiring up Crop to tile: `crop_to_tile()`'s default origin
+always anchored at the image's top-left corner, so any candidate whose v1/v2 points left or up
+produced an empty/off-image crop and a 400.** A detected periodicity vector's sign is arbitrary
+(a vector and its negation describe the same lattice), so this wasn't an edge case — it reproduced
+immediately on a real detected "Rectangular Lattice" candidate in live testing. Fixed in
+`detect_pattern.py`: when `origin` isn't given, it's now derived from the tile's own bounding box
+(shifting the most-negative corner among `{0, v1, v2, v1+v2}` to sit at the image's (0,0)) instead
+of blindly assuming both vectors point positive. Verified standalone against all four sign
+combinations (both positive — the old working case, v1 negative, both negative, mixed-sign v2) —
+all now produce a valid crop. End-to-end verified live via Playwright against a synthetic tiled
+test image: Detect Pattern → expand modal → Crop to tile → new "Cropped Tile" layer appears with
+the right pixel dimensions → Use → Lattice-tab prefill state set correctly (visually only becomes
+visible once you leave image mode by selecting a shapes layer, same pre-existing behavior as
+Extract Stencil Layers' results).
+
+**Cut-position dragging no longer drops Sequence chips or silently ignores Seq-configured
+`cuts` (ROADMAP, "a similar concept shall be applied to the cuts when they are
+dragged").** Same bug class as the rings fix below, found while following through on that item's
+own explicit follow-up note. `cutMarkers` in `SmartShapeForm.tsx` built its handle list via a
+plain `.filter(v => typeof v === 'number')` over the raw `cuts` arg — a SeqItem chip isn't a
+`number`, so it was silently dropped rather than expanded, meaning a Seq-configured `cuts` param
+produced zero drag handles at all (not just an editing bug, a total feature dropout). Switched to
+`flattenListItems` (same helper `ringFractions`/`prepareArgsForApi` already use) so Seq chips
+render handles like any other cut. Separately, `commitPosition`'s write-back rebuilt the *entire*
+`cuts` array from the flattened-and-sorted handle list on every single drag — dragging any one cut
+would have silently flattened every other Seq chip in the list too, identical to the pre-fix
+`RingMarker` bug. Now tracks each flattened value's original pre-sort flat index and writes
+through `explodeAndSetListValue`, exploding only the touched chip (or altering a plain literal in
+place) and leaving every other entry untouched — the exact same commit primitive
+`commitRingFraction` already uses and that was verified standalone earlier this session. Verified
+via `tsc`/`eslint` (no new errors); not live-drag-verified through Playwright since the default
+`cuts=[]` needs manual list-editor setup first to get 2+ handles on screen, but the change is a
+direct mechanical mirror of the already live-verified rings fix using the same tested helper.
+
+**Offset-marker center-dot is now actually draggable (ROADMAP).** The commit logic
+(`commitRingFraction`/`explodeAndSetListValue`) and drag-projection math
+(`OffsetMarker.onDragRing`) were already correct, but the `.center-dot` circles in
+`OffsetPointsOverlay.tsx` never received their `onMouseDown` in a live drag — two separate
+overlapping-hit-area bugs, both about SVG paint order rather than the drag logic itself. (1)
+`BoundingBoxOverlay.tsx` re-appends its own portaled `<g>` to the end of the shared drawing SVG on
+every selection/drag-relevant update (`g.parentNode.appendChild(g)`), which pushed its wide
+invisible `.pivot-line-hit` rotate/skew hit-line in front of everything portaled earlier —
+including `OffsetPointsOverlay`'s markers — regardless of JSX order; fixed by giving
+`OffsetPointsOverlay` the same self-reorder trick in a `useEffect` that runs every render, so it's
+never permanently shadowed by whichever overlay last re-appended itself. (2) Even after that, the
+small `.center-dot` ticks were still losing to the much bigger `r=90px` marker hit-circles
+(`.offset-marker-*`) rendered later in the *same* group — reordered so the tick/center-dot group
+renders after `markers.map()` instead of before it, so the more specific/smaller target wins.
+Verified live via Playwright: dragging a Circle Rays shape's concentric-offset center-dot now
+visibly changes the `rings` panel value (`0.1` → `0` on a leftward drag along the anchor→offset
+axis) instead of silently doing nothing.
+
+**Re-roll now correctly disabled when it would be a silent no-op (ROADMAP).** Root
+cause of "re-roll not active when wiggle is true": the Re-roll button had zero gating logic at
+all (always shown for any smart-shape selection) — the actual problem wasn't that wiggle disabled
+it, it's that wiggle wasn't counted as a source of randomness by anything, so there was never a
+signal to distinguish "this will do something" from "this won't." New `isRerollMeaningful(args)`
+in `ShapePropsPanel.tsx`: false when either (a) the shape has no randomness source at all (no
+`RandomizerValue`-typed arg, no configured `edge_wiggle`/`ring_wiggle`/`cut_wiggle` dict — all
+smart-shape generators use this same naming convention, checked against the backend's own `if
+len(edge_wiggle) > 0:` gate), or (b) it does, but an explicit top-level `seed` is set. (b) is the
+other half of the original report: `np.random.seed(seed)` at the start of a smart-shape generator
+call pins numpy's *global* RNG state for that whole request, so a wiggle dict's own (unseeded)
+internal noise calls become just as reproducible as everything else about the shape once a
+top-level seed exists — confirmed by reading `curve_modifications.py`'s `make_wiggly`/
+`make_artistic_curve_param_variants`, which only seed when *their own* nested `seed` key is set,
+never touching the top-level one directly; the pinning is a side effect of shared global RNG
+state, not a bug in the wiggle code itself. That means "seed set → shape (including wiggle) is
+exactly reproducible" was already true; the bug was the Re-roll button not reflecting it — it
+just silently regenerated identical output with no explanation. Button now `disabled` in both
+no-op cases, with a tooltip explaining which one applies. Verified via `tsc --noEmit` (same 4
+pre-existing baseline errors) and `eslint` (zero new issues); live-verified only that the app
+still loads clean, not the specific wiggle/seed UI interaction (would need navigating
+`SmartShapeForm`'s nested wiggle-dict editor, not attempted this pass — the logic itself is a
+simple pure function, reviewed directly instead). **Not attempted**: the roadmap item's second,
+more speculative ask — giving wiggle's own `seed` field an option to derive from the shape's
+top-level "parent" seed (e.g. parent_seed + offset) rather than being fully independent, for the
+case where the shape itself is unseeded but wiggle should still be deterministic. That needs a
+real design decision on what "relative to parent seed" resolves to numerically, ties into the
+still-unbuilt "representation seed vs. user-set seed" distinction floated in
+`ROADMAP_DATABASE.md`'s "new ideas" section, and is a separate enhancement from the reproducibility
+bug this pass actually fixed.
+
+**Pattern-detection auto-crop — backend slice done.** Second piece of the Detect Pattern LOW
+item, on top of the existing candidate-ranking route. New `crop_to_tile(image, v1, v2, origin)`
+in `detect_pattern.py`: crops an image down to the axis-aligned bounding box of one tile
+parallelogram spanned by a chosen candidate's own v1/v2 periodicity vectors, anchored at a given
+pixel origin (defaults to the image's top-left corner). Documented directly in its own docstring
+what this does and doesn't do: for a sheared/rhombic lattice the bounding box necessarily includes
+a sliver of the neighboring tile beyond the parallelogram's own slanted edges (a true non-
+rectangular crop isn't representable as a plain image region); automatically searching for a
+"clean seam" origin (rather than always using the given/default one) is a separate, unbuilt piece
+of work, left for later. New `POST /api/image/detect-pattern/crop-tile` route wraps it
+(`{image, v1, v2, origin?}` → `{image: dataURL}` of the cropped PNG). Verified: standalone
+synthetic tests (orthogonal vectors → exact tile size; sheared vectors → correctly expanded
+bounding box; off-image origin and degenerate parallel vectors → both correctly return `None`
+instead of a bogus crop) plus a live end-to-end curl against the restarted Flask dev server
+(real PNG in → real cropped PNG out). **Not attempted this pass**: `n_reps_vert`/`n_reps_hori`
+bounds and the repetition-pattern checklist (the other two pieces of this roadmap item's original
+scope); frontend wiring — no button/UI in `ImageServicesPanel.tsx` calls this new route yet,
+deliberately scoped out to keep this pass backend-only and reviewable rather than also rushing a
+UI addition in the same breath.
+
+**2.21 (extract allowed value-range per function arg) — investigated, already done, no code
+needed.** The roadmap item's own hypothetical example (`val: float = {'min':...,'max':...,
+'default':...}['default']`) doesn't exist anywhere in the codebase and was never the mechanism
+actually used — smart-shape params already declare their range via `Annotated[float, Ge(0),
+"description"]`-style constraint metadata (`annotated_types`' `Ge`/`Gt`/`Le`/`Lt`/`Interval`),
+which `func_interface.py`'s `get_detailed_params` already generically collects into each param's
+`constraints` array via `dataclasses.is_dataclass(meta)` introspection (works for any
+`annotated_types` constraint, not hand-coded per type). Initially built a new backend
+`_extract_range`/`entry["range"]` helper to normalize that raw array into a clean `{min, max,
+...}` shape — then found `parameterHelpers.ts`'s `constraintsToInputProps()` already does exactly
+this on the frontend, and is already wired into `ParameterRenderer.tsx`'s `SimpleInput` (`min`/
+`max`/`step` passed straight to `NumericInput`) and used in `SmartShapeForm.tsx` too. Reverted the
+redundant backend addition rather than ship two implementations of the same normalization — one
+in Python nothing would call, one in TypeScript already doing the actual job. Nothing left to
+build; the roadmap item predates (or just didn't know about) the `Annotated`-based mechanism that
+already fully satisfies it.
+
+**Reactive-input easing range hint: `coords` case implemented.** Follow-up to the already-done
+`index` case (row/col/cell-index range hint). Per your answer: uses each `rel:'coords'` reactive
+value's own `anchor` field (or `[0,0]` if unset) as the reference point, and the coordinate extent
+of the face-element shapes currently in the pattern as the range source. New
+`findCoordsReactiveValuesInOrigin` (mirrors the existing index-value walker, scoped to
+`geo_ref: 'cell'` only — `geo_ref: 'self'`/"Shape Itself" stays unhelped per your own earlier
+note) and `faceElementGeomBounds` (combined x/y bounding box across every face element that
+carries raw geometry). Honest scope limit, not hidden: only dumb-shape face elements contribute to
+the extent — smart/module face elements have no pre-built geometry client-side to measure without
+an actual build, so they're silently skipped from the bounds calculation (their own `coords`
+reactive inputs still get a hint using whatever extent the OTHER face elements in the pattern
+contribute, just not their own size). Rendered as a second teal hint box in `CreatePatternPanel.tsx`
+right below the existing index-range one, independent of which lattice is picked (unlike the index
+hint, doesn't need lattice dimensions). Fixed one real type bug found while implementing:
+`PatternShapeEntry.geom`'s declared type (`number[][][]`) understates its own real nesting by one
+level (parts → rings → points → `[x,y]`, four levels, not three) — the exact same gap
+`P_Shapes.tsx`'s own `shapesDataForPattern` construction already has to force past via
+`as unknown as number[][][]`; re-asserted the precise 4-level type locally rather than looping
+against the understated one (which would've iterated individual numbers instead of point pairs).
+`tsc --noEmit` clean (same 4 pre-existing baseline errors), `eslint` introduces zero new
+issues on the file (the few flagged are pre-existing, on lines this change didn't touch).
+
+**Universal drag/click-mode toggle now covers selection tools too.** Last remaining piece of this
+roadmap item ("just do it" — simple shapes/Outline/Brush/VectorPath were already done). Added
+`click-freehand-selection` and `click-rectangle-selection` as new shapeType variants in
+`useOutlineVectorPathDrawing.ts` (prefixed rather than reusing `click-only-selection`, which is an
+unrelated pre-existing single-click-per-shape tool — reusing that name would've collided):
+- `click-freehand-selection` mirrors `click-poly`'s click-to-place-points/right-click-to-finalize
+  mechanics exactly, just finalizing with `shapeClass: 'selection'` instead of a real shape --
+  `useCreateShapes.ts` already special-cases any selection-class shape to route through
+  `selectShapesLocally` rather than inserting it permanently, so no new finalize logic was needed
+  there.
+- `click-rectangle-selection` is a 2-click rectangle (click one corner, click the opposite corner,
+  done immediately) rather than a lasso, since a rectangle only needs 2 points to be fully defined.
+- `P_Shapes.tsx`'s `globalDragMode` effect (and `selectionTool`'s own declaration, moved earlier in
+  the component so the effect can close over it) now also swaps `freehand-selection`/
+  `rectangle-selection` in and out of their `click-` prefixed pairs, same as it already did for
+  Outline/Brush/VectorPath/dumb-shapes. `ShapeToolbar.tsx`'s selection button/dropdown handlers
+  now compute the effective shapeType from `globalDragMode` too, instead of always setting the
+  drag-mode string.
+- **Real bug found and fixed while live-verifying, not just wiring**: both new click-mode
+  finalize paths initially selected nothing at all. Traced it to the exact same svg.draw.js
+  "'done'/'stop' reconciles against internal point-tracking that manual `.plot()` calls never
+  updated" gotcha the existing drag-mode rectangle-selection handler already has a comment
+  documenting and works around — confirmed via direct tracing (a plotted 4-corner rectangle
+  silently arrived at `selectShapesLocally` with only 3 points). Fixed identically: call
+  `poly.draw('done'); poly.draw('stop'); poly.plot(realPoints);` in that order before handing off
+  to `createShapes`, so its own internal (now-idempotent) done/stop call reads the correct final
+  points. Verified live end-to-end for both variants (rectangle: 2 clicks → shape selected;
+  freehand: multi-click lasso + right-click → shape selected) after the fix, plus a drag-mode
+  regression re-check confirming no behavior change there. `tsc --noEmit` clean throughout (same 4
+  pre-existing baseline errors).
+- Left `ShapeToolbar.tsx`'s pre-existing unused `setOutlineTool`/`setBrushTool`/`drawingMenuOpen`/
+  `setDrawingMenuOpen`/`drawingMenuRef` props alone (eslint flagged them while linting this file
+  for the first time this session) — dead leftovers from before the global toggle replaced the old
+  per-tool right-click submenu, unrelated to this change, not touched to stay in scope.
+
+**Split Path: holes no longer dropped.** Follow-up to the just-landed `/api/open-along-path` route
+— its v1 explicitly documented dropping any hole ring when a polygon part opened. Refactored the
+per-ring cut logic into a shared `_open_ring(ring, cut_line)` helper and now apply it identically
+and independently to the exterior AND every interior (hole) ring of each polygon part, not just
+the exterior: a hole the cut line also crosses opens into its own arc(s) (added to `paths`); a
+hole it doesn't cross comes back as its own standalone closed ring (added to `closed_pieces`,
+same as an untouched exterior would). Documented the underlying semantic shift directly in the
+route's docstring: once the exterior opens, there's no more well-defined "hole cut out of a filled
+area" — an untouched hole is now just an independent closed loop, not a hole, since nothing is
+being subtracted from anymore; that's an honest consequence of "opening" a shape, not a bug.
+Verified the algorithm standalone with real Shapely geometry before touching the route: a 20×20
+square with a 4×4 hole, cut by a line crossing both, produced exactly 2 arcs from the exterior AND
+2 arcs from the hole; a second cut line crossing only the exterior correctly left the hole's 0-arc
+(untouched) result unchanged. Restarted the Flask dev server and re-ran the existing rectangle
+regression check — still splits into 2 open `line-shape` pieces as before, no regression from the
+refactor. `frontend usePerformOpenAlongPath.ts` needed no changes — it already builds one shape
+per `paths`/`closed_pieces` entry generically, regardless of which ring (exterior or hole) each
+one came from.
+
+**Implemented the actual "Split Path" tool — opening a closed polygon into Vector Path(s), not an
+area split.** Root-cause clarification from you: Split Path and Substract+Vector Path were
+previously wired to the exact same backend call (`/api/split-path`'s `shapely.ops.split`, an AREA
+split into 2+ closed polygon pieces) — that's actually what Substract+Vector Path is supposed to
+do and already did correctly; Split Path never had its own distinct implementation. What Split
+Path is actually meant to do: "open up" a closed polygon by cutting its boundary ring at the
+points a finalized Vector Path crosses it, converting it into one or more genuinely open Vector
+Path shapes (no more filled interior) — like cutting a circle's outline with a chord into two
+arcs, not cutting its area into two disks.
+- **Backend**: new `POST /api/open-along-path` route in `api.py`. For each polygon part, treats
+  the exterior ring as a closed LineString, finds every point the cut line crosses it, and uses
+  `shapely.ops.substring`/`linemerge` to cut the ring into open arcs between consecutive crossing
+  points (wrapping around the ring's own start/end seam). 2 crossings (the common case — a line
+  entering and exiting) yields exactly 2 arcs; 1 crossing yields a single arc spanning the whole
+  original ring (a single puncture is enough to stop it auto-closing); 0 crossings leaves that
+  part untouched (closed). Verified the core algorithm standalone before wiring anything up: a
+  10×10 square cut by a horizontal line through its middle produced exactly the expected 2 arcs
+  (top-half and bottom-half boundary). Documented v1 limitations directly in the route's own
+  docstring: holes are dropped when a part opens (not attempted — meaningfully harder problem);
+  for a multi-part shape, untouched parts come back separately from opened parts rather than
+  fused into one shape record ("kept in one group" is a fast-follow, not attempted here).
+  `/api/split-path` (the original route) is untouched — its docstring now just clarifies it's the
+  Substract-mode-specific area split, not Split Path.
+- **Frontend**: new `usePerformOpenAlongPath.ts` hook (mirrors `usePerformPathSplit.ts`'s shape),
+  builds one new `line-shape` record per resulting open arc (via `createSvgShape(..., isLine:
+  true)`) plus one new (still-closed) record per untouched part, all in one undo entry. Wired into
+  `useOutlineVectorPathDrawing.ts`'s two Vector Path finalize branches (click-mode and drag-mode):
+  `splitPathMode` now takes priority and calls the new hook regardless of `substractMode`'s own
+  state (matching the toolbar's existing "independent modifier" framing); `substractMode` alone
+  (Split Path off) keeps calling the original `performPathSplitRef` unchanged.
+- Verified live end-to-end against a running (restarted) Flask dev server, not just code-reviewed:
+  drew a rectangle, cut it with Split Path — the original hid and two `line-shape` (open,
+  `fill:none`) pieces appeared, confirmed via direct DOM class/style inspection, not just "no
+  errors". Re-ran the same shape with Substract+Vector Path (Split Path off) as a regression check
+  — still produces 2 closed `dumb-shape` pieces via `/api/split-path`, unchanged. Also verified
+  Ctrl+Z correctly restores the original closed shape and hides both new pieces. `tsc --noEmit`
+  clean throughout (same 4 pre-existing baseline errors), `eslint` 0 errors.
+- **Not yet attempted** (flagged, not silently dropped): holes on an opened part; fusing an opened
+  multi-part shape's touched+untouched pieces into one grouped shape record ("kept in one group").
+
+**Extracted `insertPatternGrouped`/`buildCellOrigin` out of `P_Shapes.tsx` into
+`components/P_Shapes/LatticePattern/usePatternInsertion.ts` — closing out the shape-insertion
+cluster.** Final piece (part 5) of the ~630-line cluster flagged at the start of this extraction
+pass: inserts a `PatternModule` build result as a two-level nested SVG group (one outer `<g>` per
+pattern, one inner `<g>` per cell), with `buildCellOrigin` handling per-cell seed reuse so an
+ungrouped cell stays reproducible. Also removed three more now-dead imports from `P_Shapes.tsx`
+surfaced by this move: `createSvgNestedGroupShape`, `SvgNestedGroupShape`, and the `PatternCell`
+type (all now only referenced from inside the new hook). `P_Shapes.tsx`: 3217 → 3181 lines.
+Verified via `tsc --noEmit` (same 4 pre-existing baseline errors), `eslint` (0 errors), and a
+throwaway Playwright probe confirming the app loads with zero console errors.
+**Shape-insertion cluster now fully extracted** — `insertSmartShape`/`updateSmartShape`,
+`insertTextShape`, the module-shape family, stencil/detect-pattern, and pattern-grouping all live
+in their own category-folder hooks now, none left in `P_Shapes.tsx`.
+
+**Extracted the stencil/detect-pattern insertion family out of `P_Shapes.tsx` into
+`components/P_Shapes/PixelImage/useStencilDetection.ts`.** Continuation of the P_Shapes extraction
+scan (part 4 of the shape-insertion cluster): `insertStencilLayers` (turns `/api/image/infer-
+stencil-layers` JSON into one merged dumb-shape per color layer, with hole-to-parent-contour
+nesting) and `handleUseDetectedCandidate` (maps a ranked Detect-Pattern lattice candidate onto a
+lattice-insert-panel pre-fill) — grouped together since they're the same feature area
+(`ImageServicesPanel.tsx`'s Detect Pattern / Extract Stencil Layers actions) even though neither
+calls the other. Placed in `PixelImage/` since that's already where `DetectCandidate` itself is
+defined (`ImageServicesPanel.tsx`), imported from there rather than duplicated. Also removed the
+now-dead `createSvgShapeGroup` import from `P_Shapes.tsx`. Only `insertPatternGrouped` (+ its
+`buildCellOrigin` helper) remains from the original ~630-line shape-insertion cluster.
+`P_Shapes.tsx`: 3300 → 3217 lines. Verified via `tsc --noEmit` (same 4 pre-existing baseline
+errors), `eslint` (0 errors), and a throwaway Playwright probe confirming the app loads with zero
+console errors.
+
+**Extracted the module-shape handler family out of `P_Shapes.tsx` into
+`components/P_Shapes/ChainModule/useModuleShapeHandlers.ts`.** Continuation of the P_Shapes
+extraction scan (part 3 of the shape-insertion cluster, the largest sub-piece): `handleModuleReroll`
+(batch re-roll of a module's smart-shape inputs in place), `rebuildModuleShapeWithOp`
+(rotate/scale/skew handle drags on a module shape append onto its chain and rebuild via
+`/api/chain/execute`, the module equivalent of a smart shape's args-sync), `updateModuleShape`,
+and `insertModuleResult` — all four operate on `origin.type === 'module'` shapes and were moved
+together since `rebuildModuleShapeWithOp`'s ref-sync convention (`rebuildModuleShapeWithOpRef`,
+needed because a caller elsewhere in `P_Shapes.tsx` invokes it before this hook's own call site)
+ties them to the same call site. Only `insertStencilLayers`/`insertPatternGrouped`/
+`handleUseDetectedCandidate` remain from the original ~630-line cluster. `P_Shapes.tsx`: 3520 →
+3300 lines — the single biggest drop of this extraction pass. Verified via `tsc --noEmit` (same 4
+pre-existing baseline errors), `eslint` (0 errors — also caught and removed two more now-dead
+imports, `appendOrMergeChainOp`/`chainNodeToShapeModule` from `shapeModule.ts`), and a throwaway
+Playwright probe confirming the app loads with zero console errors.
+
+**Extracted `insertTextShape` out of `P_Shapes.tsx` into
+`components/P_Shapes/VectorShape/useTextShapeInsertion.ts`.** Continuation of the P_Shapes
+extraction scan (part 2 of the shape-insertion cluster). Small and fully self-contained: bakes
+opentype.js path data to rings, centers in the current viewport, and either updates an existing
+text shape in place or inserts a new one. Also removed the now-dead `svgPathDToRings` import from
+`P_Shapes.tsx` (its only remaining use moved into the new hook). `P_Shapes.tsx`: 3549 → 3520
+lines. Verified via `tsc --noEmit` (same 4 pre-existing baseline errors), `eslint` (0 errors), and
+a throwaway Playwright probe confirming the app loads with zero console errors.
+
+**Extracted `insertSmartShape`/`updateSmartShape` out of `P_Shapes.tsx` into
+`components/P_Shapes/SmartShape/useSmartShapeInsertion.ts`.** Continuation of the P_Shapes
+extraction scan (part 1 of the larger shape-insertion cluster — `insertStencilLayers`/
+`insertPatternGrouped`/`insertTextShape`/`insertModuleResult`/`updateModuleShape`/
+`handleModuleReroll` still remain, split off deliberately since the full ~630-line cluster covered
+several unrelated shape-origin types not worth risking in one big move). Also moved the small
+module-level `getAllInstances` helper (used by both this hook and `handleModuleReroll`, which
+stays in `P_Shapes.tsx` for now) into `svg_shape.ts` as a shared export next to
+`allExteriorPoints`, rather than duplicating it. `P_Shapes.tsx`: 3637 → 3549 lines. Verified via
+`tsc --noEmit` (same 4 pre-existing baseline errors), `eslint` (0 errors/warnings in the new
+file), and a throwaway Playwright probe confirming the app loads with zero console errors.
+
+**Extracted the lattice-cell-insertion family out of `P_Shapes.tsx` into
+`components/P_Shapes/LatticePattern/useLatticeInsertion.ts`.** Continuation of the P_Shapes
+extraction scan: `handleInsertLatticeAsDumbShapes` (inserts a generated lattice, or just its
+center element, as one merged multi-subpath dumb-shape), `materializeLatticeCell` (splits a single
+(row, col) cell out of an already-inserted lattice on demand, used by ShapeModule's bind-to-cell
+picker, cached so repeated dropdown browsing doesn't leave orphan shapes), and
+`getLatticeCellForShapeId` (the reverse lookup) — a cohesive lattice-specific family, moved
+verbatim together since `materializeLatticeCell` calls `handleInsertLatticeAsDumbShapes` directly.
+Also moved the small standalone `apiLatticeNameToSymmetryType` helper (only used by this family)
+into the same file as a named export, rather than leaving an orphaned free function in
+`P_Shapes.tsx`. `P_Shapes.tsx`: 3736 → 3637 lines. Verified via `tsc --noEmit` (same 4
+pre-existing baseline errors), `eslint` (0 errors/warnings in the new file), and a throwaway
+Playwright probe confirming the app loads with zero console errors.
+
+**Extracted the ghost-preview-overlay effect out of `P_Shapes.tsx` into
+`components/P_Shapes/VectorShape/useGhostPreviewOverlay.ts`.** Continuation of the P_Shapes
+extraction scan: this ~60-line `useEffect` renders the drag-preview `<g>` shown while dragging a
+new smart-shape/text-shape insert before it's committed — fully self-contained (only reads
+`ghostPolygons`/`ghostTextPathD`/`viewBoxCenter`/`zoom`/`drawInstance`/`ghostGroupRef`). Moved
+verbatim, one-line call site left behind. Also removed the now-dead `ringsToPathD` import from
+`P_Shapes.tsx` (its only remaining use moved into the new hook). `P_Shapes.tsx`: 3788 → 3736
+lines. Verified via `tsc --noEmit` (same 4 pre-existing baseline errors), `eslint` (0 errors), and
+a throwaway Playwright probe confirming the app loads with zero console errors.
+
+**Extracted the shape-operation-handlers cluster out of `P_Shapes.tsx` into
+`components/P_Shapes/VectorShape/useShapeOperationHandlers.ts`.** Continuation of the P_Shapes
+extraction work: `handleCutSelected`, `handleRotateSelected`, `handleScaleSelected`,
+`handleSkewSelected`, `handleBufferSelected`, `handleSimplifySelected`,
+`handleAddSkeletonToSelected`, `handleRemoveCollinear`, `handleDensifyPolygon`,
+`handleDensifySmart` — the "apply an op to the selected shape(s)" handlers behind the Transform
+section and the round-trip-through-`/api/shapes/transform` tools — were the same category
+`useShapeBooleanOps` (union/subtract) was already extracted from earlier in the session, just
+missed in that pass. Moved verbatim into one new hook, called once from `P_Shapes.tsx` and
+destructured back to the same names so none of their call sites elsewhere in the file needed
+touching. Took advantage of the just-finished selection-state store migration: the extracted hook
+reads `useEditorStore.getState()` for `setApiError`/`pushUndoableAction`/`cleanRedoStack`/
+`setSelectedShapeIds` directly rather than taking them as args, so its own prop list only has the
+handful of things that are genuinely still local (refs, `setShapes`, the other still-local handler
+functions it composes with like `applyTransformToSelected`/`deleteShapes`/`handleCopySelected`).
+`P_Shapes.tsx` dropped from 3990 to 3788 lines. Also cleaned up two small pieces of collateral
+found while verifying: removed the now-dead `rotatePointsAround`/`rotatePointsAroundCentroid`
+imports and a `clipboard` reactive-read binding in `P_Shapes.tsx` that had no remaining reader
+(only its setter and a `getState()` read at paste-time survived the earlier store migration), and
+added the handful of Zustand setters (`setApiError`, `setSelectedShapeIds`, `setHoveredShapeId`,
+`setClipboard`) to a few `useEffect`/`useCallback` dependency arrays that the store migration had
+made technically incomplete (`react-hooks/exhaustive-deps` doesn't know a Zustand-bound setter is
+referentially stable the way it special-cases a plain `useState` setter). Verified via `tsc
+--noEmit` (same 4 pre-existing baseline errors throughout), `eslint` (0 errors, only pre-existing/
+deliberate `any` warnings remain), and a throwaway Playwright probe confirming the app loads with
+zero console errors after the change.
+
+**Moved `selectedShapeIds`/`apiError`/`hoveredShapeId`/`clipboard`/`selectionMode` into
+`useEditorStore` (Zustand "selection" slice, Step 4) and turned `pushUndoableAction`/
+`cleanRedoStack` into real store actions.** Follow-up to a correct observation: the earlier
+Zustand migration (view/tool/shapes-undo-redo slices) hadn't actually killed prop-drilling in the
+P_Shapes.tsx extraction hooks, because none of the state those hooks needed most — selection,
+error surface, the two undo-stack helpers — had been moved into the store yet; every extracted
+hook (`useShapeBooleanOps`, `useTransformHandles`, `useRerollSmartShape`, `useCreateShapes`,
+`usePerformPathSplit`, `useCommitLineParams`, `useUngroupShape`, `useAutoMergeNewShape`,
+`useEraserTool`, `useOutlineVectorPathDrawing`) still had to take these as explicit args, which is
+where the 10-40-prop signatures were coming from. Fixed by migrating that state into
+`editorStore.ts`'s new selection slice and updating every one of those hooks to read
+`useEditorStore.getState().X` directly instead of receiving it as a prop — each hook's hardest-
+threaded args (`pushUndoableAction`, `cleanRedoStack`, `setApiError`, `setSelectedShapeIds`, and
+in two hooks a `selectedShapeIdsRef` mirror) are gone from their interfaces entirely. Also deleted
+the now-redundant `selectedShapeIdsRef`/`clipboardRef`/`selectionModeRef` `*Ref` mirrors in
+P_Shapes.tsx (they existed specifically to dodge stale closures in effects with narrow dependency
+arrays — `useEditorStore.getState()` always returns the live value even from an old closure, so
+the mirror pattern is no longer needed for these five fields). Deliberately did NOT move refs
+(`drawInstance`, `elementToShapeIdRef`, `shapesRef`) or high-frequency per-drag-tick state into the
+store — see `editorStore.ts`'s own Step 4 comment for the reasoning (a ref's non-reactivity is
+orthogonal to what Zustand is for; moving live-drag coordinates into reactive store state would
+make every subscriber re-render on every drag tick). Verified via `tsc --noEmit` (same 4
+pre-existing baseline errors throughout, no new ones introduced at any point in the migration) and
+a throwaway Playwright probe confirming the app loads with zero console errors after the change.
+
+**Fixed concentric-offset ring ticks/handles silently dropping Sequence-configured `rings`.**
+User report: the ring tick marks/dots in `OffsetPointsOverlay.tsx` "worked fine with a plain
+list `0,0.5,1` but not with a Sequence chip `[0,0.5,1]`". Root cause: three separate places in
+`SmartShapeForm.tsx` derived ring fractions from `args['rings']` with a naive
+`ringsArg.filter((v): v is number => typeof v === 'number')` — correct for a plain literal-number
+array, but a Sequence-configured ring stores a `SeqItem` chip object (`{__seq__: true, start,
+stop, num}`) inside the array instead of numbers, so the filter silently dropped it, leaving zero
+fractions. `prepareArgsForApi` already had the correct helper for this (`flattenListItems`,
+which expands `SeqItem`/`RandomizerValue` entries into real numbers) but it wasn't being reused
+by the ring-marker derivation code. Applied `flattenListItems(...)` before the number-filter in
+all three spots: the offset-marker tick/dot overlay's `ringFractions`, the draggable ring-radius
+handles' `fractions` (ROADMAP 0.3's `RingMarker`), and the "add ring" button's largest-gap
+computation (`ringFractionsForAdd`). Verified via `tsc --noEmit` (same 4 pre-existing baseline
+errors, no new ones) and a throwaway Playwright probe confirming the app loads with no console
+errors after the change.
+
+**Implemented all 17 wallpaper groups; removed the "not implemented" filter and the redundant
+"Alternate" checkbox.** Follow-up to the compatibility-filter investigation: only 3 of 17 groups
+(p1/p2/pm) had real backend transform logic, so the other 14 (including the most visually
+distinctive hexagonal ones — p3/p6/p6m) were filtered out of the dropdown by an `implemented`
+flag regardless of lattice compatibility. Implemented all 14 remaining groups in
+`pattern_module.py`'s `_group_transform_for_cell`, each as a **practical per-cell stand-in** —
+the same honesty the existing p2/pm already used (documented as "a practical stand-in... not a
+full orbifold construction"), not exact crystallographic constructions, since a rectangular
+row/col cell grid can only approximate true rotation-center placement for the hexagonal-only
+groups and "centered" cm/cmm have no real centered-lattice addressing here:
+- `pg`/`pmg`/`pgg`/`p4g` needed a genuine new capability — **glide reflections** (mirror + a
+  half-cell slide along the mirror line) — added a third return value (`glide_offset_uv`) to
+  `_group_transform_for_cell`/`_apply_group_transform`, applied via `ext_translate` after the
+  existing rotate/mirror steps.
+- `pmm`/`cmm` compose from two independent perpendicular mirrors (row parity × column parity);
+  the "both on" cell naturally becomes a 180° rotation for free, matching pmm's own derived
+  symmetry rather than needing a special case.
+- `p4`/`p4m`/`p4g` use a 4-state (row%2, col%2) → {0°,90°,180°,270°} rotation table.
+- `p3`/`p3m1`/`p31m` use `(row + 2×col) mod 3 → {0°,120°,240°}`; `p6`/`p6m` use
+  `(row+col) mod 6 → {0°,60°,...,300°}`. p3m1 vs. p31m (whose real difference is which mirror
+  lines pass through which rotation centers) are approximated as column-parity vs. row-parity
+  mirror triggers respectively — the two real groups aren't distinguishable more precisely on a
+  plain rectangular grid.
+- `cm` approximates "centered" via a half-cell horizontal offset on alternating rows, layered
+  under pm's existing mirror trigger.
+
+Verified two ways: (1) a direct sweep of `_group_transform_for_cell` across a 4×4 cell grid for
+all 17 groups confirmed each produces the expected number of distinct per-cell states (p1→1,
+p2/pm/pg→2, most 4-parameter groups→4, p3→3, p6→6, p3m1/p31m→6, p6m→12) with no crashes; (2) a
+direct `_apply_group_transform` call against a real Shapely polygon for all 14 new groups across
+9 cells each confirmed every result is valid, non-empty geometry. Frontend: removed the
+`implemented` field from `WallpaperGroupMeta` entirely (dropdown now filters purely on lattice
+compatibility) and rewrote every hint to describe the actual approximation used, matching the
+backend docstring. `custom_transforms`' per-cell `reflect_angle` docstring/comment updated to
+match. `tsc --noEmit` clean (same 4 pre-existing baseline errors); live-verified via Playwright —
+all 18 options (17 groups + Custom) now appear in the dropdown, `p6` selects and applies with zero
+console errors.
+
+**Also removed the standalone "Alternate" checkbox** (per direct feedback: "this feature should
+be included by the selected pattern or custom pattern") — its mirror-on-row/column-parity
+behavior is just `pm` (or a bespoke `custom` override) now that the picker has real options, so a
+separate toggle for it was redundant. Removed `alternate`/`alternate_axis` from
+`CreatePatternParams`, the `CreatePatternPanel.tsx` state/UI/all 3 request-payload builders, and
+`useCreatePatternHandler.ts`'s own copy — `cell_positions` inclusion now gates on
+`repetition_group !== 'p1'` instead of `alternate || repetition_group !== 'p1'`. Backend
+(`PatternModule`'s `alternate`/`alternate_axis` constructor params, `_alternate_flip`,
+`_mirror_uv`) deliberately left in place rather than also ripped out in the same pass — nothing
+in the frontend calls it anymore, but removing it touches `build()`'s cell-generation loop
+directly, a bigger blast radius than this cleanup warranted; flagged as a small follow-up if full
+removal is wanted. Live-verified via Playwright: "Alternate" no longer appears anywhere in the
+Create Pattern panel's text.
+
+**Pattern creation "Repetition Pattern" cleanup — 5 sub-items, all done.**
+`CreatePatternPanel.tsx` + `pattern_module.py`:
+1. **Section merge**: the standalone "Repetition" section (Alternate checkbox + row/column axis
+   picker) is now nested inside the single "Repetition Pattern" section instead of its own box
+   above it — safe without behavior change, since `pattern_module.py`'s own comment already
+   confirms `repetition_group` "subsumes the older `alternate` flag's behavior" (Alternate itself
+   untouched, purely a visual/structural consolidation).
+2. **Real compatibility filtering**: `WallpaperGroupMeta.underlying` changed from a single
+   "most general lattice type" value to a list of *every* lattice type each group is actually
+   valid on, sourced from a compatibility table the user supplied directly — e.g. `pm`/`pg` are
+   now correctly available for both rectangular AND square lattices (previously only rectangular),
+   `cm`/`cmm` for rhombic/square/hexagonal. The dropdown filters to `implemented && applies`
+   entries instead of showing all 17 with invalid ones merely `disabled`+greyed. A `useEffect`
+   resets the selection to `p1` if the current pick becomes invalid when the lattice changes.
+3. **Rotation/reflection pivot — investigated, confirmed already correct, nothing to fix**: both
+   already pivot on the cell's own UV-space center `(0.5, 0.5)` via `ext_rotate`/`ext_mirror`'s
+   `origin` param (which passes a tuple straight through unmodified — verified by reading
+   `handle_origin`), not the shape's own centroid. Directly verified: rotating an off-center test
+   polygon (centroid at UV `(0.2, 0.2)`) 180° around `(0.5, 0.5)` moved its centroid to `(0.8,
+   0.8)` — the exact point-reflection, not a no-op, proving the pivot is the cell center.
+4. **Custom per-cell reflection now takes a real mirror-axis angle**: `reflect_angle: number |
+   null` replaces the old `reflect: boolean` (which was hardcoded to a 90° flip) end to end —
+   frontend state (`reflectAngle`) → `custom_transforms` request payload (`reflect_angle`) →
+   `pattern_module.py`'s `_group_transform_for_cell` (now reads the angle directly instead of
+   `90.0 if t.get('reflect') else None`, with an explicit `is not None` check since a legitimate
+   axis angle of `0` must not be treated as falsy/absent). UI shows a number input (default 90°)
+   next to the Reflect checkbox only when it's checked. Old saved `{reflect: true}` localStorage
+   entries are migrated to `reflectAngle: 90` on load rather than silently losing the reflection.
+5. **Header now shows the detected lattice type**: "Repetition Pattern (hexagonal)" etc., computed
+   from the same `getLatticeSymmetryType` already used for the dropdown filter.
+
+`tsc --noEmit` clean throughout (same 4 pre-existing baseline errors). Live-verified via Playwright
+at each step: exactly one "Repetition Pattern" heading renders (no separate "Repetition" box);
+picking "Custom" and checking Reflect reveals the new mirror-axis-angle input defaulted to 90°;
+zero console errors in every probe.
+
+**Fixed `transform_to_cell()`'s `mvc`/`radial` backward step — two real bugs, both in the linking,
+not missing functions** (ROADMAP item, answered directly: "I actually think that we dont need to
+write new functions here... maybe they are not linked correctly" — correct on both counts). My
+earlier diagnosis (backward step routes through `map_uv_to_world_generic()`, a crude linear
+bounding-box remap) was wrong — traced properly this time: `transform_to_cell` has its own inline
+backward logic for non-quad targets that never calls that function at all;
+`map_uv_to_world`/`map_uv_to_world_generic` are a separate, dead-to-this-path dispatcher. Two real
+bugs found once traced correctly, both fixed in `api/py_patterns/lattices/lattice_projections.py`:
+(1) the inline n-gon backward step assumed **uniform** `2π/num_sides` angular segments, but
+`get_uv_radial`'s forward encode uses each vertex's **real** angle from center — diverges for any
+non-regular polygon; fixed by making the backward step use the identical
+`a_start`/`a_end`/`diff_total`/`diff_pts` segment-matching scheme the forward function already
+uses. (2) A separate, more fundamental bug in the same function: the origin-side encode read
+`vertices = origin_params[:8].reshape(-1, 2)` — hardcoded to exactly 4 vertices, silently
+truncating any origin cell with more vertices (a hexagon's 6 vertices lost 2 of them); fixed to
+`origin_params[:-1]`, matching the correct convention `target_params` already used a few lines
+below. Verified with a direct round-trip test (encode via a given `proj_meth`, decode the same
+cell back, should return the identity): an irregular hexagon's round-trip error dropped from 0.86
+to 0.12 (shape spanning ~4 units), an irregular pentagon similarly improved — the small remaining
+residual looks inherent to the radial method's own distance-normalization approximation for
+non-regular polygons, not a further linking bug. Regression-swept all 5 lattice generators
+(quad/hex/cairo/trgl/octa) after the change — all still build without error. **Not fixed by
+this, scope explicitly excluded**: quadrilateral targets — `transform_to_cell` forces
+homography-family encode/decode for any 4-vertex cell regardless of the requested `proj_meth`, so
+`mvc`/`radial` never actually applied to quads at all; that's the same encode/decode mismatch
+already tracked as a separate, still-open ROADMAP item pending a fix-direction answer. **Also
+worth knowing**: this whole `origin_params` code path has no live caller anywhere in the codebase
+today (`quad_lattice.py`'s one real call site never passes `origin_params`) — a real bug, but in a
+path nothing currently exercises; matters for whenever cross-cell reprojection actually gets wired
+up, not for anything visibly broken today.
+
+**Presets DB persistence: schema + helpers + routes** (DATABASE_ROADMAP.md priority item 7).
+New migration `api/db/migrations/0003_presets.sql` — a `presets` table whose schema mirrors
+`SmartShapeForm.tsx`'s own frontend `Preset` type field-for-field (`id`, `name`, `shape_name`,
+`args_json`, `modes_json`, plus a `project_id` FK matching the `0002_projects.sql` pattern), so a
+future migration off `localStorage` (where presets live exclusively today) is a straight mapping,
+not a redesign. `api/db/persistence.py` gains `save_preset`/`get_preset`/`list_presets` (filterable
+by `shape_name` and/or `project_id` — matches the existing frontend preset-search UI's own
+shape-scoping) and `delete_preset`. Unlike the earlier `smart_shapes`/`shape_modules` work (helpers
+landed one session, routes the next), this went straight to 4 dedicated routes in the same pass:
+`POST /api/presets/save`, `GET /api/presets` (list, optional query-string filters),
+`GET`/`DELETE /api/presets/<id>` — presets don't share `smart_shapes`' "also hit by live preview
+traffic" problem, since a preset save is always a deliberate, explicit user action, so no
+per-keystroke-persistence concern applies here. `api/db/tests/test_persistence.py` grew from 24 to
+31 tests (7 new: round-trip, optional `modes`, missing-row, update-in-place, list filtering by
+shape/project, delete — all passing), plus the 3 `TestMigrations` assertions were bumped from
+2-migration to 3-migration expectations. Live-verified all 4 routes end-to-end against the
+restarted dev server — save, get, list with a `shape_name` filter, delete, and a 404 on the
+now-deleted id — then cleaned the test row back out of the shared `api/db/app.sqlite`. No frontend
+wiring yet (deliberately, matches this item's own "small, self-contained" scope) — the existing
+preset UI still reads/writes `localStorage` only.
+
+**Frontend now surfaces `pattern_id` from `/api/create-pattern`** (DATABASE_ROADMAP.md priority
+item 6, explicitly scoped as "smallest possible hook"). `useCreatePatternHandler.ts`: the response's
+`pattern_id` (the backend's own `PatternModule.id`, persisted server-side since an earlier session's
+`pattern_modules` vertical slice) now gets a dedicated `console.log` and is saved to
+`localStorage.lastCreatedPatternId` — previously it was only present inside the pre-existing
+generic full-response debug dump, not surfaced distinctly or persisted anywhere. Pure additive
+side effect, no change to existing create-pattern behavior. `tsc --noEmit` clean (same 4
+pre-existing baseline errors); live-verified the app still loads with zero console errors. An
+actual "load this pattern back" UI remains a separate, larger follow-up, not attempted here.
+
+**Style section: "None" button for explicit transparent fill/edge** (picked up from
+ROADMAP.md's "Color Fill tool" ask, reconciled against the already-built Style section
+first — see the postponed-list entry itself for the full reconciliation writeup: substantial
+overlap already existed, this closes the one concrete UI gap found, DB persistence and the
+click-to-paint tool model remain genuinely open). `ShapePropsPanel.tsx`: each of the Fill/Edge
+color rows gets a `None` button that sets an explicit `color: 'transparent'`/`edgecolor:
+'transparent'` — distinct from the existing `Clear` button, which removes the override entirely
+and falls back to the layer default, not necessarily transparent. No backend/type changes needed:
+`applyShapeStyleOverride()`'s `if (override?.color) style.fill = override.color` already handles
+any truthy CSS color string, including `'transparent'`, correctly. `tsc --noEmit` clean (same 4
+pre-existing baseline errors); live-verified via Playwright — selected a drawn rectangle, opened
+Style, clicked the Fill row's None button, confirmed the shape's actual inline `style.fill`
+became `"transparent"`.
+
+**Investigated numpy vectorization opportunities in the smart shapes** (ROADMAP.md:
+"revisit the code of the smart shapes and check whether numpy vectorization can be applied to
+improve performance"). Findings: the actual hot paths — the large per-shape point arrays (arc/ring
+generation at `n_segments`, typically 360 points) in `circle_rays.py`/`circle_sectors.py`/
+`circle_segments.py`/`ngon.py` — are already numpy-vectorized from an earlier pass (confirmed by
+each file's own comments: "Vectorized Vertex Creation", "Bulk vectorized polygon engine",
+"Optimized via Vectorized Array Broadcasting"). The remaining `for i in range(...)` loops in these
+files fall into two categories, neither a real vectorization candidate: (1) small-n loops (over
+the number of rays/rings/cuts/vertices a shape has — typically single- or low-double-digit counts)
+applying `make_artistic_curve` per element, where per-iteration Python overhead is negligible at
+that scale and batching multiple curve segments through one call would be a much larger, riskier
+restructuring for an unmeasured gain; (2) the O(n²) `avoid_touch` collision-taming loops, which
+call Shapely geometry predicates (`.intersects()`) per pair — fundamentally not numpy-vectorizable
+since the cost is in the C-level Shapely call, not Python-side math. Also confirmed (separately)
+that item 16's "line stuttering / missing tip" analysis this same roadmap section still listed was
+already fully diagnosed and fixed in an earlier session (`dedupePath()` in `line-polygon.ts`,
+already documented further down in this file under "Brush tool: fixed round-tip-missing-under-
+rapid-clicks") — a stale entry, removed without new work.
+
+**Extracted the outline/vector-path drawing effect out of `P_Shapes.tsx`** — the last, largest
+piece of the P_Shapes.tsx extraction backlog; the backlog is now fully closed out. New
+`components/P_Shapes/VectorShape/useOutlineVectorPathDrawing.ts` — verbatim move of the ~367-line
+`useEffect` that drives every outline-family drawing tool: click-only-selection,
+click-poly/vector-path (click-to-place-points, with the endpoint-snap-to-existing-Vector-Path
+logic), draw-vector-path (drag variant), and the catch-all freehand/rectangle-selection/other drag
+branch (with its substract-mode/split-path handling). Unlike every other extraction this session,
+this one is a single effect juggling 5+ tool behaviors interleaved via `shapeType` string checks,
+not a self-contained function — the real complexity was **4 forward-referenced dependencies**,
+more than any extraction so far:
+- `performHoleSubtraction`, `fadeOutAndRemove`, `isShapeExemptFromSubtractErase` — all defined
+  later in `P_Shapes.tsx` than this effect's own call site (same class of problem `useCreateShapes`
+  hit with `deleteShapes`).
+- `performPathSplit` itself (the `usePerformPathSplit()` hook result) — a forward reference that
+  was already latent in the *original* inline code (the effect closed over a `const` defined later
+  in the same component, which works fine for an effect body since it isn't read until a later
+  event fires) but became a real problem once extracted, since the hook's *args object* needs a
+  valid reference at call time, not just at eventual-use time.
+
+All four fixed with the same ref-indirection pattern `useCreateShapes`'s `deleteShapesRef`
+established: a ref declared before the hook call, passed in, kept fresh via a plain assignment
+right where each real function/hook-result is itself defined. `toShapeClass()` (a private
+module-level helper in `P_Shapes.tsx`, distinct from the shared `toDefaultLabel()` already moved to
+`utils/shapeLabels.ts` in an earlier extraction) was duplicated rather than exported — a stable,
+rarely-touched 4-line mapping, not worth a circular-import workaround for. Caught and removed one
+now-dangling import (`getShapeBoundingBox`/`getPathBoundingBox`/`boundingBoxesIntersect` from
+`shapeGeometry.ts` — no other call site in `P_Shapes.tsx` once this effect moved out). One real
+type bug caught by `tsc`: the hook's own `createShapes` prop was typed with a loose `string`
+`originType` instead of the actual `OriginType` union — fixed by importing the real type instead of
+inlining an approximation.
+
+`tsc --noEmit` clean (same 4 pre-existing baseline errors). Given this was the highest-complexity
+extraction of the session, verified unusually thoroughly with dedicated Playwright specs (all
+deleted after use, per convention): a freehand drag draw + a Vector Path click-to-place-points
+draw both succeeded with zero console errors; a full split-path scenario (draw a rectangle, enable
+split-path mode, draw a Vector Path through it via the drag variant) correctly split 1 shape into
+2 via the ref-indirected `performPathSplitRef`, and a subsequent undo → redo round-tripped the
+shape count exactly (2 → 1 → 2), confirming both `performPathSplitRef` and `fadeOutAndRemoveRef`
+work correctly through the indirection. One test-authoring pitfall hit and resolved along the way,
+worth noting for future probes in this codebase: keyboard shortcuts (`Ctrl+Z`/`Ctrl+Y`) are
+ignored while an input has focus, so a probe must call the existing `shapesPage.ts`'s
+`blurActiveInput()`-then-press pattern (or use `shapes.undo()`/`shapes.redo()` directly) — a raw
+`page.keyboard.press('Control+z')` silently no-ops otherwise, which briefly looked like a real
+extraction bug before the cause was found.
+
+**Extracted `handleCreatePattern` out of `P_Shapes.tsx`** (P_Shapes.tsx extraction backlog — the
+last standalone handler function on the list; only the large multi-tool drawing `useEffect`
+remains after this). New
+`components/P_Shapes/LatticePattern/useCreatePatternHandler.ts` — verbatim move of the pattern-
+build-and-insert handler (`/api/create-pattern` round trip, image-transform construction for
+`fit_colors`, legacy-flat vs. grouped-per-cell response handling, output-layer color persistence).
+Unlike `createShapes`, every dependency here (`shapesDataForPattern`, `insertSmartShape`,
+`insertPatternGrouped`, `imageLayerOptions`, `activeImageLayer`, `latticeCellPositionsByShapeIdRef`,
+`uniUpdateLayerProps`) was already defined earlier in `P_Shapes.tsx` than the handler itself — no
+forward-reference/ref-indirection needed this time, a plain args-object hook call sufficed. Caught
+and removed one now-dangling type import (`CreatePatternParams` from `CreatePatternPanel.tsx` —
+the component's default export and its other named types stayed, still used elsewhere). `tsc
+--noEmit` clean (same 4 pre-existing baseline errors); live-verified the app loads with zero
+console errors after the change.
+
+**Extracted `createShapes` out of `P_Shapes.tsx`** (P_Shapes.tsx extraction backlog — the riskiest
+of this session's extractions, attempted after weighing it against the alternative of leaving it
+inline). New `components/P_Shapes/VectorShape/useCreateShapes.ts` — verbatim move of the core
+shape-finalization function (converts an in-progress draw-polygon into a stored `ShapeRecord`,
+assigns ids/auto-labels, syncs to the backend, records one `CREATE_SHAPES` undo entry per batch).
+Two real complications, both resolved without behavior change:
+1. `createShapes`' own `undo` closure calls `deleteShapes` — which is defined ~1300 lines *later*
+   in `P_Shapes.tsx` (needs state/handlers not introduced yet at `createShapes`' own position).
+   A plain closure captured at hook-call time would have frozen on the initial no-op forever.
+   Fixed with a ref indirection: `deleteShapesRef` is created before the hook call, passed in, and
+   kept pointed at the real, current `deleteShapes` via a plain assignment
+   (`deleteShapesRef.current = deleteShapes`) placed right where `deleteShapes` is itself defined —
+   safe because the ref is only ever actually read later, from a user-triggered undo, well after
+   the component's first render has finished and every top-level `const` in the function body is
+   bound. `discardCreatedShapes` didn't need this (already defined before `createShapes`).
+2. `createShapes` is called from 4 sites inside the ~367-line outline/vector-path drawing
+   `useEffect` (the *other* still-open extraction item) — confirmed none of those calls happen
+   synchronously during the effect's own setup (only from its nested event handlers, which only
+   ever fire after a full render), so the extraction didn't need to touch that effect at all.
+Caught and removed one now-dangling import as a result: `ringsFromExterior` (`svg_shape.ts`) had
+no other call site once this function moved out. `tsc --noEmit` clean (same 4 pre-existing
+baseline errors). Live-verified with two dedicated Playwright specs (deleted after use, per
+convention) given the elevated risk here: a draw→undo→redo cycle round-tripped the shape count
+correctly (1→0→1), and a two-shape draw→undo→undo sequence correctly unwound to 0 — confirming the
+ref-indirection stays fresh across multiple renders/undo entries, not just the first one.
+
+**Extracted `performPathSplit` out of `P_Shapes.tsx`** (P_Shapes.tsx extraction backlog, same
+standing rule). New `components/P_Shapes/VectorShape/usePerformPathSplit.ts` — verbatim move of
+the Vector-Path-as-subtract-shape polygon-splitting handler (`/api/split-path` round trip, one new
+shape per resulting piece, single undo entry covering the whole split). This one surfaced a real
+choice: it calls `toDefaultLabel()`, a private module-level function in `P_Shapes.tsx` — importing
+it from the new hook file would have created a circular import back to `P_Shapes.tsx` itself, and
+reproducing just the branches this call site needed (as done for a couple of trivial one-liners in
+earlier extractions) turned out to risk actual behavior drift here (a first draft's stub returned
+different label text for `'smart-shape'`/`'line-shape'` than the real 12-case switch does). Fixed
+properly instead: moved `toDefaultLabel()` itself into `utils/shapeLabels.ts`, alongside its
+siblings `nextShapeLabel`/`nextSplitLabel` (same "auto-naming label helpers" concern, already a
+shared top-level utils file for exactly this reason per `src/CLAUDE.md`) — both `P_Shapes.tsx` and
+the new hook now import the one real implementation, no duplication, no circular import. Also
+caught a now-dangling `nextSplitLabel` import in `P_Shapes.tsx` (no other call site once this
+handler moved out) and removed it. `tsc --noEmit` clean (same 4 pre-existing baseline errors);
+live-verified the app loads with zero console errors after the change.
+
+**Extracted `handleCommitLineParams` out of `P_Shapes.tsx`** (P_Shapes.tsx extraction backlog,
+same standing rule as the reroll extraction below). New
+`components/P_Shapes/VectorShape/useCommitLineParams.ts` — verbatim move of the ~65-line
+`useCallback` that commits a live line-pen-options preview into a line shape's actual geometry
+(regenerate from stored skeleton, optional `/api/line/post-process` smoothing round-trip, plot +
+single undo entry). Same factory-hook pattern as every other extraction this session. Caught and
+removed one now-dangling import in `P_Shapes.tsx` as a result: `perfFetch` (`utils/perf.ts`) had
+no other call site once this function moved out — `drawStyledLine`/`DEFAULT_PEN_OPTIONS`/
+`LinePenOptions` all stayed since they're still used elsewhere in the file. `tsc --noEmit` clean
+(same 4 pre-existing baseline errors); live-verified the app loads with zero console errors after
+the change.
+
+**Extracted `rerollSmartShape` out of `P_Shapes.tsx`** (P_Shapes.tsx extraction backlog, ROADMAP
+item 1 — picked up opportunistically per the standing rule). New
+`components/P_Shapes/SmartShape/useRerollSmartShape.ts`, following the same factory-hook pattern
+(`useUngroupShape`, `useShapeBooleanOps`) already established for prior extractions this project:
+dependencies (state, refs, setters) passed in as an args object, `P_Shapes.tsx` now just calls
+`useRerollSmartShape({...})` and gets back the same callable it used to define inline. One small
+simplification along the way: the private module-level `getAllInstances(record)` helper it called
+always just returns `[record.shapeInstance]` (confirmed by reading its one-line implementation) —
+inlined as `shape.shapeInstance.hide()` directly instead of importing that trivial wrapper, same
+behavior. `tsc --noEmit` clean (same 4 pre-existing baseline errors); live-verified the app loads
+with zero console errors after the change. Not click-through-verified against the actual Re-roll
+button specifically — the SMART tab's shape-name picker isn't a plain `<select>` (the only
+`<select>` in `SmartShapeForm.tsx` turned out to be the anchor/vanishing-point "origin" dropdown,
+a red herring an earlier probe this session likely mis-targeted), and locating its real selector
+wasn't worth the time for what is otherwise a verbatim/near-verbatim code move — worth a quick
+manual Re-roll click next time you're in the app.
+
+**Minimal `projects` container** (DATABASE_ROADMAP.md priority-1 item — the biggest documented
+structural persistence gap, done as a same-session follow-up after the `smart_shapes`/
+`shape_modules` route wiring below). New migration `0002_projects.sql`: a `projects` table
+(`id`, `name`, timestamps) plus a nullable `project_id` column on `smart_shapes`/`shape_modules`/
+`pattern_modules` (indexed). This is the smaller "table in the shared DB" step the roadmap item's
+own wording explicitly allowed, not §0's eventual one-file-per-project split — but `project_id`
+already scopes every row, so that split later doesn't need another schema change. `project_id` is
+nullable everywhere so every existing caller/test keeps working unchanged (confirmed by re-running
+the full suite after the migration). New `save_project`/`get_project`/`list_projects`/
+`delete_project` helpers in `persistence.py` (`delete_project` deliberately does NOT cascade —
+orphaning is flagged, not silently handled); `save_pattern_module`/`save_smart_shape`/
+`save_shape_module` each gained an optional `project_id` kwarg. 8 new tests (`test_persistence.py`
+now 24, all passing), plus fixed 3 pre-existing `TestMigrations` tests that hardcoded "exactly 1
+migration" and would have false-failed the moment a second migration file existed. Live-verified:
+restarted the Flask dev server, confirmed the migration applied cleanly to the existing shared
+`api/db/app.sqlite` (with prior session's data intact), and a fresh save/reload round trip through
+`/api/smart-shapes/save`+`/api/smart-shapes/<id>` still works with the new column present. **Not
+done**: `get_db()`/`get_connection()` still default to one shared file — no route resolves "which
+project" a request belongs to yet, since nothing in the app (no login/session/current-project
+concept) can answer that question today; scoping is available but unused by any real caller,
+flagged as the next item on `DATABASE_ROADMAP.md`'s priority list.
+
+**`smart_shapes`/`shape_modules` DB persistence: read/write helpers + tests** (DATABASE_ROADMAP.md
+"Prioritized next-session list" item 2, done ahead of item 1/the projects container since it didn't
+depend on it). `api/db/persistence.py`: `save_smart_shape`/`get_smart_shape` and
+`save_shape_module`/`get_shape_module` mirror the existing `pattern_modules` functions' insert-or-
+replace + JSON-column round-trip pattern exactly (schema for both tables already existed since
+`0001_init.sql`, just had no code path using it yet). `save_shape_module_dependencies` records
+`dependencies` edges for a module's `.shape`/`.skeleton` references (stored as `{"type": ...,
+"id": ...}` per the schema's own column comments — not SQL foreign keys, since a leaf reference can
+be a dumb shape with no row of its own), using the same idempotent delete-then-insert pattern
+`save_pattern_dependencies` already established, scoped so re-saving one module's edges never
+clobbers a different module's. `api/db/tests/test_persistence.py` grew from 7 to 16 tests (all
+passing) — save/reload/update/missing-row coverage for both new tables plus dependency-edge
+recording/replacement/scoping, same tempfile-isolated pattern the existing pattern-module tests use
+(never touches `api/db/app.sqlite`).
+
+**Follow-up in the same session: wired the above into real routes.** `api/api.py` gains
+`POST`/`GET /api/smart-shapes/...` and `POST`/`GET /api/shape-modules/...`. Deliberately dedicated
+routes rather than piggybacked onto `/api/load-interface/smart-shapes/generate` (unlike
+`/api/create-pattern`, that route is shared between live preview — fires on every keystroke via
+`SmartShapeForm`'s debounced fetch — and an actual insert, so auto-persisting there would write a
+DB row per keystroke). Live-verified against the running (restarted) Flask dev server: saved a
+smart shape and a shape module with a `dependencies` edge between them, reloaded both by id,
+confirmed a 404 for a missing id, then cleaned the test rows back out of the shared
+`api/db/app.sqlite` dev database. No frontend caller wired in yet — there's no single obvious
+"persist now" moment for a smart shape/module the way a pattern build provides one, so *when* to
+call these (Insert? an explicit Save? both?) is left as an open next-step in `DATABASE_ROADMAP.md`
+rather than guessed at.
+
+**Added `densify` param to `make_artistic_curve`** (picked up from ROADMAP.md: "the
+make_artistic_curve process should have an attribute to densify points to avoid visible kinks").
+`curve_modifications.py`: new `densify: float = 1.0` multiplies `max_pts_needed` (the automatic
+per-segment point-sampling density, tuned for the default frequency/amplitude range) — raising it
+above 1.0 samples more points per wave, smoothing out visible kinks at a high-frequency/
+low-smoothness combination. Threaded through `make_artistic_curve_param_variants` too (new
+`densify: list[float] = [1.0]` param, added to the zip/dict-building the same way every other
+param there already is) so it's usable from `edge_wiggle`/`ring_wiggle`/`cut_wiggle` — no frontend
+changes needed since `WiggleEditor`/`CutWiggleEditor` build their param list from
+`func_interface.py`'s auto-introspection of these two functions, which already exposes the new
+param automatically (`get_make_wiggly_interface()` now reports 7 keys instead of 6, confirmed
+directly). Verified: `densify=1.0` vs `densify=5.0` on the same segment produced 199 vs. 1000
+sampled points; a regression sweep across `circle_rays`/`circle_segments`/`ngon` with
+edge/ring/cut_wiggle all still returns valid geometry; hit the live (restarted) Flask dev server's
+`/api/load-interface/smart-shapes/generate` directly with `densify` set inside `edge_wiggle` and
+confirmed it builds without error.
+
+**Stencil layers: true average color + imagename-based shape naming** (picked up from
+ROADMAP.md: "detect the average color within the area of each of those layers... the
+dumb-shapes... should be called like first 10 letters of imagename then the hexcode of the color").
+Two fixes:
+1. `infer_stencil_layers.py` reported each layer's color by sampling a single pixel off the
+   K-means-*quantized* (flat-colored) region — which just reproduces the cluster center verbatim,
+   not an actual average of image content. Now computes the true mean of the *original* image's
+   pixels within that layer's mask instead (`img.reshape(-1,3)[mask].mean(axis=0)`), and the
+   now-unused `quantized_bgr` intermediate was removed. Verified with a synthetic 4-quadrant test
+   image (flat colors, so average == quadrant color exactly) — all 4 layers reported their
+   quadrant's true color; also hit the live Flask dev server directly and confirmed the same.
+2. `insertStencilLayers()` in `P_Shapes.tsx` named every inserted shape `Stencil #rrggbb` regardless
+   of source image. Now `${imgLayer.name.slice(0, 10)}${hex_color}`, run through the existing
+   `nextShapeLabel()` helper every other shape-creation path already uses — it always appends a
+   running number (`" 1"`, `" 2"`, ...), satisfying "plus a running number if that name is taken
+   already" without new logic. The fill-color application (`setAttribute('fill', hex_color)`) was
+   already in place from before this session — "also the layers shall receive this color" reads as
+   already satisfied by that existing behavior. `tsc` clean (same 4 pre-existing baseline errors).
+
+**Fixed Circle Rays' `ring_wiggle` un-wiggled seam** (picked up from ROADMAP.md: "the
+ring wiggle attribute go perpendicular to the ring at their position, something weird is happening
+here"). Root cause: `circle_rays.py`'s `_ring_poly()` builds each ring's coordinates as an *open*
+loop (`seg_angles = np.linspace(0, 2*pi, n_segements, endpoint=False)`, so the last point doesn't
+repeat the first), then passes that open loop straight into `make_artistic_curve()` — which only
+wiggles the segments it's actually given. `Polygon()`'s own implicit closing segment (last point
+back to the first) never went through `make_artistic_curve` at all, leaving one straight,
+un-wiggled seam on an otherwise organic ring — exactly the "perpendicular jump at one spot"
+description. `circle_segments.py`/`circle_sectors.py` don't have this bug (their own angle arrays
+use `endpoint=True`, closing the loop before wiggling); `ngon.py` wiggles per-edge including the
+`(k+1) % n` wraparound edge explicitly, so it's unaffected too — this was isolated to
+`circle_rays.py`. Fixed by explicitly closing the loop (`np.vstack([coords, coords[0]])`) before
+calling `make_artistic_curve`, then dropping the duplicate closing point afterward since
+`Polygon()` re-closes the ring on its own. Verified: a direct before/after comparison (same seed,
+same amplitude) showed the old closing segment was ~2.8x the average segment length (the
+straight seam); after the fix it's within 3% of the ring's average segment length. Also ran a
+regression sweep across varied `n`/`rings`/`ring_wiggle`/`concentric_offset` combinations —
+`create_circle_rays` still returns valid geometry in every case, no crashes.
+
+**Rotate/skew handle stick length is now a fixed screen distance, not tied to shape width**
+(picked up from ROADMAP.md). `BoundingBoxOverlay.tsx`'s `stickLen` (how far the rotate/
+skew handle rises/drops above/below the bbox) was computed as `max(bboxHeight*0.25,
+bboxWidth*0.1, 60) * 1.5` — a wide, short shape (e.g. a long thin rectangle) got a stick length
+dominated by its own width, unrelated to what's actually needed to clear the top/bottom-center
+bbox resize handles. Replaced with a fixed `220 / zoom` (world units), matching the same
+`screen_px / zoom` convention the handle circles' own radii already use via `calc(180px /
+var(--zoom, 1))`, just computed as a plain number since `stickLen` feeds numeric `cy`/`y2`
+coordinates rather than a CSS calc string; `zoom` pulled from `useEditorStore` (the same value the
+CSS `--zoom` var is set from in `P_Shapes.tsx`). `tsc` clean (same 4 pre-existing baseline errors);
+live-verified via Playwright — drew a small square and a wide rectangle, selected each, and
+confirmed the rotate handle now sits exactly 55 world units above the bbox top edge for both,
+independent of the shape's own width.
+
+**Per-cell seed reuse for ungrouped pattern cells** (ROADMAP 2.46's remaining "still open" piece).
+`PatternModule.build()` (`pattern_module.py`) already computed a real per-cell seed for random face
+elements (`per_cell_seeds[n]`, or the face element's own seed for cell 0 / an explicit user seed)
+but never stored it anywhere — `finalbuild[n]`'s tuple only carried `(output_layer_id, cell_uuid,
+geom)`, and `output_layer_id` was confirmed to always be `None` (dead slot, never actually
+assigned), so ungrouping a pattern cell back into an editable shape always got a fresh random seed
+with no way to reproduce the original geometry. Fixed by threading the seed (and which face
+element produced each cell) through all 5 layers: `pattern_module.py` now captures
+`cell_seed_used` right where the existing seeding branches already select it (no new seed logic,
+just recording the existing decision) and extends `finalbuild[n]` to `(output_layer_id, cell_uuid,
+geom, fe_id, cell_seed_used)`, threaded into each cell dict as `source_id`/`seed` (simple-assignment
+output path only — the `fit_colors` path already loses per-cell identity by design, splitting into
+individual polys, so it's left alone). `/api/create-pattern` in `api.py` propagates both fields into
+the serialized response. Frontend `PatternCell` type (`svg_shape.ts`) gains an optional `origin?:
+ShapeOriginData` field — populated once, at pattern-insert time, in a new `buildCellOrigin()` helper
+in `P_Shapes.tsx` rather than lazily at ungroup time, so it survives even if the original source
+shape is later deleted. `useUngroupShape.ts` now carries `cell.origin` straight onto each new
+per-cell `ShapeRecord`.
+
+The two face-element cases needed different origin-reconstruction logic, as scoped: a **smart**
+origin folds the seed into `args.seed` — turns out every smart-shape generator function already
+declares its own `seed: int = None` kwarg (`np.random.seed(int(seed))` at the top of the function
+body, e.g. `circle_rays.py`/`ngon.py`), and this is a genuinely different "seed" from
+`SmartShape.seed`/`_seed_user_set` (an internal wrapper attribute PatternModule reads to decide
+*whether* to reseed numpy before calling build — never fed back into `args`), so no backend change
+was needed there beyond exposing the captured value; the frontend just writes it into the cloned
+`args`. A **module** (chain) origin has no such field anywhere in `ChainNodeData`/`ShapeModuleData`
+today, so added a root-only `seed?: number` field to `ChainNodeData` (`types.ts`), threaded by
+`_chain_node_to_module_data`/`_shape_module_data_to_py` (`api.py`) onto the reconstructed tree's
+outermost `ShapeModule(..., seed=...)` call — which, like `SmartShape`, already reseeds numpy at
+construction time when given an explicit seed. The threading is naturally root-only: nested/
+secondary-input chain nodes never carry the `seed` key, so it can't leak onto an inner op.
+`buildCellOrigin()` sets it on `origin.chainNode.seed` (the editable source of truth
+`ChainModulesPanel`/`/api/chain/execute` actually rebuild from) rather than the cached `module`
+snapshot.
+
+Verified: a standalone script that monkeypatches a `ShapeModule` face element's `build()` to record
+its own `np.random.randint()` draw confirmed the captured seed reproduces the *exact* draw for cell
+0 (natural seed), and for two different `n>0` per-cell seeds, when re-seeding numpy with the
+captured value before rebuilding. Separately verified the module-chain path end-to-end: built a
+`ChainNodeData` with a `seed`, ran it through `_chain_node_to_module_data` →
+`_shape_module_data_to_py`, and confirmed the resulting `ShapeModule.seed == 4242` with
+`_seed_user_set is True`. `npx tsc --noEmit -p .` clean (same 4 pre-existing unrelated baseline
+errors, no new ones). Note: while testing, hit a separate **pre-existing** bug unrelated to this
+change — a bare (non-`ShapeModule`-wrapped) random `SmartShape` used directly as a pattern face
+element crashes `PatternModule.__init__` with `AttributeError: 'SmartShape' object has no attribute
+'cell'` (only `ShapeModule`/`SelectShape` implement `.cell`/`bind_to_cell`; plain `SmartShape`
+doesn't) — flagging for a future pass, left untouched per this task's "smallest change" scope; it
+blocked a full HTTP round-trip verification of the smart-origin case via `/api/create-pattern`
+directly (worked around by verifying the seed-selection/reseed mechanism in isolation instead, as
+above).
+
+**`rings`/`cuts` Sequence & Randomizer defaults now 0-1 range, length 5** (picked up from
+ROADMAP.md). Previously `ListItemEditorModal.tsx`'s `seqDefaultRange()`/`initRandForType()`
+computed a generic 0.5x-1x-of-element-default range (or a flat `[0.25, 0.75]` fallback) and a
+Sequence length of 3 for every list param — appropriate for e.g. `widths`, but not for `rings`/
+`cuts`, whose own values are already 0-1 fractions of radius, where a half-of-default range makes
+no sense. Both helpers now special-case `paramName === 'rings' || paramName === 'cuts'` to a flat
+`[0, 1]` range, and the Sequence tab's default `num` is 5 instead of 3 for those two params. `tsc`
+clean (same 4 pre-existing baseline errors). Not live-verified via Playwright this pass — the
+shape-type `<select>` in the SMART tab wasn't reliably targetable by the throwaway probe script (a
+recurring flakiness with this dropdown, seen in earlier probes too); the change itself is a small,
+pure-function default-value tweak with no control-flow branching beyond the two `paramName` checks,
+reviewed directly instead. Worth a quick manual check next time you're in the app: open a Circle
+Sectors/Segments shape's `rings`/`cuts` field, pick "Sequence", confirm start/stop show 0/1 and
+count shows 5.
+
+**Fixed three small wiggle/seed input bugs** (picked up from ROADMAP.md):
+1. Edge/ring-wiggle list inputs (`WiggleEditor` in `SmartShapeForm.tsx`) wouldn't allow removing the
+   last item — `getParamList()` treated any array of length 0 as "unset" and immediately re-substituted
+   `[p.default]`, silently undoing the user's own deletion on the very next render. Fixed to only fall
+   back to the default when the key is genuinely absent from the dict, matching the plain `ListEditor`'s
+   existing "empty list is a legitimate state, shown as `Default: X` placeholder" convention.
+2. Seed (and other nullable numeric) inputs didn't convert a whitespace-only string (e.g. a stray
+   `" "`) into `None` — only a literally-empty string triggered the `allowNull` path in `NumericInput`
+   (`ParameterRenderer.tsx`). Both `handleChange` and `handleBlur` now check `.trim() === ''` instead of
+   `=== ''`.
+3. Nullable/union-typed params (most visibly `seed: int | None`) showed a bare, undescriptive "Union"
+   badge. Root cause was in the backend: `func_interface.py`'s `_type_name()`/`get_detailed_params()`
+   collapsed any `Union[...]` annotation down to its typing origin (`typing.Union`) before naming it,
+   losing the member types entirely. Now special-cased to spell out the actual members (e.g. `int | None`,
+   `Tuple | None`) instead. Verified live via the running Flask dev server (restarted to pick up the
+   change) — `GET /api/load-interface/smart-shapes`'s `seed` param now reports `"type": "int | None"`. All
+   three verified `tsc`-clean (same 4 pre-existing baseline errors) and via a throwaway Playwright probe
+   confirming the rendered param panel shows "int | None" and no bare "Union" anywhere on the page.
+
+**Fixed Smart Shape form section order** (picked up from ROADMAP.md): the pivot-point
+group (anchor / vanishing_point / concentric_offset triples) was rendering at the very bottom,
+below the Transform section and just above the naming/action-buttons — the reverse of the
+requested order. `SmartShapeForm.tsx`: moved the `presentOffsetTriples.map(...)` block (previously
+the last child before the Action-buttons section) to render first, immediately inside the outer
+`{!collapsed && selectedShape && (<div>...)}` wrapper, before `renderableParams.map(...)`. Final
+top-to-bottom order is now Pivot → params (with edge/ring/cut wiggle + avoid_touch at their tail)
+→ Transform (collapsed) → naming/action buttons — matching the requested bottom-to-top spec
+(naming bottommost, transform above it, wiggle above transform, pivot above wiggle) exactly. Fixed
+a stale `renderableParams.length`-based zebra-stripe index left over from the old position (now
+just `ti`, since the block no longer follows `renderableParams` in the DOM). `tsc --noEmit` clean
+(same 4 pre-existing unrelated baseline errors); live-verified via a throwaway Playwright probe —
+selecting a smart shape now shows the anchor/pivot fields first, above the shape's regular params.
+
+**Extract Stencil Layers' "Min area" now expressed as % of total pixels** (picked up from
+ROADMAP.md) instead of a raw pixel count that meant nothing without knowing the image's
+resolution. `ImageServicesPanel.tsx`: new `stencilMinAreaPercent` state (default 0.1%, `step={0.05}`
+native browser spinner arrows via `type="number"`), converted to the raw `min_area_pixels` the
+`/api/image/infer-stencil-layers` backend actually wants (`(percent/100) * width*height` from the
+selected layer's own pixel dimensions) right before the request fires. `tsc` clean; live-verified
+the field renders correctly with the `0.1` default and `%` suffix.
+
+**Numeric param inputs get +/- stepper arrows** (picked up from ROADMAP.md — applies to
+every int/float smart-shape param, including "n", not just a one-off). `NumericInput`
+(`ParameterRenderer.tsx`) deliberately uses `type="text"` rather than `type="number"` (so
+mid-typing states like a trailing "." or a lone "-" aren't silently truncated by the browser),
+which meant no native spinner arrows either. Added small ▲/▼ buttons that increment/decrement by
+`step` (default 1) and clamp to the param's own `min`/`max` (disabled outright at the bound, not
+just silently no-op) — covers the "shouldn't go below minimum" half of the ask for free, same
+mechanism. `tsc` clean; live-verified via Playwright — clicking ▲ twice on Circle Rays' `n` field
+took it from 20 to 22, zero console errors.
+
+**Postponed item confirmed already done**: "add the wiggle also optionally to circle rings and
+cuts, three different wiggle sections" — this session's earlier wiggle rework already delivered
+exactly this (`edge_wiggle`/`ring_wiggle`/`cut_wiggle` across `circle_rays`, `circle_sectors`,
+`circle_segments`, `ngon`). Confirmed via the live `/api/load-interface/smart-shapes` response;
+removed from ROADMAP.md.
+
+**"Fit to Shapes" now fits to the current selection when one exists** (picked up from
+ROADMAP.md), falling back to fitting every shape when nothing's selected (unchanged
+previous behavior). `fitToShapes()` in `P_Shapes.tsx` now bounds its bbox computation to
+`selectedShapeIds` when non-empty. `tsc` clean; live-verified via Playwright — with one small
+shape selected out of two far-apart shapes, zoom jumped from 4 to 10 (max) centered tightly on
+just the selected shape, screenshot-confirmed.
+
+**Max zoom raised from 100x to 1000x** (picked up from ROADMAP.md). `ZoomInput.tsx`'s
+`ZOOM_MAX` constant (100 → 1000); also found and fixed an inconsistency while there —
+`usePanZoom.ts`'s scroll-wheel zoom had its own, much lower clamp (`Math.min(20, ...)`), meaning
+the wheel couldn't even reach the manual zoom input's own previous 100x max. Both now share the
+same 0.01–1000 bounds. Safe against the discrete zoom-class CSS bucketing (`get_discrete_zoom_class`
+in `P_Shapes.tsx`) since its top bucket (`zoom-1000`) already catches everything `> 7`, regardless
+of how much higher raw zoom goes. `tsc` clean; live-verified the app loads and scroll-zoom
+interaction works with zero console errors.
+
+**`polygonsToSvgPaths`/`generateLatticeElementPath` extracted from `P_Shapes.tsx`** (standing
+P_Shapes-refactor item, continued opportunistically). Both are pure functions with zero component
+state/closures — moved as plain exported functions (not a factory hook, unlike the other recent
+extractions, since there was nothing to inject) into
+`components/P_Shapes/CanvasGrid/latticeElementPath.ts`, alongside `svg_grid.tsx` which is their
+main consumer (as `SvgGrid` props, already typed properly there from the earlier `any`-tightening
+pass). `tsc` clean (same 4 pre-existing unrelated errors); live-verified the lattice element
+preview still renders correctly with zero console errors.
+
+**`tryAutoMergeNewShape` extracted from `P_Shapes.tsx`** (standing P_Shapes-refactor item,
+continued opportunistically). The "auto merge simple shapes" toolbar-toggle handler (iteratively
+absorbs overlapping dumb shapes into a freshly-drawn one via pairwise `/api/shapes/union` calls,
+real-intersection-tested not just bbox-overlap) moved verbatim into
+`components/P_Shapes/VectorShape/useAutoMergeNewShape.ts`, same factory-hook pattern as
+`useUngroupShape`/`useShapeBooleanOps`. `tsc` clean (same 4 pre-existing unrelated errors);
+live-verified shape drawing still works with zero console errors post-extraction.
+
+**`substract_shapes`/`union_shapes` extracted from `P_Shapes.tsx`** (standing P_Shapes-refactor
+item, continued opportunistically after `useUngroupShape`). Both boolean-op handlers (Combination
+Tools panel's Subtract/Union, round-tripping through `/api/shapes/difference`/`/api/shapes/union`
+since boolean ops need real Shapely geometry) moved verbatim into
+`components/P_Shapes/VectorShape/useShapeBooleanOps.ts`, same factory-hook-taking-its-deps pattern
+as `useUngroupShape`. `tsc` clean (same 4 pre-existing unrelated errors); live-verified shape
+drawing still works with zero console errors post-extraction.
+
+**`ungroupShape` extracted from `P_Shapes.tsx`** (standing P_Shapes-refactor item, picked up
+opportunistically). Moved the ~120-line handler (explodes a nested-group pattern into per-cell
+shapes, or a flat multi-ring shape into per-ring shapes, both with proper undo/redo) verbatim into
+`components/P_Shapes/VectorShape/useUngroupShape.ts` as a factory hook taking its dependencies
+(`shapes`, `drawInstance`, `getActiveContainer`, `elementToShapeIdRef`, `setShapes`,
+`setSelectedShapeIds`, `pushUndoableAction`, `cleanRedoStack`, `addHoverListeners`) as args,
+mirroring the existing `useSimpleShapeDrawing`/`useLineBrushDrawing` extraction pattern. `tsc`
+clean (same 4 pre-existing unrelated errors); live-verified the app loads and basic shape drawing
+still works with zero console errors post-extraction.
+
+**`svg_grid.tsx`'s scattered `any` tightened** (frontend code-quality backlog) — `latticeElementParams`/
+`polygonsToSvgPaths`/`generateLatticeElementPath` props now typed to match their real call-site
+shapes in `P_Shapes.tsx` (`Record<string, unknown>`, `number[][][][]`, and the actual bounds
+object) instead of `any`. `tsc` clean; live-verified the lattice preview grid still renders with
+zero console errors.
+
+**Debounced-preview logic unified into a shared hook** (frontend code-quality backlog).
+`SmartShapeForm.tsx`, `ChainModulesPanel.tsx`, `CreatePatternPanel.tsx` each hand-rolled an
+identical debounce+AbortController+cache+in-flight-dedup+unmount-cleanup mechanism for their live
+preview fetches — the backlog note claiming they'd "already diverged" turned out stale (all three
+already had the AbortController/cache/dedup machinery, apparently brought to parity in an earlier
+"2.3 Preview caching" pass without the note being updated). Extracted the genuinely-identical
+mechanical part into `useDebouncedFetch<T>()` (`ParamValueEditors/useDebouncedFetch.ts`) —
+deliberately does NOT own request-building, response-parsing, or side effects (auto-commit,
+realizations, suppress-after-run, multi-format response parsing), since those differ meaningfully
+per caller and stay local as callbacks (`onStart`/`onResult`/`onError`/`onSettle`) passed to
+`trigger()`. Migrated all three call sites, including each panel's second, separate cache-check
+site (a "reuse the last preview if params are unchanged" optimization on their actual
+insert/create actions, not just the live-preview effect) now reading the hook's exposed
+`lastKeyRef`/`lastResultRef` instead of a local copy. `tsc` clean (same 4 pre-existing unrelated
+errors, no new ones). Live-verified via Playwright for all three: `CreatePatternPanel` still shows
+its "select a lattice" empty state correctly (skip-path intact), `ChainModulesPanel` loads with
+zero console errors, `SmartShapeForm` shows the live preview shape update after a param edit —
+zero console errors across all three.
+
+**Lattice reprojection root cause found** (ROADMAP item 54, folded in from a background
+investigation) — `transform_to_cell` is imported by all 5 active lattice generators but only
+actually *called* by `quad_lattice.py`; the other four each have their own inline reimplementation
+instead (dead import). For `quad_lattice.py` itself: the World→UV encode uses a projective
+homography, but the UV→World decode for quads uses bilinear interpolation instead of the
+homography's actual inverse — the two parameterizations only agree at a quad's corners/edges, so
+even the "home cell" case doesn't round-trip to the identical shape for any non-parallelogram
+cell. Same class of bug as the already-known `mvc`/`radial` backward-step mismatch. Documented in
+ROADMAP as a `❓` — fix direction (bilinear-both-ways vs. homography-both-ways) needs your call,
+not changed here since it would alter existing lattice output.
+
+**Universal drag/click-mode toggle extended to simple shapes** (rectangle/circle/ellipse/square/
+triangle-eq/triangle-right). Added `dumbShapeTool: 'drag-dumb-shape' | 'click-dumb-shape'` to
+`editorStore.ts`, mirroring `outlineTool`/`brushTool`/`vectorPathTool`'s existing pattern and wired
+into the same global Drag/Click toggle. `useSimpleShapeDrawing.ts`: extracted the shared
+anchor-start and finalize logic (previously only reachable from mousedown/mouseup) into
+`startAnchor()`/`finalizeShape()`, then added a parallel click-mode path — first click sets the
+anchor and starts the live preview (identical visual behavior to mousedown), mousemove previews
+exactly as before, a second click finalizes; right-click cancels the in-progress shape instead of
+finalizing it (a 2-anchor-point shape has nothing left to "end" the way a multi-point line does, so
+right-click is "discard" here rather than "close the path"). Drag mode's behavior is provably
+unchanged — its handlers gained an `if (isClickMode) return` early guard and nothing else. `tsc`
+clean (same 4 pre-existing unrelated errors). Live-verified via Playwright: toggling to Click mode,
+clicking to set a rectangle's anchor, moving the mouse (screenshot confirms the live blue preview
+following the cursor), and a second click finalizes it as a real "Rectangle 1" shape in the layer
+list, zero console errors. **Still open**: selection tools (freehand/rectangle-selection) — not
+attempted this pass.
+
+**Fixed ngon custom-angle closure bug** ("produces 1 too few vertices... one angle is skipped
+making the shape always irregular"). Confirmed pre-existing (already in your last commit, not
+introduced this session) via `git diff HEAD`. Root cause, found by instrumenting the actual running
+values (not just reading the code): when `side_lengths` are left at their default (the common case
+— specify custom `angles`, don't bother with `side_lengths` too), the auto-fill logic collapsed the
+2-equation/n-unknown closure problem (`sum(L_i * unit_i) == closure_gap`) to a single uniform
+scalar applied to every undefined side identically. That only actually closes the polygon when the
+undefined edge directions happen to be symmetric; for an arbitrary custom-angle n-gon (the reported
+case) it silently produced a **non-closing polygon** — confirmed by measuring each vertex's actual
+interior angle against the requested list: the middle vertices matched exactly, but the seam
+(vertex 0 / the last vertex) came out wrong, matching "one angle is skipped" exactly. Fixed by
+solving the real minimum-norm least-squares solution (`np.linalg.pinv`) instead of the uniform-
+scalar approximation — reduces to the same answer for symmetric cases, and always produces a
+genuinely closed, valid, simple polygon otherwise (verified: `is_valid`/`is_simple` both `True`
+post-fix, `False`-equivalent — i.e. subtly self-intersecting/non-closing — before). Note: with
+*zero* side lengths specified, the problem is inherently underdetermined (2 constraint equations,
+n unknowns) — the seam vertices' angles still won't exactly equal the requested values without
+also providing `side_lengths` (there's no unique closing polygon from angles alone), but the shape
+is now always a real, valid closed polygon instead of a silently-broken one. Regression-swept
+across equiangular/equilateral/parallel/rings/cuts/custom-angles/custom-side_lengths — all valid.
+
+**Style section built (ROADMAP 2.20).** The data model/cascade mechanism (`ShapeStyleOverride` in
+`types.ts`, `applyShapeStyleOverride()` in `svg_shape.ts` applying inline CSS that automatically
+beats the `--layer-color-*`/`--default-*` class-based cascade) already existed but was completely
+unused — no UI, no wiring, `onApplyStyle`/`selectedStyleOverride` props declared on
+`ShapePropsPanel` but never called from anywhere. Built the missing pieces: a collapsible "Style"
+section in `ShapePropsPanel.tsx` (Fill/Edge color pickers, Line width, Line style select, Opacity
+slider, per-field Clear + a Clear All), a `handleApplyStyle` handler in `P_Shapes.tsx` that patches
+`styleOverride` on every selected shape, applies it immediately via the existing
+`applyShapeStyleOverride()`, and pushes a proper undo/redo entry (`styleOverride` added to
+`ShapeObjItem` and `updateShapes()`'s field-preserving merge so undo/redo round-trips it and
+re-syncs the inline CSS onto the — possibly geometry-swapped — node). Live-verified via Playwright:
+selecting a drawn rectangle, opening Style, and setting Fill to red immediately recolors the shape
+on canvas, zero console errors. **Still open**: lattice element config's own style section (only
+`ShapePropsPanel` was built); the "apply-to-more" scope checkboxes (only "apply to the current
+selection" exists — a persistent default for shapes created *later* needs its own defaults-store
+design, not attempted); `cmap` remains stored-but-unrendered, matching its own doc comment (no
+gradient/colormap rendering path for flat-fill SVG shapes yet).
+
+**`api.py` route coverage in `backend_overview.md`.** Added a one-line-per-route table for all 25
+`@app.route` handlers (the doc previously only covered `py_patterns/`). Found and fixed two stale
+claims while reading through: `detect_pattern.py`/`infer_stencil_layers.py` were listed as
+dead/unwired, but are actually both wired up (`POST /api/image/detect-pattern`/`POST
+/api/image/infer-stencil-layers`) — likely stale from before that wiring landed; and the
+`curve_modifications.py` entry still documented the old `make_wiggly` family as the live
+implementation, not updated when this session's wiggle rework switched everything to
+`make_artistic_curve`. Also newly flagged: `POST /api/process-shapes` and `POST /api/delete-shapes`
+are dead stub routes (print a message, return success, touch nothing) — real shape create/delete
+happens entirely client-side.
+
+**Image layer reorganized to mirror the shape editor's layout.** The image-layer editor used to be
+one monolithic left-column panel (`ImageFiltersPanel.tsx`, ~650 lines covering load/placement/every
+filter/detect/stencil/color-score control at once), with no right panel content at all in image
+mode and no left task bar (unlike shapes mode's narrow `ShapeToolbar` + tabbed right panel). Split
+into three components matching the shapes editor's structure exactly:
+- **`ImageLayerPanel.tsx`** (new, "IMAGE" tab) — load image (file/URL) + placement (Rotation, SVG
+  W, Fit to Size). Rotation/SVG W/Fit to Size moved out of `UnifiedLayersPanel.tsx`'s per-row
+  expanded controls (previously "in the layers tab", per your description) — that row now only
+  keeps layer-list-wide properties (visibility/opacity/export) shared with shapes layers.
+- **`ImageFiltersPanel.tsx`** (trimmed, "FILTERS" tab) — Point-wise (grayscale/invert/threshold),
+  Brightness/Contrast, Spatial (blur/edge detection), Resize, Pixel to Discrete.
+- **`ImageServicesPanel.tsx`** (new, "SERVICES" tab, renamed from the old `ImageFiltersPanel.tsx`
+  which now only holds Filters) — Detect Pattern, Extract Stencil Layers, Pixel Color Score. The
+  "Insert into" target-shapes-layer dropdown (existing-layer-or-"+ New Layer", shared by both
+  Detect Pattern's "Use this candidate" and Extract Stencil Layers, both landing their result as
+  dumb shapes) already existed here and carried over unchanged — confirmed this already covered
+  your "detect function shall have a dropdown choice to select among existing shape layers or a
+  new shape layer" ask, nothing further needed.
+
+Layout (`P_Shapes.tsx`): image mode's left column shrank from a wide (190px+) single panel down to
+a narrow icon-only undo/redo bar matching `ShapeToolbar`'s own width (`2.75rem`) exactly; the right
+panel (which already existed as an empty scrollable area in image mode -- shapes mode's tab-content
+switch was gated `!isImageMode`) now gets its own `IMAGE | FILTERS | SERVICES` top tab strip with
+the same breadcrumb-subtitle convention as the shapes tab strip (`PROPS | TEXT | SMART | ...`),
+switching between the three panels above via a new `activeImageTab` state. `tsc` clean (same 4
+pre-existing unrelated errors, no new ones); live-verified via Playwright — all three tabs render
+correctly (including the target-layer dropdown) with zero console errors across a full
+Image→Filters→Services→Image switch cycle.
+
+**"Reopen module chain" for a selected module shape.** You suspected bbox/rotate/skew handle
+drags on a module shape weren't chaining onto the module definition — traced `useTransformHandles.ts`
+and confirmed they already do (`rebuildModuleShapeWithOpRef` appends a rotate/scale/skew op onto
+the chain on commit). The actual gap was your other guess: no way to *see* it, since selecting a
+module shape landed on the plain `ShapePropsPanel` — identical to a dumb shape, no path back into
+`ChainModulesPanel` (which already fully supports re-editing a selected module via
+`selectedModuleOrigin`, you just couldn't reach it without deselecting and remembering to click the
+MODULE tab). Added an "Edit Module Chain" button (`ShapePropsPanel.tsx`), shown only when the single
+selected shape's origin is `type: 'module'`, mirroring the existing "Edit Text" button's pattern —
+click switches to the MODULE tab, which auto-loads the chain for the now-selected shape. `tsc`
+clean; live-verified the MODULE tab itself opens without error, button-visibility logic
+(prop-gated JSX, identical shape to the already-proven `isTextShape`/`onEditText`) reviewed rather
+than separately re-verified.
+
+**Transform section item — closed out.** Two remaining sub-items: (1) the props panel's top
+Rotate/Scale/Skew/Buffer section duplicating the Transform section for smart shapes — already
+resolved earlier (`{!selectedSmartOrigin && ...}` in `ShapePropsPanel.tsx` hides it entirely
+whenever a single smart shape is selected, confirmed by reading the code — no further change
+needed). (2) buffer-handle drag not syncing into `origin.args.buffer` — fixed in
+`handleBufferSelected` (`P_Shapes.tsx`): now accumulates `args.buffer` alongside the existing
+generic-endpoint geometry buffer, same pattern as the rotate/skew/scale handle syncs (the one-time
+geometric buffer applies directly to current rings; the accumulated `args.buffer` value only takes
+effect the next time the shape regenerates from args, so it's not a double-apply). `tsc` clean (same
+4 pre-existing unrelated errors); not live-drag-verified (same canvas-handle-drag Playwright
+scripting limitation as the custom-pivot fix above) — reviewed against the already-working
+rotate/skew sync it mirrors.
+
+**Fixed `TopologyException: side location conflict` on cuts with wiggle inactive.** Reported on
+Circle Segments but present in all four smart shapes' cuts logic (`circle_segments.py`, `ngon.py`,
+and the shared `apply_linear_cuts` decorator in `smart_shape_helpers.py`): the wiggle-active branch
+wrapped its cut-boundary rectangles in `make_valid()` before `.intersection()`, but the plain
+straight-cut (no-wiggle) branch built the same rectangles raw and skipped it — GEOS's
+`intersection()` can throw a topology exception on a technically-invalid-but-visually-fine polygon
+(e.g. from specific cut-position/rotation combinations), and only the wiggle path was defended
+against that. Wrapped the no-wiggle branch's rectangles in `make_valid()` too, in all three
+locations. Verified directly with the reported scenario (cuts active, `cut_wiggle` empty) plus a
+sweep of cut-position combinations across all four shapes.
+
+**Layers panel hide-all redesigned as isolate/restore (ROADMAP 1.10).** The old "hide all" toggle
+in `UnifiedLayersPanel` hid every layer including the active one — functionally identical to just
+not looking at the canvas, and a separate, unsynced model from `ShapesList`'s own per-shape
+hide-all within the active layer. Per spec: replaced with a single "Hide all other layers"/"Show
+all other layers" toggle relative to the active layer (`othersHidden` replaces `allHidden` in
+`useUnifiedLayers.ts`; `toggleAllVisibility` now hides every layer but the active one, or restores
+all when already isolated). Disabled with only one layer (nothing to isolate against). Live-verified
+via Playwright: the toggle's title/label flips correctly through a full isolate → restore cycle.
+
+**`apply_geom_transforms` custom pivot — closed out.** `SmartShapeForm`'s origin dropdowns
+(`renderOriginSelect()`, custom `[x, y]` inputs into `args`) and `ShapePropsPanel`'s equivalent for
+already-placed dumb/multi-selected shapes (`rotCenterMode`/`scaleOrigin`/`skewOrigin` `'custom'`
+option with an x/y input pair plus a canvas point-picker) both already existed. The one real gap —
+the rotate/skew transform-handle drag's args-sync (`useTransformHandles.ts`) only wrote the fixed
+`'centroid'` string, silently dropping to SVG-only (no args sync, so the change wouldn't survive a
+rebuild) whenever a custom pivot or the world-origin pivot was in use — is now fixed: `'custom'`
+syncs `rotation_origin`/`skew_origin` as a raw `[x, y]` tuple (the same absolute point already used
+for the live-preview rotation math), `'origin'` syncs `[0, 0]`, `'shape'`/default-centroid syncs
+`'centroid'` unchanged. Corner modes (`bottom-left`/...) and multi-shape `'group'` pivot remain
+SVG-only, since neither has a fixed-point equivalent `apply_geom_transforms` can reproduce exactly
+(both are recomputed per-shape/per-selection at build time, unlike a literal custom coordinate).
+`tsc` clean (same 4 pre-existing unrelated errors, no new ones); not live-verified against an actual
+custom-pivot handle drag (inserting + selecting + switching pivot mode + dragging the handle proved
+too many chained UI steps for reliable Playwright scripting in this pass) — the change itself is a
+narrow, mechanical extension of the already-working `'centroid'` code path, same shape, different
+origin value.
+
+**Wiggle rework (backend + frontend)** — replaced the old `make_wiggly`/`wiggle_args` system with
+`make_artistic_curve`/`make_artistic_curve_param_variants` across all four smart shapes
+(`circle_segments`, `ngon`, `circle_rays`, `circle_sectors`). Each shape now exposes up to three
+independent params — `edge_wiggle`, `ring_wiggle` (both dict-of-lists, one variant cycled per
+edge/ring), `cut_wiggle` (flat scalar dict, applied uniformly to all cuts, matching the shape's
+`apply_linear_cuts`-driven `cuts`/`cut_angles`) — each with full `avoid_touch` wild/straight
+collision-blend taming (generate a fully-wiggled and a straight version, then iteratively blend
+colliding pieces toward straight until no collisions remain, `max_iter=20`).
+`circle_rays.py`/`circle_sectors.py` previously conflated `edge_wiggle`/`cut_wiggle` as an
+either/or fallback onto the shape's own boundary edges (explicit `# TODO` in the code); `cut_wiggle`
+is now wired into the shared `apply_linear_cuts` decorator (`smart_shape_helpers.py`) instead, so it
+distorts the actual linear-cut stripe boundaries — the same feature `ngon`/`circle_segments` already
+wiggle — fully independent of `edge_wiggle`. Also fixed: `circle_sectors.py`'s `ring_wiggle` had no
+collision taming at all (another `# TODO` in the code, now uses the same wild/straight blend loop as
+`circle_segments.py`); a pre-existing unrelated `NameError: name 'math' is not defined` in
+`circle_segments.py` (used `math.pi` while only importing bare `pi`).
+
+Frontend (`SmartShapeForm.tsx`): the old single `wiggle_args` toggle+list-editor is now three
+separate toggles — `edge_wiggle`/`ring_wiggle` keep the original toggle-then-list-editor-subsection
+UX; `cut_wiggle` gets a parallel scalar-field editor (`CutWiggleEditor`) since its backend shape is
+a flat dict, not a list. All three render as one contiguous block moved to the very bottom of the
+shape's own param list (below every other generation param, still above the separate collapsed
+Transform section) — reordered from wherever they land in the backend's own param order
+(`cut_wiggle` in particular is appended at the very end by the `apply_linear_cuts` decorator),
+immediately followed by `avoid_touch`, which is hidden entirely unless at least one of the three is
+active. Caught via live-browser (Playwright) verification: the backend's default for these dict
+params is `{}` (not `[]`), which an early version of the enabled/disabled check misread as
+"already on" — fixed to require a non-empty dict. `/api/load-interface/wiggle-params`
+(`get_make_wiggly_interface` in `func_interface.py`) now introspects `make_artistic_curve`/
+`make_artistic_curve_param_variants` instead of the removed `make_wiggly`/`make_wiggly_param_variants`.
+
+**Follow-up crash fix**: a live shape whose `edge_wiggle`/`ring_wiggle`/`cut_wiggle` args held a
+stale non-dict value (e.g. a leftover list from before the `{}`-default fix above, or any other
+malformed data) crashed with `argument after ** must be a mapping, not list` — `len(x) > 0` doesn't
+distinguish a non-empty list from a non-empty dict, so the guard passed and `**x` then blew up.
+Fixed defensively in all four smart-shape functions plus `apply_linear_cuts`: each wiggle param is
+now normalized to `{}` at function entry unless it's actually a `dict`, so a bad/legacy value is
+silently treated as "no wiggle" instead of crashing. Verified directly by calling each shape with a
+non-empty list for its wiggle args.
+
+**P_Shapes.tsx refactor / state management (Zustand migration + category-folder restructure +
+code-extraction pass) — moved here from ROADMAP.md now that the state-migration and
+file-relocation phases are complete; see `react-with-flask/src/CLAUDE.md` for the living
+reference (category list, what's in each, open placement questions) rather than this entry, which
+is a point-in-time summary.**
+
+*State management*: `zoom`, `viewBoxCenter`, `isPanning`, tool-selection state (`shapeType`,
+`outlineTool`, `brushTool`, `vectorPathTool`), and `shapesPerLayer`/`undoStack`/`redoStack` all
+moved from local `useState` into a new Zustand store (`stores/editorStore.ts`) — chosen over
+Redux (no ecosystem tax needed for a single-user canvas editor) and over a hand-rolled
+Context+useReducer (Zustand's selector-based subscriptions avoid the "one big reducer re-renders
+every consumer" trap without needing a Provider tree). Along the way, fixed a real
+dual-source-of-truth bug: `zoom` had a separate `ZoomProvider` Context bridged via a
+`zoomSetterRef` workaround because `P_Shapes.tsx` wasn't a descendant of the provider — retired
+entirely now that both read/write the same store field directly (`zoomContext.ts`, `ZoomProvider`,
+`ZoomBridge` all deleted). No snapshot-based undo middleware (e.g. `zundo`) — `UndoableAction`
+already holds `undo`/`redo` closures per action, a manual not a snapshot model. No `immer`
+middleware — `ShapeRecord` holds a live SVG.js instance wrapping a real DOM node, which immer's
+`Draft<T>` type can't resolve (a real type error, not a workaround-able one); matches how
+`setShapesPerLayer` already updated state anyway (shallow spreads, never deep mutation).
+
+*Category-folder restructure*: `P_Shapes.tsx`'s internals decomposed by **resource category**
+(not screen position, not layer-type) under `components/P_Shapes/<Category>/` — a layer type
+(Shape Layer, Image Layer, future Font Generator layer) is a composition of categories assembled
+where used, not a folder of its own. All 13 categories populated (`ParamValueEditors`,
+`ZoomTools`, `LayerList`, `PixelImage`, `CanvasGrid`, `ChainModule`, `LatticePattern`,
+`SmartShape`, `VectorShape`, `Transform`, `Selection`, `Toolbar`, `SidePanel`), ~25 files moved.
+Also fixed a real file/export name mismatch found along the way: `ChainModulesPanel.tsx`'s
+default export was `ShapeModulePanel` with a half-finished "backward-compat" alias — now
+consistently named.
+
+*Code-extraction pass*: began pulling actual inline state/handlers/JSX out of `P_Shapes.tsx`
+into the category folders (the file-relocation phase alone didn't shrink the file — it just gave
+the extraction phase somewhere to land things). Extracted so far: `usePanZoom` (pan/wheel-zoom +
+viewbox-sync), `useShapesLayerGroups` (per-layer SVG group lifecycle), `useSelectionRendering`
+(hover/selection-glow/visibility/z-order), `transformMath.ts` + `useTransformHandles` (the
+~1030-line rotate/skew/buffer/bbox-resize/body-drag/vertex-drag system — the single largest
+contiguous block in the file), `shapeGeometry.ts`, `useSimpleShapeDrawing`, `useLineBrushDrawing`,
+`useEraserTool`. Every extraction was verbatim (same logic, same deps) with dependencies found by
+pasting into the new file and letting `tsc` enumerate every "cannot find name X" error rather than
+manually tracking free variables by eye. `P_Shapes.tsx`: 7019 → 4989 lines (-2030, ~29%). Two
+drawing-tool effects remain unextracted (outline/vector-path ~367 lines, plus several 60-160 line
+handler functions) — deferred in favor of open ROADMAP items per direction, not because they're
+harder than what's already done. Going forward: any ROADMAP item whose implementation would
+touch/grow `P_Shapes.tsx` gets its relevant piece extracted into a category folder first.
+
 **Fix `wiggle_args` crash in Circle Sectors / Circle Rays / N-gon smart shapes.** All three
 generators called `make_wiggly_param_variants(**wiggle_args)`, which requires `wiggle_args` to be a
 mapping, but the parameter was declared `Annotated[list, ...] = []` — so the auto-generated frontend
@@ -818,7 +3068,7 @@ Added drag-mode to Vector Path per feedback that it shouldn't have its own bespo
 
 Roadmap items (see `ROADMAP.md`'s numbering) that have been implemented. Numbers match the
 Overview table in `ROADMAP.md` — an item's number never changes, whether it's still pending there,
-postponed in `ROADMAP_POSTPONED.md`, or listed as done here.
+postponed in `ROADMAP.md`, or listed as done here.
 
 Fixed a stale-preview bug (2.3): closing `SmartShapeForm` or `ChainModulesPanel` (Escape, switching tools) left the last-fetched shape/chain ghost preview rendered on the canvas indefinitely, since their unmount effects only cleared the debounce timer, never called `onPreviewUpdate` to actually clear the preview. `CreatePatternPanel.tsx` already did this correctly (`onPreviewUpdate(null)` in an unmount-only effect) — used as the reference pattern. Added the same fix to the other two: an `onPreviewUpdateRef` kept current via its own effect, plus a mount-only cleanup effect calling `onPreviewUpdateRef.current([])` on unmount. Also added a custom `(x, y)` pivot option to `SmartShapeForm`'s rotation/scale/skew origin dropdowns — the backend's `apply_geom_transforms` already accepted a tuple pivot (`Union[str, Tuple[float, float]]`), so this was purely a frontend gap; picking "custom" reveals a pair of number inputs writing `[x, y]` directly into the arg. Also investigated the lattice reprojection-methods question (why only `mvc` reprojects the home cell exactly): found a real dispatch bug in `lattice_projections.py`'s `transform_to_cell()` — `proj_meth == 'mvc'` calls `get_uv_radial()` and the `'radial'` fallthrough calls `get_uv_mvc()`, the two are swapped — plus a deeper asymmetry where every method's backward UV→world step uses the same linear-bbox `map_uv_to_world_generic()` regardless of which nonlinear forward function was used, so `mvc` only looks exact by coincidence (home cells are usually rectangles, where MVC-weighted UV happens to collapse to the same linear mapping). Not fixed — flagged in ROADMAP.md for a scope decision before changing lattice-rendering math I can't visually verify. Cleaned up 4 leftover debug `print()` calls in the same function while investigating.
 
@@ -1882,7 +4132,7 @@ the same structural DOM-bloat shape as the fixed lattice-cell issue, but unlike 
 decorative lattice background, pattern cells are individually selectable/editable for free via the
 existing shape pipeline today — collapsing to one path would need a new lazy-materialize-on-click
 mechanism, and there's no evidence pattern sizes currently get large enough to need it. Moved to
-`ROADMAP_POSTPONED.md` as a flagged "maybe."
+`ROADMAP.md` as a flagged "maybe."
 
 new. Backlog batch: fixed the reported ngon.py crash (`'<=' not supported between instances of
 'int' and 'list'` — `levels` compared as a whole list instead of `levels[0]`), which unmasked a

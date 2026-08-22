@@ -185,6 +185,29 @@ export function getLeafLabels(module: ShapeModuleData): string[] {
     return [...new Set(labels)];
 }
 
+/** Collect every shape id a ChainNodeData references anywhere, at any depth (ROADMAP_DATABASE.md:
+ *  "shape module chains... can depend on other smart shapes or dumb shapes or modules, they can
+ *  also depend on multiple in various input fields"). `chain.shapes` (despite the historical
+ *  "leaf labels" naming on getLeafLabels above, these are actually shape IDS -- see
+ *  ChainModulesPanel.tsx's own ShapeSelector, which picks by id, and shapesDataForPattern in
+ *  P_Shapes.tsx, which is keyed by id) is the primary input; each op's own `secondaryInput` is a
+ *  COMPLETE nested ChainNodeData (recursed into here), not a flat list -- that's what makes
+ *  ChainNodeData already fully self-contained recursively, and why persistence only needs to
+ *  resolve THESE leaf ids externally rather than modeling a generalized cross-row dependency
+ *  graph (see 0006_shape_module_recipe.sql). Used by P_Shapes.tsx's buildProjectSnapshot to know
+ *  exactly which other shapes a module's saved recipe needs to carry along. */
+export function collectChainNodeLeafIds(chain: ChainNodeData): string[] {
+    const ids: string[] = [];
+    function walk(node: ChainNodeData) {
+        for (const id of node.shapes) ids.push(id);
+        for (const op of node.ops) {
+            if (op.secondaryInput) walk(op.secondaryInput);
+        }
+    }
+    walk(chain);
+    return [...new Set(ids)];
+}
+
 /** Build a human-readable expression string for display. */
 export function shapeModuleLabel(module: ShapeModuleData | string): string {
     if (typeof module === 'string') return module;

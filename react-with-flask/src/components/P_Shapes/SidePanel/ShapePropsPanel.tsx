@@ -4,7 +4,37 @@ import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from '../SmartShape/SmartShapeForm';
 import type { LinePenOptions, LineStyleOptions } from '../utils/line-polygon';
+import { JoystickSlider } from '../utils/JoystickSlider';
 import type { Point, ShapeStyleOverride } from '../../../types';
+import { isRandomizerValue } from '../../../parameterHelpers';
+
+/** Every smart-shape generator's wiggle params follow this naming convention (ngon/circle_rays/
+ *  circle_sectors/circle_segments -- see their own Annotated[dict, ...] signatures): a non-empty
+ *  dict here means real organic-distortion randomness is in play, same as the backend's own
+ *  `if len(edge_wiggle) > 0:` gate. Not a RandomizerValue (`{__type__: ...}`), so the ordinary
+ *  isRandomizerValue check alone doesn't see it -- this is what "re-roll not active when wiggle
+ *  is true" (ROADMAP) turned out to actually mean: wiggle wasn't counted as a source of
+ *  randomness at all when deciding whether re-roll has anything to do. */
+const WIGGLE_ARG_NAMES = ['edge_wiggle', 'ring_wiggle', 'cut_wiggle'] as const;
+
+/** Whether re-rolling this smart shape's args would actually change anything. False when either
+ *  (a) it has no randomness source at all (no Randomizer-valued arg, no configured wiggle), or
+ *  (b) it does, but an explicit top-level `seed` pins the shape's ENTIRE generation call --
+ *  `np.random.seed(seed)` at the start of a smart-shape generator affects every subsequent
+ *  `np.random.*` call in that request, including a wiggle dict's own internal (unseeded) noise,
+ *  so a seeded shape's wiggle is just as reproducible as everything else about it, and re-roll
+ *  (a fresh generate call with unchanged args) is a guaranteed silent no-op -- correct behavior
+ *  for a seeded shape, but the button shouldn't pretend it'll do something. */
+function isRerollMeaningful(args: Record<string, unknown>): boolean {
+    if (args.seed !== null && args.seed !== undefined) return false;
+    const hasRandomizerArg = Object.values(args).some(v => isRandomizerValue(v) ||
+        (Array.isArray(v) && v.some(isRandomizerValue)));
+    const hasWiggle = WIGGLE_ARG_NAMES.some(name => {
+        const w = args[name];
+        return w && typeof w === 'object' && Object.keys(w).length > 0;
+    });
+    return hasRandomizerArg || hasWiggle;
+}
 
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'custom';
@@ -25,6 +55,21 @@ interface ShapePropsPanelProps {
   hasSmartInSelection?: boolean;
   onConvertToDumb?: () => void;
   onCopyAsDumb?: () => void;
+  /** Combine Path's simpler alternative (ROADMAP): toggle selected polygon(s) <->
+   *  Vector Path(s) in place. True when at least one selected shape is eligible (single-ring,
+   *  hole-free dumb-shape or line-shape) -- see convertPathPolygonEligible's own comment in
+   *  P_Shapes.tsx for exactly what's excluded and why. */
+  canConvertPathPolygon?: boolean;
+  /** Label direction for the button -- based on the FIRST selected shape's current isLine state,
+   *  matching how the underlying conversion also keys off each shape's own current state (a
+   *  mixed selection of polygons and paths all get flipped to their own opposite, this is purely
+   *  a UI label hint). */
+  convertPathPolygonToLine?: boolean;
+  onConvertPathPolygon?: () => void;
+  /** True when the single selected shape is eligible for "Convert to Smart Ngon" (ROADMAP) --
+   *  a single-ring, hole-free, non-line dumb/simple shape. */
+  canConvertToSmartNgon?: boolean;
+  onConvertToSmartNgon?: () => void;
   rotCenterMode: RotCenterMode;
   setRotCenterMode: (mode: RotCenterMode) => void;
   customRotCenter: [number, number];
@@ -42,6 +87,13 @@ interface ShapePropsPanelProps {
   onReroll?: () => void;
   isTextShape?: boolean;
   onEditText?: () => void;
+  /** True when the single selected shape's origin is a module (ShapeModule chain) — lets us
+   *  surface a way back into the module editor, since bbox/rotate/skew handle drags on a module
+   *  shape already chain their op onto the module definition (rebuildModuleShapeWithOp) but there
+   *  was previously no way to reopen the chain editor to see/confirm that (selecting a module
+   *  shape landed on this same generic props panel, same as a dumb shape). */
+  isModuleShape?: boolean;
+  onEditModule?: () => void;
   onUpdateSmartShape?: (polygons: number[][][][], dumb?: boolean, shapeName?: string, args?: Record<string, unknown>) => void;
   onPreviewSmartUpdate?: (polygons: number[][][][]) => void;
   preloadedShapesData?: SmartShapesData;
@@ -59,6 +111,19 @@ interface ShapePropsPanelProps {
   /** Current style override of the selected shape -- only populated for a single-shape selection
    *  (multi-selection shows blank fields, matching how Rotate/Scale/etc. don't preload either). */
   selectedStyleOverride?: ShapeStyleOverride;
+  /** ROADMAP "Background Element" -- toggles `isBackground` on every selected shape (makes them
+   *  non-interactable: click/hover on the canvas passes through them). `isBackgroundChecked` is
+   *  only meaningful/shown when at least one shape is selected; mixed selections show unchecked
+   *  (same "don't preload for multi-selection" convention as the style override above). */
+  isBackgroundChecked?: boolean;
+  onToggleBackground?: (checked: boolean) => void;
+  /** ROADMAP: "each shape shall keep track of its creation date and last modified date" -- only
+   *  populated for a single-shape selection, same "don't preload for multi-selection" convention
+   *  as selectedStyleOverride above. `updatedAt` isn't tracked on every possible edit yet (see
+   *  ShapeRecord's own doc comment in types.ts) -- absent/undefined just means "not yet touched
+   *  by one of the currently-instrumented commit points," not "never modified." */
+  selectedCreatedAt?: string;
+  selectedUpdatedAt?: string;
 }
 
 function ShapePropsPanel({
@@ -77,6 +142,11 @@ function ShapePropsPanel({
   hasSmartInSelection,
   onConvertToDumb,
   onCopyAsDumb,
+  canConvertPathPolygon,
+  convertPathPolygonToLine,
+  onConvertPathPolygon,
+  canConvertToSmartNgon,
+  onConvertToSmartNgon,
   rotCenterMode,
   setRotCenterMode,
   customRotCenter,
@@ -91,6 +161,8 @@ function ShapePropsPanel({
   onReroll,
   isTextShape,
   onEditText,
+  isModuleShape,
+  onEditModule,
   onUpdateSmartShape,
   onPreviewSmartUpdate,
   preloadedShapesData,
@@ -101,8 +173,15 @@ function ShapePropsPanel({
   onCutMarkersChange,
   onRingMarkersChange,
   onAddMarkersChange,
+  onApplyStyle,
+  selectedStyleOverride,
+  isBackgroundChecked,
+  onToggleBackground,
+  selectedCreatedAt,
+  selectedUpdatedAt,
 }: ShapePropsPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [styleExpanded, setStyleExpanded] = useState(false);
   const [editSmartExpanded, setEditSmartExpanded] = useState(false);
   const [editLineExpanded, setEditLineExpanded] = useState(false);
   const [lineDraft, setLineDraft] = useState<LinePenOptions | null>(null);
@@ -183,6 +262,26 @@ function ShapePropsPanel({
         </div>
       </div>
 
+      {!collapsed && selectedCount === 1 && (selectedCreatedAt || selectedUpdatedAt) && (
+        <div className="text-muted mb-2" style={{ fontSize: '0.68rem' }}>
+          {selectedCreatedAt && <span>Created: {new Date(selectedCreatedAt).toLocaleString()}</span>}
+          {selectedCreatedAt && selectedUpdatedAt && <span> · </span>}
+          {selectedUpdatedAt && <span>Modified: {new Date(selectedUpdatedAt).toLocaleString()}</span>}
+        </div>
+      )}
+
+      {!collapsed && onToggleBackground && (
+        <div className="d-flex align-items-center gap-1 mb-2 pb-2 border-bottom">
+          <Form.Check
+            type="switch"
+            id="shape-is-background"
+            checked={!!isBackgroundChecked}
+            onChange={e => onToggleBackground(e.target.checked)}
+            label={<span style={{ fontSize: '0.75rem' }}>Background Element</span>}
+          />
+        </div>
+      )}
+
       {!collapsed && hasSmartInSelection && (onConvertToDumb || onCopyAsDumb) && (
         <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
           {onConvertToDumb && (
@@ -202,19 +301,47 @@ function ShapePropsPanel({
         </div>
       )}
 
-      {!collapsed && <>{selectedSmartOrigin && (
+      {!collapsed && canConvertPathPolygon && onConvertPathPolygon && (
+        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
+          <Button size="sm" variant="outline-secondary" onClick={onConvertPathPolygon}
+            title={convertPathPolygonToLine
+              ? 'Open the selected polygon(s) into an unclosed Vector Path (drops any holes)'
+              : 'Close the selected Vector Path(s) into a filled polygon'}
+            style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
+            {convertPathPolygonToLine ? 'Convert to Vector Path' : 'Convert to Polygon'}
+          </Button>
+        </div>
+      )}
+
+      {!collapsed && canConvertToSmartNgon && onConvertToSmartNgon && (
+        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
+          <Button size="sm" variant="outline-secondary" onClick={onConvertToSmartNgon}
+            title="Infer a Smart Ngon (side lengths + interior angles) that exactly reproduces this polygon's shape, position, and rotation -- editable afterward like any other smart shape."
+            style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
+            Convert to Smart Ngon
+          </Button>
+        </div>
+      )}
+
+      {!collapsed && <>{selectedSmartOrigin && (() => {
+        const rerollMeaningful = isRerollMeaningful(selectedSmartOrigin.args);
+        const seeded = selectedSmartOrigin.args.seed !== null && selectedSmartOrigin.args.seed !== undefined;
+        return (
       <div className="d-flex align-items-center gap-1 mb-2 pb-2 border-bottom">
         <GiRollingDices style={{ color: '#888', fontSize: '1rem', flexShrink: 0 }} />
         <span style={{ flex: 1, fontSize: '0.72rem', color: '#555' }}>
           <span style={{ fontWeight: 600 }}>{selectedSmartOrigin.shapeName}</span>
         </span>
-        <Button size="sm" variant="outline-primary" onClick={onReroll}
+        <Button size="sm" variant="outline-primary" onClick={onReroll} disabled={!rerollMeaningful}
           style={{ fontSize: '0.72rem', padding: '1px 8px', lineHeight: 1.6, flexShrink: 0 }}
-          title="Re-generate with new random values">
+          title={seeded
+            ? 'A seed is set — re-roll would reproduce the exact same result, so it\'s disabled'
+            : rerollMeaningful ? 'Re-generate with new random values' : 'No randomizer/wiggle values to re-roll'}>
           <GiRollingDices style={{ marginRight: '3px' }} />Re-roll
         </Button>
       </div>
-      )}
+        );
+      })()}
       {/* Rotate/Scale/Skew/Buffer — raw geometry transforms via backend ops, redundant with (and
           not synced to) a smart shape's own Transform section args, which regenerates the shape
           from scratch with the new rotation/scale_x/scale_y/skew_x/skew_y/buffer values instead
@@ -512,12 +639,113 @@ function ShapePropsPanel({
         )}
       </div>
 
+      {/* Style — collapsible, whenever at least one shape is selected (ROADMAP 2.20). Explicit
+          override wins; a field left unset falls through to the layer's default CSS-variable
+          color, applied via applyShapeStyleOverride() as inline style on the shape's own node.
+          Only reflects the SINGLE selection's current values (selectedStyleOverride is undefined
+          for multi-select, matching how Rotate/Scale/etc. don't preload for multi-select either)
+          but Apply always affects every currently-selected shape. */}
+      {selectedCount > 0 && onApplyStyle && (
+        <div className="border-top mt-2 pt-1">
+          <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
+            onClick={() => setStyleExpanded(x => !x)}>
+            <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Style</span>
+            <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{styleExpanded ? '−' : '+'}</span>
+          </div>
+          {styleExpanded && (() => {
+            const ov = selectedStyleOverride ?? {};
+            const set = (patch: Partial<ShapeStyleOverride>) => onApplyStyle(patch);
+            const rowStyle = { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' } as const;
+            const labelSty = { width: '4.5rem', flexShrink: 0, color: '#555', fontSize: '0.72rem' } as const;
+            return (
+              <div className="mt-1">
+                <div style={rowStyle}>
+                  <span style={labelSty}>Fill</span>
+                  <input type="color" value={ov.color && ov.color !== 'transparent' ? ov.color : '#000000'}
+                    onChange={e => set({ color: e.target.value })}
+                    style={{ width: '1.8rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px' }} />
+                  {/* "None" sets an explicit 'transparent' fill (distinct from "Clear", which
+                      removes the override entirely and falls back to the layer default) --
+                      matches the postponed-roadmap "Color Fill tool" ask that both fill and
+                      border be independently settable to None = transparent. */}
+                  <Button size="sm" variant={ov.color === 'transparent' ? 'secondary' : 'outline-secondary'}
+                    style={{ padding: '0 6px', fontSize: '0.65rem' }}
+                    onClick={() => set({ color: 'transparent' })}>None</Button>
+                  <Button size="sm" variant="link" disabled={ov.color === undefined}
+                    style={{ padding: '0 4px', fontSize: '0.65rem' }}
+                    onClick={() => set({ color: undefined })}>Clear</Button>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelSty}>Edge</span>
+                  <input type="color" value={ov.edgecolor && ov.edgecolor !== 'transparent' ? ov.edgecolor : '#000000'}
+                    onChange={e => set({ edgecolor: e.target.value })}
+                    style={{ width: '1.8rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px' }} />
+                  <Button size="sm" variant={ov.edgecolor === 'transparent' ? 'secondary' : 'outline-secondary'}
+                    style={{ padding: '0 6px', fontSize: '0.65rem' }}
+                    onClick={() => set({ edgecolor: 'transparent' })}>None</Button>
+                  <Button size="sm" variant="link" disabled={ov.edgecolor === undefined}
+                    style={{ padding: '0 4px', fontSize: '0.65rem' }}
+                    onClick={() => set({ edgecolor: undefined })}>Clear</Button>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelSty}>Line width</span>
+                  <Form.Control size="sm" type="number" min={0} step={0.5}
+                    placeholder="default"
+                    value={ov.linewidth ?? ''}
+                    onChange={e => set({ linewidth: e.target.value === '' ? undefined : parseFloat(e.target.value) })}
+                    style={{ fontSize: '0.72rem' }} />
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelSty}>Line style</span>
+                  <Form.Select size="sm" value={ov.linestyle ?? ''}
+                    onChange={e => set({ linestyle: e.target.value === '' ? undefined : e.target.value as ShapeStyleOverride['linestyle'] })}
+                    style={{ fontSize: '0.72rem' }}>
+                    <option value="">default</option>
+                    <option value="solid">solid</option>
+                    <option value="dashed">dashed</option>
+                    <option value="dotted">dotted</option>
+                  </Form.Select>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelSty}>Opacity</span>
+                  <Form.Range min={0} max={1} step={0.05}
+                    value={ov.opacity ?? 1}
+                    onChange={e => set({ opacity: parseFloat(e.target.value) })}
+                    style={{ flex: 1 }} />
+                  <span style={{ fontSize: '0.65rem', width: '2.2rem', textAlign: 'right' }}>
+                    {ov.opacity === undefined ? 'default' : `${Math.round(ov.opacity * 100)}%`}
+                  </span>
+                </div>
+                <Button size="sm" variant="outline-secondary" className="w-100 mt-1"
+                  disabled={Object.keys(ov).length === 0}
+                  style={{ fontSize: '0.7rem' }}
+                  onClick={() => set({ color: undefined, edgecolor: undefined, linewidth: undefined, linestyle: undefined, opacity: undefined })}>
+                  Clear All Overrides
+                </Button>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {/* Edit Text — only when a text shape is selected */}
       {isTextShape && (
         <div className="border-top mt-2 pt-2">
           <Button size="sm" variant="outline-secondary" onClick={onEditText}
             style={{ fontSize: '0.78rem', padding: '2px 10px', width: '100%' }}>
             Edit Text
+          </Button>
+        </div>
+      )}
+
+      {/* Edit Module — only when a module (chain) shape is selected. Handle drags (bbox/rotate/
+          skew) already chain their op onto the module definition on commit -- this just gives a
+          way back into ChainModulesPanel to see/confirm the chain, matching Edit Text's pattern. */}
+      {isModuleShape && (
+        <div className="border-top mt-2 pt-2">
+          <Button size="sm" variant="outline-secondary" onClick={onEditModule}
+            style={{ fontSize: '0.78rem', padding: '2px 10px', width: '100%' }}>
+            Edit Module Chain
           </Button>
         </div>
       )}
@@ -582,12 +810,15 @@ function ShapePropsPanel({
           {editLineExpanded && (
             <div className="mt-1 d-flex flex-column gap-2">
               <div>
-                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Width (px)</label>
-                <input type="range" min="1" max="200" value={lineDraft.penScaleX}
-                  onChange={e => preview({ penScaleX: Number(e.target.value) })}
-                  onMouseUp={commit} onTouchEnd={commit}
-                  style={{ width: '100%' }} />
-                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{lineDraft.penScaleX}px</div>
+                <JoystickSlider
+                  label="Width (px)"
+                  unit="px"
+                  value={lineDraft.penScaleX}
+                  min={0.1}
+                  max={5000}
+                  onChange={v => preview({ penScaleX: v })}
+                  onCommit={commit}
+                />
               </div>
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Y Scale: {Math.round(lineDraft.penScaleYPercent)}% of width</label>

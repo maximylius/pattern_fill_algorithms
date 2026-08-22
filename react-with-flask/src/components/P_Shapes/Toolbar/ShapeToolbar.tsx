@@ -6,11 +6,13 @@ import { TbGeometry } from 'react-icons/tb';
 import { RxDrawingPin, RxDrawingPinFilled } from 'react-icons/rx';
 import { GiLasso } from 'react-icons/gi';
 import { SiJfrogpipelines } from 'react-icons/si';
-import { MdOutlineAutoDelete, MdPattern } from 'react-icons/md';
+import { MdOutlineAutoDelete, MdPattern, MdFormatColorFill } from 'react-icons/md';
 import { ToolBtn, ToolSep } from './ToolBtn';
-import type { DumbShapeKind, SelectionMode, SvgPolygon, SelectedShapeEntry, ShapesDict } from '../../../types';
+import { useEditorStore } from '../../../stores/editorStore';
+import type { DumbShapeKind, SelectionMode, SvgPolygon, SelectedShapeEntry, ShapesDict, ShapeStyleOverride } from '../../../types';
 import type { LinePenOptions } from '../utils/line-polygon';
 import { normalizeShapePoints } from '../utils/line-polygon';
+import { JoystickSlider } from '../utils/JoystickSlider';
 
 const DUMB_SHAPES: { kind: DumbShapeKind; label: string; icon: React.ReactNode }[] = [
     { kind: 'circle',         label: 'Circle',             icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
@@ -138,6 +140,11 @@ interface ShapeToolbarProps {
      *  Substract is also toggled on. */
     splitPathMode: boolean;
     setSplitPathMode: (v: boolean) => void;
+    /** ROADMAP "Split Path tool: ... two modes": false (default) inserts a new vertex exactly at
+     *  the cut; true snaps to the nearest existing vertex on either side instead, dropping the
+     *  segment between them without adding new vertices. */
+    splitPathSnapToVertices: boolean;
+    setSplitPathSnapToVertices: (v: boolean) => void;
     linePenOptions: LinePenOptions;
     setLinePenOptions: (opts: LinePenOptions) => void;
     shapes: ShapesDict;
@@ -148,6 +155,14 @@ interface ShapeToolbarProps {
     globalDragMode: boolean;
     setGlobalDragMode: (v: boolean) => void;
     vectorPathTool: 'draw-vector-path' | 'vector-path';
+    /** Color Fill tool (ROADMAP) — the paint currently configured in this tool's own
+     *  popover, applied to whatever shape gets clicked next while shapeType === 'color-fill'.
+     *  `color`/`edgecolor` may be `'transparent'` (explicit None, distinct from unset/default). */
+    colorFillPatch: Partial<ShapeStyleOverride>;
+    setColorFillPatch: React.Dispatch<React.SetStateAction<Partial<ShapeStyleOverride>>>;
+    colorFillMenuOpen: boolean;
+    setColorFillMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+    colorFillMenuRef: React.RefObject<HTMLDivElement | null>;
 }
 
 export default function ShapeToolbar({
@@ -172,24 +187,40 @@ export default function ShapeToolbar({
     vertexRemovalRadius, setVertexRemovalRadius,
     substractMode, setSubstractMode,
     splitPathMode, setSplitPathMode,
+    splitPathSnapToVertices, setSplitPathSnapToVertices,
     linePenOptions, setLinePenOptions,
     shapes,
     autoMergeOnDraw, setAutoMergeOnDraw,
     globalDragMode, setGlobalDragMode,
     vectorPathTool,
+    colorFillPatch, setColorFillPatch,
+    colorFillMenuOpen, setColorFillMenuOpen, colorFillMenuRef,
 }: ShapeToolbarProps) {
+    // Roadmap ask: highlight the Pan tool while a middle-mouse-button pan is in progress, even if
+    // some other tool is actually selected (usePanZoom.ts's `isPanning` covers exactly that
+    // temporary-pan case, alongside the persistent "Pan tool actually selected" case below).
+    const isPanning = useEditorStore(s => s.isPanning);
+    const colorFillActive = shapeType === 'color-fill';
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
-    const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection';
+    const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection'
+        || shapeType === 'click-freehand-selection' || shapeType === 'click-rectangle-selection';
     const clickOnlyActive = shapeType === 'click-only-selection';
     const outlineActive = shapeType === 'freehand' || shapeType === 'click-poly';
     const brushActive = shapeType === 'draw-brush' || shapeType === 'click-brush';
     const endingClickOutline = shapeType === 'click-poly' && !!currentShape;
     const endingClickBrush = shapeType === 'click-brush' && !!currentShape;
+    // ROADMAP item 10 (toolbox reorg): "ModeTools grouped below SimpleShape, greyed out unless a
+    // Draw tool is selected (Split Path greyed out unless VectorPath is selected)." Draw = Outline
+    // + Brush + Vector Path + Simple Shape (dumb shapes); ModeTool = Add/Substract/Erase/Split,
+    // Auto-merge, Drag-vs-click mode.
+    const vectorPathActive = (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && !splitPathMode;
+    const splitPathActive = (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && splitPathMode;
+    const isDrawToolActive = outlineActive || brushActive || vectorPathActive || splitPathActive || dumbActive;
 
     return (
         <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" style={{ width: '2.75rem', flexShrink: 0 }}>
 
-            <ToolBtn tip="Pan" testId="tool-pan" active={shapeType === 'pan'} onClick={() => setShapeType('pan')}>
+            <ToolBtn tip="Pan" testId="tool-pan" active={shapeType === 'pan' || isPanning} onClick={() => setShapeType('pan')}>
                 <MdPanTool />
             </ToolBtn>
 
@@ -207,7 +238,7 @@ export default function ShapeToolbar({
                         {selectionTool === 'freehand-selection' ? 'Select (Freehand)' : 'Select (Rectangle)'} · {selectionMode}
                     </Tooltip>
                 }>
-                    <Button variant="link" onClick={() => setShapeType(selectionTool)}
+                    <Button variant="link" onClick={() => setShapeType(globalDragMode ? selectionTool : `click-${selectionTool}`)}
                         onContextMenu={e => { e.preventDefault(); setSelectionMenuOpen(v => !v); }} data-testid="tool-select" style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -226,7 +257,7 @@ export default function ShapeToolbar({
                             { kind: 'freehand-selection' as const,   label: 'Freehand',  icon: <GiLasso /> },
                         ]).map(({ kind, label, icon }) => (
                             <button key={kind}
-                                onClick={() => { setSelectionTool(kind); setShapeType(kind); setSelectionMenuOpen(false); }}
+                                onClick={() => { setSelectionTool(kind); setShapeType(globalDragMode ? kind : `click-${kind}`); setSelectionMenuOpen(false); }}
                                 style={menuItemStyle(selectionTool === kind)}>
                                 <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span>
                                 {label}
@@ -237,12 +268,58 @@ export default function ShapeToolbar({
                             Selection Mode
                         </div>
                         {(['touched', 'contained', 'majority'] as SelectionMode[]).map(mode => (
-                            <button key={mode} onClick={() => { setSelectionMode(mode); setShapeType(selectionTool); setSelectionMenuOpen(false); }}
+                            <button key={mode} onClick={() => { setSelectionMode(mode); setShapeType(globalDragMode ? selectionTool : `click-${selectionTool}`); setSelectionMenuOpen(false); }}
                                 style={menuItemStyle(selectionMode === mode)}>
                                 <span style={{ fontSize: '1rem', lineHeight: 1 }}>{SELECTION_MODE_ICONS[mode]}</span>
                                 <span style={{ textTransform: 'capitalize' }}>{mode}</span>
                             </button>
                         ))}
+                    </div>
+                )}
+            </div>
+
+            {/* Color Fill tool (ROADMAP): click activates paint mode with the color(s)
+                configured in this popover; clicking a shape on canvas or in the Shapes List
+                then applies that fill/border to it (P_Shapes.tsx's delegated click handler and
+                ShapesList's onSelectShape both branch on shapeType === 'color-fill'). Right-click
+                (like the other split buttons) opens the popover without changing tools, so the
+                color can be configured before switching into paint mode. */}
+            <div ref={colorFillMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
+                <OverlayTrigger placement="right" overlay={<Tooltip>Color Fill</Tooltip>}>
+                    <Button variant="link" onClick={() => setShapeType('color-fill')}
+                        onContextMenu={e => { e.preventDefault(); setColorFillMenuOpen(v => !v); }} data-testid="tool-color-fill" style={{
+                        flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                        color: colorFillActive ? '#0d6efd' : '#555',
+                        background: colorFillActive ? 'rgba(13,110,253,0.12)' : 'transparent',
+                    }}>
+                        <MdFormatColorFill />
+                    </Button>
+                </OverlayTrigger>
+                <button onClick={() => setColorFillMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                {colorFillMenuOpen && (
+                    <div style={{ ...dropdownStyle, padding: '8px', width: '11rem' }}>
+                        {([
+                            { key: 'color' as const, label: 'Fill' },
+                            { key: 'edgecolor' as const, label: 'Border' },
+                        ]).map(({ key, label }) => {
+                            const val = colorFillPatch[key];
+                            return (
+                                <div key={key} className="d-flex align-items-center gap-1 mb-1">
+                                    <span style={{ fontSize: '0.72rem', color: '#555', width: '2.6rem', flexShrink: 0 }}>{label}</span>
+                                    <input type="color" value={val && val !== 'transparent' ? val : '#000000'}
+                                        onChange={e => setColorFillPatch(p => ({ ...p, [key]: e.target.value }))}
+                                        style={{ width: '1.6rem', height: '1.4rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px', flexShrink: 0 }} />
+                                    <Button size="sm" variant={val === 'transparent' ? 'secondary' : 'outline-secondary'}
+                                        style={{ padding: '0 5px', fontSize: '0.6rem', flexShrink: 0 }}
+                                        onClick={() => setColorFillPatch(p => ({ ...p, [key]: 'transparent' }))}>None</Button>
+                                </div>
+                            );
+                        })}
+                        <div style={{ fontSize: '0.62rem', color: '#888', marginTop: '2px' }}>
+                            Click a shape (canvas or list) to paint it. None = transparent.
+                        </div>
                     </div>
                 )}
             </div>
@@ -295,11 +372,14 @@ export default function ShapeToolbar({
                         <div style={{ fontSize: '0.68rem', color: '#888' }}>Draw/Click mode is now set via the toggle at the bottom of the toolbar.</div>
                         <hr style={{ margin: '2px 0', opacity: 0.2 }} />
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Width (px)</label>
-                                <input type="range" min="1" max="200" value={linePenOptions.penScaleX}
-                                    onChange={e => setLinePenOptions({ ...linePenOptions, penScaleX: Number(e.target.value) })}
-                                    style={{ width: '100%' }} />
-                                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{linePenOptions.penScaleX}px</div>
+                                <JoystickSlider
+                                    label="Width (px)"
+                                    unit="px"
+                                    value={linePenOptions.penScaleX}
+                                    min={0.1}
+                                    max={5000}
+                                    onChange={v => setLinePenOptions({ ...linePenOptions, penScaleX: v })}
+                                />
 
                                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Tip Shape</label>
                                 <select
@@ -481,9 +561,36 @@ export default function ShapeToolbar({
                 )}
             </div>
 
-            <ToolBtn tip="Vector Path (1D line)" active={shapeType === 'vector-path' || shapeType === 'draw-vector-path'} onClick={() => setShapeType(vectorPathTool)} testId="tool-vector-path">
+            <ToolBtn tip="Vector Path (1D line)" active={(shapeType === 'vector-path' || shapeType === 'draw-vector-path') && !splitPathMode}
+                onClick={() => { setSplitPathMode(false); setShapeType(vectorPathTool); }} testId="tool-vector-path">
                 <MdShowChart />
             </ToolBtn>
+
+            {/* Split Path -- its own dedicated tool (ROADMAP ask), not a modifier you
+                had to separately toggle on top of the Vector Path tool. One click both switches
+                to Vector Path's drawing interaction (respecting the current drag/click mode, same
+                as the plain Vector Path button) AND turns splitPathMode on, so drawing a path
+                immediately splits whatever it crosses -- no second step. Selecting the plain
+                Vector Path button (or any other tool) turns this back off, see the
+                shapeType-driven reset effect in P_Shapes.tsx. */}
+            <ToolBtn tip={`Split Path${splitPathMode ? ' (on)' : ''}`} active={splitPathActive}
+                disabled={!vectorPathActive && !splitPathActive}
+                onClick={() => { setSplitPathMode(true); setShapeType(vectorPathTool); }} testId="tool-split-path">
+                <MdCallSplit />
+            </ToolBtn>
+            {/* Split Path's own sub-mode toggle (ROADMAP: "adjustable into two modes") -- only
+                relevant while Split Path itself is active. Precise (default): inserts a new vertex
+                exactly at the cut. Snap-to-vertices: drops the segment between the nearest
+                existing vertex on either side instead, no new vertices added. */}
+            {splitPathMode && (
+                <ToolBtn
+                    tip={splitPathSnapToVertices ? 'Split Path: snap to nearest vertices (no new vertices)' : 'Split Path: precise cut (inserts a new vertex)'}
+                    active={splitPathSnapToVertices}
+                    onClick={() => setSplitPathSnapToVertices(!splitPathSnapToVertices)}
+                    testId="tool-split-path-snap">
+                    <TbGeometry />
+                </ToolBtn>
+            )}
 
             {/* Dumb Shape split button */}
             <div ref={dumbShapeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
@@ -524,44 +631,51 @@ export default function ShapeToolbar({
             </div>
 
 
-            {/* Add / Substract / Erase / Split Path — a single grouped mode control (Erase used to
-                be a fully separate toolbar tool with its own split-button dropdown; grouped here
-                since all four describe what a draw/click gesture does to existing geometry, per
-                your ask). Add/Substract only ever toggle the substractMode flag that the active
-                drawing tool already checks; picking Erase actually switches shapeType to
-                'eraser'. Picking Add/Substract while erasing also exits eraser mode back to a
-                plain drawing tool (freehand), since neither makes sense while erasing.
-                Split Path is its own dedicated toggle (not a variant of Substract, per the
-                roadmap ask): when on, finalizing a Vector Path always runs the split operation
-                against every shape it crosses, regardless of the Substract toggle's own state.
-                Unlike Add/Substract/Erase it doesn't change shapeType -- it's an independent
-                modifier flag layered on top of whichever drawing tool is active, so it stays
-                highlighted alongside Add or Substract rather than replacing them. */}
+            {/* Add / Substract / Erase — a single grouped mode control (Erase used to be a fully
+                separate toolbar tool with its own split-button dropdown; grouped here since all
+                three describe what a draw/click gesture does to existing geometry, per your ask).
+                Add/Substract only ever toggle the substractMode flag that the active drawing tool
+                already checks; picking Erase actually switches shapeType to 'eraser'. Picking
+                Add/Substract while erasing also exits eraser mode back to a plain drawing tool
+                (freehand), since neither makes sense while erasing.
+                Split Path used to live here as a 4th stacked modifier toggle -- moved out to its
+                own dedicated ToolBtn next to Vector Path above (ROADMAP: "Split Path as
+                its own dedicated tool ... not a modifier on the Vector Path tool"), since it only
+                ever did anything while ALSO on the Vector Path tool, i.e. it was never really
+                independent of Add/Substract/Erase's "what tool are you even using" question the
+                way those three genuinely are. */}
             <div style={{ position: 'relative', width: '2.25rem' }}>
                 {/* Stacked vertically (not side-by-side) so the group stays within the same
                     2.25rem width every other toolbar slot uses — 4 icons in a row would have
                     overflowed the narrow toolbar column and overlapped the main content area. */}
                 <div style={{ display: 'flex', flexDirection: 'column', border: '1px solid #dee2e6', borderRadius: '4px', overflow: 'hidden' }}>
+                    {/* Add/Substract are pure modifier flags the active DRAW tool's finish handler
+                        consults -- greyed out with no draw tool active (ROADMAP item 10). Erase
+                        below is its own tool switch (like Brush/Outline), not gated the same way,
+                        or the group would grey itself out the instant Erase gets picked, trapping
+                        the user with no way to click back to Add/Substract. */}
                     <OverlayTrigger placement="right" overlay={<Tooltip>Add</Tooltip>}>
                         <button data-testid="tool-mode-add"
-                            onClick={() => { setSubstractMode(false); if (shapeType === 'eraser') setShapeType('freehand'); }}
+                            onClick={() => { if (!isDrawToolActive) return; setSubstractMode(false); if (shapeType === 'eraser') setShapeType('freehand'); }}
                             style={{
                                 width: '100%', height: '1.1rem', border: 'none', padding: 0,
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
                                 color: (!substractMode && shapeType !== 'eraser') ? '#28a745' : '#888',
                                 background: (!substractMode && shapeType !== 'eraser') ? 'rgba(40,167,69,0.12)' : 'transparent',
+                                opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
                             }}>
                             <MdAdd />
                         </button>
                     </OverlayTrigger>
                     <OverlayTrigger placement="right" overlay={<Tooltip>Substract</Tooltip>}>
                         <button data-testid="tool-mode-substract"
-                            onClick={() => { setSubstractMode(true); if (shapeType === 'eraser') setShapeType('freehand'); }}
+                            onClick={() => { if (!isDrawToolActive) return; setSubstractMode(true); if (shapeType === 'eraser') setShapeType('freehand'); }}
                             style={{
                                 width: '100%', height: '1.1rem', border: 'none', padding: 0, borderTop: '1px solid #dee2e6',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
                                 color: (substractMode && shapeType !== 'eraser') ? '#dc3545' : '#888',
                                 background: (substractMode && shapeType !== 'eraser') ? 'rgba(220,53,69,0.12)' : 'transparent',
+                                opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
                             }}>
                             <MdRemove />
                         </button>
@@ -576,18 +690,6 @@ export default function ShapeToolbar({
                                 background: shapeType === 'eraser' ? 'rgba(13,110,253,0.12)' : 'transparent',
                             }}>
                             <MdOutlineAutoDelete />
-                        </button>
-                    </OverlayTrigger>
-                    <OverlayTrigger placement="right" overlay={<Tooltip>Split Path{splitPathMode ? ' (on)' : ''}</Tooltip>}>
-                        <button data-testid="tool-mode-split-path"
-                            onClick={() => setSplitPathMode(!splitPathMode)}
-                            style={{
-                                width: '100%', height: '1.1rem', border: 'none', padding: 0, borderTop: '1px solid #dee2e6',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
-                                color: splitPathMode ? '#6f42c1' : '#888',
-                                background: splitPathMode ? 'rgba(111,66,193,0.12)' : 'transparent',
-                            }}>
-                            <MdCallSplit />
                         </button>
                     </OverlayTrigger>
                 </div>
@@ -631,6 +733,47 @@ export default function ShapeToolbar({
                     </div>
                 )}
             </div>
+
+            {/* Auto-merge toggle — only ever consulted by the "add shapes" drawing-tool finish
+                handlers (createShapes' allowAutoMerge param), never substract/erase/paste. Moved
+                up next to Add/Substract/Erase/Split (ROADMAP item 10: all ModeTools grouped in
+                one place, below SimpleShape, greyed out unless a Draw tool is selected). */}
+            <OverlayTrigger placement="right" overlay={<Tooltip>Auto-merge shapes {autoMergeOnDraw ? '(on)' : '(off)'}</Tooltip>}>
+                <button data-testid="tool-auto-merge"
+                    onClick={() => { if (isDrawToolActive) setAutoMergeOnDraw(!autoMergeOnDraw); }}
+                    style={{
+                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
+                        color: autoMergeOnDraw ? '#0d6efd' : '#555',
+                        background: autoMergeOnDraw ? 'rgba(13,110,253,0.12)' : 'transparent',
+                        opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
+                    }}>
+                    <svg viewBox="0 0 16 16" width="1.1em" height="1.1em" style={{ display: 'inline-block' }}>
+                        <circle cx="6" cy="8" r="5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                        <circle cx="10" cy="8" r="5" fill="currentColor" fillOpacity="0.25" stroke="currentColor" strokeWidth="1.2" />
+                    </svg>
+                </button>
+            </OverlayTrigger>
+
+            {/* Global Drag/Click-mode toggle — controls every tool that supports both
+                interaction styles (currently Outline + Line/Brush; see globalDragMode in
+                P_Shapes.tsx). Replaces the old per-tool right-click submenu toggle. Default is
+                Drag mode. A single icon button (not the two-option DragClickToggle row — that
+                control is sized for a wide dropdown, too cramped for this narrow vertical
+                toolbar) that flips mode on click and shows which mode is active via its icon.
+                Moved up next to Add/Substract/Erase/Split/Auto-merge (ROADMAP item 10). */}
+            <OverlayTrigger placement="right" overlay={<Tooltip>Drawing mode: {globalDragMode ? 'Drag' : 'Click'} (click to switch)</Tooltip>}>
+                <button data-testid="tool-drag-click-mode"
+                    onClick={() => { if (isDrawToolActive) setGlobalDragMode(!globalDragMode); }}
+                    style={{
+                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
+                        color: '#0d6efd', background: 'rgba(13,110,253,0.12)',
+                        opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
+                    }}>
+                    {globalDragMode ? <FaPaintBrush /> : <RxDrawingPin />}
+                </button>
+            </OverlayTrigger>
 
             <ToolSep />
 
@@ -697,46 +840,6 @@ export default function ShapeToolbar({
                 onClick={() => setActiveTab('pattern')}>
                 <MdPattern />
             </ToolBtn>
-
-            <ToolSep />
-
-            {/* Auto-merge toggle — only ever consulted by the "add shapes" drawing-tool finish
-                handlers (createShapes' allowAutoMerge param), never substract/erase/paste. */}
-            <OverlayTrigger placement="right" overlay={<Tooltip>Auto-merge shapes {autoMergeOnDraw ? '(on)' : '(off)'}</Tooltip>}>
-                <button data-testid="tool-auto-merge"
-                    onClick={() => setAutoMergeOnDraw(!autoMergeOnDraw)}
-                    style={{
-                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
-                        color: autoMergeOnDraw ? '#0d6efd' : '#555',
-                        background: autoMergeOnDraw ? 'rgba(13,110,253,0.12)' : 'transparent',
-                    }}>
-                    <svg viewBox="0 0 16 16" width="1.1em" height="1.1em" style={{ display: 'inline-block' }}>
-                        <circle cx="6" cy="8" r="5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-                        <circle cx="10" cy="8" r="5" fill="currentColor" fillOpacity="0.25" stroke="currentColor" strokeWidth="1.2" />
-                    </svg>
-                </button>
-            </OverlayTrigger>
-
-            <ToolSep />
-
-            {/* Global Drag/Click-mode toggle — controls every tool that supports both
-                interaction styles (currently Outline + Line/Brush; see globalDragMode in
-                P_Shapes.tsx). Replaces the old per-tool right-click submenu toggle. Default is
-                Drag mode. A single icon button (not the two-option DragClickToggle row — that
-                control is sized for a wide dropdown, too cramped for this narrow vertical
-                toolbar) that flips mode on click and shows which mode is active via its icon. */}
-            <OverlayTrigger placement="right" overlay={<Tooltip>Drawing mode: {globalDragMode ? 'Drag' : 'Click'} (click to switch)</Tooltip>}>
-                <button data-testid="tool-drag-click-mode"
-                    onClick={() => setGlobalDragMode(!globalDragMode)}
-                    style={{
-                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
-                        color: '#0d6efd', background: 'rgba(13,110,253,0.12)',
-                    }}>
-                    {globalDragMode ? <FaPaintBrush /> : <RxDrawingPin />}
-                </button>
-            </OverlayTrigger>
 
         </div>
     );

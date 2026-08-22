@@ -2,10 +2,10 @@ import { useState, useEffect, useRef, useCallback, useContext, useMemo } from 'r
 import { cachedFetch } from '../../../apiCache';
 import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { TbGeometry } from 'react-icons/tb';
-import { MdBookmarkAdd } from 'react-icons/md';
+import { MdBookmarkAdd, MdLock, MdLockOpen } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
 import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, NumericInput, TooltipLabel, SimpleInput } from './ParameterRenderer';
-import { prepareArgsForApi, isRandomizerValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
+import { prepareArgsForApi, isRandomizerValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
 import { ReactivePicker } from '../ParamValueEditors/ReactivePicker';
 import { ReactiveLayersContext, type LayerOption } from '../../../reactiveHelpers';
 import ParamEditorModal from '../ParamValueEditors/ParamEditorModal';
@@ -14,6 +14,7 @@ import { isCalculationValue, type CalculationValue } from '../../../calcHelpers'
 import { ConfigStoreContext, type ConfigStore, type ConfigValue } from '../../../configStoreHelpers';
 import { nextShapeLabel } from '../../../utils/shapeLabels';
 import { extractApiErrorMessage } from '../../../utils/apiError';
+import { useDebouncedFetch } from '../ParamValueEditors/useDebouncedFetch';
 
 export type ShapeParams = ParamInfo[];
 export type SmartShapesData = Record<string, ShapeParams>;
@@ -335,18 +336,22 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
 
 // Fallback used while /api/load-interface/wiggle-params is still loading
 const WIGGLE_FALLBACK: ShapeParams = [
-    { name: 'max_angle',      default: [30],   type: 'list', element_type: 'float' },
-    { name: 'step_constrain', default: [15],   type: 'list', element_type: 'float' },
-    { name: 'noise_points',   default: [20],   type: 'list', element_type: 'int'   },
-    { name: 'smoothing',      default: [true], type: 'list', element_type: 'bool'  },
-    { name: 'seed',           default: [null], type: 'list', element_type: 'int'   },
-    { name: 'max_dist',       default: [null], type: 'list', element_type: 'float' },
+    { name: 'amplitude',          default: [0.05],       type: 'list', element_type: 'float'  },
+    { name: 'frequency',          default: [0.2],        type: 'list', element_type: 'float'  },
+    { name: 'noise_style',        default: ['organic'],  type: 'list', element_type: 'str', element_options: ['organic', 'jagged'] },
+    { name: 'smoothness',         default: [0.1],        type: 'list', element_type: 'float'  },
+    { name: 'anchor_strictness',  default: [0.5],        type: 'list', element_type: 'float'  },
+    { name: 'seed',               default: [null],       type: 'list', element_type: 'int'    },
 ];
 
 // ---------------------------------------------------------------------------
-// WiggleEditor — special composite for wiggle_args
+// WiggleEditor — special composite for edge_wiggle / ring_wiggle (dict-of-lists,
+// fed through make_artistic_curve_param_variants on the backend — one value per
+// edge/ring, cycled)
 // ---------------------------------------------------------------------------
-function WiggleEditor({ value, onChange, wiggleDefaults, randomizersData }: {
+function WiggleEditor({ label, id, value, onChange, wiggleDefaults, randomizersData }: {
+    label: string;
+    id: string;
     value: unknown;
     onChange: (v: unknown) => void;
     wiggleDefaults: ShapeParams;
@@ -354,13 +359,18 @@ function WiggleEditor({ value, onChange, wiggleDefaults, randomizersData }: {
 }) {
     const defs = wiggleDefaults.length > 0 ? wiggleDefaults : WIGGLE_FALLBACK;
 
-    // Enabled when value is a non-array object (dict); disabled when [] or absent
-    const isEnabled = typeof value === 'object' && value !== null && !Array.isArray(value);
+    // Enabled when value is a non-empty, non-array object (dict); disabled when [], {}, or absent
+    // — the backend's own default is {} (not []) for these dict params, so an empty object must
+    // read as "off", not "on".
+    const isEnabled = typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length > 0;
     const dict = (isEnabled ? value : {}) as Record<string, unknown[]>;
 
     const getParamList = (p: ParamInfo): unknown[] => {
         const v = dict[p.name];
-        if (Array.isArray(v) && v.length > 0) return v;
+        // An explicit [] (user removed the last chip) is a legitimate state, not "unset" — only
+        // fall back to the param default when the key is genuinely absent from the dict, matching
+        // the plain ListEditor's own "don't force it back to non-empty" convention.
+        if (Array.isArray(v)) return v;
         return Array.isArray(p.default) ? p.default as unknown[] : [p.default];
     };
 
@@ -374,9 +384,9 @@ function WiggleEditor({ value, onChange, wiggleDefaults, randomizersData }: {
 
     return (
         <div>
-            <Form.Check type="switch" id="wiggle-enable" checked={isEnabled}
-                label={<span style={{ fontSize: '0.75rem' }}>wiggle</span>}
-                onChange={e => onChange(e.target.checked ? buildDict() : [])} />
+            <Form.Check type="switch" id={id} checked={isEnabled}
+                label={<span style={{ fontSize: '0.75rem' }}>{label}</span>}
+                onChange={e => onChange(e.target.checked ? buildDict() : {})} />
             {isEnabled && defs.map(p => (
                 <div key={p.name} className="d-flex align-items-center gap-2 mb-1 mt-1">
                     {p.description ? (
@@ -395,6 +405,90 @@ function WiggleEditor({ value, onChange, wiggleDefaults, randomizersData }: {
                     <ListEditor value={getParamList(p)} onChange={v => handleParamChange(p.name, v as unknown[])} randomizersData={randomizersData} paramName={p.name} paramDefault={p.default} elementType={p.element_type} />
                 </div>
             ))}
+        </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// CutWiggleEditor — special composite for cut_wiggle (flat scalar dict, passed
+// straight to make_artistic_curve on the backend — one value shared by all cuts,
+// not cycled per-element like edge_wiggle/ring_wiggle)
+// ---------------------------------------------------------------------------
+function CutWiggleEditor({ value, onChange, wiggleDefaults }: {
+    value: unknown;
+    onChange: (v: unknown) => void;
+    wiggleDefaults: ShapeParams;
+}) {
+    const defs = wiggleDefaults.length > 0 ? wiggleDefaults : WIGGLE_FALLBACK;
+
+    // Same {} vs {}-empty-means-off distinction as WiggleEditor above.
+    const isEnabled = typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length > 0;
+    const dict = (isEnabled ? value : {}) as Record<string, unknown>;
+
+    const scalarDefault = (p: ParamInfo): unknown =>
+        Array.isArray(p.default) ? p.default[0] : p.default;
+
+    const getScalar = (p: ParamInfo): unknown =>
+        p.name in dict ? dict[p.name] : scalarDefault(p);
+
+    const buildDict = () => Object.fromEntries(defs.map(p => [p.name, scalarDefault(p)]));
+
+    const handleParamChange = (name: string, v: unknown) => onChange({ ...dict, [name]: v });
+
+    const labelStyle: React.CSSProperties = { minWidth: '5.5rem', fontSize: '0.72rem' };
+    const bs: React.CSSProperties = { fontSize: '0.55rem', verticalAlign: 'middle', marginLeft: '3px' };
+
+    return (
+        <div>
+            <Form.Check type="switch" id="cut_wiggle-enable" checked={isEnabled}
+                label={<span style={{ fontSize: '0.75rem' }}>cut_wiggle</span>}
+                onChange={e => onChange(e.target.checked ? buildDict() : {})} />
+            {isEnabled && defs.map(p => {
+                const elType = p.element_type ?? 'float';
+                const current = getScalar(p);
+                let input: React.ReactNode;
+                if ((p.element_options?.length ?? 0) > 0) {
+                    const opts = p.element_options as (string | number)[];
+                    input = (
+                        <Form.Select size="sm" value={String(current)}
+                            onChange={e => {
+                                const raw = e.target.value;
+                                const matched = opts.find(o => String(o) === raw);
+                                handleParamChange(p.name, matched !== undefined ? matched : raw);
+                            }}>
+                            {opts.map(o => <option key={String(o)} value={String(o)}>{String(o)}</option>)}
+                        </Form.Select>
+                    );
+                } else if (elType === 'bool') {
+                    input = <Form.Check type="switch" id={`cut-wiggle-${p.name}`} checked={!!current}
+                        onChange={e => handleParamChange(p.name, e.target.checked)} />;
+                } else if (elType === 'int' || elType === 'float') {
+                    input = <NumericInput value={current} onChange={v => handleParamChange(p.name, v)}
+                        isFloat={elType === 'float'} defaultValue={typeof scalarDefault(p) === 'number' ? scalarDefault(p) as number : null}
+                        allowNull={p.name === 'seed'} />;
+                } else {
+                    input = <Form.Control size="sm" type="text" value={current as string ?? ''}
+                        onChange={e => handleParamChange(p.name, e.target.value)} />;
+                }
+                return (
+                    <div key={p.name} className="d-flex align-items-center gap-2 mb-1 mt-1">
+                        {p.description ? (
+                            <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>{p.description}</Tooltip>}>
+                                <span style={{ ...labelStyle, cursor: 'help', textDecorationLine: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '2px' }}>
+                                    {p.name}
+                                    <Badge bg="secondary" style={bs}>{elType}</Badge>
+                                </span>
+                            </OverlayTrigger>
+                        ) : (
+                            <span style={labelStyle}>
+                                {p.name}
+                                <Badge bg="secondary" style={bs}>{elType}</Badge>
+                            </span>
+                        )}
+                        <div className="flex-grow-1">{input}</div>
+                    </div>
+                );
+            })}
         </div>
     );
 }
@@ -514,7 +608,9 @@ function renderInput(
     wiggleDefaults: ShapeParams,
     moduleName?: string,
 ) {
-    if (key === 'wiggle_args') return <WiggleEditor value={val} onChange={onChange} wiggleDefaults={wiggleDefaults} randomizersData={randomizersData} />;
+    if (key === 'edge_wiggle' || key === 'ring_wiggle')
+        return <WiggleEditor label={key} id={`${key}-enable`} value={val} onChange={onChange} wiggleDefaults={wiggleDefaults} randomizersData={randomizersData} />;
+    if (key === 'cut_wiggle') return <CutWiggleEditor value={val} onChange={onChange} wiggleDefaults={wiggleDefaults} />;
 
     // List inputs: static mode shows ListEditor with per-element randomizer support;
     // random mode replaces the whole list with a single randomizer.
@@ -608,7 +704,12 @@ function computeInvalidParams(
 type SmartShapeFormProps = {
     onClose?: () => void;
     onPreviewUpdate: (polygons: number[][][][]) => void;
-    onInsert: (polygons: number[][][][], label: string, dumb?: boolean, shapeName?: string, args?: Record<string, unknown>) => void;
+    /** `keepPartsSeparate` (ROADMAP: "by default any multipolygon shall be inserted... as a
+     *  single path object unless the unlock symbol is activated") -- true reproduces the old
+     *  always-group-multi-part-results behavior (each disjoint part its own selectable/
+     *  ungroupable sub-path); false (the new default) always inserts as one combined path
+     *  regardless of part count, matching how `updateSmartShape` already behaved unconditionally. */
+    onInsert: (polygons: number[][][][], label: string, dumb?: boolean, shapeName?: string, args?: Record<string, unknown>, keepPartsSeparate?: boolean) => void;
     existingLabels?: string[];
     /** Pre-select this shape on mount */
     initialShapeName?: string;
@@ -662,13 +763,18 @@ export type OffsetMarker = {
      *  show the ring borders funneling toward it live while it's being dragged. */
     ringFractions?: number[];
     rOuter?: number;
+    /** Drag handler for the offset-marker-composite center-dots along the anchor→concentric_offset
+     *  axis (ROADMAP) — only set on the 'concentric_offset' marker alongside
+     *  ringFractions/rOuter above. `i` is the ring's index into ringFractions; (mouseX, mouseY)
+     *  are the raw (unprojected) canvas-space mouse position, projected onto the axis internally. */
+    onDragRing?: (i: number, mouseX: number, mouseY: number, startMouseX?: number, startMouseY?: number) => void;
 };
 
 /** One draggable cut-line handle (ROADMAP 0.3 — interactive CircleSegment cut editing). Modeled
  *  directly on circle_segments.py's own math: each boundary in `cuts` (sorted descending, same
  *  as the backend's `c_sorted`) is a line at signed offset p=(v*2-1)*radius from the shape's true
  *  center, in a frame rotated by that cut's own angle (from `cut_angles`, cycled/exploded to one
- *  entry per boundary) plus the shape's `slice_angle`. `index` is the position within that sorted
+ *  entry per boundary) plus the shape's `cut_axis`. `index` is the position within that sorted
  *  order — cut_angles is indexed the same way by the backend, so writes must target this index,
  *  not the boundary's position in the raw (unsorted) `cuts` array. Approximate for shapes with a
  *  large concentric_offset or a non-zero apply_geom_transforms rotation/scale/skew (those further
@@ -680,13 +786,17 @@ export type CutMarker = {
     index: number;
     /** Line endpoints (absolute SVG coords) on the outer boundary circle — dragging either one
      *  rotates the cut (changes its individual cut_angle, "exploding" cut_angles to a full
-     *  per-cut list per the ROADMAP spec). */
+     *  per-cut list per the ROADMAP spec) while keeping the OTHER endpoint fixed in place (ROADMAP:
+     *  "when dragging an endpoint the other endpoint shall stay fixed"), which also shifts the
+     *  cut's `cuts` fraction as a side effect (a fixed-endpoint rotation isn't a pure rotation
+     *  around center) — `onDragAngle` commits both in one step. */
     x1: number; y1: number;
     x2: number; y2: number;
     /** Midpoint (absolute SVG coords) — dragging it shifts the cut along its own axis (changes
      *  its `cuts` fraction), independent of the two endpoint handles. */
     mx: number; my: number;
-    onDragAngle: (canvasX: number, canvasY: number) => void;
+    /** `endpointIndex` 0 = dragging (x1,y1) with (x2,y2) held fixed; 1 = the reverse. */
+    onDragAngle: (canvasX: number, canvasY: number, endpointIndex: 0 | 1) => void;
     onDragPosition: (canvasX: number, canvasY: number) => void;
 };
 
@@ -737,7 +847,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [offsetPickPending, setOffsetPickPending] = useState<string | null>(null);
 
     const containerRef = useRef<HTMLDivElement>(null);
-    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const onPreviewUpdateRef = useRef(onPreviewUpdate);
     const argsRef = useRef(args);
     const selectedShapeRef = useRef(selectedShape);
@@ -751,14 +860,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const onInsertRef = useRef(onInsert);
     useEffect(() => { modeRef.current = mode; }, [mode]);
     useEffect(() => { onInsertRef.current = onInsert; }, [onInsert]);
-    /** AbortController for any in-flight preview fetch */
-    const previewAbortRef = useRef<AbortController | null>(null);
-    /** Cache key (serialised body) of the last completed preview */
-    const lastPreviewKeyRef = useRef<string | null>(null);
-    /** Result from the last completed preview */
-    const lastPreviewResultRef = useRef<{ polygons: number[][][][]; realizations: Record<string, unknown> } | null>(null);
-    /** Currently in-flight promise — shared if same key fires twice during debounce */
-    const inFlightPreviewRef = useRef<{ key: string; promise: Promise<{ polygons: number[][][][]; realizations: Record<string, unknown> } | null> } | null>(null);
+    const debouncedFetch = useDebouncedFetch<{ polygons: number[][][][]; realizations: Record<string, unknown> }>();
 
     // Subscribe to linked config updates — propagate new value to all args that share the same __config_id__
     const configStore = useContext(ConfigStoreContext);
@@ -795,9 +897,10 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         });
     }, [configStore.subscribeToUpdate]);
     // Clear the ghost preview on unmount — otherwise a stale preview from the last fetched args
-    // stays visible on the canvas after this panel closes (e.g. Escape, switching tools).
+    // stays visible on the canvas after this panel closes (e.g. Escape, switching tools). The
+    // debounce timer/in-flight abort themselves are cleaned up by useDebouncedFetch's own
+    // unmount effect.
     useEffect(() => () => {
-        if (debounceRef.current) clearTimeout(debounceRef.current);
         onPreviewUpdateRef.current([]);
     }, []);
     useEffect(() => { onPreviewUpdateRef.current = onPreviewUpdate; }, [onPreviewUpdate]);
@@ -853,7 +956,13 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                     return;
                 }
             }
-            const fallback = data['create_circle_sectors'] ? 'create_circle_sectors' : Object.keys(data)[0];
+            // ROADMAP: found live while probing the rings/cuts toggles -- this checked
+            // 'create_circle_sectors' (a function-name key), but get_smart_shapes_function_map()
+            // keys this endpoint's response by DISPLAY name only ('Circle Sectors'), unlike the
+            // lattice map which merges both. The check was always false, so this silently fell
+            // through to Object.keys(data)[0] (whichever key sorts first -- 'Cairo-Pentagon
+            // Lattice'), not the intended default.
+            const fallback = data['Circle Sectors'] ? 'Circle Sectors' : Object.keys(data)[0];
             if (fallback) applySelection(fallback, data);
         };
 
@@ -895,100 +1004,58 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
 
     const fetchPreview = useCallback((shapeName: string, currentArgs: Record<string, unknown>) => {
         if (!shapeName) return;
-        if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(async () => {
-            // Serialise body — key doubles as the fetch body string
-            let key: string;
-            // No separate `scale` field anymore -- SmartShapeForm used to carry its own
-            // [scaleX, scaleY] tuple sent alongside args, which the backend applied as a second,
-            // independent post-generation shapely.affinity.scale() call. That was pure redundancy
-            // with apply_geom_transforms' scale_x/scale_y (which does the same thing, more
-            // flexibly, with a configurable origin, as a real arg synced into the shape's own
-            // data) -- removed per user feedback ("don't want scale twice").
-            const bodyObj = { shape_name: shapeName, args: prepareArgsForApi(currentArgs) };
-            try { key = JSON.stringify(bodyObj); } catch { key = ''; }
-
-            // Auto-apply a freshly resolved preview straight onto the canvas shape when this
-            // panel is editing an already-placed shape ('update' mode) — no more separate
-            // "Update" click. Only fires in update mode; insert mode still requires Insert.
-            const autoCommitIfUpdate = (polygons: number[][][][]) => {
-                if (modeRef.current === 'update' && polygons.length > 0) {
-                    onInsertRef.current(polygons, '', false, shapeName, currentArgs);
-                }
-            };
-
-            // ── Cache hit ─────────────────────────────────────────────────────
-            if (key && key === lastPreviewKeyRef.current && lastPreviewResultRef.current) {
-                const cached = lastPreviewResultRef.current;
-                setCurrentPolygons(cached.polygons);
-                onPreviewUpdateRef.current(cached.polygons);
-                autoCommitIfUpdate(cached.polygons);
-                return;
+        // Auto-apply a freshly resolved preview straight onto the canvas shape when this panel is
+        // editing an already-placed shape ('update' mode) — no more separate "Update" click. Only
+        // fires in update mode; insert mode still requires Insert.
+        const autoCommitIfUpdate = (polygons: number[][][][]) => {
+            if (modeRef.current === 'update' && polygons.length > 0) {
+                onInsertRef.current(polygons, '', false, shapeName, currentArgs);
             }
+        };
+        const applyResult = (result: { polygons: number[][][][]; realizations: Record<string, unknown> }) => {
+            setCurrentPolygons(result.polygons);
+            onPreviewUpdateRef.current(result.polygons);
+            if (result.realizations && Object.keys(result.realizations).length > 0)
+                setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
+            autoCommitIfUpdate(result.polygons);
+        };
 
-            // ── In-flight deduplication ───────────────────────────────────────
-            if (key && inFlightPreviewRef.current?.key === key) {
-                setIsLoading(true);
-                try {
-                    const result = await inFlightPreviewRef.current.promise;
-                    if (result) {
-                        setCurrentPolygons(result.polygons);
-                        onPreviewUpdateRef.current(result.polygons);
-                        if (result.realizations && Object.keys(result.realizations).length > 0)
-                            setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
-                        autoCommitIfUpdate(result.polygons);
-                    }
-                } catch { /* aborted */ } finally { setIsLoading(false); }
-                return;
-            }
-
-            // ── New request ───────────────────────────────────────────────────
-            previewAbortRef.current?.abort();
-            const ctrl = new AbortController();
-            previewAbortRef.current = ctrl;
-
-            type PreviewResult = { polygons: number[][][][]; realizations: Record<string, unknown> } | null;
-            const promise: Promise<PreviewResult> = fetch('/api/load-interface/smart-shapes/generate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                signal: ctrl.signal,
-                body: key || JSON.stringify(bodyObj),
-            }).then(async resp => {
-                if (!resp.ok) {
-                    throw new Error(await extractApiErrorMessage(resp));
-                }
-                const data = await resp.json();
-                if (data.error) throw new Error(data.error);
-                if (!data.polygons) return null;
-                return { polygons: data.polygons as number[][][][], realizations: (data.realizations ?? {}) as Record<string, unknown> };
-            }).catch(err => { if (!ctrl.signal.aborted) throw err; return null; });
-
-            if (key) inFlightPreviewRef.current = { key, promise };
-            setIsLoading(true);
-            setError(null);
-
-            try {
-                const result = await promise;
-                if (!ctrl.signal.aborted) {
-                    if (key) {
-                        lastPreviewKeyRef.current = key;
-                        lastPreviewResultRef.current = result;
-                        inFlightPreviewRef.current = null;
-                    }
-                    if (result) {
-                        setCurrentPolygons(result.polygons);
-                        onPreviewUpdateRef.current(result.polygons);
-                        if (result.realizations && Object.keys(result.realizations).length > 0)
-                            setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
-                        autoCommitIfUpdate(result.polygons);
-                    }
-                }
-            } catch (e) {
-                if (!ctrl.signal.aborted) setError(String(e));
-            } finally {
-                if (!ctrl.signal.aborted) setIsLoading(false);
-            }
-        }, 300);
+        debouncedFetch.trigger(
+            () => {
+                // No separate `scale` field anymore -- SmartShapeForm used to carry its own
+                // [scaleX, scaleY] tuple sent alongside args, which the backend applied as a
+                // second, independent post-generation shapely.affinity.scale() call. That was
+                // pure redundancy with apply_geom_transforms' scale_x/scale_y (which does the
+                // same thing, more flexibly, with a configurable origin, as a real arg synced
+                // into the shape's own data) -- removed per user feedback ("don't want scale
+                // twice").
+                const bodyObj = { shape_name: shapeName, args: prepareArgsForApi(currentArgs) };
+                let key: string;
+                try { key = JSON.stringify(bodyObj); } catch { key = ''; }
+                return {
+                    key,
+                    fetch: (signal: AbortSignal) => fetch('/api/load-interface/smart-shapes/generate', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        signal,
+                        body: key || JSON.stringify(bodyObj),
+                    }).then(async resp => {
+                        if (!resp.ok) throw new Error(await extractApiErrorMessage(resp));
+                        const data = await resp.json();
+                        if (data.error) throw new Error(data.error);
+                        if (!data.polygons) return null;
+                        return { polygons: data.polygons as number[][][][], realizations: (data.realizations ?? {}) as Record<string, unknown> };
+                    }),
+                };
+            },
+            {
+                delayMs: 300,
+                onStart: () => { setIsLoading(true); setError(null); },
+                onResult: (result) => { if (result) applyResult(result); },
+                onError: (e) => setError(String(e)),
+                onSettle: () => setIsLoading(false),
+            },
+        );
     }, []);
 
     const applySelection = (name: string, data: SmartShapesData = shapesData, presetArgs?: Record<string, unknown>, presetModes?: Record<string, ParamMode>) => {
@@ -1086,6 +1153,9 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [collapsed, setCollapsed] = useState(false);
     const [transformExpanded, setTransformExpanded] = useState(false);
     const [instanceName, setInstanceName] = useState('');
+    // ROADMAP: "by default any multipolygon shall be inserted... as a single path object unless
+    // the unlock symbol is activated" -- off by default (single combined path).
+    const [keepPartsSeparate, setKeepPartsSeparate] = useState(false);
     const shapeParams = selectedShape ? (shapesData[selectedShape] ?? EMPTY_PARAMS) : EMPTY_PARAMS;
     // Memoized: an unmemoized .filter() here produced a fresh array every render, which fed
     // presentOffsetTriples -> offsetMarkers' useMemo -> onOffsetMarkersChange every render ->
@@ -1115,9 +1185,122 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // shape's own generation params.
     const TRANSFORM_SOLO_NAMES = new Set(['rotation', 'buffer', 'rotation_origin']);
     const hasTransformSection = visibleParams.some(p => TRANSFORM_SOLO_NAMES.has(p.name)) || presentAxisPairs.length > 0;
-    const renderableParams = visibleParams.filter(p =>
+    // avoid_touch only makes sense (and is only shown) once one of the three wiggle toggles is
+    // actually on — with none active there's nothing for it to tame.
+    const WIGGLE_ARG_NAMES = ['edge_wiggle', 'ring_wiggle', 'cut_wiggle'] as const;
+    const isDictNonEmpty = (v: unknown): boolean =>
+        typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length > 0;
+    const anyWiggleActive = WIGGLE_ARG_NAMES.some(name => isDictNonEmpty(args[name]));
+
+    // ROADMAP 87: gate Rings/Cuts each behind their own bool toggle -- off by default for a
+    // fresh shape, but auto-ON for a shape whose rings/cuts already differ from that shape's own
+    // schema default (i.e. was actually configured), so re-opening/editing an already-ring'd or
+    // already-cut shape doesn't hide its own active config. "Off" means truly no effect (`[]`),
+    // not just hiding the row -- turning Rings/Cuts off resets the value to `[]`; turning it back
+    // on seeds a `Seq(0, 1, 5 steps)` chip (a reasonable non-trivial starting config), per your
+    // answer ("implement the bool toggles").
+    const RING_GATED_NAMES = new Set(['rings', 'ring_wiggle']);
+    const CUT_GATED_NAMES = new Set(['cuts', 'cut_angles', 'cut_axis', 'keep_first', 'cut_wiggle']);
+    const hasRingsParam = visibleParams.some(p => p.name === 'rings');
+    const hasCutsParam = visibleParams.some(p => p.name === 'cuts');
+    const ringsDefault = visibleParams.find(p => p.name === 'rings')?.default;
+    const cutsDefault = visibleParams.find(p => p.name === 'cuts')?.default;
+    const [ringsEnabled, setRingsEnabled] = useState(false);
+    const [cutsEnabled, setCutsEnabled] = useState(false);
+    useEffect(() => {
+        if (!hasRingsParam) return;
+        setRingsEnabled(JSON.stringify(args['rings']) !== JSON.stringify(ringsDefault));
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- re-init only when the selected
+        // shape identity changes (same convention as editSmartExpanded's own effect above), not on
+        // every keystroke edit to rings itself.
+    }, [selectedShape]);
+    useEffect(() => {
+        if (!hasCutsParam) return;
+        setCutsEnabled(JSON.stringify(args['cuts']) !== JSON.stringify(cutsDefault));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedShape]);
+    const SEQ_0_1_5: import('../../../parameterHelpers').SeqItem = { __seq__: true, start: 0, stop: 1, num: 5 };
+    // `rings`/`cuts` are list[float] params -- a Seq chip is one ELEMENT of that list (later
+    // expanded to flat floats by flattenListItems/prepareArgsForApi before the API call), not a
+    // bare value on its own; sending the raw SeqItem object directly as the param value skips
+    // that expansion entirely and reaches the backend as an unexpanded dict (confirmed live: a
+    // 500 "'>' not supported between instances of 'str' and 'int'" in circle_sectors.py).
+    const toggleRings = (on: boolean) => {
+        setRingsEnabled(on);
+        handleArgChange('rings', on ? [SEQ_0_1_5] : []);
+    };
+    const toggleCuts = (on: boolean) => {
+        setCutsEnabled(on);
+        handleArgChange('cuts', on ? [SEQ_0_1_5] : []);
+    };
+
+    // ROADMAP 87: Rings/Cuts gated params are no longer interleaved into the flat param list at
+    // all (even when their toggle is on) -- they're rendered as their own nested section directly
+    // under the Rings/Cuts switch instead (see the two dedicated blocks below), so the toggle
+    // reads as a collapsible section heading rather than just conditionally revealing rows that
+    // stay scattered at their normal schema-order position.
+    const baseRenderableParams = visibleParams.filter(p =>
         !offsetTripleParamNames.has(p.name) && !axisPairParamNames.has(p.name) && !TRANSFORM_SOLO_NAMES.has(p.name)
+        && (p.name !== 'avoid_touch' || anyWiggleActive)
+        && !RING_GATED_NAMES.has(p.name)
+        && !CUT_GATED_NAMES.has(p.name)
     );
+    // The three wiggle params live at different spots in the backend's own param order
+    // (cut_wiggle in particular is appended at the very end by the apply_linear_cuts decorator).
+    // Pull them — plus avoid_touch — out and move them, as one contiguous block in a fixed
+    // edge/ring/cut/avoid_touch order, to the very end of the shape's own param list (below every
+    // other generation param, still above the separate collapsed Transform section).
+    const WIGGLE_BLOCK_ORDER = ['edge_wiggle', 'ring_wiggle', 'cut_wiggle', 'avoid_touch'];
+    const wiggleBlockSet = new Set(WIGGLE_BLOCK_ORDER);
+    const rest = baseRenderableParams.filter(p => !wiggleBlockSet.has(p.name));
+    const wiggleBlock = WIGGLE_BLOCK_ORDER
+        .map(name => baseRenderableParams.find(p => p.name === name))
+        .filter((p): p is ParamInfo => p !== undefined);
+    const renderableParams = [...rest, ...wiggleBlock];
+    // Shared by the main param list and the nested Rings/Cuts toggle sections (ROADMAP 87) --
+    // one param row, wiggle params get the no-label full-width treatment, everything else gets
+    // the label/badge/input layout.
+    const renderParamRow = (p: ParamInfo, rowBg: string) => {
+        const mode = modes[p.name] ?? 'static';
+        const isWiggle = p.name === 'edge_wiggle' || p.name === 'ring_wiggle' || p.name === 'cut_wiggle';
+        if (isWiggle) {
+            return (
+                <Form.Group key={p.name} className="mb-0 px-1 py-1" style={{ background: rowBg, borderRadius: '3px' }}>
+                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                </Form.Group>
+            );
+        }
+        return (
+            <Form.Group key={p.name} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
+                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                    {p.description ? (
+                        <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>{p.description}</Tooltip>}>
+                            <span className="text-truncate d-block" style={{ fontSize: '0.75rem', cursor: 'help', textDecorationLine: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '2px' }}>{p.name}</span>
+                        </OverlayTrigger>
+                    ) : (
+                        <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }} title={p.name}>{p.name}</span>
+                    )}
+                    {p.type && (
+                        <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>
+                            {p.type === 'list' && p.element_type ? `list[${p.element_type}]` : p.type}
+                        </Badge>
+                    )}
+                </div>
+                <div className="flex-grow-1 d-flex align-items-center gap-1" style={invalidParams.has(p.name) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
+                    <div className="flex-grow-1">
+                        {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                    </div>
+                    {p.name === 'rotation' && hasRotationOrigin && renderOriginSelect('rotation_origin')}
+                </div>
+            </Form.Group>
+        );
+    };
+    // ROADMAP 87: ordered so `rings`/`cuts` (the primary control) comes first, its own wiggle
+    // last, matching the WIGGLE_BLOCK_ORDER convention used for the main list.
+    const ringGatedParams = ['rings', 'ring_wiggle']
+        .map(name => visibleParams.find(p => p.name === name)).filter((p): p is ParamInfo => p !== undefined);
+    const cutGatedParams = ['cuts', 'cut_angles', 'cut_axis', 'keep_first', 'cut_wiggle']
+        .map(name => visibleParams.find(p => p.name === name)).filter((p): p is ParamInfo => p !== undefined);
     const ORIGIN_OPTIONS = ['center', 'centroid', 'custom'] as const;
     const renderOriginSelect = (key: string) => {
         const raw = args[key];
@@ -1183,9 +1366,62 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const offsetSizeRef = (args['radius'] ?? args['scale']) as unknown;
     const rOuter = typeof offsetSizeRef === 'number' && offsetSizeRef !== 0 ? offsetSizeRef : 1;
 
+    // ROADMAP 86: `rOuter` above is exactly right for anchor/vanishing_point/concentric_offset
+    // ABSOLUTE POSITIONING (ngon.py/circle_*.py literally define those as "factor of scale/radius"
+    // -- do not change those usages). It is NOT the shape's true outer radius for converting a
+    // ring/cut FRACTION (0.0=center, 1.0=edge) into an actual pixel distance -- for circle-family
+    // shapes `radius` legitimately is that distance, but for an n-gon `scale` is not (a default
+    // 4-gon at scale=100 has a true circumradius of ~7.07, a ~14x mismatch), which is exactly why
+    // ring/cut handles land "too far out" there. Rather than re-deriving `ngon.py`'s own
+    // vertex-construction math in JS (side_lengths/angles/equilateral/parallel/parallel all
+    // interact), take the true radius directly from the last real geometry the backend actually
+    // returned: max distance from the anchor to any vertex in `currentPolygons`. This is exactly
+    // right for every shape (circle-family included, where it trivially equals `radius` anyway --
+    // no behavior change there) without needing to know which shape family it is. Falls back to
+    // the old `rOuter` value until the first real geometry arrives, same "approximate during a
+    // live drag, backend always recomputes exactly on commit" convention used elsewhere here.
+    const rTrue = useMemo(() => {
+        if (currentPolygons.length === 0) return rOuter;
+        const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
+        const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
+        const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+        let maxDist = 0;
+        for (const poly of currentPolygons) {
+            for (const ring of poly) {
+                for (const pt of ring) {
+                    const d = Math.hypot(pt[0] - anchorAbsX, pt[1] - anchorAbsY);
+                    if (d > maxDist) maxDist = d;
+                }
+            }
+        }
+        return maxDist > 0 ? maxDist : rOuter;
+    }, [currentPolygons, rOuter, args]);
+
     const updateOffsetFactor = (key: string, relX: number, relY: number) => {
         const xKey = `${key}_x`, yKey = `${key}_y`;
         const newArgs = { ...argsRef.current, [xKey]: relX, [yKey]: relY };
+        setArgs(newArgs);
+        const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+        if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
+    };
+
+    // Shared by ringMarkers' own full-circle drag handles below AND offsetMarkers' draggable
+    // tick-dots (ROADMAP: "the offset-marker-composite center-dot shall become
+    // draggable along the axis between the anchor point and the concentric offset point") --
+    // both write to the same `rings` param at the same flat index, so one commit function keeps
+    // them from drifting apart. Surgical (explodeAndSetListValue), not a full flatten-and-
+    // overwrite: a flat index that came from inside a Sequence chip explodes just that chip into
+    // flat entries; a flat index that came from a plain literal alters it in place, leaving any
+    // OTHER Sequence chips elsewhere in the list untouched (same "similar concept... applied to
+    // the cuts" ask, but for rings -- see commitAngleAndPosition for the cuts side, unchanged by this pass).
+    const commitRingFraction = (flatIndex: number, newFraction: number) => {
+        const ringsRaw = argsRef.current['rings'];
+        const wasScalar = typeof ringsRaw === 'number';
+        const clamped = Math.max(0, Math.min(1, newFraction));
+        const newRings = wasScalar
+            ? clamped
+            : explodeAndSetListValue(Array.isArray(ringsRaw) ? ringsRaw : [], flatIndex, clamped);
+        const newArgs = { ...argsRef.current, rings: newRings };
         setArgs(newArgs);
         const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
         if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
@@ -1211,28 +1447,92 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
         const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
         const ringsArg = args['rings'];
+        // A ring configured via a Sequence chip (e.g. "0 to 1, 3 points") stores that chip as a
+        // SeqItem object inside the array, not a plain number -- the old `typeof v === 'number'`
+        // filter silently dropped those chips instead of expanding them, so a Sequence-configured
+        // `rings` produced zero tick marks/dots while a plain literal-number list worked fine.
+        // flattenListItems (same helper used before sending args to the backend) expands
+        // SeqItem/realized-Randomizer entries into real numbers first.
         const ringFractions = typeof ringsArg === 'number' ? [ringsArg]
-            : Array.isArray(ringsArg) ? ringsArg.filter((v): v is number => typeof v === 'number')
+            : Array.isArray(ringsArg) ? flattenListItems(ringsArg).filter((v): v is number => typeof v === 'number')
             : undefined;
-        return presentOffsetTriples.map(t => {
+        // ROADMAP: concentric_offset's marker/connecting-line/ring-funnel canvas overlay only
+        // makes sense when rings actually exist -- otherwise there's nothing for it to funnel
+        // and the dot/line are just clutter. `ringsEnabled` toggling off already resets
+        // args['rings'] to `[]`, but `ringFractions` (computed from that) is still a truthy
+        // (empty) array, so the old unconditional presentOffsetTriples.map below kept rendering
+        // the marker anyway -- gate on ringsEnabled AND a non-empty ringFractions explicitly.
+        const offsetTriplesForCanvas = presentOffsetTriples.filter(
+            t => t.key !== 'concentric_offset' || (ringsEnabled && ringFractions && ringFractions.length > 0)
+        );
+        const sliceAngleDeg = typeof args['cut_axis'] === 'number' ? args['cut_axis'] as number : 0;
+        // ROADMAP 87: "make the cut-axis endpoint draggable on-canvas" -- cut_axis is the whole
+        // cut assembly's own shared rotation (on top of each individual cut's own cut_angles
+        // entry, see CutMarker above), so it isn't one of the x/y-factor OFFSET_TRIPLES -- modeled
+        // here as one more point on the same anchor-pivoted circle at radius rOuter, angle
+        // cut_axis (degrees). Dragging recomputes the angle via atan2 around the anchor (the same
+        // pivot CutMarker's own `rot()` uses) and writes `cut_axis` directly.
+        const cutAxisMarker: OffsetMarker[] = (hasCutsParam && cutsEnabled) ? [{
+            key: 'cut_axis',
+            label: 'Cut Axis',
+            x: anchorAbsX + rTrue * Math.cos(sliceAngleDeg * Math.PI / 180),
+            y: anchorAbsY + rTrue * Math.sin(sliceAngleDeg * Math.PI / 180),
+            onDrag: (canvasX: number, canvasY: number) => {
+                const angleDeg = Math.atan2(canvasY - anchorAbsY, canvasX - anchorAbsX) * 180 / Math.PI;
+                const newArgs = { ...argsRef.current, cut_axis: angleDeg };
+                setArgs(newArgs);
+                const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
+                if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
+            },
+        }] : [];
+        return [...offsetTriplesForCanvas.map(t => {
             const isAnchor = t.key === 'anchor';
             const ox = (args[`${t.key}_x`] as number) ?? 0;
             const oy = (args[`${t.key}_y`] as number) ?? 0;
             const baseX = isAnchor ? 0 : anchorAbsX;
             const baseY = isAnchor ? 0 : anchorAbsY;
+            const markerAbsX = ox * rOuter + baseX, markerAbsY = oy * rOuter + baseY;
             return {
                 key: t.key,
                 label: t.label,
-                x: ox * rOuter + baseX,
-                y: oy * rOuter + baseY,
+                x: markerAbsX,
+                y: markerAbsY,
                 onDrag: (canvasX: number, canvasY: number) => {
                     const relX = (canvasX - baseX) / rOuter;
                     const relY = (canvasY - baseY) / rOuter;
                     updateOffsetFactor(t.key, relX, relY);
                 },
-                ...(t.key === 'concentric_offset' && ringFractions ? { ringFractions, rOuter } : {}),
+                ...(t.key === 'concentric_offset' && ringFractions ? {
+                    ringFractions, rOuter: rTrue,
+                    onDragRing: (i: number, mouseX: number, mouseY: number, startMouseX?: number, startMouseY?: number) => {
+                        // ROADMAP: "concentric offset ring centroids move in the opposite
+                        // direction of the mouse" -- confirmed real. `projectFraction` returns t
+                        // (0 at anchor, 1 at concentric_offset, growing as you drag AWAY from
+                        // anchor), but the tick's actual displayed position is
+                        // `anchor + (concentric-anchor) * (1 - fraction)` (see the ring-background
+                        // rendering in OffsetPointsOverlay.tsx) -- i.e. t = 1 - fraction, so
+                        // fraction = 1 - t, which DECREASES as t increases. The old code added the
+                        // raw t-delta directly onto the existing fraction with no sign flip, so
+                        // dragging away from anchor (t increasing) pushed the fraction the wrong
+                        // way. Negate the delta so a drag away from anchor decreases the fraction,
+                        // matching the tick's own displayed position.
+                        const dx = markerAbsX - anchorAbsX, dy = markerAbsY - anchorAbsY;
+                        const lenSq = dx * dx + dy * dy || 1;
+                        const projectFraction = (mx: number, my: number) => {
+                            const t2 = ((mx - anchorAbsX) * dx + (my - anchorAbsY) * dy) / lenSq;
+                            return (t2 * Math.sqrt(lenSq)) / rTrue;
+                        };
+                        const curFraction = projectFraction(mouseX, mouseY);
+                        if (startMouseX !== undefined && startMouseY !== undefined) {
+                            const startFraction = projectFraction(startMouseX, startMouseY);
+                            commitRingFraction(i, ringFractions[i] - (curFraction - startFraction));
+                        } else {
+                            commitRingFraction(i, 1 - curFraction);
+                        }
+                    },
+                } : {}),
             };
-        });
+        }), ...cutAxisMarker];
         // updateOffsetFactor is intentionally omitted: it's a plain (non-useCallback) function
         // redefined every render, so including it here made this useMemo recompute every render
         // regardless of anything else — which made the reporting effect below call
@@ -1245,7 +1545,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         // CALL time, so any render's closure behaves identically — its identity doesn't affect
         // what offsetMarkers computes, only which (behaviorally-equivalent) closure gets embedded.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [presentOffsetTriples, args, rOuter]);
+    }, [presentOffsetTriples, args, rOuter, rTrue, ringsEnabled, cutsEnabled, hasCutsParam]);
 
     useEffect(() => {
         onOffsetMarkersChange?.(offsetMarkers);
@@ -1260,42 +1560,61 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // no bespoke commit/undo path needed here, this plugs straight into that generic mechanism.
     const cutMarkers = useMemo<CutMarker[] | null>(() => {
         const cutsRaw = args['cuts'];
+        // Same Sequence-chip-drop bug rings had (see ringFractions above): a plain `.filter(v =>
+        // typeof v === 'number')` silently discards SeqItem entries instead of expanding them, so
+        // Seq-configured `cuts` produced zero handles. flattenListItems expands Seq/realized-
+        // Randomizer entries first, matching ringFractions' own approach.
         const cutsList = typeof cutsRaw === 'number' ? [cutsRaw]
-            : Array.isArray(cutsRaw) ? cutsRaw.filter((v): v is number => typeof v === 'number')
+            : Array.isArray(cutsRaw) ? flattenListItems(cutsRaw).filter((v): v is number => typeof v === 'number')
             : [];
         if (cutsList.length < 2) return null;
-        const sorted = [...cutsList].sort((a, b) => b - a);
+        // Track each flattened value's original (pre-sort) flat index so a position-drag commit
+        // can explode/alter just that one entry via explodeAndSetListValue (ROADMAP:
+        // "a similar concept shall be applied to the cuts when they are dragged" — the rings side
+        // of this is commitRingFraction above) instead of overwriting the whole `cuts` array with
+        // a flattened-and-resorted plain-number list, which used to silently drop any Sequence
+        // chip structure on the very first drag.
+        const sortedPairs = cutsList.map((v, i) => ({ v, origIndex: i })).sort((a, b) => b.v - a.v);
+        const sorted = sortedPairs.map(p => p.v);
         const anglesRaw = args['cut_angles'];
         const anglesList = typeof anglesRaw === 'number' ? [anglesRaw]
             : Array.isArray(anglesRaw) ? anglesRaw.filter((v): v is number => typeof v === 'number')
             : [0];
-        const sliceAngleDeg = typeof args['slice_angle'] === 'number' ? args['slice_angle'] as number : 0;
+        const sliceAngleDeg = typeof args['cut_axis'] === 'number' ? args['cut_axis'] as number : 0;
         const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
         const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
         const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
 
         const commitPosition = (index: number, newP: number) => {
-            const newValue = Math.max(0, Math.min(1, (newP / rOuter + 1) / 2));
-            const newSorted = [...sorted];
-            newSorted[index] = newValue;
-            const newArgs = { ...argsRef.current, cuts: newSorted };
+            const newValue = Math.max(0, Math.min(1, (newP / rTrue + 1) / 2));
+            const origIndex = sortedPairs[index].origIndex;
+            const newCuts = explodeAndSetListValue(Array.isArray(cutsRaw) ? cutsRaw : [], origIndex, newValue);
+            const newArgs = { ...argsRef.current, cuts: newCuts };
             setArgs(newArgs);
             const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
             if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
         };
-        const commitAngle = (index: number, newCombinedAngleDeg: number) => {
-            const exploded: number[] = [];
-            for (let i = 0; i < sorted.length; i++) exploded.push(anglesList[i % anglesList.length] ?? 0);
-            exploded[index] = newCombinedAngleDeg - sliceAngleDeg;
-            const newArgs = { ...argsRef.current, cut_angles: exploded };
+        // ROADMAP: "when dragging an endpoint the other endpoint shall stay fixed" -- a plain
+        // rotation-around-center (the old onDragAngle) moves BOTH endpoints symmetrically. Keeping
+        // one fixed means solving a new line through that fixed world point and the dragged cursor,
+        // which generally changes the cut's `cuts` fraction too (not a pure rotation anymore), so
+        // this commits cut_angles AND cuts together in one args update.
+        const commitAngleAndPosition = (index: number, newCombinedAngleDeg: number, newP: number) => {
+            const explodedAngles: number[] = [];
+            for (let i = 0; i < sorted.length; i++) explodedAngles.push(anglesList[i % anglesList.length] ?? 0);
+            explodedAngles[index] = newCombinedAngleDeg - sliceAngleDeg;
+            const newValue = Math.max(0, Math.min(1, (newP / rTrue + 1) / 2));
+            const origIndex = sortedPairs[index].origIndex;
+            const newCuts = explodeAndSetListValue(Array.isArray(cutsRaw) ? cutsRaw : [], origIndex, newValue);
+            const newArgs = { ...argsRef.current, cut_angles: explodedAngles, cuts: newCuts };
             setArgs(newArgs);
             const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
             if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
         };
 
         return sorted.map((v, i) => {
-            const p = (v * 2 - 1) * rOuter;
-            const halfLen = Math.sqrt(Math.max(rOuter * rOuter - p * p, 0));
+            const p = (v * 2 - 1) * rTrue;
+            const halfLen = Math.sqrt(Math.max(rTrue * rTrue - p * p, 0));
             const combinedAngleRad = ((anglesList[i % anglesList.length] ?? 0) + sliceAngleDeg) * Math.PI / 180;
             const cosA = Math.cos(combinedAngleRad), sinA = Math.sin(combinedAngleRad);
             const rot = (lx: number, ly: number) => ({
@@ -1309,12 +1628,26 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 key: `cut-${i}`,
                 index: i,
                 x1: e1.x, y1: e1.y, x2: e2.x, y2: e2.y, mx: mid.x, my: mid.y,
-                onDragAngle: (canvasX: number, canvasY: number) => {
-                    const dx = canvasX - anchorAbsX, dy = canvasY - anchorAbsY;
-                    const draggedAngle = Math.atan2(dy, dx);
-                    const originalLocalAngle = Math.atan2(p, halfLen);
-                    const newCombinedAngleDeg = (draggedAngle - originalLocalAngle) * 180 / Math.PI;
-                    commitAngle(i, newCombinedAngleDeg);
+                onDragAngle: (canvasX: number, canvasY: number, endpointIndex: 0 | 1) => {
+                    // Keep the OTHER endpoint fixed at its current world position: the new line is
+                    // the one through that fixed point and the dragged cursor. combinedAngle' is
+                    // that direction's angle (e2->e1 in local space is always +x before rotation,
+                    // so the rotated direction IS the line's own angle); p' is the fixed point's
+                    // y-coordinate once re-expressed in the frame rotated by that new angle.
+                    const fixed = endpointIndex === 0 ? e2 : e1;
+                    const dirX = canvasX - fixed.x, dirY = canvasY - fixed.y;
+                    if (dirX === 0 && dirY === 0) return;
+                    // Local direction from `fixed` toward the dragged point: e2->e1 is the +x
+                    // convention rot() assumes (endpointIndex 0, dragging e1, fixed=e2); dragging
+                    // e2 instead (endpointIndex 1, fixed=e1) is the -x convention, an extra 180°
+                    // so the recovered angle matches what rot() expects either way.
+                    const rawAngle = Math.atan2(dirY, dirX);
+                    const newCombinedAngleRad = endpointIndex === 0 ? rawAngle : rawAngle - Math.PI;
+                    const newCombinedAngleDeg = newCombinedAngleRad * 180 / Math.PI;
+                    const cosA2 = Math.cos(newCombinedAngleRad), sinA2 = Math.sin(newCombinedAngleRad);
+                    const localX = fixed.x - anchorAbsX, localY = fixed.y - anchorAbsY;
+                    const newP = -localX * sinA2 + localY * cosA2;
+                    commitAngleAndPosition(i, newCombinedAngleDeg, newP);
                 },
                 onDragPosition: (canvasX: number, canvasY: number) => {
                     const dx = canvasX - anchorAbsX, dy = canvasY - anchorAbsY;
@@ -1325,12 +1658,12 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 },
             };
         });
-        // fetchPreview/commitPosition/commitAngle intentionally omitted — same reasoning as
+        // fetchPreview/commitPosition/commitAngleAndPosition intentionally omitted — same reasoning as
         // offsetMarkers above: they only read refs at call time, so their identity doesn't affect
         // what cutMarkers computes, and including them would recreate the "Maximum update depth
         // exceeded" loop already documented there.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [args, rOuter]);
+    }, [args, rOuter, rTrue]);
 
     useEffect(() => {
         onCutMarkersChange?.(cutMarkers);
@@ -1344,7 +1677,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         const ringsRaw = args['rings'];
         const wasScalar = typeof ringsRaw === 'number';
         const fractions = wasScalar ? [ringsRaw as number]
-            : Array.isArray(ringsRaw) ? ringsRaw.filter((v): v is number => typeof v === 'number')
+            : Array.isArray(ringsRaw) ? flattenListItems(ringsRaw).filter((v): v is number => typeof v === 'number')
             : [];
         if (fractions.length === 0) return null;
         const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
@@ -1355,16 +1688,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         const offsetAbsX = coX !== null ? anchorAbsX + coX * rOuter : anchorAbsX;
         const offsetAbsY = coY !== null ? anchorAbsY + coY * rOuter : anchorAbsY;
 
-        const commitRing = (index: number, newFraction: number) => {
-            const clamped = Math.max(0, newFraction);
-            const newFractions = [...fractions];
-            newFractions[index] = clamped;
-            const newArgs = { ...argsRef.current, rings: wasScalar && newFractions.length === 1 ? newFractions[0] : newFractions };
-            setArgs(newArgs);
-            const newInvalid = computeInvalidParams(visibleParams, newArgs, modes);
-            if (newInvalid.size === 0) fetchPreview(selectedShapeRef.current, newArgs);
-        };
-
         return fractions.map((f, i) => {
             // Funneled ring center (matches OffsetPointsOverlay's live concentric-offset preview):
             // the true outer boundary stays on the anchor, inner rings pulled toward the offset
@@ -1374,16 +1697,16 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             return {
                 key: `ring-${i}`,
                 index: i,
-                x: cx, y: cy - Math.max(f, 0) * rOuter,
+                x: cx, y: cy - Math.max(f, 0) * rTrue,
                 onDrag: (canvasX: number, canvasY: number) => {
                     // Deliberately anchor-relative, not funneled-center-relative — see doc comment.
                     const dx = canvasX - anchorAbsX, dy = canvasY - anchorAbsY;
-                    commitRing(i, Math.hypot(dx, dy) / rOuter);
+                    commitRingFraction(i, Math.hypot(dx, dy) / rTrue);
                 },
             };
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [args, rOuter]);
+    }, [args, rOuter, rTrue]);
 
     useEffect(() => {
         onRingMarkersChange?.(ringMarkers);
@@ -1418,15 +1741,15 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 const anglesList = typeof anglesRaw === 'number' ? [anglesRaw]
                     : Array.isArray(anglesRaw) ? anglesRaw.filter((v): v is number => typeof v === 'number')
                     : [0];
-                const sliceAngleDeg = typeof args['slice_angle'] === 'number' ? args['slice_angle'] as number : 0;
+                const sliceAngleDeg = typeof args['cut_axis'] === 'number' ? args['cut_axis'] as number : 0;
                 // Existing cuts' angles BEFORE insertion, indexed the same way the backend/
-                // commitAngle already index cut_angles (position within the descending-sorted
+                // commitAngleAndPosition already index cut_angles (position within the descending-sorted
                 // `cuts` array, cycled if `cut_angles` is shorter). Captured here (by cut *value*,
                 // not index) so inserting a new boundary can re-map each existing cut to its own
                 // previous angle rather than blindly re-cycling anglesList over the new, longer
                 // array -- a naive re-cycle would silently reassign angles to every cut whose
                 // sorted position shifts past the insertion point, discarding any custom angle a
-                // prior endpoint-drag (commitAngle) had explicitly set on it.
+                // prior endpoint-drag (commitAngleAndPosition) had explicitly set on it.
                 const oldSortedDesc = [...cutsList].sort((a, b) => b - a);
                 const oldAngleByValue = new Map(oldSortedDesc.map((v, i) => [v, anglesList[i % anglesList.length] ?? 0]));
                 // Default angle for the new cut itself: average of its two immediate neighbors in
@@ -1440,7 +1763,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                     ? neighborAngles.reduce((a, b) => a + b, 0) / neighborAngles.length
                     : 0;
                 const combinedAngleRad = (newCutAngle + sliceAngleDeg) * Math.PI / 180;
-                const p = (bestMid * 2 - 1) * rOuter;
+                const p = (bestMid * 2 - 1) * rTrue;
                 out.push({
                     key: 'add-cut',
                     x: anchorAbsX + p * -Math.sin(combinedAngleRad),
@@ -1461,7 +1784,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         const ringsRaw = args['rings'];
         const wasScalar = typeof ringsRaw === 'number';
         const ringFractionsForAdd = wasScalar ? [ringsRaw as number]
-            : Array.isArray(ringsRaw) ? ringsRaw.filter((v): v is number => typeof v === 'number')
+            : Array.isArray(ringsRaw) ? flattenListItems(ringsRaw).filter((v): v is number => typeof v === 'number')
             : [];
         if (ringFractionsForAdd.length >= 1) {
             const sorted = [...ringFractionsForAdd].sort((a, b) => a - b);
@@ -1475,7 +1798,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 out.push({
                     key: 'add-ring',
                     x: anchorAbsX,
-                    y: anchorAbsY - bestMid * rOuter,
+                    y: anchorAbsY - bestMid * rTrue,
                     onClick: () => {
                         const newFractions = [...ringFractionsForAdd, bestMid];
                         const newArgs = { ...argsRef.current, rings: newFractions };
@@ -1489,7 +1812,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
 
         return out.length > 0 ? out : null;
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [args, rOuter]);
+    }, [args, rOuter, rTrue]);
 
     useEffect(() => {
         onAddMarkersChange?.(addMarkers);
@@ -1588,38 +1911,116 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             {!collapsed && error && <div className="text-danger mb-1" style={{ fontSize: '0.75rem' }}>{error}</div>}
             {!collapsed && selectedShape && (
                 <div>
-                    {renderableParams.map((p, i) => {
-                        const mode = modes[p.name] ?? 'static';
-                        const isWiggle = p.name === 'wiggle_args';
-                        const rowBg = i % 2 === 0 ? '#f4f4f4' : 'transparent';
-                        if (isWiggle) {
-                            return (
-                                <Form.Group key={p.name} className="mb-0 px-1 py-1" style={{ background: rowBg, borderRadius: '3px' }}>
-                                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
-                                </Form.Group>
-                            );
-                        }
-                        return (
-                            <Form.Group key={p.name} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
-                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
-                                    {p.description ? (
-                                        <OverlayTrigger placement="top" overlay={<Tooltip style={{ fontSize: '0.72rem' }}>{p.description}</Tooltip>}>
-                                            <span className="text-truncate d-block" style={{ fontSize: '0.75rem', cursor: 'help', textDecorationLine: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '2px' }}>{p.name}</span>
-                                        </OverlayTrigger>
-                                    ) : (
-                                        <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }} title={p.name}>{p.name}</span>
-                                    )}
-                                    {p.type && (
-                                        <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>
-                                            {p.type === 'list' && p.element_type ? `list[${p.element_type}]` : p.type}
-                                        </Badge>
-                                    )}
+                    {/* ROADMAP 87: each toggle now reads as a collapsible section heading -- its
+                        own gated params render nested directly underneath (indented) only while
+                        it's on, instead of being scattered at their normal schema-order position
+                        in the flat list below. */}
+                    {hasRingsParam && (
+                        <div className="mb-1 px-1 py-1" style={{ background: '#f8f9fa', borderRadius: '3px', border: '1px solid #eee' }}>
+                            <Form.Check type="switch" id="rings-enable" checked={ringsEnabled}
+                                onChange={e => toggleRings(e.target.checked)}
+                                label={<span style={{ fontSize: '0.75rem', fontWeight: 600 }}>Rings</span>} />
+                            {ringsEnabled && (
+                                <div className="mt-1" style={{ paddingLeft: '0.5rem', borderLeft: '2px solid #dee2e6' }}>
+                                    {ringGatedParams.map((p, i) => renderParamRow(p, i % 2 === 0 ? '#eee' : 'transparent'))}
                                 </div>
-                                <div className="flex-grow-1 d-flex align-items-center gap-1" style={invalidParams.has(p.name) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
-                                    <div className="flex-grow-1">
-                                        {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                            )}
+                        </div>
+                    )}
+                    {hasCutsParam && (
+                        <div className="mb-1 px-1 py-1" style={{ background: '#f8f9fa', borderRadius: '3px', border: '1px solid #eee' }}>
+                            <Form.Check type="switch" id="cuts-enable" checked={cutsEnabled}
+                                onChange={e => toggleCuts(e.target.checked)}
+                                label={<span style={{ fontSize: '0.75rem', fontWeight: 600 }}>Cuts</span>} />
+                            {cutsEnabled && (
+                                <div className="mt-1" style={{ paddingLeft: '0.5rem', borderLeft: '2px solid #dee2e6' }}>
+                                    {cutGatedParams.map((p, i) => renderParamRow(p, i % 2 === 0 ? '#eee' : 'transparent'))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    {renderableParams.map((p, i) => renderParamRow(p, i % 2 === 0 ? '#f4f4f4' : 'transparent'))}
+
+                    {/* Center-offset widgets — anchor / vanishing_point / concentric_offset, each
+                        its own x,y pair (replaces the old single-pair + center_mode-dropdown
+                        design, and subsumes the old dedicated "anchor" widget — anchor_x/anchor_y
+                        is just this triple system's own 'anchor' entry now). Rendered near the
+                        bottom (below every other generation param and the wiggle block, above
+                        Transform/naming) -- you flagged them showing up topmost as a bug. */}
+                    {/* ROADMAP: concentric_offset only means anything when rings are actually
+                        configured (it funnels INNER RINGS toward this point -- with no rings
+                        there's nothing for it to funnel) -- hide the whole row, grouped under the
+                        Rings toggle instead of always shown, same as rings/ring_wiggle themselves. */}
+                    {presentOffsetTriples.filter(t => t.key !== 'concentric_offset' || ringsEnabled).map((triple, ti) => {
+                        const rowBg = ti % 2 === 0 ? '#f4f4f4' : 'transparent';
+                        const xKey = `${triple.key}_x`, yKey = `${triple.key}_y`;
+                        const ox = (args[xKey] as number) ?? 0;
+                        const oy = (args[yKey] as number) ?? 0;
+                        const isDefault = ox === 0 && oy === 0;
+                        const handleOffsetChange = (x: number, y: number) => updateOffsetFactor(triple.key, x, y);
+                        const smallBtn = {
+                            fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6' as string,
+                            borderRadius: '3px', cursor: 'pointer' as const, background: 'white',
+                            lineHeight: '1.4', whiteSpace: 'nowrap' as const,
+                        };
+                        const picking = offsetPickPending === triple.key;
+                        return (
+                            <Form.Group key={triple.key} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
+                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
+                                    <TooltipLabel text={triple.label.toLowerCase()} description={triple.hint} />
+                                    <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
+                                </div>
+                                <div className="flex-grow-1">
+                                    <div className="d-flex gap-1 align-items-center flex-wrap">
+                                        <Form.Control size="sm" type="number" step="any"
+                                            value={ox}
+                                            onChange={e => handleOffsetChange(parseFloat(e.target.value) || 0, oy)}
+                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                            placeholder="x"
+                                        />
+                                        <Form.Control size="sm" type="number" step="any"
+                                            value={oy}
+                                            onChange={e => handleOffsetChange(ox, parseFloat(e.target.value) || 0)}
+                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
+                                            placeholder="y"
+                                        />
+                                        {!isDefault && (
+                                            <button onClick={() => handleOffsetChange(0, 0)} style={{ ...smallBtn, color: '#888' }} title="Reset">
+                                                ↺
+                                            </button>
+                                        )}
+                                        {onStartAnchorPick && (
+                                            <button
+                                                onClick={() => {
+                                                    setOffsetPickPending(triple.key);
+                                                    onStartAnchorPick((x, y) => {
+                                                        setOffsetPickPending(null);
+                                                        // vanishing_point/concentric_offset are stored relative to the
+                                                        // shape's own anchor (backend: vp_absolute = vp*radius +
+                                                        // anchor_x*radius, and likewise for concentric_offset) — but a
+                                                        // clicked canvas point is absolute. Subtract the anchor's own
+                                                        // absolute position before normalizing, so picking still lands
+                                                        // exactly on the clicked point when anchor != (0,0). The anchor
+                                                        // triple itself needs no adjustment — it defines that origin.
+                                                        const anchorAbsX = (typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0) * rOuter;
+                                                        const anchorAbsY = (typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0) * rOuter;
+                                                        const [relX, relY] = triple.key === 'anchor'
+                                                            ? [x, y]
+                                                            : [x - anchorAbsX, y - anchorAbsY];
+                                                        handleOffsetChange(relX / rOuter, relY / rOuter);
+                                                    });
+                                                }}
+                                                style={{
+                                                    ...smallBtn,
+                                                    background: picking ? '#dbeafe' : 'white',
+                                                    borderColor: picking ? '#3b82f6' : '#dee2e6',
+                                                    color: picking ? '#1d4ed8' : '#555',
+                                                }}
+                                                title="Click on the canvas to set this offset">
+                                                {picking ? '⊕ picking…' : '⊕ Pick'}
+                                            </button>
+                                        )}
                                     </div>
-                                    {p.name === 'rotation' && hasRotationOrigin && renderOriginSelect('rotation_origin')}
                                 </div>
                             </Form.Group>
                         );
@@ -1701,85 +2102,6 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             )}
                         </div>
                     )}
-
-                    {/* Center-offset widgets — anchor / vanishing_point / concentric_offset, each
-                        its own x,y pair (replaces the old single-pair + center_mode-dropdown
-                        design, and subsumes the old dedicated "anchor" widget — anchor_x/anchor_y
-                        is just this triple system's own 'anchor' entry now). */}
-                    {presentOffsetTriples.map((triple, ti) => {
-                        const rowBg = (renderableParams.length + ti) % 2 === 0 ? '#f4f4f4' : 'transparent';
-                        const xKey = `${triple.key}_x`, yKey = `${triple.key}_y`;
-                        const ox = (args[xKey] as number) ?? 0;
-                        const oy = (args[yKey] as number) ?? 0;
-                        const isDefault = ox === 0 && oy === 0;
-                        const handleOffsetChange = (x: number, y: number) => updateOffsetFactor(triple.key, x, y);
-                        const smallBtn = {
-                            fontSize: '0.7rem', padding: '1px 7px', border: '1px solid #dee2e6' as string,
-                            borderRadius: '3px', cursor: 'pointer' as const, background: 'white',
-                            lineHeight: '1.4', whiteSpace: 'nowrap' as const,
-                        };
-                        const picking = offsetPickPending === triple.key;
-                        return (
-                            <Form.Group key={triple.key} className="mb-0 px-1 py-1 d-flex align-items-start gap-2" style={{ background: rowBg, borderRadius: '3px' }}>
-                                <div style={{ minWidth: '7rem', maxWidth: '7rem', paddingTop: '3px' }}>
-                                    <TooltipLabel text={triple.label.toLowerCase()} description={triple.hint} />
-                                    <Badge bg="secondary" style={{ fontSize: '0.6rem', marginTop: '3px', display: 'inline-block' }}>x, y</Badge>
-                                </div>
-                                <div className="flex-grow-1">
-                                    <div className="d-flex gap-1 align-items-center flex-wrap">
-                                        <Form.Control size="sm" type="number" step="any"
-                                            value={ox}
-                                            onChange={e => handleOffsetChange(parseFloat(e.target.value) || 0, oy)}
-                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
-                                            placeholder="x"
-                                        />
-                                        <Form.Control size="sm" type="number" step="any"
-                                            value={oy}
-                                            onChange={e => handleOffsetChange(ox, parseFloat(e.target.value) || 0)}
-                                            style={{ fontFamily: 'monospace', fontSize: '0.75rem', width: '5.5rem', flex: '0 0 5.5rem' }}
-                                            placeholder="y"
-                                        />
-                                        {!isDefault && (
-                                            <button onClick={() => handleOffsetChange(0, 0)} style={{ ...smallBtn, color: '#888' }} title="Reset">
-                                                ↺
-                                            </button>
-                                        )}
-                                        {onStartAnchorPick && (
-                                            <button
-                                                onClick={() => {
-                                                    setOffsetPickPending(triple.key);
-                                                    onStartAnchorPick((x, y) => {
-                                                        setOffsetPickPending(null);
-                                                        // vanishing_point/concentric_offset are stored relative to the
-                                                        // shape's own anchor (backend: vp_absolute = vp*radius +
-                                                        // anchor_x*radius, and likewise for concentric_offset) — but a
-                                                        // clicked canvas point is absolute. Subtract the anchor's own
-                                                        // absolute position before normalizing, so picking still lands
-                                                        // exactly on the clicked point when anchor != (0,0). The anchor
-                                                        // triple itself needs no adjustment — it defines that origin.
-                                                        const anchorAbsX = (typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0) * rOuter;
-                                                        const anchorAbsY = (typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0) * rOuter;
-                                                        const [relX, relY] = triple.key === 'anchor'
-                                                            ? [x, y]
-                                                            : [x - anchorAbsX, y - anchorAbsY];
-                                                        handleOffsetChange(relX / rOuter, relY / rOuter);
-                                                    });
-                                                }}
-                                                style={{
-                                                    ...smallBtn,
-                                                    background: picking ? '#dbeafe' : 'white',
-                                                    borderColor: picking ? '#3b82f6' : '#dee2e6',
-                                                    color: picking ? '#1d4ed8' : '#555',
-                                                }}
-                                                title="Click on the canvas to set this offset">
-                                                {picking ? '⊕ picking…' : '⊕ Pick'}
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            </Form.Group>
-                        );
-                    })}
                 </div>
             )}
 
@@ -1812,13 +2134,22 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                 disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
                                 onClick={() => {
                                     const label = instanceName || selectedShape;
-                                    onInsert(currentPolygons, label, false, selectedShape, args);
+                                    onInsert(currentPolygons, label, false, selectedShape, args, keepPartsSeparate);
                                     // Refresh the suggestion right away so a second Insert in a row (same
                                     // shape/args, nothing else changed) gets "...N 2", not a stale "...N 1"
                                     // that would otherwise collide and get double-numbered on the next click.
                                     setInstanceName(nextShapeLabel(instanceLabelBase(selectedShape, args), [...existingLabels, label]));
                                 }}>
                                 Insert
+                            </Button>
+                        )}
+                        {mode === 'insert' && (
+                            <Button variant="outline-secondary" size="sm" className="flex-shrink-0"
+                                onClick={() => setKeepPartsSeparate(v => !v)}
+                                title={keepPartsSeparate
+                                    ? 'Multi-part results insert as separate, individually-selectable sub-shapes (unlocked). Click to lock (single combined path).'
+                                    : 'Multi-part results insert as one combined path (locked, default). Click to unlock (separate, individually-selectable sub-shapes).'}>
+                                {keepPartsSeparate ? <MdLockOpen /> : <MdLock />}
                             </Button>
                         )}
                         {/* 'Update Dumb' removed — redundant with ShapePropsPanel's "Convert to
@@ -1831,7 +2162,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                 title="Insert as plain polygon, discarding smart connections"
                                 onClick={() => {
                                     const label = instanceName || selectedShape;
-                                    onInsert(currentPolygons, toDumbLabel(label), true);
+                                    onInsert(currentPolygons, toDumbLabel(label), true, undefined, undefined, keepPartsSeparate);
                                     setInstanceName(nextShapeLabel(instanceLabelBase(selectedShape, args), [...existingLabels, label]));
                                 }}>
                                 Insert Dumb

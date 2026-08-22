@@ -9,6 +9,27 @@ from annotated_types import Gt, Ge, Interval, Len
 from typing import Annotated, List, Tuple, Union, Literal
 
 
+def normalize_progress(value: float, lowerbound: float = 0.0, upperbound: float = 1.0) -> float:
+    """Linearly map a raw reactive value from its known [lowerbound, upperbound] range into
+    [0, 1] so it's safe to feed into any of the PROGRESS_EASING_FUNCTIONS below as `progress`
+    (every one of them assumes progress is already normalized -- `progress ** 2`,
+    `math.floor(progress * steps)`, etc. all produce nonsensical output otherwise for a raw
+    value like row_index=17 out of 20 rows).
+
+    Clamped to [0, 1] -- raw values are expected to fall within [lowerbound, upperbound] by
+    construction (e.g. row_index in [0, nrows-1]), but clamping guards against edge cases
+    (anchor offsets pushing slightly outside, float rounding) feeding a negative or >1 progress
+    into functions like step_transformer (math.floor on a negative progress*steps) or elastic/
+    bell (well-defined but surprising outside [0,1]).
+
+    lowerbound == upperbound (e.g. a single-row lattice, nrows=1) would otherwise divide by
+    zero -- returns 0.0 in that degenerate case (there's no meaningful "position" to report).
+    """
+    if upperbound == lowerbound:
+        return 0.0
+    t = (value - lowerbound) / (upperbound - lowerbound)
+    return max(0.0, min(1.0, t))
+
 def linear_transformer(progress:float, lowerbound:float=0, upperbound:float=1):
     """Lineare Transformation (Lerp)"""
     return progress * (upperbound - lowerbound) + lowerbound

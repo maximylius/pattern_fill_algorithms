@@ -1,5 +1,5 @@
 """
-Lightweight versioned migration runner (see DATABASE_ROADMAP.md §0 — "a
+Lightweight versioned migration runner (see ROADMAP_DATABASE.md §0 — "a
 schema_migrations table + numbered .sql files applied in order at startup"
 rather than hand-editing the schema in place, and rather than pulling in
 Alembic/Flask-Migrate at this scale).

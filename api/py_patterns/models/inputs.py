@@ -7,6 +7,7 @@ from ...func_interface import apply_param_type
 import json
 import numpy as np
 from ..progress_easing import PROGRESS_EASING_FUNCTIONS
+from ..param_preparation import cycle_list
 
 class InputLayer:
     def __init__(
@@ -188,6 +189,41 @@ SAFE_FUNCTIONS = {
 }
 
 
+class SeqCalc(list):
+    """List wrapper used inside Calc expressions (ROADMAP: "Calc function should work on
+    lists") so `seq1 + seq2` etc. do elementwise arithmetic with cycling instead of plain
+    Python list concatenation/errors. `seq1 + seq2` cycles the shorter sequence up to the
+    longer's length (via the existing `cycle_list` helper) before combining elementwise;
+    `seq1 ** 2` (a list op a scalar) broadcasts the scalar across every element. Slicing
+    (`seq1[2:4]`) falls through to plain `list.__getitem__`, already elementwise-correct."""
+    def _binop(self, other, op):
+        if isinstance(other, (list, tuple, np.ndarray)):
+            other = list(other)
+            n = max(len(self), len(other))
+            a = cycle_list(list(self), n) if len(self) else list(self)
+            b = cycle_list(other, n) if len(other) else other
+            return SeqCalc(op(x, y) for x, y in zip(a, b))
+        return SeqCalc(op(x, other) for x in self)
+
+    def _rbinop(self, other, op):
+        return self._binop(other, lambda x, y: op(y, x))
+
+    def __add__(self, other): return self._binop(other, lambda x, y: x + y)
+    def __radd__(self, other): return self._rbinop(other, lambda x, y: x + y)
+    def __sub__(self, other): return self._binop(other, lambda x, y: x - y)
+    def __rsub__(self, other): return self._rbinop(other, lambda x, y: x - y)
+    def __mul__(self, other): return self._binop(other, lambda x, y: x * y)
+    def __rmul__(self, other): return self._rbinop(other, lambda x, y: x * y)
+    def __truediv__(self, other): return self._binop(other, lambda x, y: x / y)
+    def __rtruediv__(self, other): return self._rbinop(other, lambda x, y: x / y)
+    def __pow__(self, other): return self._binop(other, lambda x, y: x ** y)
+    def __rpow__(self, other): return self._rbinop(other, lambda x, y: x ** y)
+
+    def __getitem__(self, key):
+        result = list.__getitem__(self, key)
+        return SeqCalc(result) if isinstance(key, slice) else result
+
+
 class Calculation:
     def __init__(self, tokens):
         self.tokens = tokens
@@ -202,8 +238,10 @@ class Calculation:
     # MAIN EVALUATION
     # ---------------------
     def evaluate(self, context):
-        expr = self.build_expr(context)
-        return eval(expr, {"__builtins__": None}, SAFE_FUNCTIONS)
+        expr, local_ns = self.build_expr(context)
+        ns = {**SAFE_FUNCTIONS, **local_ns}
+        result = eval(expr, {"__builtins__": None}, ns)
+        return list(result) if isinstance(result, SeqCalc) else result
 
     # ---------------------
     # TOKEN RESOLUTION
@@ -241,16 +279,28 @@ class Calculation:
         return value
 
     def build_expr(self, context):
+        # List-valued tokens (a `seq1=[1,2,3,4,5]` variable, or a Randomizer/Sequence that
+        # resolved to a list) can't be safely str()-embedded into the expression text --
+        # str([1,2,3]) round-trips fine as a *literal*, but then `seq1+seq2` would eval as
+        # plain Python list concatenation, and `seq1**2` would raise (lists don't support **).
+        # Bind those as real objects (wrapped in SeqCalc for elementwise+cycling arithmetic) in
+        # a local eval namespace instead, referenced from the expression by a generated name.
         expr = ""
-        for t in self.tokens:
+        local_ns = {}
+        for i, t in enumerate(self.tokens):
             val = self.resolve_token(t, context)
 
             if t["type"] == "operator":
                 if val == "^": val = "**"
+                expr += str(val)
+            elif isinstance(val, (list, tuple, np.ndarray)):
+                name = f"_seq{i}"
+                local_ns[name] = SeqCalc(val)
+                expr += name
+            else:
+                expr += str(val)
 
-            expr += str(val)
-
-        return expr
+        return expr, local_ns
 
     # ---------------------
     # RESOLVERS

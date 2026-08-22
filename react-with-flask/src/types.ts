@@ -92,6 +92,22 @@ export interface ShapeRecord {
   origin?: ShapeOriginData;  // generation recipe for smart/chain shapes
   skeleton?: { path: Point[]; timestamps: number[] };
   styleOverride?: ShapeStyleOverride;
+  // ROADMAP: "Background Element" -- non-interactable (click/hover pass through it, same
+  // convention as the existing `lattice-shape` classList skip in P_Shapes.tsx's canvas
+  // listeners). Toggleable per-shape in ShapePropsPanel; lattice-pattern insertion defaults
+  // new shapes to this via CreatePatternPanel's "Insert as Background" toggle.
+  isBackground?: boolean;
+  /** ROADMAP: "each shape shall keep track of its creation date and last modified date." Both
+   *  ISO 8601. `createdAt` is set once, at creation (`useCreateShapes.ts`'s single choke point),
+   *  and carried forward whenever a shape is replaced-in-place under a new id (e.g. smart-shape
+   *  edits, `useSmartShapeInsertion.ts`'s `updateSmartShape` -- see its own comment). `updatedAt`
+   *  is currently only touched at that same smart-shape-edit commit point -- NOT a complete
+   *  "every edit" tracker yet: many mutations (line/style/transform commits, drag handles) still
+   *  mutate `shapeInstance`/geometry in place via refs rather than through one common React-state
+   *  commit function, so covering every one of those is its own dedicated follow-up pass, not
+   *  something this single pass could safely claim to have finished. */
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type ShapesDict = Record<ShapeId, ShapeRecord>;
@@ -104,6 +120,8 @@ export interface ShapeObjItem {
   labelBase?: string;  // base for auto-numbering: createShapes appends " N"
   origin?: ShapeOriginData;
   skeleton?: { path: Point[]; timestamps: number[] };
+  styleOverride?: ShapeStyleOverride;
+  isBackground?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +155,12 @@ export type ChainNodeData = {
   id: string;
   shapes: string[];
   ops: ChainNodeOpData[];
+  // Root-only: an explicit seed to reseed numpy with before rebuilding this chain (mirrors
+  // ShapeModule's own `seed` constructor param on the backend -- see `_chain_node_to_module_data`/
+  // `_shape_module_data_to_py` in api.py). Set by `ungroupShape`'s per-cell seed-reuse (ROADMAP
+  // 2.46) so an ungrouped module-chain shape reproduces its exact generated geometry when rebuilt
+  // via /api/chain/execute, unlike a fresh random seed. Not set/consumed anywhere else today.
+  seed?: number;
 };
 export type ChainNodeOpData = {
   id: string;
@@ -163,7 +187,18 @@ export type ShapeOriginData =
   // lineParams is really LinePenOptions (components/P_Shapes/utils/line-polygon.ts) — kept as
   // Record<string, unknown> here to avoid a circular import (that module imports Point/ShapeRings
   // from this file); cast at the point of use instead.
-  | { type: 'line'; lineParams: Record<string, unknown> };
+  | { type: 'line'; lineParams: Record<string, unknown> }
+  // A Lattice-tab insertion (LatticeElementForm.tsx / useLatticeInsertion.ts) — distinct from
+  // 'smart' even though some lattice generators are ALSO directly selectable as a smart shape
+  // (e.g. "Cairo-Pentagon Lattice" appears in both panels): the smart-shape path produces a
+  // single shape instance, this one produces the tiled background-reference grid the Lattice tab
+  // is for, a different display mode that needs to be told apart on reload (ROADMAP_DATABASE.md
+  // "a layer should know whether a lattice was inserted via Lattice or via Smart Shapes"). Which
+  // ShapeOriginData variant a shape has already draws exactly that line, no extra flag needed.
+  // latticeElementType is the display name (e.g. "Hexagon Lattice") -- registered in the
+  // backend's get_lattice_function_map() by both that name and its Python function name, so it
+  // doubles as the lookup key, same convention 'smart'.shapeName already uses.
+  | { type: 'lattice'; latticeElementType: string; args: Record<string, unknown>; centerOnly?: boolean };
 
 export type DumbShapeKind = 'rectangle' | 'circle' | 'ellipse' | 'square' | 'triangle-eq' | 'triangle-right';
 export type SelectionMode = 'touched' | 'contained' | 'majority';

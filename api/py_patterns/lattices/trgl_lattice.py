@@ -6,7 +6,7 @@ from shapely.geometry import Polygon, MultiPolygon
 from shapely.affinity import translate
 from ..models.randomizer import resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
-from .lattice_projections import warp_points, rotate_points, transform_to_cell, get_shading_progress, permute_lattice_vertices
+from .lattice_projections import warp_points, rotate_points, transform_to_cell, get_shading_progress, permute_lattice_vertices, apply_lattice_transforms
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval
 
@@ -23,7 +23,8 @@ def create_trgl_lattice(
     curvature: Annotated[float, "Curvature strength for global warping"] = 0.0,
     auto_curvature: Annotated[bool, "Automatically calculate curvature based on width"] = False,
     progress: Annotated[List[float], Interval(ge=0, le=1), "Per-cell scaling factor"] = [1.0],
-    rotation: Annotated[float, "Global rotation of the lattice in degrees"] = 0.0,
+    rotation: Annotated[float, "Rigid rotation of the whole lattice in degrees, around the center of its center cell"] = 0.0,
+    cell_rotations: Annotated[List[float], "Per-cell rotation in degrees, around each cell's own center, cycled across cells like progress"] = [0.0],
     # Shading & Wiggle
     nshade1: Annotated[int, Ge(0), "Number of stripes parallel to the first edge"] = 0,
     nshade2: Annotated[int, Ge(0), "Number of stripes parallel to the second edge"] = 0,
@@ -39,6 +40,13 @@ def create_trgl_lattice(
     n_edge_pts: Annotated[float, Ge(0), "Number of intermediate points for smooth edge warping"] = 0,
     anchor_x: Annotated[float, "Rigid whole-lattice offset x, applied after curvature/rotation"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-lattice offset y, applied after curvature/rotation"] = 0.,
+    scale_x: Annotated[float, "Post-hoc horizontal scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    scale_y: Annotated[float, "Post-hoc vertical scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    skew_x: Annotated[float, "Post-hoc skew angle along x (Transform group, applied after generation)"] = 0.0,
+    skew_y: Annotated[float, "Post-hoc skew angle along y (Transform group, applied after generation)"] = 0.0,
+    buffer: Annotated[float, "Per-cell outline buffer distance, positive grows/negative shrinks (Transform group)"] = 0.0,
+    scale_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for scale_x/scale_y ('center', 'centroid', or (x,y))"] = 'center',
+    skew_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for skew_x/skew_y ('center', 'centroid', or (x,y))"] = 'center',
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     return_type: Annotated[Literal['list', 'array', 'multipolygon'], "Output data format"] = 'list',
     plot: Annotated[bool, "Show plot after generation"] = False,
@@ -109,11 +117,24 @@ def create_trgl_lattice(
         centers = np.mean(trgls, axis=-2, keepdims=True)
         trgls = centers + (trgls - centers) * progress_arr[..., None, None]
 
-        # Rotation
+        # Per-cell rotation around each cell's own center (restores the old "spin in place"
+        # behavior as an explicit, opt-in feature).
+        cell_rotations_arr = cycle_list(cell_rotations, nrows * ncols, np.array).reshape(nrows, ncols)
+        if np.any(cell_rotations_arr != 0):
+            theta_cell = np.radians(cell_rotations_arr)[..., None]
+            rel = trgls - centers
+            rel_c = (rel[..., 0] + 1j * rel[..., 1]) * np.exp(1j * theta_cell)
+            trgls = centers + np.stack([rel_c.real, rel_c.imag], axis=-1)
+
+        # Rotation -- pivots around the center of the lattice's own CENTER CELL (not the
+        # overall bbox; ROADMAP: rotation must spin the whole lattice as one rigid body while
+        # keeping that one cell in place -- the old per-cell-spin behavior is still available,
+        # explicitly, as `cell_rotations` above).
         if abs(rotation) > 1e-6:
+            lattice_pivot = centers[nrows // 2, ncols // 2, 0]
             theta = np.radians(rotation)
             rot = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
-            trgls = (trgls - centers) @ rot.T + centers
+            trgls = (trgls - lattice_pivot) @ rot.T + lattice_pivot
 
         # Curvature Warp -- must go through warp_points (bends a flat strip into a circular arc),
         # not a from-scratch polar formula (see quad_lattice.py's comment for the full diagnosis
@@ -134,19 +155,31 @@ def create_trgl_lattice(
         # --- GEFILTERTER HYBRID-SCHLEIFENPFAD FÜR SHADING ---
         polys = []
         min_sh, max_sh = shading_widths
-        
+        r_c, c_c = nrows // 2, ncols // 2
+        if (r_c + c_c) % 2 == 0:
+            _center_f = np.array([grid_nodes[r_c, c_c], grid_nodes[r_c, c_c+2], grid_nodes[r_c+1, c_c+1]])
+        else:
+            _center_f = np.array([grid_nodes[r_c+1, c_c], grid_nodes[r_c+1, c_c+2], grid_nodes[r_c, c_c+1]])
+        lattice_pivot = np.mean(_center_f, axis=0)
+        cell_rotations_arr = cycle_list(cell_rotations, nrows * ncols, np.array).reshape(nrows, ncols)
+
         for r in range(nrows):
             for c in range(ncols):
                 if (r + c) % 2 == 0:
                     f = np.array([grid_nodes[r, c], grid_nodes[r, c+2], grid_nodes[r+1, c+1]])
                 else:
                     f = np.array([grid_nodes[r+1, c], grid_nodes[r+1, c+2], grid_nodes[r, c+1]])
-                
+
                 center = np.mean(f, axis=0)
                 f = center + (f - center) * progress_arr[r, c]
-                
+
+                if cell_rotations_arr[r, c] != 0:
+                    f = rotate_points(f, np.radians(cell_rotations_arr[r, c]), center)
+
                 if abs(rotation) > 1e-6:
-                    f = rotate_points(f, np.radians(rotation), center)
+                    # Whole-lattice pivot (center of the center cell), not this cell's own
+                    # `center` -- see the vectorized pathway's `lattice_pivot` above.
+                    f = rotate_points(f, np.radians(rotation), lattice_pivot)
 
                 cell_params = np.append(f.flatten(), curvature)
 
@@ -170,6 +203,8 @@ def create_trgl_lattice(
                         polys.append(Polygon(world_pts))
                     else:
                         polys.append(Polygon())
+
+    polys = apply_lattice_transforms(polys, scale_x, scale_y, skew_x, skew_y, buffer, scale_origin, skew_origin)
 
     # 5. OUTPUT BINDUNG & VISUALISIERUNG
     if plot:

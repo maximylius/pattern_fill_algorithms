@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { OffsetMarker } from './SmartShapeForm';
 
@@ -38,6 +38,17 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
     const [popup, setPopup] = useState<PopupState | null>(null);
     const [draggingKey, setDraggingKey] = useState<string | null>(null);
     const dragRef = useRef<{ activeKey: string; candidates: OffsetMarker[]; lastCall: number } | null>(null);
+
+    // BoundingBoxOverlay re-appends its own portaled group to the end of the SVG on every
+    // selection/drag-relevant update (see its groupRef effect), which pushes it in front of
+    // whatever else was already in the SVG -- including this overlay's markers, silently
+    // eating their mousedowns even though this component renders later in JSX. Match that
+    // same self-reorder trick here so these markers stay on top and clickable regardless of
+    // which overlay last re-appended itself.
+    useEffect(() => {
+        const g = groupRef.current;
+        if (g && g.parentNode) g.parentNode.appendChild(g);
+    });
 
     if (!markers || markers.length === 0) return null;
 
@@ -146,6 +157,16 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                 </g>
             );
         }
+        if (m.key === 'cut_axis') {
+            // A simple scissors-like "X" crossing, matching what it controls -- the whole cut
+            // assembly's shared axis (ROADMAP 87).
+            return (
+                <g style={{ pointerEvents: 'none' }}>
+                    <line x1={-r * 0.45} y1={-r * 0.45} x2={r * 0.45} y2={r * 0.45} className="offset-marker-icon-stroke" />
+                    <line x1={-r * 0.45} y1={r * 0.45} x2={r * 0.45} y2={-r * 0.45} className="offset-marker-icon-stroke" />
+                </g>
+            );
+        }
         if (m.key === 'vanishing_point') {
             // Point the narrow tip at (0,0) (the marker itself) and open toward the anchor.
             const dx = anchor ? anchor.x - m.x : -1;
@@ -165,6 +186,24 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
         <>
             {createPortal(
                 <g className="offset-points-overlay" ref={groupRef}>
+                    {/* ROADMAP: persistent background ring circles at each ring's actual radius,
+                        centered on the anchor/concentric-offset funnel geometry -- rendered FIRST
+                        (behind the connecting lines/markers below) and low-opacity so they're a
+                        visible reference at all times without cluttering the preview shape, not
+                        just during an active concentric_offset drag (that livelier variant is the
+                        `offset-ring-preview` block right below, unchanged). */}
+                    {concentric?.ringFractions && concentric.rOuter && anchor && (
+                        <g style={{ pointerEvents: 'none' }} className="offset-ring-background">
+                            {concentric.ringFractions.map((f, i) => {
+                                const cx = anchor.x + (concentric.x - anchor.x) * (1 - Math.max(f, 0));
+                                const cy = anchor.y + (concentric.y - anchor.y) * (1 - Math.max(f, 0));
+                                return (
+                                    <circle key={i} cx={cx} cy={cy} r={Math.max(f, 0) * concentric.rOuter!}
+                                        className="offset-ring-background-circle" />
+                                );
+                            })}
+                        </g>
+                    )}
                     {/* Connecting lines from anchor to vanishing_point/concentric_offset — makes
                         the anchor-relative relationship visible instead of two floating dots. */}
                     {anchor && markers.filter(m => m.key !== 'anchor').map(m => (
@@ -173,34 +212,6 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                             className={'offset-marker-line offset-marker-line-' + m.key}
                             style={{ pointerEvents: 'none' }} />
                     ))}
-                    {/* Tick marks along the anchor→concentric_offset line at each ring's funneled
-                        position (ROADMAP 0.3, "improved handles" — read-only visual aid, no
-                        interaction). Always shown whenever both the concentric_offset marker and a
-                        `rings` arg are present, unlike the full ring-preview circles below which
-                        only render during an active drag. Same funnel formula as those circles and
-                        as RingMarker in SmartShapeForm — one tick per ring fraction, at
-                        t = 1 - fraction along the anchor→offset segment. */}
-                    {anchor && concentric?.ringFractions && concentric.ringFractions.length > 0 && (
-                        <g style={{ pointerEvents: 'none' }} className="offset-marker-ticks">
-                            {concentric.ringFractions.map((f, i) => {
-                                const t = 1 - Math.max(f, 0);
-                                const px = anchor.x + (concentric.x - anchor.x) * t;
-                                const py = anchor.y + (concentric.y - anchor.y) * t;
-                                // Perpendicular to the anchor→offset direction, fixed screen-space length.
-                                const dx = concentric.x - anchor.x, dy = concentric.y - anchor.y;
-                                const len = Math.hypot(dx, dy) || 1;
-                                const perpX = -dy / len, perpY = dx / len;
-                                const tickHalf = 16; // SVG world units — scales visually with zoom/pan like the shape itself
-                                return (
-                                    <line key={i}
-                                        x1={px - perpX * tickHalf} y1={py - perpY * tickHalf}
-                                        x2={px + perpX * tickHalf} y2={py + perpY * tickHalf}
-                                        className="offset-marker-tick"
-                                        style={{ strokeWidth: 'calc(4px / var(--zoom, 1))' }} />
-                                );
-                            })}
-                        </g>
-                    )}
                     {/* Ring borders funneling toward the concentric_offset point, shown live only
                         while that marker is actively being dragged. */}
                     {concentricDragging?.ringFractions && concentricDragging.rOuter && anchor && (
@@ -241,6 +252,71 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                             {markerIcon(m)}
                         </g>
                     ))}
+                    {/* Tick marks along the anchor→concentric_offset line at each ring's funneled
+                        position (ROADMAP 0.3, "improved handles" — visual aid, plus a draggable
+                        center-dot per tick via concentric.onDragRing, ROADMAP — a second,
+                        more compact way to adjust the same `rings` fraction RingMarker's own
+                        full-circle handles already control, see commitRingFraction's own doc
+                        comment in SmartShapeForm.tsx for the shared commit logic and the projection
+                        math). Rendered AFTER the marker circles above (not alongside the other
+                        ticks/lines earlier in this group) so each small center-dot's hit area wins
+                        against the much bigger 90px marker hit-circles that would otherwise overlap
+                        and swallow its mousedown first. The group itself keeps pointer-events: none
+                        (the diameter lines stay non-interactive decoration); only each .center-dot
+                        circle opts back in. */}
+                    {anchor && concentric?.ringFractions && concentric.ringFractions.length > 0 && (
+                        <g style={{ pointerEvents: 'none' }} className="offset-marker-ticks">
+                            {concentric.ringFractions.map((f, i) => {
+                                const t = 1 - Math.max(f, 0);
+                                const px = anchor.x + (concentric.x - anchor.x) * t;
+                                const py = anchor.y + (concentric.y - anchor.y) * t;
+
+                                const dx = concentric.x - anchor.x;
+                                const dy = concentric.y - anchor.y;
+                                const len = Math.hypot(dx, dy) || 1;
+                                const perpX = -dy / len;
+                                const perpY = dx / len;
+
+                                const currentRadius = Math.max(f, 0) * (concentric.rOuter || 100);
+
+                                return (
+                                    <g key={i} className="offset-marker-composite">
+                                        <line
+                                            x1={px - perpX * currentRadius}
+                                            y1={py - perpY * currentRadius}
+                                            x2={px + perpX * currentRadius}
+                                            y2={py + perpY * currentRadius}
+                                            className="diameter-line"
+                                        />
+                                        <circle
+                                            cx={px}
+                                            cy={py}
+                                            className="center-dot"
+                                            style={concentric.onDragRing ? { pointerEvents: 'auto', cursor: 'ew-resize' } : undefined}
+                                            onMouseDown={concentric.onDragRing ? e => {
+                                                if (e.button !== 0) return;
+                                                e.preventDefault(); e.stopPropagation();
+                                                const onDragRing = concentric.onDragRing!;
+                                                const start = toSvgPoint(e.clientX, e.clientY);
+                                                const handleMouseMove = (ev: MouseEvent) => {
+                                                    const p = toSvgPoint(ev.clientX, ev.clientY);
+                                                    onDragRing(i, p.x, p.y, start.x, start.y);
+                                                };
+                                                const handleMouseUp = (ev: MouseEvent) => {
+                                                    const p = toSvgPoint(ev.clientX, ev.clientY);
+                                                    onDragRing(i, p.x, p.y, start.x, start.y);
+                                                    window.removeEventListener('mousemove', handleMouseMove);
+                                                    window.removeEventListener('mouseup', handleMouseUp);
+                                                };
+                                                window.addEventListener('mousemove', handleMouseMove);
+                                                window.addEventListener('mouseup', handleMouseUp);
+                                            } : undefined}
+                                        />
+                                    </g>
+                                );
+                            })}
+                        </g>
+                    )}
                 </g>,
                 svgRef
             )}

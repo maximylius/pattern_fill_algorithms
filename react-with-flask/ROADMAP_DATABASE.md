@@ -1,5 +1,13 @@
 # Database Roadmap
 
+## New ideas (processed — see decisions/status below for each)
+- **Default storage folder**: `C:\Users\econometrics\Documents\Privat\pattern_fill_algorithms\test`, unless a caller specifies otherwise. Decided — see "Asset storage" below.
+- **Store generation params, not baked coordinates** for smart shapes/modules/lattices/patterns, distinguishing user-set vs. representation seed. Not urgent to introduce yet (explicitly deferred by its own wording) — already the direction §1/§5 take (recipe JSON, not geometry) for everything except dumb shapes, which have no recipe by definition.
+- **Dumb-shape coordinate storage format** — **decided and built**: JSON, same convention as every other table (`dumb_shapes.rings_json`, 0005_layers.sql). See §1.1 and "## 6" below.
+- **Review the Python model implementations to inform DB storage** — this is what §1's data-type-by-data-type deep dive (below) already did; no further action needed here, it's the source §0's schema decisions were drawn from.
+- **File menu + Quick-Action icons + New/Open/Save/Save-As project modals + Save-vs-Export distinction** — **built and live in the UI**, see "## 6. Frontend project UI" at the end of this file and CHANGELOG.md.
+
+
 Planning/reference document for a future database/persistence rewrite. Today there is **no real
 database anywhere in this app** — the frontend holds everything in React state (rebuilt from
 scratch on page load, apart from a handful of `localStorage` keys), and the backend builds a fresh
@@ -15,11 +23,147 @@ where a frontend concept has no backend twin at all (a real gap, e.g. text shape
 in full.
 
 Related reading:
-- `ROADMAP.md`'s "## Data structures" section — a short frontend+backend primer, kept there for
-  general orientation; this file is the deep-dive specifically aimed at persistence, backend-only.
 - `api/backend_overview.md` — function-level reference for `py_patterns/`, useful for tracing how a
   type gets built/consumed, not just what fields it has.
 - `api/CLAUDE.md` — architectural orientation for the backend half.
+
+## Data structures (short frontend+backend primer)
+
+Moved here from `ROADMAP.md` (was its own "## Data structures" section) — general orientation on
+the current, not-yet-rewritten shape data model, kept next to the persistence deep-dive below
+rather than in the general roadmap. Frontend types live in `src/types.ts`; backend in
+`api/py_patterns/models/`.
+
+**Frontend — one shape as drawn on the canvas:**
+- `ShapeRecord` (`types.ts`) — `{ id, shapeClass, shapeInstance, label?, layerId?, origin?, skeleton? }`.
+  `shapeInstance` is always an `SvgPathShape` (`svg_shape.ts`) wrapping a single
+  `<path fill-rule="evenodd">` — `rings: ShapeRings` holds the actual geometry.
+- `ShapeRings = PolygonRings[]`, `PolygonRings = { exterior: Point[]; holes: Point[][] }` —
+  multi-element for multipolygon shapes, single-element for simple ones. `Point = [number, number]`.
+- `origin?: ShapeOriginData` — the generation recipe, letting a shape be re-edited later:
+  `{ type: 'smart', shapeName, args }` | `{ type: 'module', module: ShapeModuleData, chainNode }` |
+  `{ type: 'text', textParams }` | `{ type: 'line', lineParams }`. Dumb/freehand shapes have no
+  `origin` — geometry is the only source of truth for those.
+- `ShapesDict = Record<ShapeId, ShapeRecord>` — one dict per shapes layer (`shapesPerLayer` in
+  `P_Shapes.tsx`); the `shapes` a component sees is always just the active layer's dict.
+
+**Frontend — undo/redo:** `UndoableAction = { label, undo(), redo(), discard?() }` — a self-contained
+closure pair built at the point each action happens, not a `{type, data}` record replayed by a
+central dispatcher.
+
+**Frontend — chain modules / smart-shape recipes:** `ShapeModuleData` mirrors the backend
+`ShapeModule` class 1:1 — `{ shape: ShapeModuleData | string, operation: string | null, args, kwargs,
+skeleton, shapeClass: 'ShapeModule' | 'dumb-shape' | 'smart-shape', shapeInstance? }`. `shape` nests
+recursively (a chain of operations), `args`/`kwargs` can themselves contain nested `ShapeModuleData`
+for binary ops (e.g. `union(a, b)`), and `shapeInstance` (the built geometry) is only populated at the
+outermost level after a successful build.
+
+**Backend — `ShapeModule` (`api/py_patterns/models/shape_module.py`):** the Python counterpart to
+`ShapeModuleData`. Key attributes: `shape` (nested `ShapeModule` or a base-shape reference),
+`operation`/`args`/`kwargs` (what to do to it), `skeleton`, `id`/`label`/`path` (position in the
+overall recursive tree), `cell` (lattice cell this instance belongs to, if any), `seed`
+(auto-generated unless explicitly set — `_seed_user_set` tracks which), and `inputs` (any
+`ReactiveInput`s found in args/kwargs, driving `inputs_resolved`/`is_dependent`/`is_random`). Building
+resolves the tree bottom-up into a Shapely `Polygon`/`MultiPolygon`, cached per-instance in
+`_build_cache`.
+
+**Backend — smart shapes:** plain Python functions in `api/py_patterns/smart_shapes/*.py`, one file
+per shape kind (`ngon.py`, `circle_sectors.py`, `circle_rays.py`, `circle_segments.py`), each
+returning ring/point data. Their type signatures (including `Annotated[...]` constraint metadata) are
+introspected via `get_detailed_params` to auto-generate the frontend's parameter forms — there's no
+separate schema to keep in sync.
+
+**Backend — shape operations:** `api/py_patterns/shape_operations.py` holds `ext_*` functions
+(`ext_scale`, `ext_rotate`, `ext_translate`, `ext_mirror`, ...) registered in `SHAPE_OPERATIONS`, the
+dispatch table chain modules pick from.
+
+**Randomizer / Reactive / Calculation values** — not shapes, but travel through the same `args`/
+`kwargs` slots wherever a param accepts one: `RandomizerValue = { __type__, ...paramsForThatType }`
+(backend classes in `api/py_patterns/models/randomizer.py`, e.g. `RandomizerUniform(low, high, seed,
+size)`); `ReactiveValue`/`CalculationValue` (frontend-only so far, `ReactivePicker.tsx`/
+`CalcPicker.tsx`) resolve against other shapes' outputs or a small expression tree respectively.
+
+## Decided (previously "Open questions") — answered, and implementation status where applicable
+
+1. **Frontend JS shape data structure rework** — **deferred, lower priority.** Several more
+   iterations on the backend data structure are expected first; align the frontend once the
+   backend settles. No action taken this session (correctly — nothing to build from this answer).
+2. **When should a smart shape / shape module actually get saved?** — **unblocked and answered**:
+   "opening a project should load all its shapes" is now real — the File menu's Save/Open flow
+   (see "## 6. Frontend project UI" below and CHANGELOG.md) saves every shape (dumb/smart/lattice)
+   on every layer whenever the user explicitly saves, and Open fully repopulates the canvas from
+   a saved project. Smart shapes specifically save whenever their owning project/layer is saved,
+   not on every keystroke or every Insert — same one-explicit-action-per-save principle §5's
+   dedicated `/api/smart-shapes/save` route already established.
+3. **`SHAPE_OPERATIONS`/smart-shape `func`/lattice generator keys: lookup table.** — **decided:
+   yes**, a real lookup table, specifically because efficient interconnection between resource
+   types (e.g. "a pattern depends on a lattice and a smart shape realization") needs it once the
+   data model settles further. **Not built this session** — the `dependencies` table (0001_init.sql)
+   already covers cross-*instance* references (this pattern depends on that shape module); a
+   `SHAPE_OPERATIONS`/generator-key lookup table is a different, narrower thing (validating/
+   enumerating the *vocabulary* itself, e.g. `operation='rotate'` is a real registered op and
+   `func='create_ngon'` is a real registered smart-shape). Deferred until the "couple more
+   iterations on the backend data structure" from item 1 above gives a stable set of keys worth
+   locking into a table — building it now against a vocabulary still actively changing would mean
+   re-syncing it every time a generator gets added/renamed.
+4. **Should `delete_project` cascade?** — **decided and built this session.** "Multiple projects
+   can point to the same resource; deleting a project should only delete resources not shared with
+   another project; soft-delete with a daily sweep (a minute after startup, purge anything
+   soft-deleted more than N days ago)" — implemented essentially verbatim:
+   - `api/db/migrations/0004_project_resources.sql` — new `project_resources(project_id,
+     resource_type, resource_id)` many-to-many join table (replaces the single nullable
+     `project_id` column from 0002 as the *authoritative* scoping mechanism — that column is kept
+     for backward compat/history but a resource can now be linked to any number of projects, which
+     a single column can never represent). Also adds a `deleted_at` column to
+     `smart_shapes`/`shape_modules`/`pattern_modules` for soft-delete.
+   - `api/db/persistence.py` — `link_project_resource`/`unlink_project_resource`/
+     `get_project_resources`/`get_resource_projects` (the many-to-many primitives);
+     `delete_project()` rewritten to unlink the target project from everything it references, then
+     soft-delete (not hard-delete) any resource that just lost its *last* remaining link — a
+     resource still linked to another project survives untouched. `sweep_soft_deleted(conn,
+     days=7)` hard-deletes anything soft-deleted more than `days` ago, plus its `dependencies`/
+     `project_resources` leftovers. `save_smart_shape`/`save_shape_module`/`save_pattern_module`
+     now call `link_project_resource` automatically when given a `project_id`.
+   - `api.py` — a self-rescheduling `threading.Timer`-based sweep (daemonized, started at module
+     import time so it runs under `flask run` too, not just `python api.py`): fires once 60s after
+     app startup, then every 24h, calling `sweep_soft_deleted(days=7)` against the shared dev
+     database. Deliberately simple (no new scheduler dependency) given the single-process/
+     single-user dev-server scope.
+   - 7 new tests in `api/db/tests/test_persistence.py` (suite now 38, all passing): a resource
+     shared by two projects survives deleting one of them; a resource loses its last link and gets
+     soft- (not hard-) deleted; re-linking a soft-deleted resource recovers it; unlinking one
+     resource directly does NOT trigger the delete_project-only soft-delete cascade; the sweep
+     purges only rows past the day cutoff, not recent ones; the sweep also cleans up
+     `dependencies`/`project_resources` rows for what it purges. Verified live: restarted the Flask
+     dev server, confirmed migration 0004 applies cleanly, confirmed the sweep runs without error
+     against the real `api/db/app.sqlite` (currently a no-op there — no soft-deleted rows exist
+     yet, which is correct, not a bug).
+5. **Garbage-collection sweep** — the "I don't understand what you're asking" answer meant this
+   question itself needed rephrasing, not that GC was rejected. Resolved implicitly by item 4:
+   the *cascade* GC (mark resources unreachable when a project stops referencing them) is now
+   built, scoped to what `project_resources` can see. The broader §0 design (a full mark-and-sweep
+   from ALL project roots, e.g. catching a resource that was never linked to any project at all,
+   or cleaning up orphans from other causes) is still not built — deferred, same status as before,
+   just no longer confusingly worded.
+6. **Asset storage (fonts, source images)** — **decided: a copied-into resource folder, not
+   database BLOBs.** Images get copied into an app-managed resource folder (not left as
+   user-filesystem pointers the user could move/break) under the default storage root (`C:\Users\
+   econometrics\Documents\Privat\pattern_fill_algorithms\test`, from the "new ideas" section above)
+   — collision avoidance via a per-day subfolder was floated as one option, not fully settled
+   (e.g. `<root>/images/2026-08-18/<uuid-or-hash>.png` is a reasonable concrete scheme, but not yet
+   picked over alternatives). Projects-as-real-folders-on-disk was floated as a related idea
+   (each project owning its own subtree, mirroring §0's original "one SQLite file per project"
+   instinct) but not decided. **Not built this session** — this needs the "projects as folders"
+   question settled first (the image folder's own location depends on it: subfolder-of-project vs.
+   a shared root both projects point into), and ties directly into the still-unbuilt File menu/
+   Save/Open UI (§6) that would actually trigger a copy-on-import. Fonts: **explicitly deferred by
+   design** — a proper font data type (comparable to a smart shape or pattern: stored as
+   regeneratable attributes + seed, not baked glyph coordinates, so text stays a "recipe" instead
+   of dumb geometry once inserted) is planned but intentionally scoped to land only *after* this
+   database's first version is live. `FONT_PRESETS` stays hardcoded CDN URLs until then — noted so
+   a future session doesn't need to rediscover this is deliberate, not an oversight.
+
+---
 
 ## 0. Decisions
 
@@ -455,23 +599,81 @@ what follows is an honest accounting of what's done vs. still planned, not a cla
   - `persistence.py` — typed helper functions for the one vertical slice actually wired up (see
     below): `save_pattern_module`/`get_pattern_module` (upsert + reload of a `pattern_modules` row),
     `save_pattern_dependencies`/`get_dependencies` (edges into the `dependencies` table).
-  - `smart_shapes`/`shape_modules` tables exist (schema-ready, per the priority-2 ask to cover them in
-    the first migration) but have **no read/write helper functions yet** — no code path constructs a
-    standalone `smart_shapes`/`shape_modules` row this session. Only `pattern_modules` +
-    `dependencies` have working save/load code. This is real, not hidden: the tables are there so the
-    next session doesn't need a schema migration to start using them, but "PatternModule persistence"
-    is the only genuinely complete vertical slice today.
-  - Tests: `api/db/tests/test_persistence.py`, 7 tests, run via
-    `api/patterns/Scripts/python.exe api/db/tests/test_persistence.py -v` — all passing. Covers:
-    migrations apply cleanly to a fresh tempfile DB and create all 5 expected tables; migrations are
-    idempotent (second run applies nothing new); `schema_migrations` row count matches migration file
-    count; a full save→reload round trip for a `pattern_modules` row (every field, including JSON
-    columns) comes back byte-identical to what was saved; a missing pattern id returns `None`, not an
-    error; re-saving under the same id updates in place (no duplicate row) and replaces its
-    `dependencies` edges rather than accumulating stale ones; a `WITH RECURSIVE` query over
-    `dependencies` (the exact technique §0 specifies for fast nested-dependency loading) actually
-    returns the correct transitive closure on this schema. Every test uses an isolated `tempfile`
-    path, created and removed in `setUp`/`tearDown` — never touches `api/db/app.sqlite`.
+  - `smart_shapes`/`shape_modules` read/write helpers — **done this session** (was priority-2 on the
+    "next-session list" below; done ahead of the projects-container item since it didn't depend on
+    it). `save_smart_shape`/`get_smart_shape` (mirrors `save_pattern_module`/`get_pattern_module`'s
+    insert-or-replace + JSON-column round-trip pattern exactly) and
+    `save_shape_module`/`get_shape_module` (same pattern, two ref columns —
+    `shape_ref_json`/`skeleton_ref_json` — for `.shape`/`.skeleton`, stored as `{"type": ...,
+    "id": ...}` per the 0001_init.sql column comments, NOT SQL foreign keys since a leaf can be a
+    dumb shape with no row of its own). `save_shape_module_dependencies` records one `dependencies`
+    edge per nested reference (`shape_module.shape`, `shape_module.skeleton`, extendable to
+    `shape_module.args`/`shape_module.kwargs` for binary-op nesting once a caller actually needs
+    those) — same idempotent delete-then-insert-edges pattern `save_pattern_dependencies` already
+    uses, scoped via `dependency_type LIKE 'shape_module.%'` so it only clears this module's own
+    edges, not a sibling module's.
+  - **Route wiring — done as a follow-up in the same session**: `POST`/`GET /api/smart-shapes/...`
+    and `POST`/`GET /api/shape-modules/...`, in `api/api.py`. Deliberately **dedicated routes**,
+    not piggybacked onto `/api/load-interface/smart-shapes/generate` the way pattern persistence
+    piggybacks onto `/api/create-pattern`'s build response — that generate route is shared between
+    live preview (SmartShapeForm's debounced fetch, fires on every keystroke) and an actual insert,
+    so auto-persisting there would write a DB row per keystroke; a pattern build, by contrast, is
+    already a deliberate one-shot "create" action with no live-preview traffic sharing its route.
+    A caller POSTs to the new save routes only when it actually wants a recipe persisted. Live-
+    verified end-to-end against the running (restarted) Flask dev server: saved a smart shape and a
+    shape module (with a `dependencies` edge between them via the module's `shape_ref`), reloaded
+    both by id, confirmed a 404 for a missing id — then cleaned the test rows back out of the shared
+    `api/db/app.sqlite` dev database afterward so no stray data was left behind. **No frontend
+    caller wired in yet** — deliberately: unlike pattern persistence's clear "the build just
+    happened" trigger, there's no equally obvious single moment to call these from (Insert? an
+    explicit Save action? both?), so that's left as its own next-list item below rather than guessed
+    at here.
+  - Tests: `api/db/tests/test_persistence.py`, **16 tests** (was 7), run via
+    `api/patterns/Scripts/python.exe api/db/tests/test_persistence.py -v` — all passing. Original 7
+    cover: migrations apply cleanly to a fresh tempfile DB and create all 5 expected tables;
+    migrations are idempotent (second run applies nothing new); `schema_migrations` row count
+    matches migration file count; a full save→reload round trip for a `pattern_modules` row (every
+    field, including JSON columns) comes back byte-identical to what was saved; a missing pattern id
+    returns `None`, not an error; re-saving under the same id updates in place (no duplicate row) and
+    replaces its `dependencies` edges rather than accumulating stale ones; a `WITH RECURSIVE` query
+    over `dependencies` (the exact technique §0 specifies for fast nested-dependency loading)
+    actually returns the correct transitive closure on this schema. The 9 new ones cover the same
+    save/reload/update/missing-row shape for `smart_shapes` and `shape_modules`, plus
+    `shape_module` dependency edges: recorded correctly (deduped), replaced (not accumulated) on
+    re-save, and scoped so saving one module's edges never clobbers a different module's. Every test
+    uses an isolated `tempfile` path, created and removed in `setUp`/`tearDown` — never touches
+    `api/db/app.sqlite`.
+
+- **Minimal projects container — done as a further follow-up in the same session** (was priority-1
+  on the "next-session list" below, the biggest documented structural gap). `api/db/migrations/
+  0002_projects.sql`: new `projects` table (`id`, `name`, timestamps) plus a nullable `project_id`
+  column added to `smart_shapes`/`shape_modules`/`pattern_modules` (with an index each) — NOT the
+  eventual one-file-per-project design from §0, but the smaller step that same roadmap item's own
+  wording explicitly allowed ("a projects table (id, name, db path OR embedded)"). `project_id`
+  nullable everywhere on purpose: every existing caller/test that doesn't pass one keeps working
+  unchanged, confirmed by re-running the full suite after the migration landed. `persistence.py`
+  gains `save_project`/`get_project`/`list_projects`/`delete_project` (the last deliberately does
+  NOT cascade-delete a project's rows — they'd become orphaned/unscoped, not removed, since
+  `project_id` has no `ON DELETE` clause; cascading is flagged as a real decision to make later, not
+  implicit here), and `save_pattern_module`/`save_smart_shape`/`save_shape_module` each gained an
+  optional `project_id` kwarg threaded straight into their `INSERT ... ON CONFLICT` statements.
+  8 new tests (round-trip, missing-row, update-in-place, list, delete, and confirming a
+  smart_shape/shape_module/pattern_module actually gets scoped when a project_id is passed and
+  stays `None` when it isn't) — `test_persistence.py` is now 24 tests total, all passing. Also fixed
+  the 3 `TestMigrations` tests, which hardcoded "exactly 1 migration" and would otherwise have
+  false-failed the moment a second migration file existed — now assert `{1, 2}`/`[1, 2]`/count `2`
+  instead of a magic `1`. Verified live: restarted the running Flask dev server, confirmed migration
+  0002 applied cleanly to the existing shared `api/db/app.sqlite` (which already had rows from the
+  prior session's route testing) without touching that existing data, and confirmed a fresh
+  `POST /api/smart-shapes/save` / `GET /api/smart-shapes/<id>` round trip still works with the new
+  column present (`project_id: null` for a caller that doesn't pass one, as expected) — then cleaned
+  the verification row back out. **Deliberately NOT done**: `get_db()`/`get_connection()` still
+  default to the one shared database file — they were NOT changed to resolve "which project" a
+  request belongs to, since nothing in the app (no login, no session, no "current project" concept)
+  exists yet to answer that question. Scoping is available (the `project_id` argument/column exists
+  and works) but nothing calls it with a real value yet — same "capability exists, no caller wired
+  in" state the smart_shapes/shape_modules save routes were in immediately after their own tables
+  landed, one step further down the same chain now.
 
 - **Vertical slice: `PatternModule` save + reload**, wired into `/api/api.py`:
   - `POST /api/create-pattern` — after a pattern successfully builds, best-effort-persists (a
@@ -502,34 +704,130 @@ what follows is an honest accounting of what's done vs. still planned, not a cla
   logging/displaying the returned id in `CreatePatternPanel.tsx`) is left for a future session rather
   than guessed at here.
 
+- **`project_resources` many-to-many linking + soft-delete + daily sweep** — answers open question
+  4 (now moved to "## Decided" above with full detail). New `api/db/migrations/
+  0004_project_resources.sql`, `link_project_resource`/`unlink_project_resource`/
+  `get_project_resources`/`get_resource_projects`/`sweep_soft_deleted` in `persistence.py`,
+  `delete_project()` rewritten to cascade correctly (unlink, then soft-delete only
+  now-fully-unreferenced resources), a self-rescheduling sweep timer in `api.py` (60s after
+  startup, then every 24h). 7 new tests, suite now 38/38 passing. Live-verified: Flask restart
+  applies migration 0004 cleanly, the sweep runs without error against the real dev database.
+
 ### Still in-memory-only (everything else from §1)
 
-Dumb shapes (1.1), `SmartShape` standalone (1.2 — schema exists, no save/load code yet), `ShapeModule`
-standalone (1.3 — same), lattices (1.4 — no persisted object, by design, until generator params are
+Dumb shapes (1.1), lattices (1.4 — no persisted object, by design, until generator params are
 threaded through), `Randomizer`/`Calculation`/`ReactiveInput` (1.6-1.8 — intentionally embedded JSON,
 never separate rows, per §0), `InputLayer` (1.9), Layers (1.10), Presets (1.11 — still `localStorage`
 only), text shapes (1.13), line shapes (1.14 — deferred deliberately, mid-migration per §1.14). No
-`projects` concept exists (§4) — see below.
+`projects` concept exists (§4) — see below. `SmartShape` (1.2) and `ShapeModule` (1.3) now have
+save/load helpers (see above) but, like `pattern_modules` before its route landed, nothing calls them
+from a live route yet — still effectively in-memory-only from the running app's point of view until
+that wiring exists.
 
 ### Prioritized next-session list
 
-1. **Projects container** (§4) — the biggest structural gap vs. the documented design: right now
-   everything lands in one shared `api/db/app.sqlite`, not "one file per project." Introducing even a
-   minimal `projects` table (id, name, db path or embedded) and switching `get_db()`/`get_connection()`
-   to take a project id instead of defaulting to one shared file is the highest-leverage next step —
-   every other table's design already assumes this exists.
-2. **`smart_shapes`/`shape_modules` read/write helpers** — the schema is ready; add
-   `save_smart_shape`/`get_smart_shape` and `save_shape_module`/`get_shape_module` (mirroring
-   `persistence.py`'s existing `pattern_modules` functions) plus dependency-edge recording for nested
-   `shape.shape`/`shape.skeleton`/`args`/`kwargs` references, so a `ShapeModule` tree can actually be
-   saved/reloaded independent of a pattern.
-3. **Thread lattice-generator params through `/api/create-pattern`** so `GET /api/patterns/<id>` can
+1. ~~**Projects container**~~ — **done, minimal version**, see above. The eventual one-file-per-
+   project design (§0) is NOT what landed — a `projects` table in the existing shared database plus
+   a nullable `project_id` column on every top-level recipe table, per the roadmap item's own
+   "or embedded" allowance. Splitting into real per-project files later doesn't need another schema
+   change: `project_id` already scopes every row, so a file split becomes "copy the rows for one
+   project_id into their own file," not a redesign. `get_db()`/`get_connection()` were deliberately
+   NOT changed to take a project id — they still default to the one shared `api/db/app.sqlite`;
+   scoping happens via the `project_id` column/argument on each save function instead, since no
+   route resolves "which project is this request for" yet (no login/session/current-project
+   concept exists anywhere in the app today) — wiring that resolution is real follow-up work, not
+   done here.
+2. ~~`smart_shapes`/`shape_modules` read/write helpers~~ — **done**, see above.
+3. ~~Wire `smart_shapes`/`shape_modules` into a route~~ — **done**, see above (dedicated
+   `POST`/`GET` routes, not auto-persisted on preview).
+4. **Wire a frontend caller for the new save routes** — `POST /api/smart-shapes/save` /
+   `POST /api/shape-modules/save` exist and are live-verified, but nothing in the frontend calls
+   them yet (deliberately — see above: unlike pattern persistence, there's no single obvious
+   "the user just committed this" moment to auto-persist a smart shape/module from, since
+   `/api/load-interface/smart-shapes/generate` is shared between live preview and insert). Needs a
+   decision on *when* to call it (on Insert? on an explicit "Save" action? both?) before wiring it
+   in — a real product question, not a technical blocker.
+5. **Thread lattice-generator params through `/api/create-pattern`** so `GET /api/patterns/<id>` can
    do a full automatic rebuild-to-geometry, not just recipe inspection.
-4. **Wire a frontend read of `pattern_id`** — smallest possible hook (e.g. `CreatePatternPanel.tsx`
-   logging/storing the id from the response) to start actually exercising the reload route from the
-   UI, still without a broader frontend state rewrite.
-5. **Presets (1.11)** — flagged in §1 as the most natural "first candidate" `presets` table
-   (`id`, `name`, `shape_name`, `args_json`) once `smart_shapes` persistence helpers exist (item 2
-   above) — small, self-contained, currently `localStorage`-only.
-6. **Garbage collection sweep** (§0's mark-and-sweep from project roots) — not attempted this session;
-   meaningless before a real `projects` table exists to define "roots."
+6. ~~**Wire a frontend read of `pattern_id`**~~ — **done, smallest-hook version**: `useCreatePatternHandler.ts`
+   now surfaces `data.pattern_id` with a dedicated console log (distinct from the pre-existing
+   generic response dump) and persists the most recent one to `localStorage`
+   (`lastCreatedPatternId`), so it's inspectable/usable without a broader frontend state rewrite.
+   **Still open**: an actual "load this pattern back" UI (a button/panel that calls
+   `GET /api/patterns/<id>` and does something with the result) — deliberately not built here,
+   matches this item's own "smallest possible hook" framing.
+7. ~~**Presets (1.11)**~~ — **done**: new migration `0003_presets.sql` (schema mirrors the
+   frontend's own `Preset` type in `SmartShapeForm.tsx` field-for-field — `{id, name, shape_name,
+   args_json, modes_json, project_id}` — so a future migration off `localStorage` is a straight
+   mapping). `persistence.py` gains `save_preset`/`get_preset`/`list_presets` (filterable by
+   `shape_name` and/or `project_id`) /`delete_preset`. Also wired into 4 dedicated routes this time
+   (unlike `smart_shapes`/`shape_modules`, which only got helpers+routes as two separate steps) —
+   `POST /api/presets/save`, `GET /api/presets` (list, `?shape_name=`/`?project_id=` filters),
+   `GET`/`DELETE /api/presets/<id>` — since presets don't have the same "shared with live preview
+   traffic" problem `/api/load-interface/smart-shapes/generate` does; a preset save is always a
+   deliberate user action. 7 new tests (round-trip, optional `modes`, missing-row, update-in-place,
+   list filtering by shape/project, delete) — suite is now 31 tests, all passing. Live-verified all
+   4 routes end-to-end against the restarted dev server (save → get → list-filtered → delete →
+   get-returns-404), then cleaned the test row back out. **Still open, matches this item's own
+   "small, self-contained" scope**: no frontend caller yet — `SmartShapeForm.tsx`'s existing preset
+   UI still reads/writes `localStorage` only; wiring it to these routes is a separate follow-up.
+8. ~~**Garbage collection sweep**~~ — **cascade version done**, see "## Decided" item 4/5 above:
+   `delete_project()` now soft-deletes any resource that loses its last project link, and a daily
+   `sweep_soft_deleted()` timer purges anything soft-deleted past the cutoff. **Still open**: the
+   broader §0 design (a full periodic mark-and-sweep from ALL project roots, catching e.g. a
+   resource that was never linked to any project at all) — the cascade above only fires at
+   `delete_project()` time, scoped to what that one project referenced.
+9. **File menu + New/Open/Save/Save As project UI** (the "new ideas" File-menu spec) — real,
+   substantial frontend feature, not started. See "## 6. Frontend project UI" below for the full
+   scoped-out spec. This is also what item 2 above ("when should a smart shape get saved") is
+   actually blocked on — "open a project → load its shapes" needs this UI to exist.
+
+---
+
+## 6. Frontend project UI — built
+
+Was "not started" as of the previous session entry; built and live-verified in a follow-up
+session after the user asked directly why it wasn't visible in the UI yet. Full write-up in
+CHANGELOG.md's "File menu is live in the UI" entry — summary here for this file's own
+at-a-glance status tracking:
+
+1. **"File" menu** — done, `src/components/FileMenu.tsx`, rendered in `App.tsx`'s top nav left of
+   "Editor" exactly as specified. New Project (Ctrl+N) / Open Project... (Ctrl+O) / Save Project
+   (Ctrl+S) / Save Project As... (Shift+Ctrl+S), all wired to real routes, not stubs.
+2. **Quick-action icons** — done, placed next to the File menu itself in the top nav (a
+   pragmatic placement choice over the two alternatives floated — "empty gray space above the
+   drawing toolbar" or "bottom toolbar next to undo/redo" — since those live deep inside
+   `P_Shapes.tsx`'s own component tree while the top nav was the simplest place `FileMenu.tsx`
+   could reach without new prop-drilling).
+3. **New Project modal** — done: Project Name, Workspace Width/Height (mm), Base
+   Material/Thickness (optional) — stored in the new `projects.props_json` bag (0005_layers.sql).
+4. **Save vs. Export** — Save now genuinely persists full working state (layers, dumb shapes,
+   smart shapes, lattices, image layers) as real DB rows via `POST /api/projects/save`; Export
+   (pre-existing, bottom-right) is untouched, still the completely separate "convert to
+   `.dxf`/`.svg` for the laser" path, no conflation.
+
+**Answered along the way**: "what does Save/Save As actually write to" — resolved as writing into
+the project's own row set (via `layers`/`dumb_shapes`/`smart_shapes`/`lattices` tables scoped by
+`project_id`/`layer_id`), NOT a literal exported file. The "should projects be real folders on
+disk" question from § Decided item 6 is still genuinely unresolved and doesn't block this — it
+only matters once asset storage (images) moves off inline base64, a separate follow-up (see below).
+
+**Not attempted, explicitly scoped out** (see CHANGELOG for the full reasoning on each):
+- ~~`shape_modules` (operation-chain shapes) round-trip as baked geometry only~~ — **done**:
+  `shape_modules` now save/open their full `ChainNodeData` recipe (0006_shape_module_recipe.sql),
+  including chains that depend on other smart/dumb/module shapes across multiple input fields
+  (the primary `.shape` and every op's `secondaryInput`, recursively) — see CHANGELOG's "Shape
+  Module (operation-chain) shapes now save/open their full, still-editable recipe" entry. **Still
+  scoped out**: text/line-origin shapes still round-trip as baked geometry only (separate work,
+  see §1.13); a leaf that's itself a module shape isn't recursively re-expanded into its own
+  chain (inlined as baked geometry instead — still faithful to the current build, just not
+  independently re-editable through that leaf).
+- Image layer data URLs are still saved inline as base64 in `layers.props_json`, not yet moved to
+  the "copy into a managed resource folder" scheme decided earlier in this file (§ Decided item 6)
+  — that decision exists, the migration to it doesn't yet.
+- Save never deletes rows for content removed from the canvas since the last save (only
+  inserts/updates what the current snapshot contains) — a real gap for a "delete a shape, then
+  save" workflow, not yet hit by anything tested.
+- Presets (§1.11) and `dependencies`-table edges for the new layer-scoped resources aren't wired
+  into the save/load flow either — same "exists as a table, not yet a caller" state several other
+  pieces of this schema have been in at various points this session.

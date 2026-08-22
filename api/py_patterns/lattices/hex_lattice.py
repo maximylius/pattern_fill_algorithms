@@ -10,7 +10,7 @@ from numpy import empty, array, clip
 import numpy as np
 from ..models.randomizer import resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
-from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress
+from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress, apply_lattice_transforms
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval
 from itertools import islice, cycle
@@ -25,12 +25,20 @@ def create_hex_lattice(
     curvature: Annotated[float, "Global projection curvature"] = 0.0,
     auto_curvature: Annotated[bool, "Calculate curvature from width"] = False,
     progress: Annotated[List[float], Interval(ge=0, le=1), "Per-cell fill/reveal progress, cycled across cells"] = [1.0],
-    rotation: Annotated[float, "Global rotation in degrees"] = 0.0,
+    rotation: Annotated[float, "Rigid rotation of the whole lattice in degrees, around the center of its center cell"] = 0.0,
+    cell_rotations: Annotated[List[float], "Per-cell rotation in degrees, around each cell's own center, cycled across cells like progress"] = [0.0],
     vertex_permute_iters: Annotated[int, Ge(0), "Iterations of random vertex displacement to shared lattice vertices"] = 0,
     vertex_weight_range: Annotated[Tuple[float, float], "Jitter range"] = (0.25, 0.75),
     n_edge_pts: Annotated[int, Ge(0), "NOT IMPLEMENTED: Number of points in between each vertex"] = 0,
     anchor_x: Annotated[float, "Rigid whole-lattice offset x, applied after curvature/rotation"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-lattice offset y, applied after curvature/rotation"] = 0.,
+    scale_x: Annotated[float, "Post-hoc horizontal scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    scale_y: Annotated[float, "Post-hoc vertical scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    skew_x: Annotated[float, "Post-hoc skew angle along x (Transform group, applied after generation)"] = 0.0,
+    skew_y: Annotated[float, "Post-hoc skew angle along y (Transform group, applied after generation)"] = 0.0,
+    buffer: Annotated[float, "Per-cell outline buffer distance, positive grows/negative shrinks (Transform group)"] = 0.0,
+    scale_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for scale_x/scale_y ('center', 'centroid', or (x,y))"] = 'center',
+    skew_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for skew_x/skew_y ('center', 'centroid', or (x,y))"] = 'center',
     seed: Annotated[Optional[int],"set the random seed"] = None,
     return_type: Annotated[Literal['list', 'array', 'multipolygon'], "Output format"] = 'list',
     plot: Annotated[bool, "Visualize results"] = False
@@ -103,16 +111,31 @@ def create_hex_lattice(
     centers_exp = centers[..., None, :]
     hexes = centers_exp + (hexes - centers_exp) * prog[..., None, None]
 
+    # Per-cell rotation around each cell's own center (restores the old "spin in place"
+    # behavior as an explicit, opt-in feature) -- via complex-number rotation, vectorized
+    # across the (R, C, 6) corner grid.
+    cell_rotations_arr = np.resize(np.array(cell_rotations, dtype=float), nrows * ncols).reshape(nrows, ncols)
+    if np.any(cell_rotations_arr != 0):
+        theta_cell = np.radians(cell_rotations_arr)[..., None]
+        rel = hexes - centers_exp
+        rel_c = (rel[..., 0] + 1j * rel[..., 1]) * np.exp(1j * theta_cell)
+        hexes = centers_exp + np.stack([rel_c.real, rel_c.imag], axis=-1)
+
     # -------------------------------------------------
     # 5. ROTATION
     # -------------------------------------------------
     if abs(rotation) > 1e-6:
+        # ROADMAP fix: pivoting on each hex's own `centers_exp` spun every cell in place instead
+        # of rotating the lattice as a whole. `rotation` now pivots around the center of the
+        # lattice's own CENTER CELL (not the overall bbox) -- the old per-cell-spin behavior is
+        # still available, explicitly, as `cell_rotations` above.
+        lattice_pivot = centers[nrows // 2, ncols // 2]
         theta = np.radians(rotation)
         rot = np.array([
             [np.cos(theta), -np.sin(theta)],
             [np.sin(theta),  np.cos(theta)],
         ])
-        hexes = (hexes - centers_exp) @ rot.T + centers_exp
+        hexes = (hexes - lattice_pivot) @ rot.T + lattice_pivot
 
     edge_pts = hexes  # (R, C, 6, 2)
 
@@ -141,6 +164,7 @@ def create_hex_lattice(
     flat_coords = edge_pts.reshape(-1, 6, 2)
     polys_flat = shapely.polygons(flat_coords)
     polys = polys_flat.tolist()
+    polys = apply_lattice_transforms(polys, scale_x, scale_y, skew_x, skew_y, buffer, scale_origin, skew_origin)
 
     # -------------------------------------------------
     # 8. OUTPUT

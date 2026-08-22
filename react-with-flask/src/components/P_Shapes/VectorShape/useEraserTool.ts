@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import { isPointInShape } from './shapeGeometry';
-import type { Point, ShapeId, ShapeRecord, ShapeRings, ShapesDict, UndoableAction } from '../../../types';
+import { useEditorStore } from '../../../stores/editorStore';
+import type { Point, ShapeId, ShapeRecord, ShapeRings, ShapesDict } from '../../../types';
 
 export interface UseEraserToolArgs {
     shapeType: string;
@@ -16,7 +17,6 @@ export interface UseEraserToolArgs {
     ringsAreEqual: (a: ShapeRings, b: ShapeRings) => boolean;
     isErasingRef: RefObject<boolean>;
     setShapes: (updater: (prev: ShapesDict) => ShapesDict) => void;
-    pushUndoableAction: (action: UndoableAction) => void;
 }
 
 /** Owns the eraser tool for both "shapes" mode (whole-shape delete on stroke-over) and
@@ -26,7 +26,7 @@ export function useEraserTool(args: UseEraserToolArgs) {
     const {
         shapeType, eraserMode, vertexRemovalRadius, drawingAreaRef, drawInstance, shapesRef,
         isShapeExemptFromSubtractErase, removeVerticesNearPoint, ringsAreEqual, isErasingRef,
-        setShapes, pushUndoableAction,
+        setShapes,
     } = args;
 
     useEffect(() => {
@@ -157,7 +157,7 @@ export function useEraserTool(args: UseEraserToolArgs) {
                     for (const rec of erasedRecords) delete next[rec.id];
                     return next;
                 });
-                pushUndoableAction({
+                useEditorStore.getState().pushUndoableAction({
                     label: 'ERASE_SHAPES',
                     undo: () => {
                         setShapes(prev => {
@@ -192,7 +192,7 @@ export function useEraserTool(args: UseEraserToolArgs) {
                     for (const rec of erasedRecords) delete next[rec.id];
                     return next;
                 });
-                pushUndoableAction({
+                useEditorStore.getState().pushUndoableAction({
                     label: 'ERASE_VERTICES',
                     undo: () => {
                         setShapes(prev => {

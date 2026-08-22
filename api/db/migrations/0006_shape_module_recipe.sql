@@ -1,0 +1,24 @@
+-- 0006_shape_module_recipe.sql
+-- Closes the shape_modules persistence gap flagged in the previous CHANGELOG entry: a
+-- ShapeModule (operation chain) can depend on other smart shapes, dumb shapes, or OTHER modules,
+-- referenced from multiple places (the primary `.shape` field, but also nested inside `args`/
+-- `kwargs` for binary ops like union/intersection, and each op's own `secondaryInput`). The
+-- existing shape_ref_json/skeleton_ref_json columns (0001_init.sql) only modeled the single
+-- `.shape`/`.skeleton` reference via a `dependencies` edge -- not the general case.
+--
+-- Rather than modeling this as a generalized cross-row dependency graph (which would need
+-- recursively saving every nested sub-chain as its own shape_modules row, with edges for every
+-- leaf reference at every depth), this takes the same approach the frontend's own OWN "canonical
+-- editing state" already does: `ChainNodeData` (chain_node_json below) is ALREADY a fully
+-- self-contained recursive structure -- every nested op's secondaryInput is itself a complete
+-- ChainNodeData, all the way down. The only things NOT contained within it are the LEAF shapes it
+-- references by id (which may live on other layers, or even be other module shapes themselves) --
+-- leaf_shapes_json captures exactly those, each as either {geom: rings} (dumb/baked leaf) or
+-- {origin: {...}} (a smart-shape leaf, kept as a real regeneratable recipe, not baked), mirroring
+-- the exact request shape /api/chain/execute already expects for its own `shapes` field. A leaf
+-- that is itself a module-origin shape is inlined as baked geom (not recursively re-expanded into
+-- ITS OWN chain_node/leaf_shapes) -- a deliberate, documented depth-1 scope cut: fully faithful
+-- for THIS module's own build result, just not independently re-editable through this leaf if its
+-- own upstream params change later.
+ALTER TABLE shape_modules ADD COLUMN chain_node_json TEXT;
+ALTER TABLE shape_modules ADD COLUMN leaf_shapes_json TEXT;

@@ -4,7 +4,7 @@ from ..models.randomizer import resolveRandomizer
 import numpy as np
 from ..models.randomizer import resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
-from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress
+from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress, apply_lattice_transforms
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval
 from shapely.geometry import Polygon, MultiPolygon
@@ -21,12 +21,20 @@ def create_cairo_lattice(
     auto_curvature: Annotated[bool, "Calculate curvature from width"] = False,
     progress: Annotated[List[float], Interval(ge=0, le=1), "Per-cell fill/reveal progress, cycled across cells"] = [1.0],
     apex: Annotated[float, Ge(0), "Pentagon apex deformation; 0.25 = neutral"] = 0.25,
-    rotation: Annotated[float, "Global rotation in degrees"] = 0.0,
+    rotation: Annotated[float, "Rigid rotation of the whole lattice in degrees, around the center of its center cell"] = 0.0,
+    cell_rotations: Annotated[List[float], "Per-cell rotation in degrees, around each cell's own center, cycled across cells like progress"] = [0.0],
     vertex_permute_iters: Annotated[int, Ge(0), "Iterations of random vertex displacement to shared lattice vertices"] = 0,
     vertex_weight_range: Annotated[Tuple[float, float], "Shared vertex jitter range"] = (0.25, 0.75),
     n_edge_pts: Annotated[int, Ge(0), "NOT IMPLEMENTED: points between vertices"] = 0,
     anchor_x: Annotated[float, "Rigid whole-lattice offset x"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-lattice offset y"] = 0.,
+    scale_x: Annotated[float, "Post-hoc horizontal scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    scale_y: Annotated[float, "Post-hoc vertical scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    skew_x: Annotated[float, "Post-hoc skew angle along x (Transform group, applied after generation)"] = 0.0,
+    skew_y: Annotated[float, "Post-hoc skew angle along y (Transform group, applied after generation)"] = 0.0,
+    buffer: Annotated[float, "Per-cell outline buffer distance, positive grows/negative shrinks (Transform group)"] = 0.0,
+    scale_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for scale_x/scale_y ('center', 'centroid', or (x,y))"] = 'center',
+    skew_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for skew_x/skew_y ('center', 'centroid', or (x,y))"] = 'center',
     seed: Annotated[Optional[int], "Set the random seed"] = None,
     return_type: Annotated[Literal['list', 'array', 'multipolygon'], "Output format"] = 'list',
     plot: Annotated[bool, "Visualize results"] = False
@@ -145,7 +153,20 @@ def create_cairo_lattice(
             * (edge_pts[..., 1] - y_ref)
         )
 
-    # 7. Rotation
+    # 6b. Per-cell rotation around each cell's own center (restores the old "spin in place"
+    # behavior as an explicit, opt-in feature) -- all 4 pentagons of a cell share that cell's
+    # own centers_exp pivot, vectorized via complex-number rotation.
+    cell_rotations_arr = cycle_list(cell_rotations, nrows * ncols, np.array).reshape(nrows, ncols)
+    if np.any(cell_rotations_arr != 0):
+        theta_cell = np.radians(cell_rotations_arr)[..., None, None]
+        rel = edge_pts - centers_exp
+        rel_c = (rel[..., 0] + 1j * rel[..., 1]) * np.exp(1j * theta_cell)
+        edge_pts = centers_exp + np.stack([rel_c.real, rel_c.imag], axis=-1)
+
+    # 7. Rotation -- pivots around the center of the lattice's own CENTER CELL (not the overall
+    # bbox; ROADMAP: rotation must spin the whole lattice as one rigid body while keeping that
+    # one cell in place -- the old per-cell-spin behavior is still available, explicitly, as
+    # `cell_rotations` above).
     if abs(rotation) > 1e-6:
         theta = np.radians(rotation)
 
@@ -154,9 +175,10 @@ def create_cairo_lattice(
             [np.sin(theta),  np.cos(theta)]
         ])
 
+        lattice_pivot = centers[nrows // 2, ncols // 2].mean(axis=0)
         edge_pts = (
-            edge_pts - centers_exp
-        ) @ rot.T + centers_exp
+            edge_pts - lattice_pivot
+        ) @ rot.T + lattice_pivot
 
     # 8. Curvature warp
     if auto_curvature:
@@ -183,6 +205,7 @@ def create_cairo_lattice(
     # 9. Bulk Shapely creation
     flat_coords = edge_pts.reshape(-1, 5, 2)
     polys = shapely.polygons(flat_coords).tolist()
+    polys = apply_lattice_transforms(polys, scale_x, scale_y, skew_x, skew_y, buffer, scale_origin, skew_origin)
 
     # 10. Plot
     if plot:

@@ -7,24 +7,23 @@ import { Col } from 'react-bootstrap';
 import { CgSmartphoneChip } from 'react-icons/cg';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './components/P_Shapes/SmartShape/SmartShapeForm';
 import { prepareArgsForApi } from './parameterHelpers';
+import { collectChainNodeLeafIds, chainNodeToShapeModule } from './shapeModule';
 import CombinationPanel, { type CombinationOp } from './components/P_Shapes/VectorShape/CombinationPanel';
 import ChainModulesPanel from './components/P_Shapes/ChainModule/ChainModulesPanel';
 import ShapePropsPanel from './components/P_Shapes/SidePanel/ShapePropsPanel';
 import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeElementPanel';
 import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
-import CreatePatternPanel, { type CreatePatternParams, type ShapeLayerOption, type ImageLayerOption } from './components/P_Shapes/LatticePattern/CreatePatternPanel';
+import CreatePatternPanel, { type ShapeLayerOption, type ImageLayerOption } from './components/P_Shapes/LatticePattern/CreatePatternPanel';
 import ShapeToolbar from './components/P_Shapes/Toolbar/ShapeToolbar';
 import TextToolPanel from './components/P_Shapes/VectorShape/TextToolPanel';
-import { svgPathDToRings } from './components/P_Shapes/VectorShape/textToRings';
 import ShapeFooter from './components/P_Shapes/Toolbar/ShapeFooter';
 import ShapesList from './components/P_Shapes/VectorShape/ShapesList';
 import { useEditorStore } from './stores/editorStore';
 import { usePanZoom } from './components/P_Shapes/ZoomTools/usePanZoom';
 import { useShapesLayerGroups } from './components/P_Shapes/LayerList/useShapesLayerGroups';
 import { useSelectionRendering } from './components/P_Shapes/Selection/useSelectionRendering';
-import { rotatePointsAround, rotatePointsAroundCentroid, getOriginForPoints } from './components/P_Shapes/Transform/transformMath';
-import { getShapeBoundingBox, getPathBoundingBox, boundingBoxesIntersect } from './components/P_Shapes/VectorShape/shapeGeometry';
+import { getOriginForPoints } from './components/P_Shapes/Transform/transformMath';
 import { useSimpleShapeDrawing } from './components/P_Shapes/VectorShape/useSimpleShapeDrawing';
 import { useLineBrushDrawing } from './components/P_Shapes/VectorShape/useLineBrushDrawing';
 import { useEraserTool } from './components/P_Shapes/VectorShape/useEraserTool';
@@ -40,19 +39,37 @@ import OffsetPointsOverlay from './components/P_Shapes/SmartShape/OffsetPointsOv
 import CutOverlay from './components/P_Shapes/SmartShape/CutOverlay';
 import RingHandleOverlay from './components/P_Shapes/SmartShape/RingHandleOverlay';
 import SvgImageLayers from './components/P_Shapes/PixelImage/SvgImageLayers';
-import ImageFiltersPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageFiltersPanel';
+import ImageFiltersPanel from './components/P_Shapes/PixelImage/ImageFiltersPanel';
+import ImageLayerPanel from './components/P_Shapes/PixelImage/ImageLayerPanel';
+import ImageServicesPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageServicesPanel';
 import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPanel';
 import { useUnifiedLayers, type ImageLayerEntry } from './components/P_Shapes/LayerList/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './components/P_Shapes/PixelImage/useImageLayers';
-import { createSvgShape, createSvgShapeGroup, createSvgNestedGroupShape, SvgNestedGroupShape, ringsFromExterior, backendPolygonsToRings, ringsToPathD, allExteriorPoints, cloneRings } from './components/P_Shapes/VectorShape/svg_shape';
-import type { PatternCell } from './components/P_Shapes/VectorShape/svg_shape';
+import { createSvgShape, backendPolygonsToRings, allExteriorPoints, cloneRings, applyShapeStyleOverride } from './components/P_Shapes/VectorShape/svg_shape';
+import { useUngroupShape } from './components/P_Shapes/VectorShape/useUngroupShape';
+import { useRerollSmartShape } from './components/P_Shapes/SmartShape/useRerollSmartShape';
+import { useCommitLineParams } from './components/P_Shapes/VectorShape/useCommitLineParams';
+import { usePerformPathSplit } from './components/P_Shapes/VectorShape/usePerformPathSplit';
+import { usePerformOpenAlongPath } from './components/P_Shapes/VectorShape/usePerformOpenAlongPath';
+import { useCreateShapes } from './components/P_Shapes/VectorShape/useCreateShapes';
+import { useCreatePatternHandler } from './components/P_Shapes/LatticePattern/useCreatePatternHandler';
+import { useOutlineVectorPathDrawing } from './components/P_Shapes/VectorShape/useOutlineVectorPathDrawing';
+import { useShapeBooleanOps } from './components/P_Shapes/VectorShape/useShapeBooleanOps';
+import { useShapeOperationHandlers } from './components/P_Shapes/VectorShape/useShapeOperationHandlers';
+import { useGhostPreviewOverlay } from './components/P_Shapes/VectorShape/useGhostPreviewOverlay';
+import { useLatticeInsertion } from './components/P_Shapes/LatticePattern/useLatticeInsertion';
+import { useSmartShapeInsertion } from './components/P_Shapes/SmartShape/useSmartShapeInsertion';
+import { useTextShapeInsertion } from './components/P_Shapes/VectorShape/useTextShapeInsertion';
+import { useModuleShapeHandlers } from './components/P_Shapes/ChainModule/useModuleShapeHandlers';
+import { useStencilDetection } from './components/P_Shapes/PixelImage/useStencilDetection';
+import { usePatternInsertion } from './components/P_Shapes/LatticePattern/usePatternInsertion';
+import { useAutoMergeNewShape } from './components/P_Shapes/VectorShape/useAutoMergeNewShape';
+import { polygonsToSvgPaths, generateLatticeElementPath } from './components/P_Shapes/CanvasGrid/latticeElementPath';
 import type { ShapeRings, SvgShape } from './types';
 import { drawStyledLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
-import { perfFetch } from './utils/perf';
 import { extractApiErrorMessage } from './utils/apiError';
-import { nextShapeLabel, nextSplitLabel } from './utils/shapeLabels';
-import { appendOrMergeChainOp, chainNodeToShapeModule } from './shapeModule';
+import { nextShapeLabel, toDefaultLabel } from './utils/shapeLabels';
 import type {
     Point,
     ShapeId,
@@ -68,6 +85,7 @@ import type {
     ShapeOriginData,
     ChainNodeData, ShapeModuleData,
     TextShapeParams,
+    ShapeStyleOverride,
 } from './types';
 
 /** Stable fallback for `shapesPerLayer[uniActiveId] ?? {}` — a fresh `{}` literal there would get
@@ -87,22 +105,6 @@ const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
     'Octa-Square: Octagon': 'Octagon Square Lattice',
     'Octa-Square: Square': 'Octagon Square Lattice',
 };
-
-/** Derives the underlying symmetry-lattice class (used to pick which wallpaper groups make
- *  sense as a Repetition Pattern for a given lattice — see CreatePatternPanel's
- *  WALLPAPER_GROUPS) from the API lattice display name (the same string handed to
- *  handleInsertLatticeAsDumbShapes as `latticeName`). This is a coarse, name-based mapping —
- *  good enough to gate the dropdown, not a rigorous symmetry classification (e.g. quad lattices
- *  are always treated as 'rectangular' even when their generation params happen to make them
- *  square). Cairo-Pentagon and Einstein tilings don't fit any of the 5 standard 2D crystal
- *  systems cleanly, so they're mapped to 'other' (only p1/p2/custom offered). */
-function apiLatticeNameToSymmetryType(latticeName: string | undefined | null): 'rectangular' | 'square' | 'hexagonal' | 'other' {
-    const n = (latticeName || '').toLowerCase();
-    if (n.includes('octagon')) return 'square';
-    if (n.includes('quadrilateral')) return 'rectangular';
-    if (n.includes('hexagon') || n.includes('triangle')) return 'hexagonal';
-    return 'other';
-}
 
 /** Compute the translation needed to center pre-scaled polygon coords at viewBoxCenter.
  *  Polygons arriving from the API are already scaled by SHAPE_SCALE — no further
@@ -199,40 +201,12 @@ function selectionHitTest(selPoly: Point[], shapePoly: Point[], mode: SelectionM
     return intersectionArea(shapePoly, selPoly) / total > 0.5;
 }
 
-/** Returns all SVG shape instances belonging to a shape record. */
-function getAllInstances(record: ShapeRecord): SvgShape[] {
-    return [record.shapeInstance];
-}
-
 /** Normalise any tool/type string to one of the three stored shape classes. */
 function toShapeClass(toolType: string): string {
     if (toolType === 'smart-shape') return 'smart-shape';
     if (toolType.includes('selection')) return 'selection';
     if (toolType === 'vector-path' || toolType === 'draw-vector-path') return 'line-shape';
     return 'dumb-shape';
-}
-
-/** Human-readable base label for auto-naming new shapes. */
-function toDefaultLabel(toolType: string): string {
-    switch (toolType) {
-        case 'freehand':            return 'Freehand';
-        case 'click-poly':          return 'Click';
-        case 'draw-brush':          return 'Brush';
-        case 'click-brush':         return 'Brush';
-        case 'vector-path':         return 'Vector Path';
-        case 'draw-vector-path':    return 'Vector Path';
-        case 'rectangle':           return 'Rectangle';
-        case 'square':              return 'Square';
-        case 'circle':              return 'Circle';
-        case 'ellipse':             return 'Ellipse';
-        case 'freehand-selection':
-        case 'rectangle-selection':
-        case 'click-only-selection': return 'Selection';
-        case 'dumb-shape':          return 'Shape';
-        case 'smart-shape':         return 'Shape';
-        case 'module-shape':        return 'Module';
-        default:                    return toolType.replace(/-/g, ' ');
-    }
 }
 
 const get_discrete_zoom_class = (zoom:number)=>{
@@ -256,8 +230,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const isPageActiveRef = useRef(isPageActive);
     useEffect(() => { isPageActiveRef.current = isPageActive; }, [isPageActive]);
     const selectedVerticesRef = useRef<SVGGElement | null>(null);
-    const [selectedShapeIds, setSelectedShapeIds] = useState<SelectedShapeEntry[]>([]);
-    const [hoveredShapeId, setHoveredShapeId] = useState<ShapeId | number>(-1)
+    const selectedShapeIds = useEditorStore(s => s.selectedShapeIds);
+    const setSelectedShapeIds = useEditorStore(s => s.setSelectedShapeIds);
+    const hoveredShapeId = useEditorStore(s => s.hoveredShapeId);
+    const setHoveredShapeId = useEditorStore(s => s.setHoveredShapeId);
     const drawingAreaRef = useRef<HTMLDivElement | null>(null);
     const drawInstance = useRef<Svg | null>(null);
     const cursorPosRef = useRef<HTMLSpanElement | null>(null);
@@ -276,36 +252,61 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // Visible fetch-error surface for P_Shapes' own API calls (buffer/simplify/skeleton/union/
     // difference/re-roll/create-pattern/...), mirroring SmartShapeForm.tsx's `error` state pattern
     // instead of the previous console.error-and-silently-return behavior.
-    const [apiError, setApiError] = useState<string | null>(null);
+    const apiError = useEditorStore(s => s.apiError);
+    const setApiError = useEditorStore(s => s.setApiError);
     const outlineTool = useEditorStore(s => s.outlineTool);
     const setOutlineTool = useEditorStore(s => s.setOutlineTool);
     const brushTool = useEditorStore(s => s.brushTool);
     const setBrushTool = useEditorStore(s => s.setBrushTool);
     const vectorPathTool = useEditorStore(s => s.vectorPathTool);
     const setVectorPathTool = useEditorStore(s => s.setVectorPathTool);
+    const dumbShapeTool = useEditorStore(s => s.dumbShapeTool);
+    const setDumbShapeTool = useEditorStore(s => s.setDumbShapeTool);
+    const [selectionTool, setSelectionTool] = useState<'freehand-selection' | 'rectangle-selection' | 'click-only-selection'>('rectangle-selection');
+    // Color Fill tool (ROADMAP: "a native way to color shapes distinctively... a Color
+    // Fill tool with which we can click shapes in the shapes list and on the canvas"). The
+    // currently-configured paint (fill + border color, either settable to 'transparent' = None)
+    // gets applied to whatever shape is clicked next, on canvas OR in the Shapes List, while
+    // shapeType === 'color-fill' -- reuses the same styleOverride/applyStyleToIds machinery the
+    // Style panel already has, just targeting an explicitly-clicked shape instead of the current
+    // selection. Defaults to a plain red fill with no border override (border stays default,
+    // matching how a freshly-drawn shape looks before any Style edits).
+    const [colorFillPatch, setColorFillPatch] = useState<Partial<ShapeStyleOverride>>({ color: '#ff0000' });
     // Single global drag/click-mode toggle for every tool that supports both interaction styles
     // (replaces the old per-tool right-click submenu toggle for Outline/Brush — those still exist
     // as separate `outlineTool`/`brushTool` state internally since each tool's handlers key off
     // their own specific mode strings, but are now driven FROM this one global switch instead of
-    // being set independently per-tool). Default true (drag mode), per request.
+    // being set independently per-tool). Default true (drag mode), per request. Selection tools
+    // (freehand-selection/rectangle-selection) joined this toggle later -- their click variants
+    // are `click-freehand-selection`/`click-rectangle-selection` (see
+    // useOutlineVectorPathDrawing.ts), prefixed rather than renamed like the others since
+    // `click-only-selection` already exists as an unrelated third, always-click tool and reusing
+    // that name for the lasso/rectangle click variants would collide.
     const [globalDragMode, setGlobalDragMode] = useState(true);
     useEffect(() => {
         const nextOutline = globalDragMode ? 'freehand' : 'click-poly';
         const nextBrush = globalDragMode ? 'draw-brush' : 'click-brush';
         const nextVectorPath = globalDragMode ? 'draw-vector-path' : 'vector-path';
+        const nextDumbShape = globalDragMode ? 'drag-dumb-shape' : 'click-dumb-shape';
+        const nextSelection = globalDragMode ? selectionTool : `click-${selectionTool}`;
         setOutlineTool(nextOutline);
         setBrushTool(nextBrush);
         setVectorPathTool(nextVectorPath);
+        setDumbShapeTool(nextDumbShape);
         // If the currently active tool is one of the pairs this toggle controls, switch it live
         // too -- otherwise toggling Drag/Click while "Click Outline" is active would silently
         // leave you on a tool the toolbar no longer highlights as the current outline/line choice.
+        // Dumb shapes don't need this: their shapeType stays the literal kind ('rectangle', ...)
+        // regardless of interaction mode, so there's no paired string to swap live.
         setShapeType(prev => {
             if (prev === 'freehand' || prev === 'click-poly') return nextOutline;
             if (prev === 'draw-brush' || prev === 'click-brush') return nextBrush;
             if (prev === 'draw-vector-path' || prev === 'vector-path') return nextVectorPath;
+            if (prev === 'freehand-selection' || prev === 'rectangle-selection'
+                || prev === 'click-freehand-selection' || prev === 'click-rectangle-selection') return nextSelection;
             return prev;
         });
-    }, [globalDragMode, setOutlineTool, setBrushTool, setVectorPathTool, setShapeType]);
+    }, [globalDragMode, selectionTool, setOutlineTool, setBrushTool, setVectorPathTool, setDumbShapeTool, setShapeType]);
     const [drawingMenuOpen, setDrawingMenuOpen] = useState(false);
     const drawingMenuRef = useRef<HTMLDivElement>(null);
     const [brushMenuOpen, setBrushMenuOpen] = useState(false);
@@ -315,11 +316,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [rotationDumb, setRotationDumb] = useState<number>(0);
     const [dumbShapeMenuOpen, setDumbShapeMenuOpen] = useState(false);
     const dumbShapeMenuRef = useRef<HTMLDivElement>(null);
-    const [selectionTool, setSelectionTool] = useState<'freehand-selection' | 'rectangle-selection' | 'click-only-selection'>('rectangle-selection');
-    const [selectionMode, setSelectionMode] = useState<SelectionMode>('touched');
+    const [colorFillMenuOpen, setColorFillMenuOpen] = useState(false);
+    const colorFillMenuRef = useRef<HTMLDivElement>(null);
+    const selectionMode = useEditorStore(s => s.selectionMode);
+    const setSelectionMode = useEditorStore(s => s.setSelectionMode);
     const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
     const selectionMenuRef = useRef<HTMLDivElement>(null);
-    const selectionModeRef = useRef<SelectionMode>('touched');
     const [eraserMode, setEraserMode] = useState<'shapes' | 'vertices'>('shapes');
     const [linePenOptions, setLinePenOptions] = useState<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
     const linePenOptionsRef = useRef<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
@@ -330,7 +332,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         activeId: uniActiveId,
         activeImageLayer,
         isImageMode,
-        allHidden: uniAllHidden,
+        othersHidden: uniOthersHidden,
         undoStack: imgUndoStack, redoStack: imgRedoStack,
         setActive: uniSetActive,
         addShapesLayer: uniAddShapesLayer, addImageLayer: uniAddImageLayer,
@@ -356,12 +358,34 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // without relying on useEffect timing
     const uniActiveIdRef = useRef(uniActiveId);
     uniActiveIdRef.current = uniActiveId;
+    // Same reasoning, for uniLayers: buildProjectSnapshot (File menu save) is captured in a
+    // useCallback whose closure freezes at creation time, but it can be CALLED well after a
+    // resetCanvasForNewOrOpenProject() -- waiting a tick before calling it does NOT help, since
+    // the closure itself (and whatever `uniLayers` it captured) doesn't get refreshed just by
+    // waiting; only an actual re-render creates a new one. Reading uniLayersRef.current instead
+    // of the closed-over `uniLayers` decouples "when this was called" from "what render created
+    // the closure" -- confirmed live via Playwright: without this, a shape drawn in a brand new
+    // project got silently saved into the NEXT "New Project" click's row instead.
+    const uniLayersRef = useRef(uniLayers);
+    uniLayersRef.current = uniLayers;
 
     // Per-layer shapes view — only the active layer's shapes are exposed as `shapes`
     const shapes: ShapesDict = shapesPerLayer[uniActiveId] ?? EMPTY_SHAPES;
+    // Optional `targetLayerId` param: writes into that layer's bucket instead of whichever layer
+    // happens to be active AT THE TIME this setter actually runs. Without this, any caller that
+    // asks createShapes to insert into an EXPLICITLY chosen layer other than the current one
+    // (Extract Stencil Layers' / Detect Pattern's "Insert into" picker, triggered from the Image
+    // Processing panel while an image layer is active) silently landed its shapes in
+    // `shapesPerLayer[<whatever's active>]` instead of the requested layer's own bucket — each
+    // ShapeRecord's own `layerId` field was set correctly, but that field is just metadata; the
+    // STORAGE BUCKET is what `shapesPerLayer`/ShapesList/click-selection actually read from, and
+    // that bucket ignored the field entirely. Root cause of shapes appearing correctly in the SVG
+    // DOM (built via the correct `getOrCreateShapeLayerGroup(targetLayerId)` container) but never
+    // showing up in the Shapes List or responding to clicks/delete -- found live via Playwright
+    // (Shapes badge stayed "0" immediately after a successful Extract Stencil Layers call).
     const setShapes = useCallback(
-        (fn: ShapesDict | ((prev: ShapesDict) => ShapesDict)) => {
-            const id = uniActiveIdRef.current;
+        (fn: ShapesDict | ((prev: ShapesDict) => ShapesDict), targetLayerId?: string) => {
+            const id = targetLayerId ?? uniActiveIdRef.current;
             setShapesPerLayer(prev => ({
                 ...prev,
                 [id]: typeof fn === 'function' ? fn(prev[id] ?? {}) : fn,
@@ -403,6 +427,26 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
      *  only happened by drawing a Vector Path while Substract was toggled on; this gives it its
      *  own explicit mode per the roadmap ask. */
     const [splitPathMode, setSplitPathMode] = useState(false);
+    // ROADMAP "Split Path tool: adjustable into two modes": false (default) is the precise mode
+    // (insert a new vertex exactly at the cut); true snaps to the nearest existing vertex on
+    // either side instead, dropping the segment between them without adding new vertices.
+    const [splitPathSnapToVertices, setSplitPathSnapToVertices] = useState(false);
+    const splitPathSnapToVerticesRef = useRef(splitPathSnapToVertices);
+    splitPathSnapToVerticesRef.current = splitPathSnapToVertices;
+    // Split Path is now a genuinely dedicated tool (ROADMAP: "Split Path as its own
+    // dedicated tool ... not a variant of the Vector Path tool with other drawing deactivated"),
+    // not a sticky modifier that could stay on after switching to an unrelated tool. Whenever
+    // shapeType moves away from vector-path/draw-vector-path (by ANY path -- a different toolbar
+    // button, a keyboard shortcut, the global drag/click toggle switching tools, etc.), drop the
+    // flag so re-selecting Vector Path later starts in plain line-drawing mode, not a stale
+    // split-mode left on from a previous session. The global-drag-mode effect above swaps
+    // 'vector-path' <-> 'draw-vector-path' live while Split Path is active -- both are still
+    // vector-path-like, so this intentionally does NOT reset the flag in that case.
+    useEffect(() => {
+        if (shapeType !== 'vector-path' && shapeType !== 'draw-vector-path' && splitPathMode) {
+            setSplitPathMode(false);
+        }
+    }, [shapeType]); // eslint-disable-line react-hooks/exhaustive-deps -- splitPathMode intentionally omitted, this only ever needs to react to shapeType changing
     /** Toolbar toggle: newly drawn dumb shapes that intersect existing ones auto-merge via a
      *  backend union. Only ever consulted from the "add shapes" drawing-tool finish handlers
      *  (createShapes' allowAutoMerge param) — never applies to substract/erase/paste/lattice-insert. */
@@ -441,6 +485,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
     const [editingLabelVal, setEditingLabelVal] = useState('');
     const [shapesListCollapsed, setShapesListCollapsed] = useState(false);
+    // LOWER AREA split between ShapesList and UnifiedLayersPanel -- percentage of the lower
+    // area's height given to the Layers panel (ShapesList gets the rest). Previously a static
+    // 50/50-ish split via maxHeight+overflow:hidden on the lower area container, which just
+    // silently CLIPPED whatever didn't fit instead of letting either section scroll (the lower
+    // area had no definite height of its own for its `flex: 1` children to distribute, so it
+    // grew to fit content then got hard-clipped at the 50vh cap) -- confirmed as the cause of
+    // "bottom layers can't be seen when scrolling, overflowing below the visible part of the
+    // screen". Now a real percentage of a height-bounded container, adjustable via drag, with a
+    // click-to-toggle expand/collapse on the same handle.
+    const [layersSplitPct, setLayersSplitPct] = useState(50);
+    const layersSplitDragRef = useRef<{ startY: number; startPct: number; moved: boolean; containerHeight: number } | null>(null);
+    const lowerAreaRef = useRef<HTMLDivElement>(null);
     const [hiddenShapeIds, setHiddenShapeIds] = useState<Set<ShapeId>>(new Set());
     const hiddenShapeIdsRef = useRef<Set<ShapeId>>(new Set());
     useEffect(() => { hiddenShapeIdsRef.current = hiddenShapeIds; }, [hiddenShapeIds]);
@@ -491,6 +547,51 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // finalize effect.
     const rebuildModuleShapeWithOpRef = useRef<((id: ShapeId, operation: 'rotate' | 'scale' | 'skew', params: Record<string, unknown>) => void) | null>(null);
     const [activeTab, setActiveTab] = useState('lattice'); // 'props', 'text', 'smart', 'module', 'lattice', 'pattern'
+    // ROADMAP item 10 (toolbox reorg): "When an InsertTool is active, Pan should auto-select;
+    // leaving it reactivates whichever tool was active before." InsertTools here means the
+    // activeTab-driven insert panels (Smart Shape/Shape Module/Lattice/Create Pattern) -- Text
+    // uses its own separate `showTextTool` modal state, not activeTab, so it isn't covered by
+    // this effect (a real, smaller gap, flagged rather than silently mishandled).
+    const preInsertShapeTypeRef = useRef<string | null>(null);
+    // Set right before WE force shapeType to 'pan' below, so the shapeType-watching effect can
+    // tell "we just did that" apart from "the user manually picked a tool while an insert tab was
+    // open" -- the latter should cancel the pending restore instead of later clobbering the
+    // user's manual pick when they leave the tab.
+    const justAutoPannedRef = useRef(false);
+    const isInsertTab = (tab: string) => tab === 'smart' || tab === 'module' || tab === 'lattice' || tab === 'pattern';
+    useEffect(() => {
+        if (isInsertTab(activeTab)) {
+            if (shapeType !== 'pan' && preInsertShapeTypeRef.current === null) {
+                preInsertShapeTypeRef.current = shapeType;
+                justAutoPannedRef.current = true;
+                setShapeType('pan');
+            }
+        } else if (preInsertShapeTypeRef.current !== null) {
+            justAutoPannedRef.current = true;
+            setShapeType(preInsertShapeTypeRef.current);
+            preInsertShapeTypeRef.current = null;
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run on activeTab changes;
+    // shapeType/setShapeType read via the store, not meant to retrigger this on every tool click.
+    }, [activeTab]);
+    useEffect(() => {
+        if (justAutoPannedRef.current) { justAutoPannedRef.current = false; return; }
+        // A manual tool pick while an insert tab is open and a restore is pending abandons that
+        // restore -- the user's new manual choice should stick, not get overwritten when they
+        // later leave the tab. Deliberately keyed on `shapeType` alone (not `activeTab` too) --
+        // this must NOT re-fire just from moving between two insert tabs (e.g. Smart Shape to
+        // Create Pattern) with no actual tool change, which would wrongly cancel a still-valid
+        // pending restore (reproduced live: switching insert tabs cleared the ref before the
+        // user ever left them, so leaving afterward silently failed to restore anything).
+        if (isInsertTab(activeTab) && preInsertShapeTypeRef.current !== null) {
+            preInsertShapeTypeRef.current = null;
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see comment above: intentionally
+    // NOT reacting to activeTab changes here, only real shapeType changes.
+    }, [shapeType]);
+    // Image-layer editor's own tab strip, mirroring the shapes editor's activeTab above --
+    // ROADMAP image-layer reorganization (task-bar-left/tabbed-panels-right, same as shapes).
+    const [activeImageTab, setActiveImageTab] = useState<'image' | 'filters' | 'services'>('image');
     // Clear the shared ghost/preview state whenever the active tab changes — the panels that
     // populate it (SmartShapeForm, ChainModulesPanel, LatticeElementForm, CreatePatternPanel,
     // TextToolPanel) don't clear it on unmount themselves, so a preview would otherwise stay
@@ -548,9 +649,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
      *  helper to this list, it must follow the same ref/functional-setState-only rule or it will
      *  reintroduce real stale-closure bugs. */
     const shapesRef = useRef<ShapesDict>({});
-    const selectedShapeIdsRef = useRef<SelectedShapeEntry[]>([]);
-    type ClipboardShape = { rings: ShapeRings; shapeClass: string; label?: string };
-    const [clipboard, setClipboard] = useState<ClipboardShape[] | null>(null);
+    const setClipboard = useEditorStore(s => s.setClipboard);
 
     type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
     const [rotCenterMode, setRotCenterMode] = useState<RotCenterMode>('shape');
@@ -649,7 +748,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
     const selectShapesLocally = (e: MouseEvent, shapeInstance: SvgPolygon) => {
         const selPoly: Point[] = Array.from(shapeInstance.node.points).map(p => [p.x, p.y] as Point);
-        const mode = selectionModeRef.current;
+        const mode = useEditorStore.getState().selectionMode;
         const matched: SelectedShapeEntry[] = [];
         for (const [id, record] of Object.entries(shapesRef.current)) {
             // Lattice background/center elements are decorative, not selectable shapes.
@@ -743,12 +842,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             }
         })();
      
-    }, []);
+    }, [setApiError]);
 
     // Keep refs in sync so drawing-handler closures can read current values without re-registering
     useEffect(() => { linePenOptionsRef.current = linePenOptions; }, [linePenOptions]);
     useEffect(() => { shapesRef.current = shapes; }, [shapes]);
-    useEffect(() => { selectedShapeIdsRef.current = selectedShapeIds; }, [selectedShapeIds]);
     useEffect(() => { unlockedGroupIdsRef.current = unlockedGroupIds; }, [unlockedGroupIds]);
     useEffect(() => { selectVerticesRef.current = selectVertices; }, [selectVertices]);
     useEffect(() => { rotCenterModeRef.current = rotCenterMode; }, [rotCenterMode]);
@@ -780,7 +878,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // Clear selection when switching to a different layer
     useEffect(() => {
         setSelectedShapeIds([]);
-    }, [uniActiveId]);
+    }, [uniActiveId, setSelectedShapeIds]);
 
     // SVG click handler for picking a custom rotation center
     useEffect(() => {
@@ -814,11 +912,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             const pt = svgEl.createSVGPoint();
             pt.x = e.clientX;
             pt.y = e.clientY;
+            // Pan is implemented by shifting the <svg>'s own viewBox attribute (not a transform on
+            // the shapes), so getScreenCTM().inverse() already resolves the click to the correct
+            // absolute world coordinate -- shapes' own rings/anchor live in that same persistent
+            // world space regardless of pan. Subtracting viewBoxCenter here (as this used to)
+            // double-corrected for the pan offset: clicking the true world origin (0,0) after
+            // panning away from center computed (-viewBoxCenter.x, -viewBoxCenter.y) instead of
+            // (0,0) -- exactly the reported "treats canvas-middle as (0,0) regardless of pan" bug.
             const svgPt = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
-            const vc = useEditorStore.getState().viewBoxCenter;
             anchorPickCallbackRef.current?.(
-                Math.round(svgPt.x - vc.x),
-                Math.round(svgPt.y - vc.y),
+                Math.round(svgPt.x),
+                Math.round(svgPt.y),
             );
             anchorPickCallbackRef.current = null;
             setPickingAnchor(false);
@@ -899,13 +1003,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setHoveredShapeId(id ?? -1);
     };
 
-    useEffect(() => { selectionModeRef.current = selectionMode; }, [selectionMode]);
-    const clipboardRef = useRef<ClipboardShape[] | null>(null);
-    useEffect(() => { clipboardRef.current = clipboard; }, [clipboard]);
-    const pushUndoableAction = (action: UndoableAction) => {
-        setUndoStack(prev => [...prev, action]);
-        setRedoStack([]);
-    };
+    // Both now real store actions (editorStore.ts) -- these were plain closures that only ever
+    // touched undoStack/redoStack, so they moved wholesale instead of staying as pass-through
+    // wrappers. Bound to local consts so the ~30 existing call sites below didn't need touching.
+    const pushUndoableAction = useEditorStore(s => s.pushUndoableAction);
+    const cleanRedoStack = useEditorStore(s => s.cleanRedoStack);
 
     /** Discard-cleanup shared by every CREATE_SHAPES-style closure (createShapes itself, and the
      *  one-off copyAsDumb push): removes the just-created (but since-undone) SVG instances from
@@ -919,12 +1021,23 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         deleteSvgsFromBackend(idsToDelete);
     };
 
-    const cleanRedoStack = () => {
-        for (const action of useEditorStore.getState().redoStack) {
-            action.discard?.();
-        }
-        setRedoStack([]);
-    };
+    // Color Fill tool state mirrored into refs -- the delegated canvas click handler below is
+    // registered in a `useEffect` that only runs once (`[svgIsReady]`), so it needs fresh reads
+    // of anything that changes over time via a ref rather than closing over the render-time
+    // value directly (same reasoning as `uniActiveIdRef`/`deleteShapesRef` elsewhere in this
+    // file). `applyStyleToIdsRef` is assigned right where `applyStyleToIds` itself is defined,
+    // much later in this component (needs `shapes` in scope) -- safe because, like
+    // `deleteShapesRef`, it's only ever invoked from a later user click, well after that
+    // assignment has run at least once.
+    const shapeTypeRef = useRef(shapeType);
+    shapeTypeRef.current = shapeType;
+    const colorFillPatchRef = useRef(colorFillPatch);
+    colorFillPatchRef.current = colorFillPatch;
+    const applyStyleToIdsRef = useRef<(ids: ShapeId[], patch: Partial<ShapeStyleOverride>) => void>(() => {});
+    // Double-click-to-focus (canvas click effect below only re-registers on `svgIsReady`, so it
+    // can't close over `fitToShapes` directly without going stale) -- same ref-sync convention as
+    // `applyStyleToIdsRef` above.
+    const fitToShapesRef = useRef<(explicitIds?: string[]) => void>(() => {});
 
     // Just registers the DOM-node -> shapeId mapping; hover/click themselves are handled by ONE
     // delegated listener set on the SVG root (see the "Delegated hover/click" effect below)
@@ -936,204 +1049,25 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         elementToShapeIdRef.current.set(shape.node, id);
     };
 
-    /** Auto-merge (roadmap: "auto merge simple shapes" toolbar toggle) — after a fresh dumb shape
-     *  is drawn with the toggle on, iteratively absorb any existing dumb shapes it actually
-     *  intersects (a real Shapely union, not just a bbox check — two bboxes can overlap without
-     *  the shapes themselves touching). One pairwise /api/shapes/union call per candidate: a
-     *  1-polygon result means they touched and got absorbed into the running geometry; anything
-     *  else (still 2+ separate polygons) means they didn't really intersect, so that candidate is
-     *  left alone. Lattice-background and hidden shapes are exempt, same as subtract/erase. Ends
-     *  with a single combined undo step (mirrors union_shapes' hide-old/show-new pattern) so one
-     *  Ctrl+Z undoes the whole cascade back to the freshly-drawn, still-separate shape. */
-    const tryAutoMergeNewShape = async (newRec: { id: ShapeId; label: string; layerId?: string; shapeInstance: SvgShape }) => {
-        const isEligible = (rec: ShapeRecord) =>
-            rec.shapeClass === 'dumb-shape' &&
-            !(rec.shapeInstance.node as Element).classList.contains('lattice-shape') &&
-            !hiddenShapeIdsRef.current.has(rec.id);
+    const tryAutoMergeNewShape = useAutoMergeNewShape({
+        shapesRef, hiddenShapeIdsRef, getActiveContainer, elementToShapeIdRef,
+        setShapes, addHoverListeners,
+    });
 
-        const toRawPolys = (rings: ShapeRings): Point[][][] => rings.map(({ exterior, holes }) => [exterior, ...holes]);
-        const rawBBox = (polys: Point[][][]) => {
-            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-            for (const rings of polys) for (const ring of rings) for (const [x, y] of ring) {
-                if (x < minX) minX = x; if (x > maxX) maxX = x;
-                if (y < minY) minY = y; if (y > maxY) maxY = y;
-            }
-            return { minX, minY, maxX, maxY };
-        };
-        const overlap = (a: ReturnType<typeof rawBBox>, b: ReturnType<typeof rawBBox>) =>
-            a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+    // deleteShapes itself is defined ~1300 lines below (it needs several pieces of state/
+    // handlers not introduced yet at this point in the component body) — this ref lets
+    // createShapes' own undo closure call the real, current deleteShapes without needing to
+    // relocate either definition. Kept fresh by a plain assignment right where deleteShapes is
+    // itself defined (`deleteShapesRef.current = deleteShapes`), safe because it's only ever
+    // actually invoked later, from a user-triggered undo, well after the component's first
+    // render has finished and every top-level const in this function body is bound.
+    const deleteShapesRef = useRef<(ids: ShapeId[], originType?: OriginType) => void>(() => {});
 
-        let currentPolys = toRawPolys(newRec.shapeInstance.rings);
-        const absorbed: ShapeRecord[] = [];
-        const skipped = new Set<ShapeId>();
-
-        for (let guard = 0; guard < 50; guard++) {
-            const curBox = rawBBox(currentPolys);
-            const candidate = Object.values(shapesRef.current).find(rec =>
-                rec.id !== newRec.id && !absorbed.some(a => a.id === rec.id) && !skipped.has(rec.id) &&
-                isEligible(rec) && overlap(curBox, rawBBox(toRawPolys(rec.shapeInstance.rings)))
-            );
-            if (!candidate) break;
-            try {
-                const response = await fetch('/api/shapes/union', {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ shapes: [{ rings: currentPolys }, { rings: toRawPolys(candidate.shapeInstance.rings) }] }),
-                });
-                const data = await response.json();
-                if (!data.polygons || data.polygons.length !== 1) { skipped.add(candidate.id); continue; }
-                currentPolys = data.polygons;
-                absorbed.push(candidate);
-            } catch (err) {
-                // Deliberately not surfaced via setApiError: this is a best-effort background
-                // auto-merge tried against every nearby overlapping shape after an insert, not a
-                // user-initiated action — a single candidate failing to union just means that pair
-                // stays unmerged (skipped below) and the loop tries the next candidate; it isn't a
-                // failure of the insert itself.
-                console.error('Auto-merge union failed:', err);
-                skipped.add(candidate.id);
-            }
-        }
-
-        if (absorbed.length === 0) return;
-
-        const mergedInstance = createSvgShape(getActiveContainer(), backendPolygonsToRings(currentPolys));
-        (mergedInstance.node as SVGElement).classList.add('dumb-shape');
-        const mergedId = `${Date.now()}_merged`;
-        addHoverListeners(mergedInstance, mergedId);
-        const mergedRecord: ShapeRecord = {
-            id: mergedId, shapeClass: 'dumb-shape', shapeInstance: mergedInstance,
-            label: newRec.label, layerId: newRec.layerId,
-        };
-
-        const sources = [{ id: newRec.id, shapeClass: 'dumb-shape', shapeInstance: newRec.shapeInstance, label: newRec.label, layerId: newRec.layerId } as ShapeRecord, ...absorbed];
-        cleanRedoStack();
-        pushUndoableAction({
-            label: 'AUTO_MERGE',
-            undo: () => {
-                mergedRecord.shapeInstance.hide();
-                sources.forEach(source => {
-                    elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
-                    source.shapeInstance.show();
-                });
-                setShapes(prev => {
-                    const next = { ...prev };
-                    delete next[mergedRecord.id];
-                    for (const source of sources) next[source.id] = source;
-                    return next;
-                });
-            },
-            redo: () => {
-                sources.forEach(source => source.shapeInstance.hide());
-                mergedRecord.shapeInstance.show();
-                elementToShapeIdRef.current.set(mergedRecord.shapeInstance.node, mergedRecord.id);
-                setShapes(prev => {
-                    const next = { ...prev, [mergedRecord.id]: mergedRecord };
-                    for (const source of sources) delete next[source.id];
-                    return next;
-                });
-            },
-        });
-        sources.forEach(source => source.shapeInstance.hide());
-        setShapes(prev => {
-            const next = { ...prev, [mergedRecord.id]: mergedRecord };
-            for (const source of sources) delete next[source.id];
-            return next;
-        });
-        setSelectedShapeIds([[mergedRecord.id, [], []]]);
-    };
-
-    const createShapes = (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType: OriginType = 'action', layerId?: string, allowAutoMerge: boolean = false) => {
-        if (shapeObjArr.length === 0) return;
-        if (shapeObjArr.length > 1 || !shapeObjArr[0].shapeClass.includes('selection')) {
-            if (originType === 'action') {
-                cleanRedoStack();
-            }
-            // Phase 1: All DOM mutations and side effects BEFORE setShapes.
-            // React StrictMode double-invokes state setter callbacks in development,
-            // so createSvgShape/addHoverListeners must NOT run inside setShapes.
-            type PreparedShape = { finalInstance: SvgShape; shapeClass: string; id: ShapeId; label: string; origin?: ShapeOriginData; skeleton?: { path: Point[]; timestamps: number[] } };
-            const preparedShapes: PreparedShape[] = [];
-            const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-            for (const { shapeInstance, shapeClass, id, label, labelBase, origin, skeleton } of shapeObjArr) {
-                if (!shapeInstance) continue;
-                let finalInstance: SvgShape;
-                if (typeof (shapeInstance as SvgPolygon).draw === 'function') {
-                    const drawPoly = shapeInstance as SvgPolygon;
-                    drawPoly.draw('done');
-                    drawPoly.draw('stop');
-                    const pts: Point[] = Array.from(drawPoly.node.points).map(p => [p.x, p.y] as Point);
-                    const cssClasses = Array.from(drawPoly.node.classList);
-                    // Use native DOM removal — svg.js remove() may silently fail after draw('stop')
-                    // detaches the element from svg.js's internal parent tracking.
-                    (drawPoly.node as unknown as Element).remove();
-                    finalInstance = createSvgShape(getActiveContainer(), ringsFromExterior(pts), shapeClass === 'line-shape');
-                    cssClasses.forEach(cls => (finalInstance.node as SVGElement).classList.add(cls));
-                } else {
-                    finalInstance = shapeInstance as SvgShape;
-                }
-                const currentId = id === '' ? Date.now().toString() : id;
-                const autoLabel = label ?? nextShapeLabel(labelBase ?? toDefaultLabel(shapeClass), usedLabels);
-                usedLabels.push(autoLabel);
-                if (originType === 'action') {
-                    addHoverListeners(finalInstance, currentId);
-                } else {
-                    finalInstance.show();
-                }
-                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton });
-            }
-            sendSvgToBackend(preparedShapes.map(({ finalInstance, shapeClass, id, label }) => ({ shapeInstance: finalInstance, shapeClass, id, label })));
-            // Phase 2: Pure state update — no DOM mutations or side effects.
-            setShapes(prev => {
-                const updatedShapes = { ...prev };
-                for (const { finalInstance, shapeClass, id, label, origin, skeleton } of preparedShapes) {
-                    updatedShapes[id] = {
-                        id,
-                        shapeClass,
-                        shapeInstance: finalInstance,
-                        label,
-                        layerId: layerId ?? uniActiveIdRef.current,
-                        ...(origin ? { origin } : {}),
-                        ...(skeleton ? { skeleton } : {}),
-                    };
-                }
-                return updatedShapes;
-            });
-
-            if (originType === 'action') {
-                // Push preparedShapes (real generated ids + finalized instances), not the raw
-                // input shapeObjArr — new shapes are created with id: '' and only get their
-                // real id assigned above, so pushing the input verbatim breaks undo/redo lookup.
-                const finalizedShapeObjArr: ShapeObjItem[] = preparedShapes.map(({ finalInstance, shapeClass, id, label, origin, skeleton }) => ({
-                    shapeInstance: finalInstance, shapeClass, id, label, origin, skeleton,
-                }));
-                pushUndoableAction({
-                    label: 'CREATE_SHAPES',
-                    undo: () => deleteShapes(finalizedShapeObjArr.map(s => s.id), 'undo'),
-                    // `e` is createShapes' own parameter, already in scope here — redoLast used to
-                    // thread its own click/keyboard event through for this, but createShapes never
-                    // actually reads `e` on this (non-selection) code path, so reusing the
-                    // original triggering event is behaviorally identical.
-                    redo: () => createShapes(e, finalizedShapeObjArr, 'redo'),
-                    discard: () => discardCreatedShapes(finalizedShapeObjArr),
-                });
-                if (allowAutoMerge && autoMergeOnDrawRef.current && preparedShapes.length === 1 && preparedShapes[0].shapeClass === 'dumb-shape') {
-                    const { finalInstance, id, label } = preparedShapes[0];
-                    void tryAutoMergeNewShape({ id, label, layerId: layerId ?? uniActiveIdRef.current, shapeInstance: finalInstance });
-                }
-            }
-            setCurrentShape(null);
-        } else {
-            const { shapeInstance, shapeClass: _shapeClass } = shapeObjArr[0];
-            const drawPoly = shapeInstance as SvgPolygon;
-            if (typeof drawPoly.draw === 'function') {
-                drawPoly.draw('done');
-                drawPoly.draw('stop');
-            }
-            // Selection shapes are not stored
-            selectShapesLocally(e as MouseEvent, drawPoly);
-            drawPoly.animate(300).opacity(0).after(() => drawPoly.remove());
-        }
-    };
+    const createShapes = useCreateShapes({
+        shapesRef, getActiveContainer, uniActiveIdRef, autoMergeOnDrawRef, addHoverListeners,
+        sendSvgToBackend, setShapes, setCurrentShape,
+        deleteShapesRef, discardCreatedShapes, tryAutoMergeNewShape, selectShapesLocally,
+    });
 
     const stopDrawing = (_shapeInstance2: SvgPolygon | null) => {
         const shapeInstance = shapeInstanceRef.current;
@@ -1190,6 +1124,35 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // marking) -- extracted to useShapesLayerGroups (components/P_Shapes/LayerList/).
     useShapesLayerGroups(shapeLayerGroupsRef, drawInstance, svgIsReady, uniLayers, uniActiveId);
 
+    // ROADMAP 45: resolve each layer's colorPriority ('individual' | 'layer' | 'type') against
+    // every shape it contains. 'individual' is the default/current behavior -- every shape-
+    // mutation call site (createShapes, updateShapes, applyStyleToIds, ...) already applies the
+    // shape's own styleOverride correctly for that case, so this effect skips those layers
+    // entirely rather than duplicating that logic. For 'layer'/'type' it re-applies an EFFECTIVE
+    // override on top of whatever those call sites just set: 'layer' forces the layer's own
+    // color/edgeColor as an inline override (inline always beats the CSS class cascade those
+    // per-shape calls rely on, so this correctly wins over any individual choice); 'type' clears
+    // color/edgecolor entirely so the shape falls through to index.css's own --default-*-color
+    // class rule (useShapesLayerGroups.ts already skips setting --layer-color-* in this mode so
+    // the layer's own color can't leak through that cascade either). Keyed on `shapes` too so it
+    // re-corrects after every mutation, not just when layer color config itself changes.
+    useEffect(() => {
+        for (const layer of uniLayers) {
+            if (layer.kind !== 'shapes') continue;
+            const priority = layer.colorPriority ?? 'individual';
+            if (priority === 'individual') continue;
+            const layerColor = layer.color ? `rgb(${layer.color.trim().split(/\s+/).join(',')})` : undefined;
+            const layerEdgeColor = layer.edgeColor ? `rgb(${layer.edgeColor.trim().split(/\s+/).join(',')})` : undefined;
+            for (const shape of Object.values(shapes)) {
+                if (shape.layerId !== layer.id) continue;
+                const effective: ShapeStyleOverride = priority === 'layer'
+                    ? { ...shape.styleOverride, color: layerColor, edgecolor: layerEdgeColor }
+                    : { ...shape.styleOverride, color: undefined, edgecolor: undefined };
+                applyShapeStyleOverride(shape.shapeInstance.node as SVGElement, effective);
+            }
+        }
+    }, [shapes, uniLayers]);
+
     // Delegated hover/click — ONE listener set on the SVG root instead of 3 per shape
     // (mouseenter/mouseleave/click), resolved via elementToShapeIdRef (walking up from e.target
     // to the nearest registered shape node, same pattern already used for chain-picking). Uses
@@ -1214,7 +1177,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
         const handleOver = (e: MouseEvent) => {
             const hit = resolveShape(e.target);
-            if (hit) setHoveredShapeId(hit.id);
+            if (hit && !shapesRef.current[hit.id]?.isBackground) setHoveredShapeId(hit.id);
         };
         const handleOut = (e: MouseEvent) => {
             const leaving = resolveShape(e.target);
@@ -1227,16 +1190,39 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             if (!hit) return;
             // Lattice background/center elements are decorative, not selectable shapes.
             if (hit.el.classList.contains('lattice-shape')) return;
+            // ROADMAP "Background Element" -- click-through, same as the lattice-shape guard above.
+            if (shapesRef.current[hit.id]?.isBackground) return;
+            // Color Fill tool: paint the clicked shape with the currently-configured style
+            // instead of selecting it -- lets you click through several shapes in sequence,
+            // painting each, without the normal select-tool behavior (single-select, opens the
+            // Style panel, etc.) getting in the way.
+            if (shapeTypeRef.current === 'color-fill') {
+                e.preventDefault();
+                applyStyleToIdsRef.current([hit.id], colorFillPatchRef.current);
+                return;
+            }
             selectShapes(e, [[hit.id, [], []]]);
+        };
+        // Double-click a shape to focus/zoom onto it (roadmap ask). Reuses the same "Fit to
+        // Shapes" zoom logic the footer button already calls, just scoped to this one shape
+        // instead of the current selection/everything.
+        const handleDblClick = (e: MouseEvent) => {
+            const hit = resolveShape(e.target);
+            if (!hit) return;
+            if (hit.el.classList.contains('lattice-shape')) return;
+            if (shapesRef.current[hit.id]?.isBackground) return;
+            fitToShapesRef.current([hit.id]);
         };
 
         svgEl.addEventListener('mouseover', handleOver);
         svgEl.addEventListener('mouseout', handleOut);
         svgEl.addEventListener('click', handleClick);
+        svgEl.addEventListener('dblclick', handleDblClick);
         return () => {
             svgEl.removeEventListener('mouseover', handleOver);
             svgEl.removeEventListener('mouseout', handleOut);
             svgEl.removeEventListener('click', handleClick);
+            svgEl.removeEventListener('dblclick', handleDblClick);
         };
     }, [svgIsReady]);
 
@@ -1340,10 +1326,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // Track mouse-over the drawing area (enables arrow-key movement)
     
 
-    // Add color score result as a new image layer
-    const addColorScoreLayer = useCallback((b64Image: string) => {
-        // Capture source layer layout synchronously (before async image load)
-        const srcLayout = (activeImageLayer && activeImageLayer.svgW)
+    // Add an analysis-tool result image as a new image layer. `matchSourceLayout`: color-score
+    // output is pixel-for-pixel the same size as its source, so it reuses the source layer's
+    // current svgW/svgH/position outright; a crop-to-tile result is intentionally SMALLER than
+    // its source, so that reuse would stretch it to the wrong size/aspect -- it always gets a
+    // fresh layout computed from its own natural dimensions instead.
+    const addAnalysisImageLayer = useCallback((b64Image: string, name: string, matchSourceLayout: boolean) => {
+        const srcLayout = (matchSourceLayout && activeImageLayer && activeImageLayer.svgW)
             ? { svgX: activeImageLayer.svgX, svgY: activeImageLayer.svgY, svgW: activeImageLayer.svgW, svgH: activeImageLayer.svgH }
             : null;
         const img = new Image();
@@ -1355,9 +1344,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             const layout = srcLayout
                 ?? computeImageSvgLayout(img.naturalWidth, img.naturalHeight, viewBoxCenter.x, viewBoxCenter.y, zoom);
             const newLayer: ImageLayerEntry = {
-                kind: 'image', id: imgUid(), name: 'Color Score', type: '1d',
+                kind: 'image', id: imgUid(), name, type: '1d',
                 pixels, dataUrl: b64Image, ...layout,
-                opacity: 0.8, rotation: 0, visible: true, collapsed: false,
+                opacity: 0.8, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
             };
             setUniLayers(ls => [...ls, newLayer]);
             uniSetActive(newLayer.id);
@@ -1365,6 +1354,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         };
         img.src = b64Image;
     }, [activeImageLayer, viewBoxCenter, zoom, setUniLayers, uniSetActive, imgPushAction]);
+    const addColorScoreLayer = useCallback((b64Image: string) => addAnalysisImageLayer(b64Image, 'Color Score', true), [addAnalysisImageLayer]);
+    const addCroppedTileLayer = useCallback((b64Image: string) => addAnalysisImageLayer(b64Image, 'Cropped Tile', false), [addAnalysisImageLayer]);
 
     // Load image from URL into active image layer
     const imgLoadFromUrl = useCallback((url: string) => {
@@ -1374,6 +1365,37 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         img.onerror = () => alert('Could not load image — check the URL and CORS headers.');
         img.src = url.trim();
     }, [uniLoadFromImageEl, viewBoxCenter, zoom]);
+
+    // Load image from a file/drag-drop <img> element -- covers the current shapes (lattice)
+    // bounding box if shapes exist, otherwise falls back to the current viewport.
+    const handleLoadImageFromEl = useCallback((img: HTMLImageElement, fileName?: string) => {
+        let layoutOverride: { svgX: number; svgY: number; svgW: number; svgH: number } | undefined;
+        const allShapes = Object.values(shapesPerLayer).flatMap(d => Object.values(d));
+        if (allShapes.length > 0) {
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            allShapes.forEach(s => allExteriorPoints(s.shapeInstance.rings).forEach(([x, y]) => {
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+            }));
+            if (minX !== Infinity) {
+                const bW = maxX - minX, bH = maxY - minY;
+                const scale = Math.max(bW / img.naturalWidth, bH / img.naturalHeight);
+                const svgW = img.naturalWidth * scale, svgH = img.naturalHeight * scale;
+                const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+                layoutOverride = { svgX: cx - svgW / 2, svgY: cy - svgH / 2, svgW, svgH };
+            }
+        }
+        uniLoadFromImageEl(img, viewBoxCenter.x, viewBoxCenter.y, zoom, fileName, layoutOverride);
+    }, [shapesPerLayer, uniLoadFromImageEl, viewBoxCenter, zoom]);
+
+    // Sets the viewbox so this image layer fills the canvas.
+    const handleFitToLayer = useCallback((id: string) => {
+        const layer = uniLayers.find(l => l.id === id);
+        if (!layer || layer.kind !== 'image') return;
+        const maxDim = Math.max(layer.svgW, layer.svgH, 1);
+        setZoom(Math.min(9000 / maxDim, 10));
+        setViewBoxCenter({ x: layer.svgX + layer.svgW / 2, y: layer.svgY + layer.svgH / 2 });
+    }, [uniLayers, setZoom, setViewBoxCenter]);
 
     // Hover highlight / selection-glow / hidden-visibility / z-order-promotion effects --
     // extracted to useSelectionRendering (components/P_Shapes/Selection/).
@@ -1426,384 +1448,36 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         });
     }, [selectedShapeIds, shapes]);
 
-    // Turn off pointer-events when selected or when busy 
+    // Turn off pointer-events when selected or when busy, or while the Pan tool is active
+    // (ROADMAP: "when the pan tool is active it shall disable interactions with the shapes" --
+    // panning itself is handled by drawingAreaRef's own listener on the wrapping div, not the SVG
+    // root, so making the SVG non-interactive here doesn't block the pan gesture, only shape
+    // clicks/hovers/drags underneath it, same as the existing manual shapesInteractable toggle).
     useEffect(() => {
         if (svgIsReady && drawInstance.current) {
-            // const interactable = (
-            //     shapesInteractable && !(['freehand','click-poly','draw-brush', 'click-brush'].includes(shapeType))
-            // )
-            drawInstance.current.node.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
+            const interactable = shapesInteractable && shapeType !== 'pan';
+            drawInstance.current.node.style.setProperty('pointer-events', interactable ? 'auto' : 'none');
         }
-    }, [shapesInteractable, svgIsReady]);
+    }, [shapesInteractable, shapeType, svgIsReady]);
 
-    // Setup listeners to draw polygon by outline
-    useEffect(() => {
-        const drawingArea = drawingAreaRef.current;
-        if (!drawingArea || !drawInstance.current) return;
-        if (['pan', 
-            'eraser', 
-            'rectangle', 'circle', 'ellipse', 'square', 'triangle-eq', 'triangle-right',
-            'draw-brush', 'click-brush'].includes(shapeType)) return;
-
-            // Screen-space snap radius (px) for connecting a new Vector Path point to an existing
-            // Vector Path's start/end point, so intentionally-connected paths share an exact
-            // vertex instead of approximately overlapping. A plain O(n) scan over line-shape
-            // endpoints -- fine for the number of shapes this app deals with, no spatial index
-            // needed (unlike latticeCellIndex.ts's grid, which exists for much larger point sets).
-            const VECTOR_PATH_SNAP_PX = 10;
-            const isVectorPathTool = shapeType === 'vector-path' || shapeType === 'draw-vector-path';
-            const snapToVectorPathEndpoint = (pt: Point, svgEl: SVGSVGElement): Point => {
-                const ctm = svgEl.getScreenCTM();
-                if (!ctm) return pt;
-                // screen-units-per-svg-unit scale factor (this app's pan/zoom never rotates or
-                // skews, so hypot(a,b) is the uniform scale) -- invert for svg-units-per-screen-px.
-                const scale = Math.hypot(ctm.a, ctm.b) || 1;
-                const thresholdSvg = VECTOR_PATH_SNAP_PX / scale;
-                let closest: Point | null = null;
-                let closestDist = thresholdSvg;
-                for (const record of Object.values(shapesRef.current)) {
-                    if (record.shapeClass !== 'line-shape') continue;
-                    const exterior = record.shapeInstance.rings[0]?.exterior;
-                    if (!exterior || exterior.length === 0) continue;
-                    const endpoints = exterior.length > 1
-                        ? [exterior[0], exterior[exterior.length - 1]]
-                        : [exterior[0]];
-                    for (const ep of endpoints) {
-                        const d = Math.hypot(ep[0] - pt[0], ep[1] - pt[1]);
-                        if (d < closestDist) { closestDist = d; closest = ep; }
-                    }
-                }
-                return closest ?? pt;
-            };
-            const getCoords = (e: MouseEvent): Point => {
-            const svgEl = drawInstance.current!.node as SVGSVGElement;
-            const pt = svgEl.createSVGPoint();
-            pt.x = e.clientX;
-            pt.y = e.clientY;
-            const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
-            const raw: Point = [svgP.x, svgP.y];
-            return isVectorPathTool ? snapToVectorPathEndpoint(raw, svgEl) : raw;
-        };
-        
-        if (shapeType === 'click-only-selection') {
-            const handleClick = (e: MouseEvent) => {
-                if (draggingBodyRef.current || bboxDragRef.current) return;
-                const target = e.target as Element;
-                if (!(target instanceof SVGPathElement)) {
-                    selectShapes(e, []);
-                }
-            };
-            drawingArea.addEventListener('click', handleClick);
-            return () => drawingArea.removeEventListener('click', handleClick);
-        } 
-        
-        if (shapeType === 'click-poly' || shapeType === 'vector-path') {
-            const isVectorPath = shapeType === 'vector-path';
-            const minPoints = isVectorPath ? 2 : 3;
-            let poly: SvgPolygon | null = null;
-            let points: Point[] = [];
-
-            const handleClick = (e: MouseEvent) => {
-                if (isPanning || draggingBodyRef.current || e.button !== 0) return;
-                if (points.length === 0){
-                    console.log("drawingArea", drawingArea)
-                    drawingArea.style.setProperty('pointer-events', 'none');
-                }
-
-                console.log("Click for click-poly");
-                points.push(getCoords(e));
-                if (!poly) {
-                    // A <polygon> always strokes an implicit closing segment back to the first
-                    // point regardless of fill -- that's an SVG-spec behavior, not something
-                    // fill:none suppresses. Vector Path must never visually close while drawing
-                    // (matches the finalized open <path> it becomes on commit), so it uses a
-                    // <polyline> instead, which never draws that closing segment.
-                    poly = (isVectorPath
-                        ? drawInstance.current!.polyline(points)
-                        : drawInstance.current!.polygon(points)) as unknown as SvgPolygon;
-                    poly.node.classList.add((substractMode || (splitPathMode && isVectorPath)) ? 'substract-shape' : toShapeClass(shapeType));
-                    if (isVectorPath) {
-                        poly.node.style.setProperty('fill', 'none');
-                        poly.node.style.setProperty('stroke', 'red');
-                        poly.node.style.setProperty('stroke-dasharray', '6 4');
-                        poly.node.style.setProperty('stroke-width', '2');
-                    }
-                    console.log("new poly:", poly);
-                }
-                poly.plot(points);
-            };
-
-            const handleMouseMove = (e: MouseEvent) => {
-                if (!poly || draggingPoints.current) return;
-                poly.plot([...points, getCoords(e)]);
-            };
-
-            const handleRightClick = (e: MouseEvent) => {
-                if (points.length > 0) {
-                    e.preventDefault();
-                    if (points.length >= minPoints) {
-                        if ((substractMode || splitPathMode) && isVectorPath) {
-                            // Vector Path finalized in subtract or split-path mode: use it as a SPLIT cut
-                            // (shapely.ops.split via /api/split-path) against every shape whose
-                            // bounding box the path crosses, rather than leaving it as a plain
-                            // decorative line-shape. Mirrors the bounding-box affected-shape scan
-                            // performHoleSubtraction's callers use below.
-                            const pathBounds = getPathBoundingBox(points);
-                            const affectedShapeIds: ShapeId[] = [];
-                            for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                                if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
-                                const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
-                                if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
-                                    affectedShapeIds.push(shapeId as ShapeId);
-                                }
-                            }
-                            if (affectedShapeIds.length > 0) {
-                                performPathSplit(affectedShapeIds, points);
-                            }
-                            fadeOutAndRemove(poly!.node as unknown as Element);
-                        } else if (substractMode && !isVectorPath) {
-                            const pathBounds = getPathBoundingBox(points);
-                            const affectedShapeIds: ShapeId[] = [];
-                            for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                                if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
-                                const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
-                                if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
-                                    affectedShapeIds.push(shapeId as ShapeId);
-                                }
-                            }
-                            if (affectedShapeIds.length > 0) {
-                                performHoleSubtraction(affectedShapeIds, points);
-                            }
-                            fadeOutAndRemove(poly!.node as unknown as Element);
-                        } else {
-                            if (!shapeType.includes('selection')) {
-                                cleanRedoStack();
-                            }
-                            createShapes(e, [{ shapeInstance: poly!, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
-                        }
-                    }
-                    if (!(substractMode || splitPathMode) || points.length < minPoints) stopDrawing(poly);
-                    poly = null;
-                    points = [];
-                } else {
-                    stopDrawing(poly);
-                    poly = null;
-                    points = [];
-                }
-                drawingArea.style.setProperty('pointer-events', shapesInteractable ? 'auto' : 'none');
-            };
-
-            drawingArea.addEventListener('click', handleClick);
-            drawingArea.addEventListener('contextmenu', handleRightClick);
-            drawingArea.addEventListener('mousemove', handleMouseMove);
-
-            return () => {
-                drawingArea.removeEventListener('click', handleClick);
-                drawingArea.removeEventListener('contextmenu', handleRightClick);
-                drawingArea.removeEventListener('mousemove', handleMouseMove);
-            };
-        } else if (shapeType === 'draw-vector-path') {
-            // Drag variant of Vector Path -- mousedown/mousemove/mouseup like Outline/Brush's
-            // drag mode (per feedback: Vector Path shouldn't reinvent its own interaction model,
-            // just adopt the same mousedown-drag-mouseup shape the other drag tools already use),
-            // producing the same open, never-auto-closing <polyline> the click variant produces.
-            let poly: SvgPolygon | null = null;
-            let points: Point[] = [];
-
-            const handleMouseDown = (e: MouseEvent) => {
-                if (isPanning || draggingBodyRef.current || e.button !== 0) return;
-                e.preventDefault();
-                e.stopPropagation();
-                points = [getCoords(e)];
-                poly = drawInstance.current!.polyline(points) as unknown as SvgPolygon;
-                poly.node.classList.add((substractMode || splitPathMode) ? 'substract-shape' : toShapeClass(shapeType));
-                poly.node.style.setProperty('fill', 'none');
-                poly.node.style.setProperty('stroke', 'red');
-                poly.node.style.setProperty('stroke-dasharray', '6 4');
-                poly.node.style.setProperty('stroke-width', '2');
-            };
-
-            const handleMouseMove = (e: MouseEvent) => {
-                if (!poly || points.length === 0 || draggingPoints.current) return;
-                points.push(getCoords(e));
-                poly.plot(points);
-            };
-
-            const handleMouseUp = (e: MouseEvent) => {
-                if (!poly || points.length === 0) { poly = null; points = []; return; }
-                if (points.length >= 2) {
-                    if (substractMode || splitPathMode) {
-                        // Drag-drawn Vector Path finalized in subtract or split-path mode -- same SPLIT-by-line
-                        // behavior as the click-mode branch above, see performPathSplit.
-                        const pathBounds = getPathBoundingBox(points);
-                        const affectedShapeIds: ShapeId[] = [];
-                        for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                            if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
-                            const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
-                            if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
-                                affectedShapeIds.push(shapeId as ShapeId);
-                            }
-                        }
-                        if (affectedShapeIds.length > 0) {
-                            performPathSplit(affectedShapeIds, points);
-                        }
-                        fadeOutAndRemove(poly.node as unknown as Element);
-                    } else {
-                        if (!shapeType.includes('selection')) cleanRedoStack();
-                        createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
-                    }
-                } else {
-                    stopDrawing(poly);
-                }
-                poly = null;
-                points = [];
-            };
-
-            drawingArea.addEventListener('mousedown', handleMouseDown);
-            drawingArea.addEventListener('mousemove', handleMouseMove);
-            window.addEventListener('mouseup', handleMouseUp);
-
-            return () => {
-                drawingArea.removeEventListener('mousedown', handleMouseDown);
-                drawingArea.removeEventListener('mousemove', handleMouseMove);
-                window.removeEventListener('mouseup', handleMouseUp);
-            };
-        } else {
-            const timestamp = { t0: 0 };
-            let poly: SvgPolygon | null = null;
-            let points: Point[] = [];
-            let anchor: Point | null = null;
-            const isRectSelection = shapeType === 'rectangle-selection';
-
-            const handleMouseDown = (e: MouseEvent) => {
-                if (isPanning || draggingBodyRef.current || e.button !== 0) return;
-                if (e.target instanceof Element && e.target.tagName === 'circle' && e.target.parentElement?.classList.contains('shape-points')) return;
-                // Skip the whole bbox/transform-handle overlay (corner handles, rotate/skew/
-                // buffer handles, pivot markers) — narrower than this before (only checked
-                // .bbox-handle), which let clicks on the newer transform/pivot handles fall
-                // through and start a phantom selection-rectangle drag underneath them.
-                if (e.target instanceof Element && e.target.closest('.selected-shapes-bbox')) return;
-                // Let body-drag take over when clicking on a selected shape
-                if (e.target instanceof SVGPathElement && selectedShapeIdsRef.current.some(([id]) => (shapesRef.current[id]?.shapeInstance?.node as unknown as Element) === e.target)) return;
-                e.preventDefault();
-                e.stopPropagation();
-                anchor = getCoords(e);
-                points = [anchor];
-                poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
-                // Substract mode only applies to actual drawing tools — a selection tool
-                // (rectangle-selection/freehand-selection) shares this handler but must always
-                // behave like plain "Add" mode: drag to select, never subtract.
-                const className = (substractMode && !shapeType.includes('selection')) ? 'substract-shape' : toShapeClass(shapeType);
-                poly.node.classList.add(className);
-                timestamp.t0 = Date.now();
-            };
-
-            const handleMouseMove = (e: MouseEvent) => {
-                if (!poly || points.length === 0 || draggingPoints.current) return;
-                if (isRectSelection && anchor) {
-                    const [cx, cy] = getCoords(e);
-                    points = [anchor, [cx, anchor[1]], [cx, cy], [anchor[0], cy]];
-                } else {
-                    points.push(getCoords(e));
-                }
-                poly.plot(points);
-            };
-
-            const handleMouseUp = (e: MouseEvent) => {
-                if (!poly || points.length === 0 || draggingPoints.current) return;
-                console.log("Time elapsed:", Date.now() - timestamp.t0, "Points drawn:", points.length);
-                poly.draw('done');
-                poly.draw('stop');
-                // svg.draw.js's 'done'/'stop' finalize step reconciles the polygon against its
-                // own internal point-tracking, which was never updated by our manual poly.plot()
-                // calls above (we drive this tool's points ourselves, bypassing the plugin's
-                // normal add-point flow) — that mismatch silently drops the last plotted point
-                // (e.g. a rectangle selection ends up a 3-point triangle missing one corner,
-                // undercovering the intended selection area). Re-plot from our own `points` to
-                // guarantee the DOM stays in sync with what we actually drew.
-                poly.plot(points);
-                // "Was this just a click, not a real drag" heuristic: for freehand tracing,
-                // points.length grows with drag distance/duration, so a low count means a tap.
-                // rectangle-selection always plots exactly 4 corner points regardless of drag
-                // distance, so points.length is useless there — use the actual diagonal drag
-                // distance instead, otherwise a fast-but-real rectangle drag gets discarded as
-                // an accidental click and the selection silently does nothing.
-                // A genuine zero-movement click (mousedown+mouseup with no mousemove between --
-                // Playwright's page.mouse.click() does exactly this, and a real fast click can
-                // too) never gets past its initial single-point `points = [anchor]` from
-                // handleMouseDown, since only handleMouseMove expands it to the 4-corner array.
-                // points[2] was assumed to always exist for isRectSelection and crashed with an
-                // uncaught TypeError otherwise, aborting this handler (including the deselect
-                // logic below) before it could run.
-                const isTrivialClick = Date.now() - timestamp.t0 < 300 && (isRectSelection
-                    ? points.length < 4 || Math.hypot(points[2][0] - points[0][0], points[2][1] - points[0][1]) < 5
-                    : points.length < 10);
-                if (isTrivialClick) {
-                    (poly.node as unknown as Element).remove();
-                    // Roadmap 2.14: a trivial click (no real drag) with a selection tool active
-                    // should clear the current selection when it didn't land on a shape --
-                    // previously this branch just discarded the temp drag-preview shape and did
-                    // nothing else, so the selection silently never cleared for
-                    // rectangle-selection/freehand-selection (click-only-selection had its own
-                    // separate handler that already did this correctly).
-                    if (shapeType.includes('selection')) {
-                        let el: Element | null = e.target as Element;
-                        let hitId: ShapeId | null = null;
-                        while (el && el !== drawingArea) {
-                            const id = elementToShapeIdRef.current.get(el);
-                            if (id) { hitId = id; break; }
-                            el = el.parentElement;
-                        }
-                        if (!hitId) selectShapes(e, []);
-                    }
-                } else {
-                    // Handle substract mode (Substract Polygon) — never for a selection tool,
-                    // see the matching guard in handleMouseDown above.
-                    if (substractMode && !shapeType.includes('selection')) {
-                        const affectedShapeIds: ShapeId[] = [];
-                        const pathBounds = getPathBoundingBox(points);
-
-                        for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
-                            if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
-                            const shapeBounds = getShapeBoundingBox(shapeRecord.shapeInstance);
-                            if (boundingBoxesIntersect(shapeBounds, pathBounds)) {
-                                affectedShapeIds.push(shapeId as ShapeId);
-                            }
-                        }
-
-                        if (affectedShapeIds.length > 0) {
-                            performHoleSubtraction(affectedShapeIds, points);
-                        }
-
-                        fadeOutAndRemove(poly.node as unknown as Element);
-                    } else {
-                        // Normal shape creation for freehand and other modes
-                        console.log("create freehand shape");
-                        createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
-                    }
-                }
-                poly = null;
-                points = [];
-            };
-
-            drawingArea.addEventListener('mousedown', handleMouseDown);
-            drawingArea.addEventListener('mousemove', handleMouseMove);
-            // mouseup must be caught on window, not drawingArea: if the button is released
-            // after the cursor has left the canvas (e.g. a fast drag past its edge), an element-
-            // scoped listener never fires, so `poly`/`points` never reset — the in-progress
-            // selection rectangle is then abandoned mid-drag and any later mousemove over the
-            // canvas (even with the button up, since handleMouseMove never checks e.buttons)
-            // keeps dragging it around forever with no way to finalize or clean it up.
-            window.addEventListener('mouseup', handleMouseUp);
-
-            return () => {
-                drawingArea.removeEventListener('mousedown', handleMouseDown);
-                drawingArea.removeEventListener('mousemove', handleMouseMove);
-                window.removeEventListener('mouseup', handleMouseUp);
-            };
-        }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
-    }, [shapeType, drawInstance, substractMode, splitPathMode, shapesInteractable]);
+    // Setup listeners to draw polygon by outline -- extracted to useOutlineVectorPathDrawing.
+    // performHoleSubtraction/fadeOutAndRemove/isShapeExemptFromSubtractErase are all defined
+    // further below in this component (each needs state/handlers not introduced yet at this
+    // point), so this hook takes them ref-indirected — see useCreateShapes.ts's deleteShapesRef
+    // for the established precedent/full reasoning. Each ref is kept fresh via a plain assignment
+    // right where the real function is itself defined.
+    const performPathSplitRef = useRef<(shapeIds: ShapeId[], pathPoints: Point[]) => void | Promise<void>>(() => {});
+    const performOpenAlongPathRef = useRef<(shapeIds: ShapeId[], pathPoints: Point[]) => void | Promise<void>>(() => {});
+    const performHoleSubtractionRef = useRef<(shapeIds: ShapeId[], holePath: Point[]) => void | Promise<void>>(() => {});
+    const fadeOutAndRemoveRef = useRef<(node: Element) => void>(() => {});
+    const isShapeExemptFromSubtractEraseRef = useRef<(shapeId: ShapeId, shapeRecord: ShapeRecord) => boolean>(() => false);
+    useOutlineVectorPathDrawing({
+        drawingAreaRef, drawInstance, shapeType, substractMode, splitPathMode, shapesInteractable,
+        isPanning, draggingBodyRef, draggingPoints, bboxDragRef, shapesRef,
+        elementToShapeIdRef, selectShapes, stopDrawing, createShapes,
+        performPathSplitRef, performOpenAlongPathRef, performHoleSubtractionRef, fadeOutAndRemoveRef,
+        isShapeExemptFromSubtractEraseRef,
+    });
 
 
     // Setup listeners to draw lines -- extracted to useLineBrushDrawing
@@ -1817,7 +1491,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setShapes(oldShapes => {
             const newShapes = { ...oldShapes };
             shapeUpdateArr.forEach(shapeUpdate => {
-                const { id, shapeInstance, shapeClass, label, origin, skeleton } = shapeUpdate;
+                const { id, shapeInstance, shapeClass, label, origin, skeleton, styleOverride } = shapeUpdate;
                 if (newShapes[id]) {
                     if (id in oldShapes) {
                         oldShapeArr.push(oldShapes[id]);
@@ -1834,7 +1508,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         ...(label !== undefined ? { label } : {}),
                         ...(origin !== undefined ? { origin } : {}),
                         ...(skeleton !== undefined ? { skeleton } : {}),
+                        ...(styleOverride !== undefined ? { styleOverride } : {}),
+                        // ROADMAP: shape last-modified tracking -- `updateShapes` is the shared
+                        // choke point behind transform-handle commits (rotate/scale/skew/buffer),
+                        // skeleton/simplify/densify operations, and style apply/undo/redo, so
+                        // touching it here covers all of those in one place rather than
+                        // instrumenting each handler separately.
+                        updatedAt: new Date().toISOString(),
                     };
+                    // Re-sync the inline CSS onto the (possibly swapped) SVG node -- geometry
+                    // updates create a new node whose inline style starts blank, so the override
+                    // has to be re-applied here rather than relying on it "sticking" from before.
+                    applyShapeStyleOverride(newShapes[id].shapeInstance.node as SVGElement, newShapes[id].styleOverride);
                 }
             });
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => newShapes[id]));
@@ -1852,14 +1537,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // handle drag
     useTransformHandles({
         selectedShapeIds, shapesInteractable, drawingAreaRef, drawInstance, shapes, shapesRef,
-        selectedShapeIdsRef, elementToShapeIdRef, draggingPoints, draggingBodyRef, lastBodyCoordsRef,
+        elementToShapeIdRef, draggingPoints, draggingBodyRef, lastBodyCoordsRef,
         bodyDragOriginalRingsRef, preVertexDragSnapshotRef, transformDragRef, pivotDragRef,
         pivotDragLastPosRef, pivotLastMouseEventRef, pivotRafIdRef, bboxDragRef, bboxLastMouseEventRef,
         bboxRafIdRef, bboxDragPreview, bboxOriginalRingsRef, transformLastMouseEventRef,
         transformRafIdRef, transformOriginalRingsRef, rotCenterModeRef, customRotCenterRef,
         resolvedRotatePivotRef, resolvedSkewPivotRef, skewPivotRef, rebuildModuleShapeWithOpRef,
         handleBufferSelectedRef, setRotCenterMode, setCustomRotCenter, setSkewPivot, setGhostPolygons,
-        setBboxDragPreview, setActiveTransformHandle, setShapes, cleanRedoStack, pushUndoableAction,
+        setBboxDragPreview, setActiveTransformHandle, setShapes,
         updateShapes, sendSvgToBackend, ringsAreEqual,
     });
 
@@ -1882,6 +1567,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         node.addEventListener('animationend', remove, { once: true });
         setTimeout(remove, 1200);
     };
+    fadeOutAndRemoveRef.current = fadeOutAndRemove;
 
     // Helper function to perform hole subtraction via backend
     const performHoleSubtraction = async (shapeIds: ShapeId[], holePath: Point[]) => {
@@ -1999,114 +1685,30 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             setApiError(`Hole subtraction failed: ${error}`);
         }
     };
+    performHoleSubtractionRef.current = performHoleSubtraction;
 
     // Roadmap "Vector Path as a subtract shape actually splits a polygon" -- unlike
     // performHoleSubtraction (a polygon-vs-polygon boolean difference, cutting a hole), this
     // cuts each affected shape's polygon along the drawn line via /api/split-path (shapely.ops.
     // split server-side) and replaces the original shape with one new shape per resulting
-    // piece. Called from the vector-path finalize branches below when substractMode is active.
-    const performPathSplit = async (shapeIds: ShapeId[], pathPoints: Point[]) => {
-        if (!drawInstance.current) return;
-        try {
-            const shapesToSplit = shapeIds.map(id => ({
-                shapeId: id,
-                rings: shapesRef.current[id]?.shapeInstance.rings
-            }));
+    // piece. Called from the vector-path finalize branches below when substractMode (not
+    // splitPathMode) is active -- an AREA split into closed polygon pieces.
+    const performPathSplit = usePerformPathSplit({
+        drawInstance, getActiveContainer, shapesRef, elementToShapeIdRef, setShapes,
+        addHoverListeners,
+    });
+    performPathSplitRef.current = performPathSplit;
 
-            const response = await fetch('/api/split-path', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ shapes: shapesToSplit, path: pathPoints })
-            });
-
-            if (!response.ok) {
-                setApiError(`Path split failed: ${await extractApiErrorMessage(response)}`);
-                return;
-            }
-
-            const data = await response.json();
-            if (data.error) {
-                setApiError(`Path split error: ${data.error}`);
-                return;
-            }
-
-            const removedRecords: ShapeRecord[] = [];
-            const addedRecords: ShapeRecord[] = [];
-            const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-
-            for (const result of (data.results ?? [])) {
-                if (!result.split || !result.pieces?.length) continue;
-                const shapeId = result.shapeId as ShapeId;
-                const origRecord = shapesRef.current[shapeId];
-                if (!origRecord) continue;
-
-                removedRecords.push(origRecord);
-
-                (result.pieces as number[][][][][]).forEach((piecePolygons, i) => {
-                    const rings = backendPolygonsToRings(piecePolygons);
-                    if (rings.length === 0) return;
-                    const instance = createSvgShape(getActiveContainer(), rings);
-                    (instance.node as SVGElement).classList.add(origRecord.shapeClass);
-                    const newId = `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}` as ShapeId;
-                    addHoverListeners(instance, newId);
-                    const origLabel = origRecord.label ?? toDefaultLabel(origRecord.shapeClass);
-                    const label = nextSplitLabel(origLabel, i + 1, usedLabels);
-                    usedLabels.push(label);
-                    addedRecords.push({ id: newId, shapeClass: origRecord.shapeClass, shapeInstance: instance, label, layerId: origRecord.layerId });
-                });
-            }
-
-            if (addedRecords.length === 0) return;
-
-            cleanRedoStack();
-            for (const rec of removedRecords) {
-                rec.shapeInstance.hide();
-                delete shapesRef.current[rec.id];
-            }
-            for (const rec of addedRecords) {
-                shapesRef.current[rec.id] = rec;
-            }
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const rec of removedRecords) delete next[rec.id];
-                for (const rec of addedRecords) next[rec.id] = rec;
-                return next;
-            });
-
-            pushUndoableAction({
-                label: 'SPLIT_PATH',
-                undo: () => {
-                    for (const rec of addedRecords) rec.shapeInstance.hide();
-                    for (const rec of removedRecords) {
-                        rec.shapeInstance.show();
-                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
-                    }
-                    setShapes(prev => {
-                        const next = { ...prev };
-                        for (const rec of addedRecords) delete next[rec.id];
-                        for (const rec of removedRecords) next[rec.id] = rec;
-                        return next;
-                    });
-                },
-                redo: () => {
-                    for (const rec of removedRecords) rec.shapeInstance.hide();
-                    for (const rec of addedRecords) {
-                        rec.shapeInstance.show();
-                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
-                    }
-                    setShapes(prev => {
-                        const next = { ...prev };
-                        for (const rec of removedRecords) delete next[rec.id];
-                        for (const rec of addedRecords) next[rec.id] = rec;
-                        return next;
-                    });
-                },
-            });
-        } catch (error) {
-            console.error('Path split fetch error:', error);
-            setApiError(`Path split failed: ${error}`);
-        }
-    };
+    // The actual "Split Path" tool deliverable: "opens" a closed polygon into one or more open
+    // Vector Paths at the points a finalized Vector Path crosses its boundary, via
+    // /api/open-along-path -- distinct from performPathSplit above (which does an area split,
+    // and was what splitPathMode incorrectly shared before this was added). Called from the
+    // vector-path finalize branches below when splitPathMode is active.
+    const performOpenAlongPath = usePerformOpenAlongPath({
+        drawInstance, getActiveContainer, shapesRef, elementToShapeIdRef, setShapes,
+        addHoverListeners, snapToVerticesRef: splitPathSnapToVerticesRef,
+    });
+    performOpenAlongPathRef.current = performOpenAlongPath;
 
     // Eraser tool for shapes and vertices modes -- extracted to useEraserTool
 
@@ -2129,13 +1731,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         // 1D LineString shapes are open paths, not areas — never a valid subtract/erase target.
         if (shapeRecord.shapeInstance.isLine) return true;
         if (!(shapeRecord.shapeInstance.node as Element).classList.contains('lattice-shape')) return false;
-        return !selectedShapeIdsRef.current.some(([id]) => id === shapeId);
+        return !useEditorStore.getState().selectedShapeIds.some(([id]) => id === shapeId);
     };
+    isShapeExemptFromSubtractEraseRef.current = isShapeExemptFromSubtractErase;
 
     // Setup listeners to draw simple shapes -- extracted to useSimpleShapeDrawing
     useSimpleShapeDrawing({
         shapeType, drawingAreaRef, drawInstance, substractMode, nSegmentsDump, rotationDumb,
-        isPanning, draggingBodyRef, draggingPoints, shapesInteractable, shapesRef,
+        dumbShapeTool, isPanning, draggingBodyRef, draggingPoints, shapesInteractable, shapesRef,
         isShapeExemptFromSubtractErase, performHoleSubtraction, createShapes, fadeOutAndRemove,
         toShapeClass, toDefaultLabel,
     });
@@ -2166,7 +1769,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     useEraserTool({
         shapeType, eraserMode, vertexRemovalRadius, drawingAreaRef, drawInstance, shapesRef,
         isShapeExemptFromSubtractErase, removeVerticesNearPoint, ringsAreEqual, isErasingRef,
-        setShapes, pushUndoableAction,
+        setShapes,
     });
 
     // Sync zoom display string when zoom changes externally (slider/scroll/fit)
@@ -2205,6 +1808,16 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         return () => document.removeEventListener('mousedown', handler);
     }, [dumbShapeMenuOpen]);
 
+    // Close Color Fill dropdown on outside click
+    useEffect(() => {
+        if (!colorFillMenuOpen) return;
+        const handler = (e: MouseEvent) => {
+            if (!colorFillMenuRef.current?.contains(e.target as Node)) setColorFillMenuOpen(false);
+        };
+        document.addEventListener('mousedown', handler);
+        return () => document.removeEventListener('mousedown', handler);
+    }, [colorFillMenuOpen]);
+
     // Close selection dropdown on outside click
     useEffect(() => {
         if (!selectionMenuOpen) return;
@@ -2225,10 +1838,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         return () => document.removeEventListener('mousedown', handler);
     }, [latticeMenuOpen]);
 
-    const fitToShapes = () => {
+    // Fits to `explicitIds` if given (e.g. double-click-to-focus on one shape), else the current
+    // selection if anything's selected, else falls back to every shape (postponed-roadmap ask,
+    // picked up: previously always fit all shapes regardless of selection).
+    const fitToShapes = (explicitIds?: string[]) => {
         if (Object.keys(shapes).length === 0) return;
+        const selectedIds = (explicitIds ?? selectedShapeIds.map(([id]) => id)).filter(id => id in shapes);
+        const targetShapes = selectedIds.length > 0
+            ? selectedIds.map(id => shapes[id])
+            : Object.values(shapes);
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-        Object.values(shapes).forEach(shape => {
+        targetShapes.forEach(shape => {
             allExteriorPoints(shape.shapeInstance.rings).forEach(([x, y]) => {
                 minX = Math.min(minX, x);
                 maxX = Math.max(maxX, x);
@@ -2244,96 +1864,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setZoom(newZoom);
         setViewBoxCenter({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
     };
+    fitToShapesRef.current = fitToShapes;
 
-    const handleInsertLatticeAsDumbShapes = (polygons: number[][][][], latticeName: string, centerOnly?: boolean, cellPositions?: [number, number, number][], targetLayerIdOverride?: string) => {
-        if (!drawInstance.current) return;
-
-        const baseLabel = centerOnly
-            ? latticeName.replace(/\s*Lattice\s*/i, '').trim() + ' Center'
-            : latticeName;
-        const toInsert = centerOnly ? polygons.slice(0, 1) : polygons;
-        const toInsertPositions = centerOnly ? cellPositions?.slice(0, 1) : cellPositions;
-
-        // One merged multi-subpath <path> for the whole lattice (fill-rule evenodd), same as
-        // before -- NOT one <path> per cell. A large lattice can have hundreds of cells, and one
-        // DOM element with many subpaths is cheap for the browser to paint (a single element,
-        // one hit-testable region), while hundreds of separate <path> elements each carry their
-        // own DOM node, style/attribute storage, and svg.js wrapper overhead. "Which cell is
-        // this point in" is instead answered by findLatticeCellAtPoint (latticeCellIndex.ts)
-        // against the geometry + row/col/sub metadata kept in latticeCellPositionsByShapeIdRef
-        // below, not by giving every cell its own DOM element to hit-test against.
-        const combinedShapeRings: ShapeRings = toInsert.map(rings => ({
-            exterior: rings[0] as Point[],
-            holes: rings.slice(1) as Point[][]
-        }));
-
-        const id = `shape_${Date.now()}`;
-        const container = targetLayerIdOverride ? getOrCreateShapeLayerGroup(targetLayerIdOverride) : getActiveContainer();
-        const shapeInstance = createSvgShape(container, combinedShapeRings);
-        (shapeInstance.node as SVGElement).classList.add('lattice-shape');
-        if (toInsertPositions && toInsertPositions.length === combinedShapeRings.length) {
-            latticeCellPositionsByShapeIdRef.current[id] = toInsertPositions;
-        }
-        latticeSymmetryByShapeIdRef.current[id] = apiLatticeNameToSymmetryType(latticeName);
-
-        const shapeObjArr: ShapeObjItem[] = [{
-            shapeInstance,
-            shapeClass: 'dumb-shape',
-            id,
-            // labelBase (not label) so createShapes' existing nextShapeLabel auto-numbering
-            // kicks in on a name collision -- was a fixed `label`, which every other shape type
-            // gets auto-numbering for but this one bypassed entirely, so inserting the same
-            // lattice type twice produced two identically-named shapes instead of "... 2".
-            labelBase: baseLabel,
-        }];
-
-        if (shapeObjArr.length > 0) {
-            const syntheticEvent = new MouseEvent('click');
-            createShapes(syntheticEvent, shapeObjArr, 'action', targetLayerIdOverride);
-            if (centerOnly) setLastLatticeCenterId(id);
-            else setLastLatticeId(id);
-        }
-        return id;
-    };
-
-    /** Splits a single (row, col) cell out of an already-inserted lattice shape into its own real
-     *  dumb-shape, exactly like the click-to-pick handler below does for a canvas click -- used by
-     *  the ShapeModule panel's "lattice + row/col" bind-to-cell picker so it can hand `bind_to_cell`
-     *  a real shape id for the specific cell the row/col dropdowns (or centroid auto-match) landed
-     *  on. Reuses (never re-creates) an already-split cell for the same (lattice, row, col), so
-     *  browsing the dropdowns doesn't leave a trail of orphan shapes on the canvas. */
-    const materializeLatticeCell = useCallback((latticeId: ShapeId, row: number, col: number): ShapeId | null => {
-        const key = `${latticeId}:${row}:${col}`;
-        const cachedId = latticeCellShapeCacheRef.current[key];
-        if (cachedId && shapesRef.current[cachedId]) return cachedId;
-        const positions = latticeCellPositionsByShapeIdRef.current[latticeId];
-        const record = shapesRef.current[latticeId];
-        if (!positions || !record) return null;
-        const idx = positions.findIndex(p => p[0] === row && p[1] === col);
-        if (idx < 0) return null;
-        const rings = record.shapeInstance.rings;
-        const cellRing = rings[idx];
-        if (!cellRing) return null;
-        const cellPolygon: number[][][] = [cellRing.exterior, ...cellRing.holes];
-        const newId = handleInsertLatticeAsDumbShapes([cellPolygon], `${record.label ?? 'Lattice'} Cell`, false, [positions[idx]]);
-        if (newId) {
-            cellParentLatticeIdRef.current[newId] = latticeId;
-            latticeCellShapeCacheRef.current[key] = newId;
-        }
-        return newId ?? null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
-    }, []);
-
-    /** Reverse lookup for materializeLatticeCell / the click-to-pick handler: given a single-cell
-     *  shape id that was split out of a lattice, returns which lattice + (row, col) it came from,
-     *  so the ShapeModule panel can sync its row/col dropdowns after a canvas-click override. */
-    const getLatticeCellForShapeId = useCallback((cellShapeId: ShapeId): { latticeId: ShapeId; row: number; col: number } | undefined => {
-        const latticeId = cellParentLatticeIdRef.current[cellShapeId];
-        if (!latticeId) return undefined;
-        const pos = latticeCellPositionsByShapeIdRef.current[cellShapeId]?.[0];
-        if (!pos) return undefined;
-        return { latticeId, row: pos[0], col: pos[1] };
-    }, []);
+    const { handleInsertLatticeAsDumbShapes, materializeLatticeCell, getLatticeCellForShapeId } = useLatticeInsertion({
+        drawInstance, getActiveContainer, getOrCreateShapeLayerGroup, shapesRef,
+        latticeCellPositionsByShapeIdRef, latticeSymmetryByShapeIdRef, cellParentLatticeIdRef,
+        latticeCellShapeCacheRef, createShapes, setLastLatticeId, setLastLatticeCenterId,
+    });
 
     // TEMP DEV CONVENIENCE — remove before shipping. Auto-inserts the Hexagon center
     // element + background lattice on load so manual testing doesn't need the extra clicks
@@ -2392,92 +1929,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [svgIsReady]);
 
-    const polygonsToSvgPaths = (polygons: number[][][][]): string[] => {
-        return polygons.map(rings => {
-            // rings = [[exterior_coords], [hole_coords], ...]
-            if (!rings || rings.length === 0) return '';
-            const paths: string[] = [];
-
-            // Exterior ring (first ring)
-            const exteriorCoords = rings[0];
-            if (exteriorCoords && exteriorCoords.length > 0) {
-                const points = exteriorCoords.map(([x, y]) => `${x},${y}`).join(' ');
-                paths.push(`M ${points} Z`);
-            }
-
-            // Holes (remaining rings)
-            for (let i = 1; i < rings.length; i++) {
-                const holeCoords = rings[i];
-                if (holeCoords && holeCoords.length > 0) {
-                    const points = holeCoords.map(([x, y]) => `${x},${y}`).join(' ');
-                    paths.push(`M ${points} Z`);
-                }
-            }
-            return paths.join(' ');
-        });
-    };
-
-    const generateLatticeElementPath = (type: string, bounds: { minX: number; maxX: number; minY: number; maxY: number }, params: Record<string, any> = {}): string => {
-        // If we have fetched polygon data, convert it to path format
-        if (params.polygons && Array.isArray(params.polygons) && params.polygons.length > 0) {
-            const paths = polygonsToSvgPaths(params.polygons);
-            return paths.join(' ');
-        }
-
-        // Fallback: generate simple grid pattern (legacy)
-        const { minX, maxX, minY, maxY } = bounds;
-        const w = maxX - minX;
-        const h = maxY - minY;
-        const cellSize = params.cellSize || Math.min(w, h) / 5;
-        const paths: string[] = [];
-
-        if (type === 'Square') {
-            for (let x = minX; x <= maxX; x += cellSize) {
-                paths.push(`M ${x} ${minY} L ${x} ${maxY}`);
-            }
-            for (let y = minY; y <= maxY; y += cellSize) {
-                paths.push(`M ${minX} ${y} L ${maxX} ${y}`);
-            }
-        } else if (type === 'Hexagon') {
-            const hexSize = cellSize / 1.5;
-            const yOffset = (hexSize * Math.sqrt(3)) / 2;
-            for (let y = minY; y <= maxY; y += yOffset) {
-                for (let x = minX; x <= maxX; x += hexSize * 1.5) {
-                    const offsetX = (Math.floor((y - minY) / yOffset) % 2) * (hexSize * 0.75);
-                    const cx = x + offsetX;
-                    const cy = y;
-                    const hex = [];
-                    for (let i = 0; i < 6; i++) {
-                        const angle = (i * Math.PI) / 3;
-                        const px = cx + hexSize * Math.cos(angle);
-                        const py = cy + hexSize * Math.sin(angle);
-                        hex.push(`${px},${py}`);
-                    }
-                    paths.push(`M ${hex.join(' L ')} Z`);
-                }
-            }
-        } else if (type === 'Triangle') {
-            const triSize = cellSize;
-            for (let y = minY; y <= maxY; y += (triSize * Math.sqrt(3)) / 2) {
-                for (let x = minX; x <= maxX; x += triSize) {
-                    const isEven = Math.floor((y - minY) / ((triSize * Math.sqrt(3)) / 2)) % 2 === 0;
-                    const offsetX = isEven ? 0 : triSize / 2;
-                    const cx = x + offsetX;
-                    paths.push(`M ${cx - triSize / 2},${y + (triSize * Math.sqrt(3)) / 3} L ${cx + triSize / 2},${y + (triSize * Math.sqrt(3)) / 3} L ${cx},${y - (2 * triSize * Math.sqrt(3)) / 3} Z`);
-                }
-            }
-        } else if (type === 'Cairo Pentagon' || type === 'Octa-Square: Octagon' || type === 'Octa-Square: Square') {
-            // Simple grid representation
-            for (let x = minX; x <= maxX; x += cellSize) {
-                paths.push(`M ${x} ${minY} L ${x} ${maxY}`);
-            }
-            for (let y = minY; y <= maxY; y += cellSize) {
-                paths.push(`M ${minX} ${y} L ${maxX} ${y}`);
-            }
-        }
-
-        return paths.join(' ');
-    };
 
     const deleteShapes = (ids: ShapeId[], originType: OriginType = 'action') => {
         if (originType === 'action') {
@@ -2521,6 +1972,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             }
         }
     };
+    // Keep createShapes' undo closure calling the real, current deleteShapes — see
+    // deleteShapesRef's own comment near createShapes' definition for why this indirection
+    // exists instead of just referencing deleteShapes directly.
+    deleteShapesRef.current = deleteShapes;
 
     const deleteVertices = (selectedShapeIds: SelectedShapeEntry[], originType: OriginType = 'action') => {
         setShapes(oldShapes => {
@@ -2742,269 +2197,232 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setSelectedShapeIds(conversions.map(c => [c.newRecord.id, [], []]));
     };
 
-    const ungroupShape = (id: ShapeId) => {
-        const record = shapes[id];
-        if (!record) return;
-        if (!drawInstance.current) return;
+    /** Combine Path's simpler, explicitly-permitted alternative (ROADMAP: "a
+     *  Properties-panel action to convert selected polygon(s) <-> Vector Path(s)"), rather than a
+     *  full "close gaps between separate open paths, snapping to open edge points" tool. Toggles
+     *  every eligible selected shape's line-shape/dumb-shape class (and the underlying
+     *  SvgPathShape's `isLine` flag) in place, keeping the same id/rings/label -- a polygon opens
+     *  into an unclosed line (no visual change beyond the closing segment disappearing and picking
+     *  up the line-shape stroke style), a line closes into a filled polygon. Only single-ring,
+     *  hole-free shapes are eligible: `SvgPathShape` (created by `createSvgShape`, not
+     *  `createSvgShapeGroup`) always has exactly one ring and no holes for a genuine Vector Path,
+     *  and closing a polygon that already HAS holes into a "line" wouldn't have anywhere to put
+     *  them (a LineString has no holes concept) -- `canConvertPathPolygon` below gates on exactly
+     *  this, so the panel button simply doesn't appear otherwise. */
+    const convertPathPolygonEligible = (rec: ShapeRecord | undefined): boolean => {
+        if (!rec) return false;
+        if (rec.shapeClass !== 'dumb-shape' && rec.shapeClass !== 'line-shape') return false;
+        if (rec.shapeInstance.isLine === undefined) return false; // SvgGroupShape/multi-part -- not eligible
+        if (rec.shapeInstance.rings.length !== 1) return false;
+        if (!rec.shapeInstance.isLine && rec.shapeInstance.rings[0].holes.length > 0) return false;
+        return true;
+    };
+
+    const convertPathPolygon = () => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => convertPathPolygonEligible(shapes[id]));
+        if (ids.length === 0 || !drawInstance.current) return;
         cleanRedoStack();
 
-        // Nested group (pattern): ungroup one level → one shape per cell
-        if (record.shapeInstance instanceof SvgNestedGroupShape) {
-            const cells = record.shapeInstance.cells.filter(c => c.rings.length > 0);
-            if (cells.length === 0) return;
-            const container = getActiveContainer();
-            const newRecords: ShapeRecord[] = cells.map((cell, i) => {
-                const newId = `${Date.now()}_${i}`;
-                const inst = cell.rings.length > 1
-                    ? createSvgShapeGroup(container, cell.rings)
-                    : createSvgShape(container, cell.rings);
-                (inst.node as SVGElement).id = cell.id;
-                (inst.node as SVGElement).classList.add(record.shapeClass);
-                addHoverListeners(inst, newId);
-                return {
-                    id: newId,
-                    shapeClass: record.shapeClass,
-                    shapeInstance: inst,
-                    label: record.label ? `${record.label}_${i + 1}` : undefined,
-                    layerId: record.layerId,
-                };
-            });
-            record.shapeInstance.remove();
-            const originalRings = record.shapeInstance.rings;
-            pushUndoableAction({
-                label: 'UNGROUP_SHAPE',
-                undo: () => {
-                    record.shapeInstance.plot(originalRings);
-                    newRecords.forEach(rec => rec.shapeInstance.hide());
-                    elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
-                    setShapes(prev => {
-                        const next = { ...prev, [record.id]: record };
-                        for (const rec of newRecords) delete next[rec.id];
-                        return next;
-                    });
-                },
-                redo: () => {
-                    record.shapeInstance.plot([originalRings[0]]);
-                    elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
-                    for (const rec of newRecords) {
-                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
-                        rec.shapeInstance.show();
-                    }
-                    setShapes(prev => {
-                        const next = { ...prev, [record.id]: { ...record } };
-                        for (const rec of newRecords) next[rec.id] = rec;
-                        return next;
-                    });
-                },
-            });
-            setShapes(prev => {
-                const next = { ...prev };
-                delete next[id];
-                for (const rec of newRecords) next[rec.id] = rec;
-                return next;
-            });
-            setSelectedShapeIds(newRecords.map(r => [r.id, [], []] as SelectedShapeEntry));
-            return;
-        }
-
-        // Flat group: ungroup into individual ring shapes (existing behaviour)
-        if (record.shapeInstance.rings.length < 2) return;
-        if (record.shapeClass === 'smart-shape') return;
-
-        const rings = record.shapeInstance.rings;
-        const newRecords: ShapeRecord[] = rings.slice(1).map((ring, i) => {
-            const newId = `${Date.now()}_${i + 1}`;
-            const inst = createSvgShape(getActiveContainer(),[ring]);
-            (inst.node as SVGElement).classList.add(record.shapeClass);
-            addHoverListeners(inst, newId);
-            return {
-                id: newId,
-                shapeClass: record.shapeClass,
-                shapeInstance: inst,
-                label: record.label ? `${record.label}_${i + 2}` : undefined,
-            };
+        const conversions = ids.map(id => {
+            const oldRecord = shapes[id];
+            const toLine = !oldRecord.shapeInstance.isLine;
+            const instance = createSvgShape(getActiveContainer(), cloneRings(oldRecord.shapeInstance.rings), toLine);
+            (instance.node as SVGElement).classList.add(toLine ? 'line-shape' : 'dumb-shape');
+            const newRecord: ShapeRecord = { id, shapeClass: toLine ? 'line-shape' : 'dumb-shape', shapeInstance: instance, label: oldRecord.label, layerId: oldRecord.layerId, styleOverride: oldRecord.styleOverride };
+            oldRecord.shapeInstance.hide();
+            addHoverListeners(instance, id);
+            return { oldRecord, newRecord };
         });
 
-        // Update primary to only have first ring
-        record.shapeInstance.plot([rings[0]]);
-        const updatedPrimary: ShapeRecord = {
-            ...record,
-            label: record.label ? `${record.label}_1` : record.label,
-        };
-
         pushUndoableAction({
-            label: 'UNGROUP_SHAPE',
+            label: 'CONVERT_PATH_POLYGON',
             undo: () => {
-                record.shapeInstance.plot(rings);
-                newRecords.forEach(rec => rec.shapeInstance.hide());
-                elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
+                for (const { oldRecord, newRecord } of conversions) {
+                    newRecord.shapeInstance.hide();
+                    elementToShapeIdRef.current.set(oldRecord.shapeInstance.node, oldRecord.id);
+                    oldRecord.shapeInstance.show();
+                }
                 setShapes(prev => {
-                    const next = { ...prev, [record.id]: record };
-                    for (const rec of newRecords) delete next[rec.id];
+                    const next = { ...prev };
+                    for (const { oldRecord } of conversions) next[oldRecord.id] = oldRecord;
                     return next;
                 });
             },
             redo: () => {
-                record.shapeInstance.plot([rings[0]]);
-                elementToShapeIdRef.current.set(record.shapeInstance.node, record.id);
-                for (const rec of newRecords) {
-                    elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
-                    rec.shapeInstance.show();
+                for (const { oldRecord, newRecord } of conversions) {
+                    oldRecord.shapeInstance.hide();
+                    elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
+                    newRecord.shapeInstance.show();
                 }
                 setShapes(prev => {
-                    const next = { ...prev, [record.id]: { ...record } };
-                    for (const rec of newRecords) next[rec.id] = rec;
+                    const next = { ...prev };
+                    for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
                     return next;
                 });
             },
         });
         setShapes(prev => {
-            const next = { ...prev, [id]: updatedPrimary };
-            for (const rec of newRecords) next[rec.id] = rec;
+            const next = { ...prev };
+            for (const { newRecord } of conversions) next[newRecord.id] = newRecord;
             return next;
         });
-        setSelectedShapeIds([[id, [], []], ...newRecords.map(r => [r.id, [], []] as SelectedShapeEntry)]);
+        setSelectedShapeIds(conversions.map(c => [c.newRecord.id, [], []]));
     };
 
-    // pos_id keeps its id/label (its geometry becomes pos - union(substract_ids)); the
-    // substract_ids shapes get removed from the canvas, same as an eraser cut would — mirrors
-    // union_shapes below, just with a base shape whose identity persists instead of a fresh
-    // result id.
-    const substract_shapes = async (pos_id: ShapeId, substract_ids: ShapeId[]) => {
-        if (!(pos_id in shapes) || !drawInstance.current) return;
-        const validSubtractIds = substract_ids.filter(id => id in shapes && id !== pos_id);
-        if (validSubtractIds.length === 0) return;
+    /** ROADMAP "Convert any polygon into an n-gon smart shape (infer the specs)" -- a hand-drawn
+     *  or otherwise-dumb polygon with no holes, exactly one ring. Extracts side lengths + interior
+     *  angles (create_ngon's own `angles`/`side_lengths` params reproduce ANY simple polygon
+     *  exactly, not just regular ones), then a rigid rotation+anchor to place it back at the
+     *  original position. Only handles the no-holes case (per the ROADMAP item's own scope --
+     *  holes aren't "perfect rings" in general, so mapping them onto create_ngon's `rings` radial-
+     *  fraction model isn't a clean 1:1 translation, left for a follow-up). */
+    const convertToSmartNgonEligible = (rec: ShapeRecord | undefined): boolean => {
+        if (!rec) return false;
+        if (rec.shapeClass !== 'dumb-shape' && rec.shapeClass !== 'simple-shape' && rec.shapeClass !== 'line-shape') return false;
+        if (rec.shapeInstance.rings.length !== 1) return false;
+        const ring = rec.shapeInstance.rings[0];
+        if (ring.holes.length > 0) return false;
+        if (rec.shapeInstance.isLine) return false; // an open path has no interior angles to solve for
+        return ring.exterior.length >= 3;
+    };
 
-        const posShape = shapes[pos_id];
-        const posData = { rings: posShape.shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) };
-        const subtractData = validSubtractIds.map(id => ({
-            rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]),
-        }));
+    const convertToSmartNgon = async () => {
+        if (selectedShapeIds.length !== 1) return;
+        const id = selectedShapeIds[0][0];
+        const rec = shapes[id];
+        if (!convertToSmartNgonEligible(rec)) return;
 
-        try {
-            const response = await fetch('/api/shapes/difference', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ pos: posData, subtract: subtractData }),
-            });
-            const data = await response.json();
-            if (data.error) { setApiError(`Difference failed: ${data.error}`); return; }
-            // Fully consumed (nothing left of pos) — leave everything untouched rather than
-            // silently deleting the base shape out from under the user.
-            if (!data.polygons || data.polygons.length === 0) return;
+        let pts = rec.shapeInstance.rings[0].exterior.map(([x, y]) => [x, y] as Point);
+        // Drop a duplicated closing point (exterior[0] === exterior[last]) if present -- create_ngon
+        // wants exactly n distinct vertices.
+        if (pts.length > 1) {
+            const [fx, fy] = pts[0], [lx, ly] = pts[pts.length - 1];
+            if (fx === lx && fy === ly) pts = pts.slice(0, -1);
+        }
+        const n = pts.length;
+        if (n < 3) return;
 
-            const originalPosRings = cloneRings(posShape.shapeInstance.rings);
-            const newRings = backendPolygonsToRings(data.polygons);
-            const removedRecords = validSubtractIds.map(id => shapes[id]);
+        // Normalize winding to match create_ngon's own convention (its `world_dirs` turn formula
+        // always builds vertices in the direction that gives a POSITIVE raw shoelace sum, verified
+        // against a known square case: (0,0)(1,0)(1,1)(0,1) turning by 180-90=90 at each vertex).
+        let shoelace = 0;
+        for (let i = 0; i < n; i++) {
+            const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % n];
+            shoelace += x0 * y1 - x1 * y0;
+        }
+        if (shoelace < 0) pts = pts.slice().reverse();
 
-            const applyResult = () => {
-                posShape.shapeInstance.plot(newRings);
-                removedRecords.forEach(rec => rec.shapeInstance.hide());
-                setShapes(prev => {
-                    const next = { ...prev, [pos_id]: { ...posShape } };
-                    for (const rec of removedRecords) delete next[rec.id];
-                    return next;
-                });
+        const sideLengths: number[] = [];
+        const angles: number[] = [];
+        for (let i = 0; i < n; i++) {
+            const cur = pts[i], next = pts[(i + 1) % n], prev = pts[(i - 1 + n) % n];
+            sideLengths.push(Math.hypot(next[0] - cur[0], next[1] - cur[1]));
+            const einX = cur[0] - prev[0], einY = cur[1] - prev[1];
+            const eoutX = next[0] - cur[0], eoutY = next[1] - cur[1];
+            const cross = einX * eoutY - einY * eoutX;
+            const dot = einX * eoutX + einY * eoutY;
+            const turnDeg = Math.atan2(cross, dot) * 180 / Math.PI;
+            angles.push(180 - turnDeg);
+        }
+
+        // ROADMAP: a regular (all-equal-interior-angles) polygon with >=16 sides reads as a near-
+        // circle to the eye -- interpret it as a Circle Segments smart shape instead of an
+        // N-Sided Polygon with 16+ explicit side_lengths/angles entries.
+        const angleSpread = Math.max(...angles) - Math.min(...angles);
+        if (n >= 16 && angleSpread < 0.5) {
+            let cx = 0, cy = 0;
+            for (const [x, y] of pts) { cx += x; cy += y; }
+            cx /= n; cy /= n;
+            const radius = pts.reduce((s, [x, y]) => s + Math.hypot(x - cx, y - cy), 0) / n;
+            // circle_segments.py builds vertex 0 at local (0, radius) (angles=linspace(0,2pi,...),
+            // sin(0)=0, cos(0)=1) BEFORE cut_axis's shapely `rotate` (standard CCW-positive
+            // convention) is applied around (concentric_offset*radius) -- concentric_offset is
+            // explicitly zeroed below so that pivot is the true center, matching anchor_x/anchor_y.
+            // Solve cut_axis so that rotated (0,radius) lands on this polygon's real vertex-0
+            // direction from center: rotate(0,r,θ) = (-r sinθ, r cosθ) = (dx,dy) => θ = atan2(-dx,dy).
+            const dx = pts[0][0] - cx, dy = pts[0][1] - cy;
+            const sliceAngleDeg = Math.atan2(-dx, dy) * 180 / Math.PI;
+            const circleArgs = {
+                radius, n_segments: n + 1, cut_axis: sliceAngleDeg,
+                anchor_x: cx, anchor_y: cy, concentric_offset_x: 0, concentric_offset_y: 0,
+                rings: [], cuts: [], clip: true,
             };
-
-            cleanRedoStack();
-            pushUndoableAction({
-                label: 'SUBTRACT_SHAPES',
-                undo: () => {
-                    posShape.shapeInstance.plot(originalPosRings);
-                    removedRecords.forEach(rec => {
-                        elementToShapeIdRef.current.set(rec.shapeInstance.node, rec.id);
-                        rec.shapeInstance.show();
-                    });
-                    setShapes(prev => {
-                        const next = { ...prev, [pos_id]: { ...posShape } };
-                        for (const rec of removedRecords) next[rec.id] = rec;
-                        return next;
-                    });
-                },
-                redo: applyResult,
-            });
-            applyResult();
-            setSelectedShapeIds([[pos_id, [], []]]);
-        } catch (err) {
-            console.error('Difference failed:', err);
-            setApiError(`Difference failed: ${err}`);
+            try {
+                const response = await fetch('/api/load-interface/smart-shapes/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ shape_name: 'Circle Segments', args: circleArgs }),
+                });
+                if (!response.ok) { setApiError(`Convert to Smart Ngon failed: ${await extractApiErrorMessage(response)}`); return; }
+                const data = await response.json();
+                if (data.error || !data.polygons) { setApiError(`Convert to Smart Ngon failed: ${data.error ?? 'no polygons returned'}`); return; }
+                updateSmartShape(data.polygons as number[][][][], false, 'Circle Segments', circleArgs);
+            } catch (err) {
+                setApiError(`Convert to Smart Ngon failed: ${err}`);
+            }
+            return;
         }
-    };
 
-    const union_shapes = async (triggerIds: ShapeId[]) => {
-        const allIds = Array.from(new Set([...triggerIds, ...selectedShapeIds.map(([id]) => id)]))
-            .filter(id => id in shapes);
-        if (allIds.length < 2 || !drawInstance.current) return;
+        // Reproduce create_ngon's own canonical (anchor=0, rotation=0, scale=1) vertex build --
+        // same cumulative-direction formula as ngon.py's `world_dirs`/`pts_raw`/`curr_center` --
+        // purely to solve for the rotation+anchor that place it back at the real position, no
+        // network round-trip needed for this part.
+        const worldDirs = [0];
+        for (let i = 0; i < n - 1; i++) worldDirs.push(worldDirs[worldDirs.length - 1] + (180 - angles[(i + 1) % n]));
+        const raw: Point[] = [[0, 0]];
+        for (let i = 0; i < n - 1; i++) {
+            const rad = worldDirs[i] * Math.PI / 180;
+            const [px, py] = raw[raw.length - 1];
+            raw.push([px + Math.cos(rad) * sideLengths[i], py + Math.sin(rad) * sideLengths[i]]);
+        }
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const [x, y] of raw) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+        const bcx = (minX + maxX) / 2, bcy = (minY + maxY) / 2;
+        const canonical = raw.map(([x, y]) => [x - bcx, y - bcy] as Point);
 
-        const shapesData = allIds.map(id => ({
-            rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]),
-        }));
+        // Solve rotation from edge-0 direction, then anchor from vertex-0 position -- exact for a
+        // rigid transform, not an approximation, since side_lengths/angles already guarantee an
+        // identical shape (apply_geom_transforms rotates around this same shape's own bbox center,
+        // which by construction equals the anchor point, so anchor + rotate-by-θ commute cleanly:
+        // final = anchor_point + rotate(canonical, θ)).
+        const angC = Math.atan2(canonical[1][1] - canonical[0][1], canonical[1][0] - canonical[0][0]);
+        const angT = Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]);
+        const rotationDeg = (((angT - angC) * 180 / Math.PI) % 360 + 360) % 360;
+        const rad = rotationDeg * Math.PI / 180;
+        const cos = Math.cos(rad), sin = Math.sin(rad);
+        const c0 = canonical[0];
+        const c0rotX = c0[0] * cos - c0[1] * sin, c0rotY = c0[0] * sin + c0[1] * cos;
+        const anchorX = pts[0][0] - c0rotX, anchorY = pts[0][1] - c0rotY;
 
+        const finalArgs = {
+            n, side_lengths: sideLengths, angles, scale: 1, rotation: rotationDeg,
+            anchor_x: anchorX, anchor_y: anchorY, rings: [], equiangular: false, equilateral: false,
+            parallel: false,
+        };
         try {
-            const response = await fetch('/api/shapes/union', {
+            const response = await fetch('/api/load-interface/smart-shapes/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ shapes: shapesData }),
+                body: JSON.stringify({ shape_name: 'N-Sided Polygon', args: finalArgs }),
             });
-            if (!response.ok) { setApiError(`Union failed: ${await extractApiErrorMessage(response)}`); return; }
+            if (!response.ok) { setApiError(`Convert to Smart Ngon failed: ${await extractApiErrorMessage(response)}`); return; }
             const data = await response.json();
-            if (data.error) { setApiError(`Union failed: ${data.error}`); return; }
-            if (!data.polygons || data.polygons.length === 0) return;
-
-            const primaryRecord = shapes[allIds[0]];
-            const baseLabel = (primaryRecord.label ?? primaryRecord.shapeClass).replace(/ \d+$/, '');
-            const shapeClass = allIds.every(id => shapes[id].shapeClass === 'dumb-shape') ? 'dumb-shape' : 'smart-shape';
-
-            const rings = backendPolygonsToRings(data.polygons);
-            const resultInstance = createSvgShape(getActiveContainer(),rings);
-            (resultInstance.node as SVGElement).classList.add(shapeClass);
-            const newId = Date.now().toString();
-            const existingLabels = Object.values(shapes).filter(s => !allIds.includes(s.id)).map(s => s.label ?? '');
-            const newLabel = nextShapeLabel(baseLabel, existingLabels);
-            const resultRecord: ShapeRecord = { id: newId, shapeClass, shapeInstance: resultInstance, label: newLabel };
-            addHoverListeners(resultInstance, newId);
-
-            cleanRedoStack();
-            const sources = allIds.map(id => shapes[id]);
-            pushUndoableAction({
-                label: 'UNION_SHAPES',
-                undo: () => {
-                    resultRecord.shapeInstance.hide();
-                    sources.forEach(source => {
-                        elementToShapeIdRef.current.set(source.shapeInstance.node, source.id);
-                        source.shapeInstance.show();
-                    });
-                    setShapes(prev => {
-                        const next = { ...prev };
-                        delete next[resultRecord.id];
-                        for (const source of sources) next[source.id] = source;
-                        return next;
-                    });
-                },
-                redo: () => {
-                    sources.forEach(source => source.shapeInstance.hide());
-                    resultRecord.shapeInstance.show();
-                    elementToShapeIdRef.current.set(resultRecord.shapeInstance.node, resultRecord.id);
-                    setShapes(prev => {
-                        const next = { ...prev, [resultRecord.id]: resultRecord };
-                        for (const source of sources) delete next[source.id];
-                        return next;
-                    });
-                },
-            });
-            for (const id of allIds) shapes[id].shapeInstance.hide();
-            setShapes(prev => {
-                const next = { ...prev, [newId]: resultRecord };
-                for (const id of allIds) delete next[id];
-                return next;
-            });
-            setSelectedShapeIds([[newId, [], []]]);
+            if (data.error || !data.polygons) { setApiError(`Convert to Smart Ngon failed: ${data.error ?? 'no polygons returned'}`); return; }
+            updateSmartShape(data.polygons as number[][][][], false, 'N-Sided Polygon', finalArgs);
         } catch (err) {
-            console.error('Union failed:', err);
-            setApiError(`Union failed: ${err}`);
+            setApiError(`Convert to Smart Ngon failed: ${err}`);
         }
     };
+
+    const ungroupShape = useUngroupShape({
+        shapes, drawInstance, getActiveContainer, elementToShapeIdRef, setShapes,
+        addHoverListeners,
+    });
+
+    const { substract_shapes, union_shapes } = useShapeBooleanOps({
+        shapes, selectedShapeIds, drawInstance, getActiveContainer, elementToShapeIdRef,
+        setShapes, addHoverListeners,
+    });
 
     const handleCombination = (op: CombinationOp, leftIds: string[], rightIds: string[]) => {
         const allIds = [...leftIds, ...rightIds];
@@ -3083,6 +2501,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         [shapesPerLayer]
     );
 
+    /** How many shapes each shapes layer holds -- shown in UnifiedLayersPanel next to inactive
+     *  shapes layers (roadmap ask: "when not active the shapes layer shall inform how many
+     *  shapes it has"). `shapesPerLayer` only has entries for layers with >=1 shape ever added,
+     *  so this is just its own per-layer object sizes, not derived from `uniLayers`. */
+    const shapeCountByLayerId = useMemo(
+        () => Object.fromEntries(Object.entries(shapesPerLayer).map(([id, dict]) => [id, Object.keys(dict).length])),
+        [shapesPerLayer]
+    );
+
     /** {id, label} pairs for CreatePatternPanel dropdowns */
     const shapeEntries = useMemo(
         () => allShapesAcrossLayers.map(s => ({ id: s.id, label: s.label ?? s.id })),
@@ -3130,7 +2557,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     );
 
     const loadedShapeEntries = useMemo(
-        () => allShapesAcrossLayers.map(s => ({ id: s.id, label: s.label ?? s.id })),
+        () => allShapesAcrossLayers.map(s => ({ id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass })),
         [allShapesAcrossLayers]
     );
 
@@ -3143,23 +2570,23 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             shape.shapeInstance.node.classList.toggle('hovered', hovered);
         });
         setHoveredShapeId(id ?? -1);
-    }, []);
+    }, [setHoveredShapeId]);
 
     const handleLatticeUpdate = useCallback((latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number }) => {
         setLatticeElementParams(prev => ({ ...prev, ...latticeData }));
     }, []);
 
-    const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => {
+    const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => {
         const targetLayerId = candidateInsertTargetLayerIdRef.current;
         candidateInsertTargetLayerIdRef.current = undefined;
-        handleInsertLatticeAsDumbShapes(polygons, latticeName, true, cellPositions, targetLayerId);
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, true, cellPositions, targetLayerId, args);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => {
+    const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => {
         const targetLayerId = candidateInsertTargetLayerIdRef.current;
         candidateInsertTargetLayerIdRef.current = undefined;
-        handleInsertLatticeAsDumbShapes(polygons, latticeName, false, cellPositions, targetLayerId);
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, false, cellPositions, targetLayerId, args);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -3180,101 +2607,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     };
 
     // Render ghost polygons/path imperatively inside the main SVG (always on top by DOM order)
-    useEffect(() => {
-        if (ghostGroupRef.current) {
-            ghostGroupRef.current.remove();
-            ghostGroupRef.current = null;
-        }
-        if (!drawInstance.current) return;
-
-        const hasPolygons = ghostPolygons?.length;
-        const hasTextPath = !!ghostTextPathD;
-        if (!hasPolygons && !hasTextPath) return;
-
-        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        g.classList.add('ghost-overlay');
-
-        if (hasPolygons && ghostPolygons) {
-            // Each poly is [exterior, ...holes] (backend polygon format) — rendering only poly[0]
-            // as a plain <polygon> silently dropped every hole, so ring-shaped smart shapes (e.g.
-            // circle rings) previewed as solid fills with no gaps between rings. Build a proper
-            // evenodd <path> per part instead, same construction the real shape rendering uses.
-            for (const poly of backendPolygonsToRings(ghostPolygons)) {
-                if (poly.exterior.length < 2) continue;
-                const svgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-                svgPath.setAttribute('d', ringsToPathD([poly]));
-                svgPath.setAttribute('fill-rule', 'evenodd');
-                g.appendChild(svgPath);
-            }
-        }
-
-        if (hasTextPath && ghostTextPathD) {
-            // Compute bounding box from the path rings and scale to view
-            const rings = svgPathDToRings(ghostTextPathD);
-            if (rings.length > 0) {
-                const allPts = rings.flatMap(r => r.exterior);
-                const xs = allPts.map(p => p[0]), ys = allPts.map(p => p[1]);
-                const minX = Math.min(...xs), maxX = Math.max(...xs);
-                const minY = Math.min(...ys), maxY = Math.max(...ys);
-                const pw = maxX - minX || 1, ph = maxY - minY || 1;
-                const targetSize = Math.min(zoom * 300, Math.min(window.innerWidth, window.innerHeight) * 0.3);
-                const scale = targetSize / Math.max(pw, ph);
-                const tx = viewBoxCenter.x - (minX + pw / 2) * scale;
-                const ty = viewBoxCenter.y - (minY + ph / 2) * scale;
-                const svgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-                svgPath.setAttribute('d', ghostTextPathD);
-                svgPath.setAttribute('transform', `translate(${tx},${ty}) scale(${scale})`);
-                g.appendChild(svgPath);
-            }
-        }
-
-        drawInstance.current.node.appendChild(g);
-        ghostGroupRef.current = g;
-        // zoom is read above to compute targetSize -- was missing from deps, meaning the ghost
-        // preview's size didn't update live if you zoomed while it was showing (e.g. dragging a
-        // new text-shape preview). Real bug, not a stale-but-safe omission: fixed by adding it.
-    }, [ghostPolygons, ghostTextPathD, viewBoxCenter, zoom]);
+    useGhostPreviewOverlay({ drawInstance, ghostGroupRef, ghostPolygons, ghostTextPathD, viewBoxCenter, zoom });
 
     const renameShape = (id: string, newLabel: string) => {
-        setShapes(prev => ({ ...prev, [id]: { ...prev[id], label: newLabel } }));
+        setShapes(prev => ({ ...prev, [id]: { ...prev[id], label: newLabel, updatedAt: new Date().toISOString() } }));
     };
 
-    /** Scale + translate raw shapely coordinates into SVG space and insert as shapes.
-     *  When polygons has more than one part, a <g> with one <path> per part is created. */
-    /** treatLabelAsFinal: when true, `label` is already a complete, possibly user-edited name
-     *  (e.g. SmartShapeForm's instanceName, itself pre-suggested via nextShapeLabel) — use it
-     *  verbatim unless it collides, instead of numbering it again on top of its own number. */
-    const insertSmartShape = (polygons: number[][][][], label: string, dumb = false, shapeName?: string, args?: Record<string, unknown>, targetLayerId?: string, transform?: { scale: number; tx: number; ty: number }, treatLabelAsFinal = false) => {
-        if (!drawInstance.current || polygons.length === 0) return;
-        const cls = dumb ? 'dumb-shape' : 'smart-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {} } : undefined;
-
-        const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-            exterior: exterior.map(([x, y]) => [x, y] as Point),
-            holes: holes.map(hole => hole.map(([x, y]) => [x, y] as Point)),
-        }));
-
-        const container = targetLayerId
-            ? (shapeLayerGroupsRef.current.get(targetLayerId) ?? drawInstance.current!)
-            : getActiveContainer();
-
-        const inst = rings.length > 1
-            ? createSvgShapeGroup(container, rings)
-            : createSvgShape(container, rings);
-        (inst.node as SVGElement).classList.add(cls);
-        const existingLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-        // The suggested `label` can be stale (e.g. SmartShapeForm's instance-name field only
-        // re-suggests when the shape type or its "n" changes, not on every keystroke/insert), so
-        // it may already carry a trailing " N" from a previous suggestion. Strip that before
-        // treating it as a fresh base — otherwise a collision falls back to numbering the
-        // already-numbered string itself ("...Polygon 1" + " 1" -> "...Polygon 1 1") instead of
-        // incrementing ("...Polygon 1" -> "...Polygon 2").
-        const uniqueLabel = treatLabelAsFinal && !existingLabels.includes(label)
-            ? label
-            : nextShapeLabel(label.replace(/ \d+$/, ''), existingLabels);
-        createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label: uniqueLabel, origin }], 'action', targetLayerId ?? uniActiveIdRef.current);
-        setGhostPolygons(null);
-    };
+    const { insertSmartShape, updateSmartShape } = useSmartShapeInsertion({
+        shapes, selectedShapeIds, drawInstance, getActiveContainer, shapeLayerGroupsRef,
+        shapesRef, uniActiveIdRef, elementToShapeIdRef, setShapes, setGhostPolygons,
+        addHoverListeners, createShapes,
+    });
 
     /** Turns the JSON from /api/image/infer-stencil-layers into real shapes: one merged shape
      *  per color layer, filled with that layer's hex_color, positioned/scaled to match the source
@@ -3284,244 +2627,41 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
      *  first, then each hole polygon is nested under the ring whose polygon_id it references. A
      *  hole whose parent_id doesn't match any exterior in this layer (e.g. the parent contour got
      *  filtered out by the pipeline's min-area safeguard) is dropped rather than guessed at. */
-    const insertStencilLayers = (imgLayer: ImageLayerEntry, stencilData: {
-        metadata: { canvas_width: number; canvas_height: number };
-        layers: Array<{ stack_order: number; hex_color: string; polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }> }>;
-    }, targetLayerIdOverride?: string) => {
-        if (!drawInstance.current) return;
-        const { canvas_width, canvas_height } = stencilData.metadata;
-        if (!canvas_width || !canvas_height) return;
-        const scaleX = imgLayer.svgW / canvas_width;
-        const scaleY = imgLayer.svgH / canvas_height;
-        const targetLayerId = targetLayerIdOverride ?? uniActiveIdRef.current;
-        const container = targetLayerIdOverride ? getOrCreateShapeLayerGroup(targetLayerId) : getActiveContainer();
+    const { insertStencilLayers, handleUseDetectedCandidate } = useStencilDetection({
+        drawInstance, getActiveContainer, getOrCreateShapeLayerGroup, shapesRef, uniActiveIdRef,
+        createShapes, candidateInsertTargetLayerIdRef, setPendingLatticeSelection, setActiveTab,
+        uniSetActive,
+    });
 
-        const sortedLayers = [...stencilData.layers].sort((a, b) => a.stack_order - b.stack_order);
-        // Build every color layer's shape first, then insert them all via ONE createShapes call
-        // below -- createShapes pushes a single CREATE_SHAPES undo entry per call covering every
-        // item in its shapeObjArr, so batching here (instead of the previous per-color
-        // createShapes call in this loop) is what makes the whole stencil-extraction result
-        // undo/redo as one Ctrl+Z step rather than one step per color layer.
-        const shapeObjArr: ShapeObjItem[] = [];
-        const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-        for (const sl of sortedLayers) {
-            const toCanvasPoints = (points: [number, number][]) =>
-                points.map(([x, y]) => [imgLayer.svgX + x * scaleX, imgLayer.svgY + y * scaleY] as Point);
-
-            const exteriors = sl.polygons.filter(p => !p.is_hole && p.points.length >= 3);
-            const rings = exteriors.map(p => ({
-                id: p.polygon_id,
-                exterior: toCanvasPoints(p.points),
-                holes: [] as Point[][],
-            }));
-            const ringById = new Map(rings.map(r => [r.id, r]));
-
-            for (const hole of sl.polygons) {
-                if (!hole.is_hole || hole.points.length < 3) continue;
-                const parent = hole.parent_id ? ringById.get(hole.parent_id) : undefined;
-                if (!parent) continue; // parent contour was filtered out upstream -- drop rather than guess
-                parent.holes.push(toCanvasPoints(hole.points));
-            }
-            if (rings.length === 0) continue;
-
-            const inst = rings.length > 1 ? createSvgShapeGroup(container, rings) : createSvgShape(container, rings);
-            (inst.node as SVGElement).classList.add('dumb-shape');
-            (inst.node as SVGElement).setAttribute('fill', sl.hex_color);
-            (inst.node as SVGElement).setAttribute('fill-rule', 'nonzero');
-            const uniqueLabel = nextShapeLabel(`Stencil ${sl.hex_color}`, usedLabels);
-            usedLabels.push(uniqueLabel);
-            shapeObjArr.push({ shapeInstance: inst, shapeClass: 'dumb-shape', id: '', label: uniqueLabel });
-        }
-        if (shapeObjArr.length > 0) {
-            createShapes(new MouseEvent('click'), shapeObjArr, 'action', targetLayerId, true);
-        }
-    };
-
-    /** Detect Pattern's "Use this candidate" action: maps a ranked lattice candidate (v1/v2
-     *  vectors, side lengths, interior angle, classified `lattice_type` string -- see
-     *  `detect_pattern.py`'s `candidates_to_json`) onto a lattice-insert-panel pre-fill and opens
-     *  the Lattice tab. `detect_pattern.py` only gives a generalized parallelogram (two edge
-     *  vectors), which every non-hexagonal lattice_type classification ("Square"/"Rectangular"/
-     *  "Rhombic (Diamond)"/"Oblique (Skewed Parallelogram) Lattice") is actually a special case
-     *  of, so those all map onto 'Quadrilateral Lattice' with computed widths/heights/angles/
-     *  scale/rotation args -- a real, usable pre-fill, not just the type. "Hexagonal (Honeycomb)
-     *  Lattice" maps onto 'Hexagon Lattice' by name only: that generator's params (rings/radius
-     *  based, not edge-vector based) don't correspond to v1/v2 in any direct way, so only the
-     *  TYPE is pre-selected there and cell size is left for the user to dial in manually. */
-    const handleUseDetectedCandidate = (candidate: DetectCandidate, targetLayerId?: string) => {
-        candidateInsertTargetLayerIdRef.current = targetLayerId;
-        const rotation = Math.atan2(candidate.v1[1], candidate.v1[0]) * 180 / Math.PI;
-        const isHex = candidate.lattice_type.startsWith('Hexagonal');
-        setPendingLatticeSelection(isHex
-            ? { name: 'Hexagon Lattice' }
-            : {
-                name: 'Quadrilateral Lattice',
-                args: {
-                    widths: [1.0],
-                    heights: [candidate.length_v2 / Math.max(candidate.length_v1, 1e-6)],
-                    angles: [90 - candidate.angle], // shear from orthogonal, degrees
-                    angle_row: true,
-                    shifts: [0.0],
-                    scale: candidate.length_v1,
-                    rotation,
-                },
-            });
-        setActiveTab('lattice');
-    };
-
-    /** Insert a pattern as a two-level nested SVG group: one outer <g id="patternId"> containing
-     *  one <g id="cellId"> per cell. Ungrouping the outer group yields per-cell shapes. */
-    const insertPatternGrouped = (patternId: string, cells: { cell_id: string; polygons: number[][][][] }[], targetLayerId?: string) => {
-        if (!drawInstance.current || cells.length === 0) return;
-        const container = targetLayerId
-            ? (shapeLayerGroupsRef.current.get(targetLayerId) ?? drawInstance.current!)
-            : getActiveContainer();
-
-        const patternCells: PatternCell[] = cells
-            .map(c => ({ id: c.cell_id, rings: backendPolygonsToRings(c.polygons) }))
-            .filter(c => c.rings.length > 0);
-
-        if (patternCells.length === 0) return;
-
-        const inst = createSvgNestedGroupShape(container, patternId, patternCells);
-        (inst.node as SVGElement).classList.add('smart-shape');
-        const uniqueLabel = nextShapeLabel('Pattern', Object.values(shapesRef.current).map(s => s.label ?? ''));
-        createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'smart-shape', id: '', label: uniqueLabel }], 'action', targetLayerId ?? uniActiveIdRef.current);
-        setGhostPolygons(null);
-    };
+    /** Per-cell seed reuse (ROADMAP 2.46): clone a face element's own origin recipe for one
+     *  generated cell, folding in the actual seed the backend used for that cell so the geometry
+     *  is reproducible if the ungrouped shape is later re-edited/rebuilt. 'smart' shapes carry
+     *  their seed as an ordinary generator arg (`args.seed`, consumed by each smart_shapes
+     *  function's own `np.random.seed(seed)` call — see func_interface's auto-generated 'seed'
+     *  param); 'module' chains have no such field on ShapeModuleData/ChainNodeData today, so it's
+     *  folded into the chain node's new root-only `seed` field instead (mirrors ShapeModule's own
+     *  `seed` constructor param — see `_chain_node_to_module_data`/`_shape_module_data_to_py` in
+     *  api.py). Returns undefined when there's no source origin to clone from (e.g. the original
+     *  face-element shape was since deleted) or nothing to reproduce (seed is null/undefined —
+     *  a static/non-random face element). */
+    const { insertPatternGrouped } = usePatternInsertion({
+        drawInstance, getActiveContainer, shapeLayerGroupsRef, shapesRef, uniActiveIdRef,
+        createShapes, setGhostPolygons,
+    });
 
     /** Call the backend to create a pattern and insert the result as shapes.
      *  If cachedPolygons is provided (preview was current), skips the API call entirely. */
-    const handleCreatePattern = async (params: CreatePatternParams, cachedPolygons?: number[][][][]) => {
-        setCreatePatternRunning(true);
-        setCreatePatternError(null);
-        try {
-            let polygons: number[][][][] | null = null;
-            let insertedByLayer = false;
-            if (cachedPolygons && cachedPolygons.length > 0) {
-                // Preview result is up-to-date — no need to re-fetch
-                polygons = cachedPolygons;
-            } else {
-                // Build image transform: prefer fit_colors image layer, fall back to activeImageLayer
-                const fitImgLayer = params.output_layer_assignment.fit_colors?.imageLayerId
-                    ? imageLayerOptions.find(l => l.id === params.output_layer_assignment.fit_colors!.imageLayerId) ?? null
-                    : null;
-                const imgLayerForTransform = fitImgLayer ?? (activeImageLayer && activeImageLayer.pixels ? {
-                    svgX: activeImageLayer.svgX, svgY: activeImageLayer.svgY,
-                    svgW: activeImageLayer.svgW, svgH: activeImageLayer.svgH,
-                    imgW: activeImageLayer.pixels.width, imgH: activeImageLayer.pixels.height,
-                    dataUrl: activeImageLayer.dataUrl,
-                } : null);
-                const imageTransform = imgLayerForTransform ? {
-                    anchor: [imgLayerForTransform.svgX, imgLayerForTransform.svgY] as [number, number],
-                    resolution: [
-                        imgLayerForTransform.svgW / imgLayerForTransform.imgW,
-                        imgLayerForTransform.svgH / imgLayerForTransform.imgH,
-                    ] as [number, number],
-                    dataUrl: imgLayerForTransform.dataUrl ?? null,
-                } : null;
-
-                const res = await fetch('/api/create-pattern', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        lattice: params.lattice,
-                        face_element_repetition: params.face_element_repetition,
-                        proj_meth: params.proj_meth,
-                        seed: params.seed ?? null,
-                        alternate: params.alternate,
-                        alternate_axis: params.alternate_axis,
-                        cell_positions: params.alternate ? latticeCellPositionsByShapeIdRef.current[params.lattice] : undefined,
-                        shapes: shapesDataForPattern,
-                        image_transform: imageTransform,
-                        output_layer_assignment: {
-                            layers: params.output_layer_assignment.layers,
-                            split_multipolygons: params.output_layer_assignment.split_multipolygons,
-                            rule: params.output_layer_assignment.rule,
-                            ...(params.output_layer_assignment.fit_colors ? {
-                                fit_colors: {
-                                    background_color: params.output_layer_assignment.fit_colors.backgroundColorRgb,
-                                    tile_size: params.output_layer_assignment.fit_colors.tileSize,
-                                    aggregation: params.output_layer_assignment.fit_colors.aggregation,
-                                    penalty_exponent: params.output_layer_assignment.fit_colors.penaltyExponent,
-                                }
-                            } : {}),
-                        },
-                    }),
-                });
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error ?? 'Unknown error');
-                console.log("data create-pattern 0",data)
-                if (data.geoms_by_layer) {
-                    type FlatLayer = number[][][][];
-                    type GroupedLayer = { pattern_id: string; cells: { cell_id: string; polygons: number[][][][] }[] };
-                    const byLayer = data.geoms_by_layer as Record<string, FlatLayer | GroupedLayer>;
-                    const sharedTransform = { scale: 1, tx: 0, ty: 0 };
-                    for (const [layerId, layerData] of Object.entries(byLayer)) {
-                        if (Array.isArray(layerData)) {
-                            // Legacy flat format
-                            if ((layerData as FlatLayer).length > 0) {
-                                insertSmartShape(layerData as FlatLayer, 'Pattern', false, undefined, undefined, layerId, sharedTransform);
-                            }
-                        } else {
-                            // Grouped format: {pattern_id, cells: [{cell_id, polygons}]}
-                            const grouped = layerData as GroupedLayer;
-                            insertPatternGrouped(grouped.pattern_id, grouped.cells, layerId);
-                        }
-                    }
-                    insertedByLayer = true;
-                } else {
-                    polygons = Array.isArray(data.polygons) && data.polygons.length ? data.polygons as number[][][][] : null;
-                }
-            }
-            if (!insertedByLayer && polygons) insertSmartShape(polygons, 'Pattern', false);
-            // Persist output layer colors to layer metadata
-            for (const entry of params.output_layer_assignment.layers) {
-                if (entry.layerId && entry.color !== null) {
-                    uniUpdateLayerProps(entry.layerId, { color: entry.color });
-                }
-            }
-        } catch (e: unknown) {
-            setCreatePatternError(e instanceof Error ? e.message : String(e));
-        } finally {
-            setCreatePatternRunning(false);
-        }
-    };
+    const handleCreatePattern = useCreatePatternHandler({
+        setCreatePatternRunning, setCreatePatternError, imageLayerOptions, activeImageLayer,
+        latticeCellPositionsByShapeIdRef, shapesDataForPattern, insertSmartShape,
+        insertPatternGrouped, uniUpdateLayerProps,
+    });
 
     /** Insert a text shape converted from opentype.js path data. */
-    const insertTextShape = (textParams: TextShapeParams, pathD: string, existingId?: string) => {
-        if (!drawInstance.current || !pathD) return;
-        const rawRings = svgPathDToRings(pathD);
-        if (rawRings.length === 0) return;
-
-        // Path is already at fontSize scale (SVG units) — just centre in the viewport
-        const allPts = rawRings.flatMap(r => [...r.exterior, ...r.holes.flat()]);
-        const xs = allPts.map(p => p[0]), ys = allPts.map(p => p[1]);
-        const minX = Math.min(...xs), maxX = Math.max(...xs);
-        const minY = Math.min(...ys), maxY = Math.max(...ys);
-        const pw = maxX - minX || 1, ph = maxY - minY || 1;
-        const tx = viewBoxCenter.x - (minX + pw / 2);
-        const ty = viewBoxCenter.y - (minY + ph / 2);
-
-        const rings: ShapeRings = rawRings.map(({ exterior, holes }) => ({
-            exterior: exterior.map(([x, y]) => [x + tx, y + ty] as Point),
-            holes: holes.map(hole => hole.map(([x, y]) => [x + tx, y + ty] as Point)),
-        }));
-
-        const origin: ShapeOriginData = { type: 'text', textParams };
-        const label = nextShapeLabel('Text', Object.values(shapesRef.current).map(s => s.label ?? ''));
-        const inst = createSvgShape(getActiveContainer(), rings);
-        (inst.node as SVGElement).classList.add('text-shape');
-
-        if (existingId && existingId in shapes) {
-            // Update existing text shape
-            shapes[existingId].shapeInstance.plot(rings);
-            setShapes(prev => ({ ...prev, [existingId]: { ...prev[existingId], origin } }));
-        } else {
-            createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'smart-shape', id: '', label, origin }]);
-        }
-        setGhostTextPathD(null);
-    };
+    const { insertTextShape } = useTextShapeInsertion({
+        shapes, drawInstance, getActiveContainer, shapesRef, viewBoxCenter, setShapes,
+        setGhostTextPathD, createShapes,
+    });
 
     /** Apply a point transform to all currently selected shapes (undo-aware, label-preserving). */
     const applyTransformToSelected = useCallback((getNewPts: (pts: Point[]) => Point[]) => {
@@ -3588,196 +2728,25 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 label: shapes[id].label,
             }));
         if (items.length > 0) setClipboard(items);
-    }, [selectedShapeIds, shapes]);
+    }, [selectedShapeIds, shapes, setClipboard]);
 
-    const handleCutSelected = useCallback(() => {
-        handleCopySelected();
-        deleteShapes(selectedShapeIds.map(([id]) => id));
-        setSelectedShapeIds([]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
-    }, [selectedShapeIds, shapes]);
-
-    const handleRotateSelected = useCallback((angleDeg: number) => {
-        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
-        if (rotCenterMode === 'group' && ids.length > 1) {
-            const allPts = ids.flatMap(id => allExteriorPoints(shapes[id].shapeInstance.rings));
-            const gcx = allPts.reduce((s, [x]) => s + x, 0) / allPts.length;
-            const gcy = allPts.reduce((s, [, y]) => s + y, 0) / allPts.length;
-            applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, gcx, gcy));
-        } else if (rotCenterMode === 'origin') {
-            applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, 0, 0));
-        } else if (rotCenterMode === 'custom') {
-            applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, customRotCenter[0], customRotCenter[1]));
-        } else if (['bottom-left', 'bottom-right', 'top-left', 'top-right'].includes(rotCenterMode)) {
-            applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, rotCenterMode); return rotatePointsAround(pts, angleDeg, cx, cy); });
-        } else {
-            applyTransformToSelected(pts => rotatePointsAroundCentroid(pts, angleDeg));
-        }
-    }, [applyTransformToSelected, rotCenterMode, customRotCenter, selectedShapeIds, shapes]);
-
-    const handleScaleSelected = useCallback((xfact: number, yfact: number, origin: string | [number, number] = 'center') => {
-        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); return pts.map(([x, y]) => [cx + (x - cx) * xfact, cy + (y - cy) * yfact]); });
-    }, [applyTransformToSelected]);
-
-    const handleSkewSelected = useCallback((xs: number, ys: number, origin: string | [number, number] = 'center') => {
-        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); const tanX = Math.tan((xs * Math.PI) / 180), tanY = Math.tan((ys * Math.PI) / 180); return pts.map(([x, y]) => [x + tanX * (y - cy), y + tanY * (x - cx)]); });
-    }, [applyTransformToSelected]);
-
-    const handleBufferSelected = useCallback(async (distance: number) => {
-        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
-        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
-        try {
-            const response = await fetch('/api/shapes/transform', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ operation: 'buffer', shapes: shapesData, kwargs: { distance } }),
-            });
-            if (!response.ok) { setApiError(`Buffer failed: ${await extractApiErrorMessage(response)}`); return; }
-            const data = await response.json();
-            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
-            applyRingsMapToShapes(ringsMap);
-        } catch (err) {
-            console.error('Buffer failed:', err);
-            setApiError(`Buffer failed: ${err}`);
-        }
-    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
+    const {
+        handleCutSelected, handleRotateSelected, handleScaleSelected, handleSkewSelected,
+        handleBufferSelected, handleSimplifySelected, handleAddSkeletonToSelected,
+        handleRemoveCollinear, handleDensifyPolygon, handleDensifySmart,
+    } = useShapeOperationHandlers({
+        shapes, selectedShapeIds, drawInstance, getActiveContainer, elementToShapeIdRef,
+        setShapes, sendSvgToBackend, addHoverListeners, rotCenterMode, customRotCenter,
+        applyTransformToSelected, applyRingsMapToShapes, deleteShapes, handleCopySelected,
+        updateShapes,
+    });
     useEffect(() => { handleBufferSelectedRef.current = handleBufferSelected; }, [handleBufferSelected]);
 
-    const handleSimplifySelected = useCallback(async (tolerance: number) => {
-        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
-        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
-        try {
-            const response = await fetch('/api/shapes/transform', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ operation: 'simplify', shapes: shapesData, kwargs: { tolerance } }),
-            });
-            if (!response.ok) { setApiError(`Simplify failed: ${await extractApiErrorMessage(response)}`); return; }
-            const data = await response.json();
-            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
-            applyRingsMapToShapes(ringsMap);
-        } catch (err) {
-            console.error('Simplify failed:', err);
-            setApiError(`Simplify failed: ${err}`);
-        }
-    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
-
-    const handleAddSkeletonToSelected = useCallback(async (kwargs: { progress: number; hole_bias: number; join_style: number; mitre_limit: number; resolution: number; simplify_tolerance: number; dist_factor: number }) => {
-        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
-        if (ids.length === 0 || !drawInstance.current) return;
-        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
-        try {
-            const response = await fetch('/api/shapes/skeleton', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ shapes: shapesData, kwargs }),
-            });
-            if (!response.ok) { setApiError(`Skeleton failed: ${await extractApiErrorMessage(response)}`); return; }
-            const data = await response.json();
-            cleanRedoStack();
-            const allExistingLabels = () => Object.values(shapes).map(s => s.label ?? '');
-            for (const { id: origId, polygons } of data.shapes) {
-                if (!polygons || polygons.length === 0) continue;
-                const origShape = shapes[origId];
-                const shapeClass = origShape?.shapeClass === 'dumb-shape' ? 'dumb-shape' : 'smart-shape';
-                const origLabel = origShape?.label ?? origId;
-                const skelLabel = nextShapeLabel(`${origLabel} Skel`, allExistingLabels());
-                const rings = backendPolygonsToRings(polygons);
-                const newId = Date.now().toString();
-                const resultInstance = createSvgShape(getActiveContainer(),rings);
-                (resultInstance.node as SVGElement).classList.add(shapeClass);
-                addHoverListeners(resultInstance, newId);
-                const resultRecord: ShapeRecord = { id: newId, shapeClass, shapeInstance: resultInstance, label: skelLabel };
-                pushUndoableAction({
-                    label: 'UNION_SHAPES',
-                    undo: () => {
-                        resultRecord.shapeInstance.hide();
-                        setShapes(prev => {
-                            const next = { ...prev };
-                            delete next[resultRecord.id];
-                            return next;
-                        });
-                    },
-                    redo: () => {
-                        resultRecord.shapeInstance.show();
-                        elementToShapeIdRef.current.set(resultRecord.shapeInstance.node, resultRecord.id);
-                        setShapes(prev => ({ ...prev, [resultRecord.id]: resultRecord }));
-                    },
-                });
-                setShapes(prev => ({ ...prev, [newId]: resultRecord }));
-            }
-        } catch (err) {
-            console.error('Skeleton failed:', err);
-            setApiError(`Skeleton failed: ${err}`);
-        }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
-    }, [selectedShapeIds, shapes, drawInstance]);
-
-    const rerollSmartShape = async () => {
-        if (selectedShapeIds.length !== 1) return;
-        const id = selectedShapeIds[0][0];
-        const shape = shapes[id];
-        if (!shape || shape.origin?.type !== 'smart') return;
-        const { shapeName, args } = shape.origin;
-        if (!drawInstance.current) return;
-        try {
-            const res = await fetch('/api/load-interface/smart-shapes/generate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ shape_name: shapeName, args: prepareArgsForApi(args as Record<string, unknown>) }),
-            });
-            if (!res.ok) { setApiError(`Re-roll failed: ${await extractApiErrorMessage(res)}`); return; }
-            const data = await res.json();
-            if (data.error) { setApiError(`Re-roll failed: ${data.error}`); return; }
-            if (!data.polygons?.length) return;
-            const polygons: number[][][][] = data.polygons;
-            const cls = shape.shapeClass;
-            const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-                exterior: exterior.map(([x, y]: [number, number]) => [x, y] as Point),
-                holes: holes.map(hole => hole.map(([x, y]: [number, number]) => [x, y] as Point)),
-            }));
-            getAllInstances(shape).forEach(inst => inst.hide());
-            const newId = Date.now().toString();
-            const newInst = createSvgShape(getActiveContainer(),rings);
-            (newInst.node as SVGElement).classList.add(cls);
-            addHoverListeners(newInst, newId);
-            const newRecord: ShapeRecord = {
-                id: newId, shapeClass: cls,
-                shapeInstance: newInst,
-                label: shape.label,
-                origin: { type: 'smart', shapeName, args },
-            };
-            pushUndoableAction({
-                label: 'UNION_SHAPES',
-                undo: () => {
-                    newRecord.shapeInstance.hide();
-                    elementToShapeIdRef.current.set(shape.shapeInstance.node, shape.id);
-                    shape.shapeInstance.show();
-                    setShapes(prev => {
-                        const next = { ...prev };
-                        delete next[newRecord.id];
-                        next[shape.id] = shape;
-                        return next;
-                    });
-                },
-                redo: () => {
-                    shape.shapeInstance.hide();
-                    newRecord.shapeInstance.show();
-                    elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
-                    setShapes(prev => {
-                        const next = { ...prev, [newRecord.id]: newRecord };
-                        delete next[shape.id];
-                        return next;
-                    });
-                },
-            });
-            setShapes(prev => { const next = { ...prev, [newId]: newRecord }; delete next[id]; return next; });
-            setSelectedShapeIds([[newId, [], []]]);
-        } catch (e) {
-            console.error('Re-roll failed:', e);
-            setApiError(`Re-roll failed: ${e}`);
-        }
-    };
+    const rerollSmartShape = useRerollSmartShape({
+        shapes, drawInstance, getActiveContainer, elementToShapeIdRef,
+        setShapes, addHoverListeners,
+        backendPolygonsToRings,
+    });
 
     /**
      * Batch re-roll smart-shape inputs for a shape module.
@@ -3785,132 +2754,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
      * so the module chain's shape references remain valid and the preview auto-regenerates
      * when shapesFullData changes.
      */
-    const handleModuleReroll = async (
-        toReroll: { id: string; shapeName: string; args: Record<string, unknown>; scale?: [number, number] }[]
-    ) => {
-        if (!drawInstance.current || toReroll.length === 0) return;
-        try {
-            const res = await fetch('/api/reroll', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    shapes: toReroll.map(s => ({
-                        id: s.id,
-                        shape_name: s.shapeName,
-                        args: prepareArgsForApi(s.args),
-                        scale: s.scale ?? [1, 1],
-                    })),
-                }),
-            });
-            if (!res.ok) { setApiError(`Module re-roll failed: ${await extractApiErrorMessage(res)}`); return; }
-            const data = await res.json();
-            const results: { id: string; polygons?: number[][][][]; realizations?: Record<string, unknown>; error?: string }[] = data.results ?? [];
-
-            setShapes(prev => {
-                const next = { ...prev };
-                for (const result of results) {
-                    const { id, polygons, realizations } = result;
-                    if (!polygons?.length) continue;
-                    const shape = next[id];
-                    if (!shape || shape.origin?.type !== 'smart') continue;
-
-                    const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-                        exterior: exterior.map(([x, y]: [number, number]) => [x, y] as Point),
-                        holes: holes.map(hole => hole.map(([x, y]: [number, number]) => [x, y] as Point)),
-                    }));
-
-                    // Build updated args: merge realizations so the module re-executes
-                    // with the same concrete values (no double-randomize on next chain run)
-                    const prevOrigin = shape.origin as { type: 'smart'; shapeName: string; args: Record<string, unknown> };
-                    const updatedArgs = { ...prevOrigin.args } as Record<string, unknown>;
-                    if (realizations) {
-                        for (const [k, realized] of Object.entries(realizations)) {
-                            const existing = updatedArgs[k];
-                            if (existing && typeof existing === 'object' && '__type__' in (existing as object)) {
-                                updatedArgs[k] = { ...(existing as Record<string, unknown>), realization: realized };
-                            } else if (Array.isArray(existing) && Array.isArray(realized)) {
-                                updatedArgs[k] = (existing as unknown[]).map((item, i) =>
-                                    item && typeof item === 'object' && '__type__' in (item as object)
-                                        ? { ...(item as Record<string, unknown>), realization: (realized as unknown[])[i] }
-                                        : item
-                                );
-                            }
-                        }
-                    }
-
-                    // Rebuild the SVG instance with new rings (in-place, same ID)
-                    getAllInstances(shape).forEach(inst => inst.hide());
-                    const newInst = createSvgShape(getActiveContainer(), rings);
-                    (newInst.node as SVGElement).classList.add(shape.shapeClass);
-                    addHoverListeners(newInst, id);
-
-                    next[id] = {
-                        ...shape,
-                        shapeInstance: newInst,
-                        origin: { ...prevOrigin, args: updatedArgs },
-                    };
-                }
-                return next;
-            });
-        } catch (e) {
-            console.error('Module re-roll failed:', e);
-            setApiError(`Module re-roll failed: ${e}`);
-        }
-    };
-
-    /** Replace the currently selected smart shape with newly generated polygons (from the Edit shape form). */
-    const updateSmartShape = (polygons: number[][][][], dumb = false, shapeName?: string, args?: Record<string, unknown>) => {
-        if (selectedShapeIds.length !== 1 || !drawInstance.current || polygons.length === 0) return;
-        const id = selectedShapeIds[0][0];
-        const shape = shapes[id];
-        if (!shape) return;
-        cleanRedoStack();
-        const cls = dumb ? 'dumb-shape' : 'smart-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {} } : undefined;
-        const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-            exterior: exterior.map(([x, y]) => [x, y] as Point),
-            holes: holes.map(hole => hole.map(([x, y]) => [x, y] as Point)),
-        }));
-        getAllInstances(shape).forEach(inst => inst.hide());
-        const newId = Date.now().toString();
-        const newInst = createSvgShape(getActiveContainer(),rings);
-        (newInst.node as SVGElement).classList.add(cls);
-        addHoverListeners(newInst, newId);
-        const newRecord: ShapeRecord = {
-            id: newId, shapeClass: cls,
-            shapeInstance: newInst,
-            label: shape.label,
-            origin,
-        };
-        pushUndoableAction({
-            label: 'UNION_SHAPES',
-            undo: () => {
-                newRecord.shapeInstance.hide();
-                elementToShapeIdRef.current.set(shape.shapeInstance.node, shape.id);
-                shape.shapeInstance.show();
-                setShapes(prev => {
-                    const next = { ...prev };
-                    delete next[newRecord.id];
-                    next[shape.id] = shape;
-                    return next;
-                });
-            },
-            redo: () => {
-                shape.shapeInstance.hide();
-                newRecord.shapeInstance.show();
-                elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
-                setShapes(prev => {
-                    const next = { ...prev, [newRecord.id]: newRecord };
-                    delete next[shape.id];
-                    return next;
-                });
-            },
-        });
-        setShapes(prev => { const next = { ...prev, [newId]: newRecord }; delete next[id]; return next; });
-        setSelectedShapeIds([[newId, [], []]]);
-        setGhostPolygons(null);
-    };
-
     /** Baseline snapshot captured at the start of an Edit Line drag session -- lets a whole
      *  mousedown-to-mouseup slider drag collapse into a single undo entry (matching how bbox-handle
      *  resize/rotate already batches undo elsewhere), instead of one entry per tick. Set on the
@@ -3941,274 +2784,433 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
      *  same treatment. Undo-tracked as a single entry against the drag-session baseline captured by
      *  handlePreviewLineParams above (or the current state if called without a preceding preview,
      *  e.g. a plain click on a non-slider control). */
-    const handleCommitLineParams = useCallback(async (newParams: LinePenOptions) => {
-        if (selectedShapeIds.length !== 1) return;
-        const id = selectedShapeIds[0][0];
-        const shape = shapesRef.current[id];
-        if (!shape || !shape.skeleton || shape.origin?.type !== 'line') return;
+    const handleCommitLineParams = useCommitLineParams({
+        selectedShapeIds, shapesRef, lineDragBaselineRef, tipCacheRef, setShapes,
+        sendSvgToBackend,
+    });
 
-        const baseline = (lineDragBaselineRef.current && lineDragBaselineRef.current.id === id)
-            ? lineDragBaselineRef.current
-            : { id, rings: cloneRings(shape.shapeInstance.rings), origin: shape.origin };
-        lineDragBaselineRef.current = null;
-
-        const polyPts = drawStyledLine(shape.skeleton.path, shape.skeleton.timestamps, newParams, tipCacheRef);
-        let rings: ShapeRings = polyPts.map(pts => ({ exterior: pts, holes: [] as Point[][] }));
-        if (newParams.smoothOnCreate) {
-            try {
-                const width = newParams.penScaleX * 2;
-                const res = await perfFetch('draw-brush', '/api/line/post-process', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        rings: rings.map(r => [r.exterior, ...r.holes]),
-                        smooth: newParams.smoothOnCreate,
-                        simplify_tolerance: (newParams.smoothSimplifyTolerance / 100) * width,
-                        buffer_distance: (newParams.smoothBufferDistance / 100) * width,
-                        pen_scale_y: newParams.penScaleX * (newParams.penScaleYPercent / 100), tip_rotation: newParams.tipRotation,
-                    }),
-                });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.polygons?.length > 0) rings = backendPolygonsToRings(data.polygons);
-                }
-            } catch {
-                // Smoothing fetch failed — fall back to the un-smoothed rings already computed above.
-            }
-        }
-
-        const oldRings = baseline.rings;
-        const oldOrigin = baseline.origin;
-        const newRings = rings;
-        shape.shapeInstance.plot(newRings);
-        const newOrigin: ShapeOriginData = { type: 'line', lineParams: { ...newParams } };
-
-        cleanRedoStack();
-        setShapes(prev => {
-            if (!(id in prev)) return prev;
-            return { ...prev, [id]: { ...prev[id], origin: newOrigin } };
-        });
-        pushUndoableAction({
-            label: 'UPDATE_LINE_PARAMS',
-            undo: () => {
-                setShapes(prev => {
-                    if (!(id in prev)) return prev;
-                    prev[id].shapeInstance.plot(oldRings);
-                    return { ...prev, [id]: { ...prev[id], origin: oldOrigin } };
-                });
-            },
-            redo: () => {
-                setShapes(prev => {
-                    if (!(id in prev)) return prev;
-                    prev[id].shapeInstance.plot(newRings);
-                    return { ...prev, [id]: { ...prev[id], origin: newOrigin } };
-                });
-            },
-        });
-        sendSvgToBackend([{ shapeInstance: shape.shapeInstance, shapeClass: shape.shapeClass, id, label: shape.label }]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
-    }, [selectedShapeIds]);
-
-    /** Append (or merge-with-last, see `appendOrMergeChainOp`) a `rotate`/`scale`/`skew` operation
-     *  onto a Module shape's own chain and rebuild it via `/api/chain/execute` — the module
-     *  equivalent of how a smart shape's bbox/rotate/skew handle drag writes straight into
-     *  `origin.args` and regenerates from its own recipe (see the smart-shape branches in the
-     *  bbox-drag and rotate/skew-drag finalize blocks above) instead of only transforming the
-     *  already-built polygon. Fire-and-forget: the raw affine transform already applied to the
-     *  live SVG by the caller stays as the immediate visual result; this replaces it with the
-     *  authoritative backend-rebuilt geometry (and the updated chain/module recipe) once the
-     *  round-trip resolves. No-ops silently if the shape's origin isn't `type: 'module'` by then
-     *  (e.g. selection changed mid-flight) or the rebuild fails.
-     *  Note: only rotate/scale/skew/translate are additive (see ADDITIVE_OP_MERGERS in
-     *  shapeModule.ts) — this helper is only ever called with those operation kinds. */
-    const rebuildModuleShapeWithOp = useCallback(async (
-        id: ShapeId,
-        operation: 'rotate' | 'scale' | 'skew',
-        params: Record<string, unknown>,
-    ) => {
-        const shape = shapesRef.current[id];
-        const origin = shape?.origin;
-        if (!shape || origin?.type !== 'module') return;
-        const newChainNode = appendOrMergeChainOp(origin.chainNode, operation, params);
-        try {
-            const res = await fetch('/api/chain/execute', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ chain: newChainNode, shapes: shapesDataForPattern }),
-            });
-            if (!res.ok) { console.error('Module chain rebuild failed:', await extractApiErrorMessage(res)); return; }
-            const data = await res.json();
-            if (data.error || !data.polygons?.length) { console.error('Module chain rebuild failed:', data.error); return; }
-
-            const curShape = shapesRef.current[id];
-            if (!curShape || curShape.origin?.type !== 'module') return; // selection/shape changed mid-flight
-            const oldRings = cloneRings(curShape.shapeInstance.rings);
-            const oldOrigin = curShape.origin;
-            const newRings = backendPolygonsToRings(data.polygons);
-            const newOrigin: ShapeOriginData = { type: 'module', module: chainNodeToShapeModule(newChainNode), chainNode: newChainNode };
-
-            curShape.shapeInstance.plot(newRings);
-            cleanRedoStack();
-            setShapes(prev => (id in prev ? { ...prev, [id]: { ...prev[id], origin: newOrigin } } : prev));
-            pushUndoableAction({
-                label: 'UPDATE_SHAPES',
-                undo: () => {
-                    setShapes(prev => {
-                        if (!(id in prev)) return prev;
-                        prev[id].shapeInstance.plot(oldRings);
-                        return { ...prev, [id]: { ...prev[id], origin: oldOrigin } };
-                    });
-                },
-                redo: () => {
-                    setShapes(prev => {
-                        if (!(id in prev)) return prev;
-                        prev[id].shapeInstance.plot(newRings);
-                        return { ...prev, [id]: { ...prev[id], origin: newOrigin } };
-                    });
-                },
-            });
-            sendSvgToBackend([{ shapeInstance: curShape.shapeInstance, shapeClass: curShape.shapeClass, id, label: curShape.label }]);
-        } catch (err) {
-            console.error('Module chain rebuild failed:', err);
-        }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
-    }, [shapesDataForPattern]);
+    const { handleModuleReroll, rebuildModuleShapeWithOp, updateModuleShape, insertModuleResult } = useModuleShapeHandlers({
+        shapes, selectedShapeIds, shapesRef, drawInstance, getActiveContainer, elementToShapeIdRef,
+        setShapes, addHoverListeners, shapesDataForPattern, sendSvgToBackend, setLastModuleId,
+    });
     useEffect(() => { rebuildModuleShapeWithOpRef.current = rebuildModuleShapeWithOp; }, [rebuildModuleShapeWithOp]);
 
-    /** Replace the currently selected shape module with newly computed polygons. */
-    const updateModuleShape = (polygons: number[][][][], _label: string, dumb = false, module?: ShapeModuleData, chainNode?: ChainNodeData) => {
-        if (selectedShapeIds.length !== 1 || !drawInstance.current || polygons.length === 0) return;
-        const id = selectedShapeIds[0][0];
-        const shape = shapes[id];
-        if (!shape) return;
-        cleanRedoStack();
-        const cls = dumb ? 'dumb-shape' : 'module-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && module && chainNode) ? { type: 'module', module, chainNode } : undefined;
-        const rings = backendPolygonsToRings(polygons);
-        getAllInstances(shape).forEach(inst => inst.hide());
-        const newId = Date.now().toString();
-        const newInst = createSvgShape(getActiveContainer(),rings);
-        (newInst.node as SVGElement).classList.add(cls);
-        addHoverListeners(newInst, newId);
-        const newRecord: ShapeRecord = {
-            id: newId, shapeClass: cls,
-            shapeInstance: newInst,
-            label: shape.label,
-            origin,
-        };
-        pushUndoableAction({
-            label: 'UNION_SHAPES',
-            undo: () => {
-                newRecord.shapeInstance.hide();
-                elementToShapeIdRef.current.set(shape.shapeInstance.node, shape.id);
-                shape.shapeInstance.show();
-                setShapes(prev => {
-                    const next = { ...prev };
-                    delete next[newRecord.id];
-                    next[shape.id] = shape;
-                    return next;
+    // Style-section apply (ROADMAP 2.20). Pure client-side (no backend round-trip): patches
+    // `styleOverride` on every selected shape and applies it as inline CSS immediately. A key
+    // explicitly set to `undefined` in `patch` clears that field's override (back to the
+    // `--layer-color-*`/`--default-*` cascade default); a key omitted from `patch` entirely
+    // leaves that shape's existing override for that field untouched.
+    const applyStyleToIds = useCallback((ids: ShapeId[], patch: Partial<ShapeStyleOverride>) => {
+        const validIds = ids.filter(id => id in shapes);
+        if (validIds.length === 0) return;
+        const oldShapeArr: ShapeRecord[] = [];
+        const shapeUpdateArr: ShapeObjItem[] = [];
+        setShapes(prev => {
+            const next = { ...prev };
+            for (const id of validIds) {
+                oldShapeArr.push(prev[id]);
+                const mergedOverride: ShapeStyleOverride = { ...prev[id].styleOverride };
+                for (const [k, v] of Object.entries(patch)) {
+                    const key = k as keyof ShapeStyleOverride;
+                    if (v === undefined) delete mergedOverride[key];
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- assigning a
+                    // known-matching value back onto its own key, generic over ShapeStyleOverride's
+                    // several distinct field types
+                    else (mergedOverride as any)[key] = v;
+                }
+                const hasAnyOverride = Object.keys(mergedOverride).length > 0;
+                const newRecord: ShapeRecord = { ...prev[id], styleOverride: hasAnyOverride ? mergedOverride : undefined, updatedAt: new Date().toISOString() };
+                next[id] = newRecord;
+                applyShapeStyleOverride(newRecord.shapeInstance.node as SVGElement, newRecord.styleOverride);
+                shapeUpdateArr.push({
+                    id, shapeInstance: newRecord.shapeInstance, shapeClass: newRecord.shapeClass,
+                    label: newRecord.label, styleOverride: newRecord.styleOverride,
                 });
-            },
-            redo: () => {
-                shape.shapeInstance.hide();
-                newRecord.shapeInstance.show();
-                elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
-                setShapes(prev => {
-                    const next = { ...prev, [newRecord.id]: newRecord };
-                    delete next[shape.id];
-                    return next;
-                });
-            },
+            }
+            return next;
         });
-        setShapes(prev => { const next = { ...prev, [newId]: newRecord }; delete next[id]; return next; });
-        setSelectedShapeIds([[newId, [], []]]);
+        pushUndoableAction({
+            label: 'APPLY_STYLE',
+            undo: () => updateShapes(oldShapeArr.map(r => ({ id: r.id, shapeInstance: r.shapeInstance, shapeClass: r.shapeClass, label: r.label, styleOverride: r.styleOverride })), 'undo'),
+            redo: () => updateShapes(shapeUpdateArr, 'redo'),
+        });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, [shapes]);
+    applyStyleToIdsRef.current = applyStyleToIds;
+
+    // Style-section apply (ROADMAP 2.20). Pure client-side (no backend round-trip): patches
+    // `styleOverride` on every selected shape and applies it as inline CSS immediately. A key
+    // explicitly set to `undefined` in `patch` clears that field's override (back to the
+    // `--layer-color-*`/`--default-*` cascade default); a key omitted from `patch` entirely
+    // leaves that shape's existing override for that field untouched. Thin wrapper over
+    // applyStyleToIds (shared with the Color Fill tool below, which targets an explicit clicked
+    // shape instead of the current selection).
+    const handleApplyStyle = useCallback((patch: Partial<ShapeStyleOverride>) => {
+        applyStyleToIds(selectedShapeIds.map(([id]) => id), patch);
+    }, [selectedShapeIds, applyStyleToIds]);
+
+    // ROADMAP "Background Element" -- toggles `isBackground` on every currently-selected shape.
+    // Same undo/redo shape as applyStyleToIds just above, minus the merge-vs-clear complexity
+    // (isBackground is a plain boolean, not a partial-patch object).
+    const handleToggleBackground = useCallback((checked: boolean) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        if (ids.length === 0) return;
+        const oldShapeArr: ShapeRecord[] = [];
+        setShapes(prev => {
+            const next = { ...prev };
+            for (const id of ids) {
+                oldShapeArr.push(prev[id]);
+                next[id] = { ...prev[id], isBackground: checked };
+            }
+            return next;
+        });
+        pushUndoableAction({
+            label: 'TOGGLE_BACKGROUND',
+            undo: () => setShapes(prev => {
+                const next = { ...prev };
+                for (const r of oldShapeArr) if (r.id in next) next[r.id] = { ...next[r.id], isBackground: r.isBackground };
+                return next;
+            }),
+            redo: () => setShapes(prev => {
+                const next = { ...prev };
+                for (const id of ids) if (id in next) next[id] = { ...next[id], isBackground: checked };
+                return next;
+            }),
+        });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, [selectedShapeIds, shapes]);
+
+    // ------------------------------------------------------------------------------------------
+    // Whole-project save/load (ROADMAP_DATABASE.md's File-menu ask: "everything on canvas" --
+    // layers, dumb shapes, smart shapes, lattices, image layers). Registered into
+    // useEditorStore's fileMenuHandlers slot below so the top-nav File menu (App.tsx, which has
+    // no access to this component's local state) can trigger these without prop-drilling through
+    // the 3 simultaneously-mounted pages.
+    //
+    // Scope cut, honestly flagged rather than silently guessed at: shape_modules (operation-chain
+    // shapes) and text/line-origin shapes are saved/reloaded as baked-geometry dumb shapes only --
+    // their own recipe (origin.type 'module'/'text'/'line') is NOT round-tripped, only their
+    // current rings. Reconstructing a ShapeModuleData tree or a font/text recipe through this same
+    // path is real additional work (the backend's shape_modules table exists per §1.3, but mapping
+    // ShapeModuleData's recursive shape/args/kwargs into shape_ref_json/skeleton_ref_json/
+    // dependencies edges correctly needs its own pass, not something to get wrong here). Smart
+    // shapes and Lattice-tab insertions DO round-trip their full recipe (regenerated via the same
+    // /api/load-interface/*/generate calls Re-roll and the Lattice tab already use), since those
+    // origin types are simple func+args with no nested structure.
+    // ------------------------------------------------------------------------------------------
+
+    const buildProjectSnapshot = useCallback((projectId: string, name: string, props?: Record<string, unknown>) => {
+        // Read via refs/getState(), NOT the closed-over uniLayers/shapesPerLayer params -- this
+        // function is wrapped in useCallback, so its closure freezes at creation time; a caller
+        // that waits before invoking it (e.g. onNew, deliberately deferring past a canvas reset)
+        // still needs to see whatever the CURRENT state is at call time, not what it was when
+        // this particular closure instance was created. See uniLayersRef's own comment for the
+        // live-reproduced bug this fixes.
+        const currentLayers = uniLayersRef.current;
+        const currentShapesPerLayer = useEditorStore.getState().shapesPerLayer;
+        // Flat id -> record map across ALL layers, for resolving a module chain's leaf
+        // references (which can point at a shape on a DIFFERENT layer than the module itself).
+        const allShapesById: Record<string, ShapeRecord> = {};
+        for (const dict of Object.values(currentShapesPerLayer)) Object.assign(allShapesById, dict);
+
+        // A leaf reference resolves to a real regeneratable recipe only for a smart-shape leaf
+        // (matching /api/chain/execute's own _resolve_leaf, which only special-cases
+        // origin.type==='smart' -- a module/lattice/dumb/text/line leaf falls back to its current
+        // baked geometry, same documented scope cut as everything else here).
+        const resolveLeafShape = (id: string): { geom: unknown } | { origin: unknown } | null => {
+            const rec = allShapesById[id];
+            if (!rec) return null;
+            if (rec.origin?.type === 'smart') {
+                return { origin: { type: 'smart', shapeName: rec.origin.shapeName, args: prepareArgsForApi(rec.origin.args) } };
+            }
+            return { geom: rec.shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) };
+        };
+
+        const layersPayload = currentLayers.map((layer, position) => {
+            if (layer.kind === 'image') {
+                const { svgX, svgY, svgW, svgH, rotation, dataUrl } = layer;
+                return {
+                    layer_id: layer.id, kind: 'image' as const, name: layer.name, position,
+                    visible: layer.visible, opacity: layer.opacity,
+                    props: { svgX, svgY, svgW, svgH, rotation, dataUrl },
+                };
+            }
+            const layerShapes = currentShapesPerLayer[layer.id] ?? {};
+            const dumbShapesOut: Array<{ shape_id: string; rings: unknown; label?: string; style_override?: unknown }> = [];
+            const smartShapesOut: Array<{ shape_id: string; func: string; args: unknown; label?: string }> = [];
+            const latticesOut: Array<{ lattice_id: string; func: string; args: unknown; label?: string; center_only?: boolean }> = [];
+            const shapeModulesOut: Array<{ module_id: string; label?: string; chain_node: unknown; leaf_shapes: Record<string, unknown> }> = [];
+            for (const [id, rec] of Object.entries(layerShapes)) {
+                if (rec.origin?.type === 'smart') {
+                    smartShapesOut.push({ shape_id: id, func: rec.origin.shapeName, args: prepareArgsForApi(rec.origin.args), label: rec.label });
+                } else if (rec.origin?.type === 'lattice') {
+                    latticesOut.push({ lattice_id: id, func: rec.origin.latticeElementType, args: prepareArgsForApi(rec.origin.args), label: rec.label, center_only: rec.origin.centerOnly });
+                } else if (rec.origin?.type === 'module') {
+                    // Full recipe (ROADMAP_DATABASE.md ask: module chains can depend on other
+                    // smart/dumb/module shapes, referenced from multiple input fields). chainNode
+                    // is already fully self-contained recursively (see collectChainNodeLeafIds'
+                    // own comment) -- only its externally-referenced leaf ids need resolving here.
+                    const leafIds = collectChainNodeLeafIds(rec.origin.chainNode);
+                    const leafShapes: Record<string, unknown> = {};
+                    for (const leafId of leafIds) {
+                        const resolved = resolveLeafShape(leafId);
+                        if (resolved) leafShapes[leafId] = resolved;
+                    }
+                    shapeModulesOut.push({ module_id: id, label: rec.label, chain_node: rec.origin.chainNode, leaf_shapes: leafShapes });
+                } else {
+                    // Dumb shape, or a text/line origin -- baked-geometry fallback per the scope
+                    // cut noted above (module origins are handled above, not here, as of this fix).
+                    dumbShapesOut.push({ shape_id: id, rings: rec.shapeInstance.rings, label: rec.label, style_override: rec.styleOverride });
+                }
+            }
+            return {
+                layer_id: layer.id, kind: 'shapes' as const, name: layer.name, position,
+                visible: layer.visible, opacity: layer.opacity,
+                props: { color: layer.color },
+                dumb_shapes: dumbShapesOut, smart_shapes: smartShapesOut, lattices: latticesOut,
+                shape_modules: shapeModulesOut,
+            };
+        });
+        return { project_id: projectId, name, props: props ?? {}, layers: layersPayload };
+    }, []);
+
+    const saveProjectToBackend = useCallback(async (name: string, projectIdOverride?: string, props?: Record<string, unknown>) => {
+        const projectId = projectIdOverride ?? useEditorStore.getState().currentProjectId ?? crypto.randomUUID();
+        const snapshot = buildProjectSnapshot(projectId, name, props);
+        try {
+            const res = await fetch('/api/projects/save', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot),
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) { setApiError(`Save failed: ${data.error ?? res.status}`); return; }
+            useEditorStore.getState().setCurrentProject(projectId, name);
+        } catch (e) {
+            setApiError(`Save failed: ${String(e)}`);
+        }
+    }, [buildProjectSnapshot, setApiError]);
+
+    // Drag-to-resize the ShapesList/Layers split inside the LOWER AREA (see layersSplitPct's own
+    // comment). A plain click (no real mouse movement between down/up) toggles between the
+    // default 50/50 split and an "expanded" 85% for the Layers panel, satisfying "expand by
+    // clicking on it or dragging it" with a single handle rather than two separate controls.
+    const handleLayersSplitDragStart = (e: React.MouseEvent) => {
+        e.preventDefault();
+        const containerHeight = lowerAreaRef.current?.getBoundingClientRect().height ?? 1;
+        layersSplitDragRef.current = { startY: e.clientY, startPct: layersSplitPct, moved: false, containerHeight };
+        const onMove = (ev: MouseEvent) => {
+            const drag = layersSplitDragRef.current;
+            if (!drag) return;
+            const deltaY = ev.clientY - drag.startY;
+            if (Math.abs(deltaY) > 3) drag.moved = true;
+            // Dragging DOWN grows ShapesList (shrinks Layers), i.e. moving the handle down means
+            // less % for Layers -- the handle sits ABOVE the Layers panel (see JSX below).
+            const deltaPct = (deltaY / drag.containerHeight) * 100;
+            const next = Math.min(85, Math.max(15, drag.startPct - deltaPct));
+            setLayersSplitPct(next);
+        };
+        const onUp = () => {
+            const drag = layersSplitDragRef.current;
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            if (drag && !drag.moved) {
+                // Plain click, no drag -- toggle expand/collapse.
+                setLayersSplitPct(p => (p >= 70 ? 50 : 85));
+            }
+            layersSplitDragRef.current = null;
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
     };
 
-    const insertModuleResult = (polygons: number[][][][], label: string, dumb = false, module?: ShapeModuleData, chainNode?: ChainNodeData) => {
-        if (!drawInstance.current || polygons.length === 0) return;
-        cleanRedoStack();
-        const allExistingLabels = () => Object.values(shapes).map(s => s.label ?? '');
-        const finalLabel = nextShapeLabel(label, allExistingLabels());
-        const cls = dumb ? 'dumb-shape' : 'module-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && module && chainNode) ? { type: 'module', module, chainNode } : undefined;
-        const rings = backendPolygonsToRings(polygons);
-        const newId = Date.now().toString();
-        const resultInstance = createSvgShape(getActiveContainer(),rings);
-        (resultInstance.node as SVGElement).classList.add(cls);
-        addHoverListeners(resultInstance, newId);
-        const resultRecord: ShapeRecord = {
-            id: newId, shapeClass: cls,
-            shapeInstance: resultInstance,
-            label: finalLabel,
-            origin,
-        };
-        pushUndoableAction({
-            label: 'UNION_SHAPES',
-            undo: () => {
-                resultRecord.shapeInstance.hide();
-                setShapes(prev => {
-                    const next = { ...prev };
-                    delete next[resultRecord.id];
-                    return next;
-                });
+    // Hard reset for New Project / before loading an Open'd project -- NOT undoable (unlike
+    // clearAll, which only clears the active layer's shapes and stays on the undo stack). Resets
+    // straight through useUnifiedLayers' own setLayers/setActiveId (bypassing its ADD/REMOVE
+    // undo-action bookkeeping entirely) since "start fresh" shouldn't be Ctrl+Z-able back into
+    // the previous project's state.
+    const resetCanvasForNewOrOpenProject = useCallback(() => {
+        Object.values(shapesPerLayer).forEach(dict => Object.values(dict).forEach(rec => rec.shapeInstance.hide()));
+        setShapesPerLayer(() => ({}));
+        useEditorStore.getState().setUndoStack([]);
+        useEditorStore.getState().setRedoStack([]);
+        setSelectedShapeIds([]);
+        const freshShapesLayer = { kind: 'shapes' as const, id: `layer_${Date.now()}`, name: 'Shapes Layer 1', visible: true, collapsed: false, color: null, opacity: 1 };
+        setUniLayers([freshShapesLayer]);
+        uniSetActive(freshShapesLayer.id);
+        return freshShapesLayer.id;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, []);
+
+    const openProjectFromBackend = useCallback(async (projectId: string) => {
+        try {
+            const res = await fetch(`/api/projects/${projectId}`);
+            const data = await res.json();
+            if (!res.ok || data.error) { setApiError(`Open failed: ${data.error ?? res.status}`); return; }
+
+            const resetDefaultLayerId = resetCanvasForNewOrOpenProject();
+            // Wait a tick so the fresh single default layer from the reset above is actually
+            // committed before we start adding the loaded project's own layers on top of it --
+            // otherwise addShapesLayer/addImageLayer below could race the reset's setUniLayers.
+            await new Promise(r => setTimeout(r, 0));
+
+            let firstRealLayerId: string | null = null;
+            for (const layer of data.layers ?? []) {
+                if (layer.kind === 'image') {
+                    const newLayerId = uniAddImageLayer();
+                    if (firstRealLayerId === null) firstRealLayerId = newLayerId;
+                    const p = layer.props ?? {};
+                    uniUpdateLayerProps(newLayerId, {
+                        name: layer.name, visible: layer.visible, opacity: layer.opacity,
+                        svgX: p.svgX, svgY: p.svgY, svgW: p.svgW, svgH: p.svgH, rotation: p.rotation,
+                        dataUrl: p.dataUrl ?? null,
+                    });
+                    if (p.dataUrl) {
+                        const img = new Image();
+                        img.onload = () => {
+                            const c = document.createElement('canvas');
+                            c.width = img.naturalWidth; c.height = img.naturalHeight;
+                            c.getContext('2d')!.drawImage(img, 0, 0);
+                            const pixels = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+                            uniUpdateLayerProps(newLayerId, { pixels });
+                        };
+                        img.src = p.dataUrl;
+                    }
+                    continue;
+                }
+
+                const newLayerId = uniAddShapesLayer();
+                if (firstRealLayerId === null) firstRealLayerId = newLayerId;
+                uniUpdateLayerProps(newLayerId, { name: layer.name, visible: layer.visible, opacity: layer.opacity, color: layer.props?.color ?? null });
+                const container = getOrCreateShapeLayerGroup(newLayerId);
+
+                // Every insertion below reuses the ORIGINAL id it was saved under (shape_id/
+                // lattice_id/module_id), not a freshly-minted one -- a shape_module's saved
+                // chain_node/leaf_shapes reference these leaves BY ID, and generating new ids on
+                // every reload would silently dangle any such reference (confirmed live: a
+                // reopened module's chain showed an unresolved raw id instead of the leaf's
+                // name). Reusing the id also means anything ELSE that referenced these shapes
+                // keeps working, and is simply the more correct semantics for "the same shape,
+                // reloaded" in general.
+                // Wrapped like the smart_shapes/lattices/shape_modules loops below -- one
+                // malformed row previously aborted the ENTIRE outer `for (const layer of
+                // data.layers)` loop uncaught (confirmed live: it silently skipped every layer
+                // and shape after the bad one, including the orphan-default-layer cleanup at the
+                // end of this function, leaving a stray placeholder layer behind).
+                for (const ds of layer.dumb_shapes ?? []) {
+                    try {
+                        const inst = createSvgShape(container, ds.rings);
+                        (inst.node as SVGElement).classList.add('dumb-shape');
+                        createShapes(new MouseEvent('click'), [{
+                            shapeInstance: inst, shapeClass: 'dumb-shape', id: ds.shape_id, label: ds.label,
+                            styleOverride: ds.style_override ?? undefined,
+                        }], 'action', newLayerId);
+                    } catch { /* one bad dumb shape shouldn't abort the rest of the project load */ }
+                }
+
+                for (const ss of layer.smart_shapes ?? []) {
+                    try {
+                        const res2 = await fetch('/api/load-interface/smart-shapes/generate', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ shape_name: ss.func, args: ss.args }),
+                        });
+                        const gen = await res2.json();
+                        if (!res2.ok || gen.error || !gen.polygons?.length) continue;
+                        const rings = backendPolygonsToRings(gen.polygons);
+                        const inst = createSvgShape(container, rings);
+                        (inst.node as SVGElement).classList.add('smart-shape');
+                        createShapes(new MouseEvent('click'), [{
+                            shapeInstance: inst, shapeClass: 'smart-shape', id: ss.shape_id, label: ss.label,
+                            origin: { type: 'smart', shapeName: ss.func, args: ss.args },
+                        }], 'action', newLayerId);
+                    } catch { /* one bad smart shape shouldn't abort the rest of the project load */ }
+                }
+
+                for (const lat of layer.lattices ?? []) {
+                    try {
+                        const res3 = await fetch('/api/load-interface/lattice-elements/generate', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ name: lat.func, args: lat.args }),
+                        });
+                        const gen = await res3.json();
+                        if (!res3.ok || gen.error || !gen.polygons?.length) continue;
+                        // Reuses the exact same insertion path the Lattice tab's own "Insert
+                        // Lattice"/"Insert Center Element" buttons go through (not a hand-rolled
+                        // duplicate) -- this is what gets the "Background Lattice" treatment
+                        // right: latticeCellPositionsByShapeIdRef/latticeSymmetryByShapeIdRef
+                        // populated for cell-picking/bind-to-cell, matching how a fresh Lattice-
+                        // tab insertion behaves, not just a generic dumb shape that happens to
+                        // look like one.
+                        handleInsertLatticeAsDumbShapes(
+                            gen.polygons, lat.func, !!lat.center_only, gen.cell_positions,
+                            newLayerId, lat.args, lat.lattice_id,
+                        );
+                    } catch { /* same reasoning as smart shapes above */ }
+                }
+
+                for (const sm of layer.shape_modules ?? []) {
+                    if (!sm.chain_node) continue; // saved without a recipe (older row, or a scope-cut origin) -- nothing to rebuild
+                    try {
+                        const res4 = await fetch('/api/chain/execute', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ chain: sm.chain_node, shapes: sm.leaf_shapes ?? {} }),
+                        });
+                        const gen = await res4.json();
+                        if (!res4.ok || gen.error || !gen.polygons?.length) continue;
+                        const rings = backendPolygonsToRings(gen.polygons);
+                        const inst = createSvgShape(container, rings);
+                        (inst.node as SVGElement).classList.add('module-shape');
+                        createShapes(new MouseEvent('click'), [{
+                            shapeInstance: inst, shapeClass: 'module-shape', id: sm.module_id, label: sm.label,
+                            origin: { type: 'module', module: chainNodeToShapeModule(sm.chain_node), chainNode: sm.chain_node },
+                        }], 'action', newLayerId);
+                    } catch { /* same reasoning as smart shapes/lattices above -- one bad module shouldn't abort the rest of the project load */ }
+                }
+            }
+
+            // The reset above always leaves one placeholder "Shapes Layer 1" behind so the canvas
+            // isn't ever briefly layer-less -- once the project's own real layers have been added
+            // on top of it, that placeholder is a genuine orphan (an extra empty layer the user
+            // never saved) and must be removed, not just outnumbered. Only if the project actually
+            // had at least one layer of its own -- an empty project should keep the placeholder so
+            // the canvas still has somewhere to draw.
+            if (firstRealLayerId !== null) uniRemoveLayer(resetDefaultLayerId);
+
+            useEditorStore.getState().setCurrentProject(projectId, data.project?.name ?? 'Untitled');
+        } catch (e) {
+            setApiError(`Open failed: ${String(e)}`);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, [resetCanvasForNewOrOpenProject, setApiError]);
+
+    // Register the actual handlers into the store so App.tsx's File menu (which has no direct
+    // access to this component's state) can trigger them.
+    useEffect(() => {
+        useEditorStore.getState().setFileMenuHandlers({
+            onNew: (name, props) => {
+                resetCanvasForNewOrOpenProject();
+                const newId = crypto.randomUUID();
+                useEditorStore.getState().setCurrentProject(newId, name);
+                // resetCanvasForNewOrOpenProject's setUniLayers/setShapesPerLayer calls are plain
+                // React state updates (uniLayers in particular has no Zustand getState() escape
+                // hatch -- it's local useState in useUnifiedLayers()), so they aren't visible yet
+                // in this same synchronous handler. Calling saveProjectToBackend() immediately
+                // here would read buildProjectSnapshot's STALE pre-reset closure and silently
+                // save the PREVIOUS project's layers/shapes under the new project id (confirmed
+                // live via Playwright: a shape drawn in project A ended up saved into project B
+                // this way). Deferring one tick lets the reset's re-render land first.
+                if (props) void (async () => {
+                    await new Promise(r => setTimeout(r, 0));
+                    await saveProjectToBackend(name, newId, props);
+                })();
             },
-            redo: () => {
-                resultRecord.shapeInstance.show();
-                elementToShapeIdRef.current.set(resultRecord.shapeInstance.node, resultRecord.id);
-                setShapes(prev => ({ ...prev, [resultRecord.id]: resultRecord }));
+            onOpen: (projectId) => { void openProjectFromBackend(projectId); },
+            onSave: () => {
+                const { currentProjectId, currentProjectName } = useEditorStore.getState();
+                void saveProjectToBackend(currentProjectName, currentProjectId ?? undefined);
             },
+            onSaveAs: (name) => { void saveProjectToBackend(name, crypto.randomUUID()); },
         });
-        setShapes(prev => ({ ...prev, [newId]: resultRecord }));
-        if (!dumb) setLastModuleId(newId);
-    };
-
-    const handleRemoveCollinear = useCallback(async (kwargs: { tolerance: number }) => {
-        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
-        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
-        try {
-            const response = await fetch('/api/shapes/transform', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ operation: 'remove_collinear_points', shapes: shapesData, kwargs }),
-            });
-            if (!response.ok) { setApiError(`Remove collinear failed: ${await extractApiErrorMessage(response)}`); return; }
-            const data = await response.json();
-            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
-            applyRingsMapToShapes(ringsMap);
-        } catch (err) { console.error('Remove collinear failed:', err); setApiError(`Remove collinear failed: ${err}`); }
-    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
-
-    const handleDensifyPolygon = useCallback(async (kwargs: { points_per_segment: number }) => {
-        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
-        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
-        try {
-            const response = await fetch('/api/shapes/transform', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ operation: 'densify_polygon', shapes: shapesData, kwargs }),
-            });
-            if (!response.ok) { setApiError(`Densify failed: ${await extractApiErrorMessage(response)}`); return; }
-            const data = await response.json();
-            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
-            applyRingsMapToShapes(ringsMap);
-        } catch (err) { console.error('Densify failed:', err); setApiError(`Densify failed: ${err}`); }
-    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
-
-    const handleDensifySmart = useCallback(async (kwargs: { iterations: number; curvature_influence: number; sharp_corner_threshold: number }) => {
-        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
-        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
-        try {
-            const response = await fetch('/api/shapes/transform', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ operation: 'densify_smart', shapes: shapesData, kwargs }),
-            });
-            if (!response.ok) { setApiError(`Densify smart failed: ${await extractApiErrorMessage(response)}`); return; }
-            const data = await response.json();
-            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
-            applyRingsMapToShapes(ringsMap);
-        } catch (err) { console.error('Densify smart failed:', err); setApiError(`Densify smart failed: ${err}`); }
-    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
+        return () => useEditorStore.getState().setFileMenuHandlers(null);
+    }, [resetCanvasForNewOrOpenProject, openProjectFromBackend, saveProjectToBackend]);
 
     // Update key handler ref each render — no stale closures, no dependency issues
     keyHandlerRef.current = (e: KeyboardEvent) => {
@@ -4265,7 +3267,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 setSelectedShapeIds([]);
             }
         } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') {
-            const cb = clipboardRef.current;
+            const cb = useEditorStore.getState().clipboard;
             if (!cb?.length || !drawInstance.current) return;
             const vbc = useEditorStore.getState().viewBoxCenter;
             const allPts = cb.flatMap(c => c.rings.flatMap(r => r.exterior));
@@ -4300,49 +3302,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
     return (
         <>
-            {/* LEFT PANEL — image filters (image mode) or narrow icon toolbar (shapes mode) */}
+            {/* LEFT PANEL — narrow undo/redo bar (image mode) or drawing-tool icon toolbar
+                (shapes mode) -- image mode's actual editing controls now live in the RIGHT
+                PANEL's Image/Filters/Services tabs below, mirroring the shapes layout. */}
             {isImageMode ? (
-                <Col md={2} lg={2} className="bg-light border-end p-0 shadow-sm" style={{ overflowY: 'auto', minWidth: '190px', fontSize: '0.8rem' }}>
-                    <div className="d-flex align-items-center justify-content-between px-2 py-1 border-bottom bg-white">
-                        <span className="fw-semibold" style={{ fontSize: '0.85rem' }}>Image Filters</span>
-                        <div className="d-flex gap-1">
-                            <button className="btn btn-sm btn-outline-secondary" onClick={imgUndo} disabled={imgUndoStack.length === 0} title="Undo (Ctrl+Z)">↩</button>
-                            <button className="btn btn-sm btn-outline-secondary" onClick={imgRedo} disabled={imgRedoStack.length === 0} title="Redo (Ctrl+Y)">↪</button>
-                        </div>
-                    </div>
-                    <ImageFiltersPanel
-                        selectedLayer={activeImageLayer}
-                        selectedId={isImageMode ? uniActiveId : null}
-                        shapesLayers={shapesLayerOptions}
-                        onCreateShapesFromStencilLayers={(layer, data, targetLayerId) =>
-                            insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
-                        onUseDetectedCandidate={(candidate, targetLayerId) =>
-                            handleUseDetectedCandidate(candidate, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
-                        onApplyFilter={uniApplyFilter}
-                        onLoadFromImageEl={(img, fileName) => {
-                            // Cover the current shapes (lattice) bounding box if shapes exist
-                            let layoutOverride: { svgX: number; svgY: number; svgW: number; svgH: number } | undefined;
-                            const allShapes = Object.values(shapesPerLayer).flatMap(d => Object.values(d));
-                            if (allShapes.length > 0) {
-                                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-                                allShapes.forEach(s => allExteriorPoints(s.shapeInstance.rings).forEach(([x, y]) => {
-                                    if (x < minX) minX = x; if (x > maxX) maxX = x;
-                                    if (y < minY) minY = y; if (y > maxY) maxY = y;
-                                }));
-                                if (minX !== Infinity) {
-                                    const bW = maxX - minX, bH = maxY - minY;
-                                    const scale = Math.max(bW / img.naturalWidth, bH / img.naturalHeight);
-                                    const svgW = img.naturalWidth * scale, svgH = img.naturalHeight * scale;
-                                    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-                                    layoutOverride = { svgX: cx - svgW / 2, svgY: cy - svgH / 2, svgW, svgH };
-                                }
-                            }
-                            uniLoadFromImageEl(img, viewBoxCenter.x, viewBoxCenter.y, zoom, fileName, layoutOverride);
-                        }}
-                        onLoadFromUrl={imgLoadFromUrl}
-                        onAddColorScoreLayer={addColorScoreLayer}
-                    />
-                </Col>
+                <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" style={{ width: '2.75rem', flexShrink: 0 }}>
+                    <button className="btn btn-sm btn-outline-secondary mb-1" onClick={imgUndo} disabled={imgUndoStack.length === 0} title="Undo (Ctrl+Z)">↩</button>
+                    <button className="btn btn-sm btn-outline-secondary" onClick={imgRedo} disabled={imgRedoStack.length === 0} title="Redo (Ctrl+Y)">↪</button>
+                </div>
             ) : (
             <ShapeToolbar
                 shapeType={shapeType} setShapeType={setShapeType}
@@ -4375,9 +3342,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
                 substractMode={substractMode} setSubstractMode={setSubstractMode}
                 splitPathMode={splitPathMode} setSplitPathMode={setSplitPathMode}
+                splitPathSnapToVertices={splitPathSnapToVertices} setSplitPathSnapToVertices={setSplitPathSnapToVertices}
                 linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
                 shapes={shapes}
                 autoMergeOnDraw={autoMergeOnDraw} setAutoMergeOnDraw={setAutoMergeOnDraw}
+                colorFillPatch={colorFillPatch} setColorFillPatch={setColorFillPatch}
+                colorFillMenuOpen={colorFillMenuOpen} setColorFillMenuOpen={setColorFillMenuOpen}
+                colorFillMenuRef={colorFillMenuRef}
             />
             )}
 
@@ -4402,7 +3373,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             showGrid={showGrid}
                             size={200}
-                            showLatticeElement={activeTab==='lattice'}
+                            // ROADMAP fix: this used to ignore isImageMode entirely -- `activeTab`
+                            // stays whatever it last was (e.g. 'lattice') even after switching to
+                            // an image layer, where the Lattice/Smart/Vector tabs (and their own
+                            // panels) aren't even rendered, per the `!isImageMode` gate below --
+                            // but this on-canvas preview overlay was a SEPARATE render path that
+                            // never checked isImageMode, so it kept showing a stale lattice
+                            // preview on top of the image with no owning panel in view.
+                            showLatticeElement={activeTab==='lattice' && !isImageMode}
                             latticeElementType={latticeElementType}
                             latticeElementParams={latticeElementParams}
                             polygonsToSvgPaths={polygonsToSvgPaths}
@@ -4418,6 +3396,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             onMoveLayer={(id, x, y) => uniUpdateLayerProps(id, { svgX: x, svgY: y })}
                             onResizeLayer={(id, x, y, w, h) => uniUpdateLayerProps(id, { svgX: x, svgY: y, svgW: w, svgH: h })}
                             onRotateLayer={(id, rotation) => uniUpdateLayerProps(id, { rotation })}
+                            onSkewLayer={(id, skewX) => uniUpdateLayerProps(id, { skewX })}
                         />
                         {selectVertices && (
                             <SvgPoints
@@ -4607,14 +3586,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             onPromoteShapes={promoteSelectedShapes}
                         />
                     )}
-                    {/* Draggable anchor/vanishing_point/concentric_offset markers for the
-                        currently-open SmartShapeForm (insert or update mode) */}
-                    {svgIsReady && drawInstance.current && offsetMarkers && (
-                        <OffsetPointsOverlay
-                            svgRef={drawInstance.current.node as SVGSVGElement}
-                            markers={offsetMarkers}
-                        />
-                    )}
                     {/* Draggable curvature handle for the currently-open LatticeElementForm */}
                     {svgIsReady && drawInstance.current && curvatureHandle && (
                         <CurvatureHandleOverlay
@@ -4623,8 +3594,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         />
                     )}
                     {/* Ring-radius visualization for selected smart shapes with a `rings` arg —
-                        first part of the interactive ring/cut editing feature (read-only for now). */}
-                    {svgIsReady && drawInstance.current && selectedShapeIds.length >= 1 && (
+                        first part of the interactive ring/cut editing feature (read-only for now).
+                        ROADMAP fix: all four smart-shape overlays below now also require
+                        `!isImageMode` -- their own gating conditions (selectedShapeIds/cutMarkers/
+                        ringMarkers-or-addMarkers/offsetMarkers) don't necessarily get cleared just
+                        because SmartShapeForm itself unmounts on switching to an image layer, so
+                        without this they could keep rendering a stale smart-shape preview/handles
+                        on top of the image with no owning panel in view -- same bug class as the
+                        lattice preview fix just above. */}
+                    {svgIsReady && drawInstance.current && selectedShapeIds.length >= 1 && !isImageMode && (
                         <RingOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             selectedShapeIds={selectedShapeIds}
@@ -4634,7 +3612,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     {/* Interactive cut-line handles (ROADMAP 0.3) — rendered last among the canvas
                         overlays (after BoundingBoxOverlay/RingOverlay) so its handles portal in
                         after theirs and sit in the foreground relative to the bbox handles. */}
-                    {svgIsReady && drawInstance.current && cutMarkers && (
+                    {svgIsReady && drawInstance.current && cutMarkers && !isImageMode && (
                         <CutOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             markers={cutMarkers}
@@ -4643,11 +3621,24 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     {/* Draggable ring-radius handles + "+" add-cut/add-ring buttons (ROADMAP 0.3,
                         remaining "improved handles" pieces) — rendered last, same foreground
                         reasoning as CutOverlay above. */}
-                    {svgIsReady && drawInstance.current && (ringMarkers || addMarkers) && (
+                    {svgIsReady && drawInstance.current && (ringMarkers || addMarkers) && !isImageMode && (
                         <RingHandleOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             ringMarkers={ringMarkers}
                             addMarkers={addMarkers}
+                        />
+                    )}
+                    {/* Draggable anchor/vanishing_point/concentric_offset markers for the
+                        currently-open SmartShapeForm (insert or update mode) — rendered LAST
+                        among these overlays (ROADMAP: "the concentric-offset-point drag handle
+                        needs priority over the 1.0-ring-centroid drag handle") so its own
+                        re-append-to-end-of-parent effect (below, same convention as
+                        BoundingBoxOverlay/CutOverlay/RingHandleOverlay) fires after theirs, putting
+                        it on top for hit-testing whenever a ring/cut handle coincides with it. */}
+                    {svgIsReady && drawInstance.current && offsetMarkers && !isImageMode && (
+                        <OffsetPointsOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            markers={offsetMarkers}
                         />
                     )}
                 </div>
@@ -4706,9 +3697,75 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     </div>
                 )}
 
+                {/* TAB NAVIGATION — image mode, mirroring the shapes tab strip above (ROADMAP
+                    image-layer reorganization: task-bar-left/tabbed-panels-right, same layout). */}
+                {isImageMode && (
+                    <div className="bg-white border-bottom">
+                        <ul className="nav nav-tabs nav-fill border-0" style={{ fontSize: '0.65rem', fontWeight: '700' }}>
+                            {[
+                                { id: 'image', label: 'IMAGE', icon: 'bi-image' },
+                                { id: 'filters', label: 'FILTERS', icon: 'bi-sliders' },
+                                { id: 'services', label: 'SERVICES', icon: 'bi-magic' },
+                            ].map((tab) => (
+                                <li className="nav-item" key={tab.id}>
+                                    <button
+                                        className={`nav-link py-2 rounded-0 border-0 d-flex flex-column align-items-center ${activeImageTab === tab.id ? 'active border-bottom border-primary border-3' : 'text-muted opacity-75'}`}
+                                        onClick={() => setActiveImageTab(tab.id as 'image' | 'filters' | 'services')}
+                                    >
+                                        <i className={`bi ${tab.icon} mb-1`} style={{ fontSize: '1rem' }}></i>
+                                        <span>{tab.label}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                        <div className="px-2 py-1 bg-light border-bottom d-flex align-items-center justify-content-center text-muted" style={{ fontSize: '0.55rem', letterSpacing: '0.5px' }}>
+                            {activeImageTab === 'image' && <span>Load, rotate, and size the image layer</span>}
+                            {activeImageTab === 'filters' && <span>Pixel-transform operations</span>}
+                            {activeImageTab === 'services' && <span>Detect Pattern, Extract Stencil Layers, Pixel Color Score</span>}
+                        </div>
+                    </div>
+                )}
+
                 {/* TOP SECTION — Scrollable Content Area */}
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px' }}>
-                    
+
+                    {isImageMode && (
+                        <div className="tab-content">
+                            {activeImageTab === 'image' && (
+                                <ImageLayerPanel
+                                    selectedLayer={activeImageLayer}
+                                    selectedId={uniActiveId}
+                                    onLoadFromImageEl={handleLoadImageFromEl}
+                                    onLoadFromUrl={imgLoadFromUrl}
+                                    onUpdateLayerProps={uniUpdateLayerProps}
+                                    onFitToLayer={handleFitToLayer}
+                                    onExportLayer={(layer, format, fileName) =>
+                                        uniExportLayer({ ...layer, kind: 'image' }, format, fileName)}
+                                />
+                            )}
+                            {activeImageTab === 'filters' && (
+                                <ImageFiltersPanel
+                                    selectedLayer={activeImageLayer}
+                                    onApplyFilter={uniApplyFilter}
+                                />
+                            )}
+                            {activeImageTab === 'services' && (
+                                <ImageServicesPanel
+                                    selectedLayer={activeImageLayer}
+                                    shapesLayers={shapesLayerOptions}
+                                    onCreateShapesFromStencilLayers={(layer, data, targetLayerId) =>
+                                        insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
+                                    onUseDetectedCandidate={(candidate, targetLayerId) =>
+                                        handleUseDetectedCandidate(candidate, activeImageLayer as ImageLayerEntry, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
+                                    onAddColorScoreLayer={addColorScoreLayer}
+                                    onAddCroppedTileLayer={addCroppedTileLayer}
+                                    shapeEntries={loadedShapeEntries}
+                                    shapesFullData={shapesDataForPattern}
+                                />
+                            )}
+                        </div>
+                    )}
+
                     {!isImageMode && (
                         <div className="tab-content">
                             {/* 1. PROPS TAB (Inkl. CombinationPanel) */}
@@ -4739,6 +3796,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                                 hasSmartInSelection={selectedShapeIds.some(([id]) => shapes[id]?.shapeClass === 'smart-shape')}
                                                 onConvertToDumb={convertToDumb}
                                                 onCopyAsDumb={copyAsDumb}
+                                                canConvertPathPolygon={selectedShapeIds.some(([id]) => convertPathPolygonEligible(shapes[id]))}
+                                                convertPathPolygonToLine={selectedShapeIds.length > 0 && !shapes[selectedShapeIds[0][0]]?.shapeInstance.isLine}
+                                                onConvertPathPolygon={convertPathPolygon}
+                                                canConvertToSmartNgon={selectedShapeIds.length === 1 && convertToSmartNgonEligible(shapes[selectedShapeIds[0][0]])}
+                                                onConvertToSmartNgon={convertToSmartNgon}
                                                 selectedSmartOrigin={(() => {
                                                     const o = selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin : undefined;
                                                     return o?.type === 'smart' ? o : undefined;
@@ -4767,6 +3829,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                                     setEditTextShapeId(selectedShapeIds[0][0]);
                                                     setActiveTab('text');
                                                 }}
+                                                isModuleShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'module'}
+                                                onEditModule={() => setActiveTab('module')}
+                                                onApplyStyle={handleApplyStyle}
+                                                selectedStyleOverride={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.styleOverride : undefined}
+                                                selectedCreatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.createdAt : undefined}
+                                                selectedUpdatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.updatedAt : undefined}
+                                                isBackgroundChecked={selectedShapeIds.length > 0 && selectedShapeIds.every(([id]) => !!shapes[id]?.isBackground)}
+                                                onToggleBackground={handleToggleBackground}
                                             />
                                             
                                             {selectedShapeIds.length >= 2 && (
@@ -4812,8 +3882,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 <SmartShapeForm
                                     onClose={() => setActiveTab('props')}
                                     onPreviewUpdate={setGhostPolygons}
-                                    onInsert={(polygons, label, dumb, shapeName, args) =>
-                                        insertSmartShape(polygons, label, dumb, shapeName, args, undefined, undefined, true)}
+                                    onInsert={(polygons, label, dumb, shapeName, args, keepPartsSeparate) =>
+                                        insertSmartShape(polygons, label, dumb, shapeName, args, undefined, undefined, true, keepPartsSeparate)}
                                     existingLabels={Object.values(shapes).map(s => s.label ?? '')}
                                     preloadedShapesData={preloadedShapesData}
                                     preloadedRandomizersData={preloadedRandomizersData}
@@ -4823,6 +3893,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                     shapeLayers={shapesLayerOptions}
                                     viewBoxCenter={viewBoxCenter}
                                     onOffsetMarkersChange={setOffsetMarkers}
+                                    onCutMarkersChange={setCutMarkers}
+                                    onRingMarkersChange={setRingMarkers}
+                                    onAddMarkersChange={setAddMarkers}
                                 />
                             )}
 
@@ -4861,8 +3934,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                         collapsed={latticePanelCollapsed}
                                         setCollapsed={setLatticePanelCollapsed}
                                         preloadedLatticesData={preloadedLatticesData}
-                                        shapeEntries={loadedShapeEntries}
-                                        shapesFullData={shapesDataForPattern}
                                         onUpdate={handleLatticeUpdate}
                                         onInsertCenterElement={handleInsertCenterElementCb}
                                         onInsertLattice={handleInsertLatticeCb}
@@ -4900,13 +3971,21 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
                 </div>
                         
-                {/* LOWER AREA — ShapesList + UnifiedLayersPanel share a fixed max-height */}
-                <div style={{ flexShrink: 0, maxHeight: '50%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
-                    {/* ShapesList — scrollable, takes available space */}
-                    <div className="bg-white" style={{ 
-                        flex: 1, 
-                        minHeight: '100px', // Verhindert, dass es komplett verschwindet
-                        overflowY: 'auto' 
+                {/* LOWER AREA — ShapesList + UnifiedLayersPanel split a FIXED (not max-) height.
+                    Previously `maxHeight: '50%'` + `overflow: hidden` with no definite height of
+                    its own to distribute to its `flex: 1` children -- the area just grew to fit
+                    however much content the two sections had, then got hard-clipped at the 50vh
+                    cap with no scrollbar at all (each child's own `overflowY: auto` never got a
+                    bounded height to actually scroll within). `flex: '0 0 45%'` gives it a real,
+                    non-growing size the two children's numeric flex-grow (the drag-adjustable
+                    layersSplitPct) can actually divide up. */}
+                <div ref={lowerAreaRef} style={{ flex: '0 0 45%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                    {/* ShapesList — scrollable, takes its share of the split */}
+                    <div className="bg-white" style={{
+                        flexGrow: 100 - layersSplitPct,
+                        flexBasis: 0,
+                        minHeight: '40px',
+                        overflowY: 'auto'
                     }}>
                         {!isImageMode && (
                             <ShapesList
@@ -4920,7 +3999,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 setEditingLabelVal={setEditingLabelVal}
                                 collapsed={shapesListCollapsed}
                                 setCollapsed={setShapesListCollapsed}
-                                onSelectShape={(id, e) => selectShapes(e.nativeEvent, [[id, [], []]])}
+                                onSelectShape={(id, e) => {
+                                    // Color Fill tool: clicking a Shapes List row paints it too,
+                                    // same as clicking it on canvas (ROADMAP: "click
+                                    // shapes in the shapes list and on the canvas").
+                                    if (shapeType === 'color-fill') { applyStyleToIds([id], colorFillPatch); return; }
+                                    selectShapes(e.nativeEvent, [[id, [], []]]);
+                                }}
                                 onDelete={(id) => deleteShapes([id])}
                                 onRename={renameShape}
                                 onUngroup={ungroupShape}
@@ -4935,19 +4020,41 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         )}
                     </div>
 
-                    {/* UnifiedLayersPanel — capped at 30vh so ShapesList always has room */}
+                    {/* Drag handle -- resizes the split by dragging, toggles 50/85% on a plain
+                        click (see handleLayersSplitDragStart's own comment). */}
+                    <div
+                        onMouseDown={handleLayersSplitDragStart}
+                        title="Drag to resize, click to expand/collapse the Layers panel"
+                        style={{
+                            flexShrink: 0, height: '7px', cursor: 'ns-resize',
+                            background: '#dee2e6', borderTop: '1px solid #ced4da', borderBottom: '1px solid #ced4da',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        }}>
+                        <div style={{ width: '32px', height: '3px', borderRadius: '2px', background: '#adb5bd' }} />
+                    </div>
+
+                    {/* UnifiedLayersPanel — takes its (drag-adjustable) share of the split. NOT
+                        overflowY:'auto' here -- UnifiedLayersPanel already manages its own
+                        internal scrolling (fixed header + scrollable list, via its own `height:
+                        100%` root), so this wrapper only needs to hand it a bounded height to
+                        fill; a second overflow:auto here on top of that was a real, confirmed-live
+                        bug (mouse wheel stopped scrolling the list entirely) -- this wrapper had
+                        nothing of its own to overflow (its content exactly filled it), but still
+                        being a `overflow: auto` element made it a candidate scroll target that
+                        could swallow wheel events before they reached the actual scrollable list
+                        one level deeper. */}
                     <div style={{
-                        flex: 1, 
-                        minHeight: '200px', 
-                        maxHeight: '10000px', // Optionaler Cap, damit Layers nicht alles dominiert
-                        overflowY: 'auto',
+                        flexGrow: layersSplitPct,
+                        flexBasis: 0,
+                        minHeight: '60px',
+                        overflow: 'hidden',
                         background: '#f8f9fa',
-                        borderTop: '1px solid #dee2e6'
                     }}>
                         <UnifiedLayersPanel
                             layers={uniLayers}
+                            shapeCountByLayerId={shapeCountByLayerId}
                             activeId={uniActiveId}
-                            allHidden={uniAllHidden}
+                            othersHidden={uniOthersHidden}
                             onSetActive={uniSetActive}
                             onAddShapesLayer={uniAddShapesLayer}
                             onAddImageLayer={uniAddImageLayer}
@@ -4958,13 +4065,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             onDuplicateLayer={uniDuplicateLayer}
                             onToggleAllVisibility={uniToggleAllVisibility}
                             onUpdateLayerProps={uniUpdateLayerProps}
-                            onFitToLayer={id => {
-                                const layer = uniLayers.find(l => l.id === id);
-                                if (!layer || layer.kind !== 'image') return;
-                                const maxDim = Math.max(layer.svgW, layer.svgH, 1);
-                                setZoom(Math.min(9000 / maxDim, 10));
-                                setViewBoxCenter({ x: layer.svgX + layer.svgW / 2, y: layer.svgY + layer.svgH / 2 });
-                            }}
                             onExportLayer={uniExportLayer}
                             onExportCombinedLayers={uniExportCombinedLayers}
                             onMoveLayer={(id, dir) => {

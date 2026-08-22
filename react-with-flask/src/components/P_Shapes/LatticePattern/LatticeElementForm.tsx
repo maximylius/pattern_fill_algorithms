@@ -25,16 +25,11 @@ export type FaceElementShapeData = {
 type LatticeElementFormProps = {
     onClose?: () => void;
     onUpdate: (latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number; polygons?: number[][][][]; centered_index?: number; cell_positions?: [number, number, number][] }) => void;
-    onInsertCenterElement?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => void;
-    onInsertLattice?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][]) => void;
-    /** All shapes currently on the canvas, for the "use an existing shape as the lattice's cell
-     *  content" picker (roadmap 2.32) -- listing follows the same {id,label} convention
-     *  ChainModulesPanel's ShapeSelector uses. */
-    shapeEntries?: FaceElementShapeEntry[];
-    /** Full per-id shape data (geometry or module/smart-shape origin) for whichever shape is
-     *  picked in that selector -- same shape ChainModulesPanel/CreatePatternPanel already send to
-     *  /api/create-pattern. Only the selected entry is actually used. */
-    shapesFullData?: Record<string, FaceElementShapeData>;
+    // `args` is the generator params that produced `polygons` (ROADMAP_DATABASE.md: lattice-tab
+    // insertions need to carry a recipe, not just baked geometry, same as smart shapes -- see
+    // useLatticeInsertion.ts's own doc comment for how this becomes ShapeOriginData{type:'lattice'}).
+    onInsertCenterElement?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => void;
+    onInsertLattice?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => void;
     /** Pre-fetched data — skips network requests when provided */
     preloadedLatticesData?: LatticesData;
     /** Called whenever the draggable curvature handle's position/value changes (or it stops
@@ -80,17 +75,14 @@ function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
 }
 
-export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, shapeEntries, shapesFullData, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
+export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
     const [anchorPickPending, setAnchorPickPending] = useState(false);
-    // roadmap 2.32 -- "use an existing shape as the lattice's cell content" picker + insert
-    const [faceElementId, setFaceElementId] = useState('');
-    const [isBuildingPattern, setIsBuildingPattern] = useState(false);
-    const [patternError, setPatternError] = useState<string | null>(null);
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
     const [dropdownOpen, setDropdownOpen] = useState(false);
     const [selectedLattice, setSelectedLattice] = useState('');
     const [presetsOpen, setPresetsOpen] = useState(false);
+    const [transformExpanded, setTransformExpanded] = useState(false);
     const [args, setArgs] = useState<Record<string, unknown>>({});
     const [rowIndex, setRowIndex] = useState<number | string>(0);
     const [colIndex, setColIndex] = useState<number | string>(0);
@@ -281,56 +273,15 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
             });
     };
 
-    /** Project the currently-picked existing shape into every cell of the just-built lattice
-     *  preview, via the same /api/create-pattern endpoint CreatePatternPanel/ChainModulesPanel
-     *  already use for face-element projection -- no new backend route needed. The lattice side
-     *  is synthesized in-memory from `lastPolygons` (already in the same rings-per-polygon /
-     *  SHAPE_SCALE convention as an on-canvas shape's `geom`, per api.py's generate-lattice
-     *  response) rather than requiring the lattice to already be inserted as a real canvas shape
-     *  first. Result is handed to the existing onInsertLattice callback, same as "Insert Lattice
-     *  Dumb", so it lands on canvas through the same insertion path. */
-    const handleInsertAsPattern = () => {
-        if (!lastPolygons || lastPolygons.length === 0 || !faceElementId || !onInsertLattice) return;
-        const faceEntry = shapesFullData?.[faceElementId];
-        if (!faceEntry) { setPatternError('Selected shape has no data available.'); return; }
-        setIsBuildingPattern(true);
-        setPatternError(null);
-        const LATTICE_KEY = '__lattice_preview__';
-        const shapes: Record<string, unknown> = {
-            [LATTICE_KEY]: { id: LATTICE_KEY, label: selectedLattice, shapeClass: 'lattice', geom: lastPolygons },
-            [faceElementId]: faceEntry,
-        };
-        perfFetch('lattice-insert-pattern', '/api/create-pattern', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                lattice: LATTICE_KEY,
-                face_element_repetition: [faceElementId],
-                proj_meth: 'auto',
-                shapes,
-                cell_positions: lastCellPositions ?? undefined,
-            }),
-        })
-            .then(async r => {
-                const data = await r.json();
-                if (!r.ok || data.error) { setPatternError(data.error ?? `HTTP ${r.status}`); return; }
-                const all: number[][][][] = [];
-                if (data.geoms_by_layer) {
-                    for (const layerData of Object.values(data.geoms_by_layer) as unknown[]) {
-                        if (Array.isArray(layerData)) all.push(...(layerData as number[][][][]));
-                        else if (layerData && typeof layerData === 'object' && 'cells' in layerData) {
-                            for (const cell of (layerData as { cells: { polygons: number[][][][] }[] }).cells) all.push(...cell.polygons);
-                        }
-                    }
-                } else if (Array.isArray(data.polygons)) {
-                    all.push(...(data.polygons as number[][][][]));
-                }
-                if (!all.length) { setPatternError('No geometry produced.'); return; }
-                onInsertLattice(all, `${selectedLattice} (${faceEntry.label})`, lastCellPositions ?? undefined);
-            })
-            .catch(e => setPatternError(String(e)))
-            .finally(() => setIsBuildingPattern(false));
-    };
+    // ROADMAP: this used to also have a "Face element (existing shape) -> Insert as Pattern"
+    // shortcut here (project one existing shape into every cell of the in-memory lattice preview
+    // via /api/create-pattern, forced to `proj_meth: 'auto'`, a single face element only).
+    // Investigated whether it does anything the dedicated Pattern tab (CreatePatternPanel.tsx)
+    // doesn't: it doesn't -- CreatePatternPanel supports the full proj_meth choice (homography/
+    // radial/mvc/bounds/auto), multiple face elements via `repetition`, output layers, background
+    // fitting, tile size, color aggregation, custom transforms, seed -- a strict superset, reached
+    // via the completely ordinary "Insert Lattice Dumb" (below) + Pattern tab workflow. Removed
+    // as dead weight rather than kept as a redundant shortcut.
 
     const filteredLattices = Object.keys(latticesData).filter(name =>
         name.toLowerCase().includes(search.toLowerCase())
@@ -384,6 +335,39 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     const elIndexMax = selectedLattice === 'Cairo-Pentagon Lattice' ? 3
         : selectedLattice === 'Octagon Square Lattice' ? 1
         : null;
+    // Transform group (ROADMAP: same "look" as SmartShapeForm's own Transform section) --
+    // rotation (already a native, correctly-pivoting param on every generator) plus the
+    // apply_lattice_transforms-injected post-hoc scale_x/scale_y/skew_x/skew_y/buffer, each
+    // scale/skew pair with its own pivot-origin selector. Collapsed by default, same as
+    // SmartShapeForm's, rendered after the anchor block below.
+    const TRANSFORM_NAMES = new Set(['rotation', 'scale_x', 'scale_y', 'skew_x', 'skew_y', 'buffer', 'scale_origin', 'skew_origin']);
+    const hasTransformSection = selectedParams.some(p => TRANSFORM_NAMES.has(p.name));
+    const paramByName = (name: string) => selectedParams.find(p => p.name === name);
+    const ORIGIN_OPTIONS = ['center', 'centroid', 'custom'] as const;
+    const renderOriginSelect = (key: string) => {
+        const raw = args[key];
+        const isCustom = Array.isArray(raw) && raw.length === 2;
+        const mode = isCustom ? 'custom' : (typeof raw === 'string' ? raw : 'center');
+        return (
+            <div className="d-flex flex-column gap-1" style={{ minWidth: '5.5rem' }}>
+                <Form.Select size="sm" value={mode} style={{ fontSize: '0.7rem', padding: '2px 4px' }}
+                    onChange={e => {
+                        const v = e.target.value;
+                        setArgs(prev => ({ ...prev, [key]: v === 'custom' ? [0, 0] : v }));
+                    }}>
+                    {ORIGIN_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                </Form.Select>
+                {isCustom && (
+                    <div className="d-flex gap-1">
+                        <NumericInput value={(raw as [number, number])[0]} isFloat={true} defaultValue={0}
+                            onChange={v => setArgs(prev => ({ ...prev, [key]: [v ?? 0, (raw as [number, number])[1]] }))} />
+                        <NumericInput value={(raw as [number, number])[1]} isFloat={true} defaultValue={0}
+                            onChange={v => setArgs(prev => ({ ...prev, [key]: [(raw as [number, number])[0], v ?? 0] }))} />
+                    </div>
+                )}
+            </div>
+        );
+    };
 
     return (
         <div ref={containerRef} style={{ padding: '1rem', fontSize: '0.85rem' }}>
@@ -472,18 +456,14 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                         // same paired-x/y-with-reset style SmartShapeForm's offset triples use),
                         // and return_type (the backend always forces this to 'list' when serving
                         // the frontend, per api.py -- exposing it as a choice here is a no-op
-                        // control), and reorder: auto_curvature before curvature
-                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type');
-                        const reordered = [...filtered];
-                        const autoCurvIdx = reordered.findIndex(p => p.name === 'auto_curvature');
-                        const curvIdx = reordered.findIndex(p => p.name === 'curvature');
-                        if (autoCurvIdx > curvIdx && curvIdx !== -1 && autoCurvIdx !== -1) {
-                            const [autoCurv] = reordered.splice(autoCurvIdx, 1);
-                            reordered.splice(curvIdx, 0, autoCurv);
-                        }
-                        return reordered.map(param => {
-                            const isDisabled = param.name === 'curvature' && !!args['auto_curvature'];
-                            return (
+                        // control). auto_curvature isn't rendered as its own row -- it's folded
+                        // into curvature's row below as an inline toggle button instead.
+                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type' && p.name !== 'auto_curvature' && !TRANSFORM_NAMES.has(p.name));
+                        const hasAutoCurvature = selectedParams.some(p => p.name === 'auto_curvature');
+                        return filtered.map(param => {
+                            const isCurvature = param.name === 'curvature';
+                            const isAutoDisabled = isCurvature && !!args['auto_curvature'];
+                            const renderer = (
                                 <ParameterRenderer
                                     key={param.name}
                                     param={param}
@@ -491,12 +471,34 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                                     onChange={(val: unknown) => {
                                         setArgs(prev => ({ ...prev, [param.name]: val }));
                                     }}
-                                    disabled={isDisabled}
+                                    disabled={isAutoDisabled}
                                     numberInputConfigs={{
                                         scale: { min: 0, step: 100 },
                                         curvature: { step: 0.01 }
                                     }}
                                 />
+                            );
+                            if (!isCurvature || !hasAutoCurvature) return renderer;
+                            const autoOn = !!args['auto_curvature'];
+                            return (
+                                <div key={param.name} className="d-flex align-items-center gap-2">
+                                    <div className="flex-grow-1">{renderer}</div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setArgs(prev => ({ ...prev, auto_curvature: !autoOn }))}
+                                        style={{
+                                            fontSize: '0.7rem', padding: '2px 8px',
+                                            border: `1px solid ${autoOn ? '#3b82f6' : '#dee2e6'}`,
+                                            borderRadius: '3px', cursor: 'pointer',
+                                            background: autoOn ? '#dbeafe' : 'white',
+                                            color: autoOn ? '#1d4ed8' : '#555',
+                                            whiteSpace: 'nowrap', marginTop: '1.4rem',
+                                        }}
+                                        title="Automatically calculate curvature based on width"
+                                    >
+                                        auto
+                                    </button>
+                                </div>
                             );
                         });
                     })()}
@@ -560,6 +562,74 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 );
             })()}
 
+            {/* Transform section — rotation + scale_x/scale_y/skew_x/skew_y/buffer, each scale/skew
+                pair with its own pivot-origin selector. Collapsed by default, same as
+                SmartShapeForm's own Transform section. */}
+            {hasTransformSection && (
+                <div className="mb-3" style={{ borderTop: '1px solid #dee2e6', paddingTop: '0.5rem' }}>
+                    <div onClick={() => setTransformExpanded(x => !x)}
+                        style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.85rem', userSelect: 'none' }}>
+                        {transformExpanded ? '▾' : '▸'} Transform
+                    </div>
+                    {transformExpanded && (
+                        <div className="mt-2">
+                            {paramByName('rotation') && (
+                                <ParameterRenderer
+                                    param={paramByName('rotation')!}
+                                    value={args['rotation']}
+                                    onChange={(val: unknown) => setArgs(prev => ({ ...prev, rotation: val }))}
+                                />
+                            )}
+                            {(paramByName('scale_x') || paramByName('scale_y')) && (
+                                <div className="d-flex align-items-start gap-2 mb-2">
+                                    <div className="flex-grow-1 d-flex gap-1">
+                                        {paramByName('scale_x') && (
+                                            <div className="flex-grow-1">
+                                                <ParameterRenderer param={paramByName('scale_x')!} value={args['scale_x']}
+                                                    onChange={(val: unknown) => setArgs(prev => ({ ...prev, scale_x: val }))} />
+                                            </div>
+                                        )}
+                                        {paramByName('scale_y') && (
+                                            <div className="flex-grow-1">
+                                                <ParameterRenderer param={paramByName('scale_y')!} value={args['scale_y']}
+                                                    onChange={(val: unknown) => setArgs(prev => ({ ...prev, scale_y: val }))} />
+                                            </div>
+                                        )}
+                                    </div>
+                                    {paramByName('scale_origin') && renderOriginSelect('scale_origin')}
+                                </div>
+                            )}
+                            {(paramByName('skew_x') || paramByName('skew_y')) && (
+                                <div className="d-flex align-items-start gap-2 mb-2">
+                                    <div className="flex-grow-1 d-flex gap-1">
+                                        {paramByName('skew_x') && (
+                                            <div className="flex-grow-1">
+                                                <ParameterRenderer param={paramByName('skew_x')!} value={args['skew_x']}
+                                                    onChange={(val: unknown) => setArgs(prev => ({ ...prev, skew_x: val }))} />
+                                            </div>
+                                        )}
+                                        {paramByName('skew_y') && (
+                                            <div className="flex-grow-1">
+                                                <ParameterRenderer param={paramByName('skew_y')!} value={args['skew_y']}
+                                                    onChange={(val: unknown) => setArgs(prev => ({ ...prev, skew_y: val }))} />
+                                            </div>
+                                        )}
+                                    </div>
+                                    {paramByName('skew_origin') && renderOriginSelect('skew_origin')}
+                                </div>
+                            )}
+                            {paramByName('buffer') && (
+                                <ParameterRenderer
+                                    param={paramByName('buffer')!}
+                                    value={args['buffer']}
+                                    onChange={(val: unknown) => setArgs(prev => ({ ...prev, buffer: val }))}
+                                />
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+
             {/* Row/Col Selection */}
             <Form.Group className="mb-3">
                 <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Center Element</Form.Label>
@@ -604,46 +674,20 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                 <>
                     <div style={{ borderTop: '1px solid #dee2e6', paddingTop: '1rem', marginTop: '1rem' }}>
                         <Form.Label style={{ fontWeight: 600, marginBottom: '0.75rem', display: 'block' }}>Insert as Shapes</Form.Label>
-                        {shapeEntries && shapeEntries.length > 0 && onInsertLattice && (
-                            <div className="mb-2">
-                                <Form.Label style={{ fontSize: '0.75rem', fontWeight: 500, marginBottom: '0.25rem' }}>
-                                    Face element (existing shape, optional)
-                                </Form.Label>
-                                <div className="d-flex gap-2 align-items-center">
-                                    <Form.Select size="sm" value={faceElementId}
-                                        onChange={e => setFaceElementId(e.target.value)}
-                                        style={{ fontSize: '0.8rem', flex: 1 }}>
-                                        <option value="">— use lattice cell shape —</option>
-                                        {shapeEntries.map(e => (
-                                            <option key={e.id} value={e.id}>{e.label}</option>
-                                        ))}
-                                    </Form.Select>
-                                    {faceElementId && (
-                                        <Button variant="outline-primary" size="sm" disabled={isBuildingPattern}
-                                            onClick={handleInsertAsPattern}>
-                                            {isBuildingPattern ? <Spinner animation="border" size="sm" /> : 'Insert as Pattern'}
-                                        </Button>
-                                    )}
-                                </div>
-                                {patternError && (
-                                    <div className="text-danger" style={{ fontSize: '0.7rem', marginTop: '0.25rem' }}>{patternError}</div>
-                                )}
-                            </div>
-                        )}
                         <div className="d-flex flex-column gap-2">
                             {onInsertCenterElement && (
                                 <Button variant="outline-success" size="sm" onClick={() => {
                                     const idx = centeredIndex ?? 0;
                                     const centerPolygon = lastPolygons[idx] ? [lastPolygons[idx]] : [];
                                     const centerPosition = lastCellPositions?.[idx] ? [lastCellPositions[idx]] : undefined;
-                                    onInsertCenterElement(centerPolygon, selectedLattice, centerPosition);
+                                    onInsertCenterElement(centerPolygon, selectedLattice, centerPosition, args);
                                 }}>
                                     Insert Center Element Dumb
                                 </Button>
                             )}
                             {onInsertLattice && (
                                 <Button variant="outline-success" size="sm" onClick={() => {
-                                    onInsertLattice(lastPolygons, selectedLattice, lastCellPositions ?? undefined);
+                                    onInsertLattice(lastPolygons, selectedLattice, lastCellPositions ?? undefined, args);
                                 }}>
                                     Insert Lattice Dumb
                                 </Button>

@@ -1,0 +1,260 @@
+import { useCallback, type RefObject } from 'react';
+import { createSvgShape, backendPolygonsToRings, allExteriorPoints } from './svg_shape';
+import { rotatePointsAround, rotatePointsAroundCentroid, getOriginForPoints } from '../Transform/transformMath';
+import { extractApiErrorMessage } from '../../../utils/apiError';
+import { nextShapeLabel } from '../../../utils/shapeLabels';
+import { useEditorStore } from '../../../stores/editorStore';
+import type {
+    Point, ShapeId, ShapeRecord, ShapeRings, ShapesDict, ShapeObjItem, SelectedShapeEntry,
+    SvgShape, OriginType,
+} from '../../../types';
+
+// Mirrors P_Shapes.tsx's own (component-body-local, not exported) RotCenterMode type.
+type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+
+export interface UseShapeOperationHandlersArgs {
+    shapes: ShapesDict;
+    selectedShapeIds: SelectedShapeEntry[];
+    // drawInstance/getActiveContainer return untyped svg.js instances, matching svg_shape.ts's
+    // own established convention.
+    drawInstance: RefObject<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    getActiveContainer: () => any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    elementToShapeIdRef: RefObject<WeakMap<object, ShapeId>>;
+    setShapes: (updater: (prev: ShapesDict) => ShapesDict) => void;
+    sendSvgToBackend: (shapeObjArr: ShapeObjItem[]) => Promise<void>;
+    addHoverListeners: (shape: SvgShape, id: ShapeId) => void;
+    rotCenterMode: RotCenterMode;
+    customRotCenter: [number, number];
+    applyTransformToSelected: (getNewPts: (pts: Point[]) => Point[]) => void;
+    applyRingsMapToShapes: (ringsMap: Record<ShapeId, number[][][][]>) => void;
+    deleteShapes: (ids: ShapeId[], originType?: OriginType) => void;
+    handleCopySelected: () => void;
+    updateShapes: (shapeUpdateArr: ShapeObjItem[], originType?: OriginType) => void;
+}
+
+/** The "apply an op to the selected shape(s)" handler cluster behind ShapePropsPanel's Transform
+ *  section and the round-trip-through-/api/shapes/transform tools (buffer/simplify/skeleton/
+ *  remove-collinear/densify). Same category `useShapeBooleanOps` (union/subtract) was already
+ *  extracted from -- these were the remaining siblings, missed in that pass. Extracted verbatim
+ *  from `P_Shapes.tsx` (ROADMAP's P_Shapes extraction item — pick up opportunistically whenever a
+ *  handler is touched/self-contained). `handleBufferSelected` is synced into a ref by the caller
+ *  (same as before extraction) since something elsewhere in P_Shapes.tsx needs to invoke it before
+ *  this hook's own call site in render order — see `handleBufferSelectedRef` at the call site. */
+export function useShapeOperationHandlers(args: UseShapeOperationHandlersArgs) {
+    const {
+        shapes, selectedShapeIds, drawInstance, getActiveContainer, elementToShapeIdRef,
+        setShapes, sendSvgToBackend, addHoverListeners, rotCenterMode, customRotCenter,
+        applyTransformToSelected, applyRingsMapToShapes, deleteShapes, handleCopySelected,
+        updateShapes,
+    } = args;
+
+    const handleCutSelected = useCallback(() => {
+        handleCopySelected();
+        deleteShapes(selectedShapeIds.map(([id]) => id));
+        useEditorStore.getState().setSelectedShapeIds([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, [selectedShapeIds, shapes]);
+
+    const handleRotateSelected = useCallback((angleDeg: number) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        if (rotCenterMode === 'group' && ids.length > 1) {
+            const allPts = ids.flatMap(id => allExteriorPoints(shapes[id].shapeInstance.rings));
+            const gcx = allPts.reduce((s, [x]) => s + x, 0) / allPts.length;
+            const gcy = allPts.reduce((s, [, y]) => s + y, 0) / allPts.length;
+            applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, gcx, gcy));
+        } else if (rotCenterMode === 'origin') {
+            applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, 0, 0));
+        } else if (rotCenterMode === 'custom') {
+            applyTransformToSelected(pts => rotatePointsAround(pts, angleDeg, customRotCenter[0], customRotCenter[1]));
+        } else if (['bottom-left', 'bottom-right', 'top-left', 'top-right'].includes(rotCenterMode)) {
+            applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, rotCenterMode); return rotatePointsAround(pts, angleDeg, cx, cy); });
+        } else {
+            applyTransformToSelected(pts => rotatePointsAroundCentroid(pts, angleDeg));
+        }
+    }, [applyTransformToSelected, rotCenterMode, customRotCenter, selectedShapeIds, shapes]);
+
+    const handleScaleSelected = useCallback((xfact: number, yfact: number, origin: string | [number, number] = 'center') => {
+        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); return pts.map(([x, y]) => [cx + (x - cx) * xfact, cy + (y - cy) * yfact]); });
+    }, [applyTransformToSelected]);
+
+    const handleSkewSelected = useCallback((xs: number, ys: number, origin: string | [number, number] = 'center') => {
+        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); const tanX = Math.tan((xs * Math.PI) / 180), tanY = Math.tan((ys * Math.PI) / 180); return pts.map(([x, y]) => [x + tanX * (y - cy), y + tanY * (x - cx)]); });
+    }, [applyTransformToSelected]);
+
+    const handleBufferSelected = useCallback(async (distance: number) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
+        try {
+            const response = await fetch('/api/shapes/transform', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ operation: 'buffer', shapes: shapesData, kwargs: { distance } }),
+            });
+            if (!response.ok) { useEditorStore.getState().setApiError(`Buffer failed: ${await extractApiErrorMessage(response)}`); return; }
+            const data = await response.json();
+            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
+            // Sync into the smart shape's own `buffer` arg too, not just the rendered geometry --
+            // same reasoning as the bbox/rotate/skew handle sync above. This buffer op is applied
+            // ONCE here, directly to the current rings (already reflecting every prior buffer);
+            // the accumulated args.buffer value only takes effect the NEXT time the shape
+            // regenerates from args (reroll, another param edit, ...), at which point
+            // apply_geom_transforms applies it to that fresh geometry -- not a double-apply, this
+            // mirrors exactly how the rotate/skew args-sync already behaves.
+            const oldShapeArr: ShapeRecord[] = [];
+            const shapeUpdateArr: ShapeObjItem[] = [];
+            setShapes(prev => {
+                const updated = { ...prev };
+                for (const [id, backendPolys] of Object.entries(ringsMap)) {
+                    if (id in prev) {
+                        oldShapeArr.push({ ...prev[id] });
+                        const newRings = backendPolygonsToRings(backendPolys as number[][][][]);
+                        prev[id].shapeInstance.plot(newRings);
+                        const origin = prev[id].origin;
+                        let newOrigin = origin;
+                        if (origin?.type === 'smart') {
+                            const oldBuffer = typeof origin.args['buffer'] === 'number' ? origin.args['buffer'] as number : 0;
+                            newOrigin = { ...origin, args: { ...origin.args, buffer: oldBuffer + distance } };
+                            prev[id].origin = newOrigin;
+                        }
+                        shapeUpdateArr.push({ id, shapeInstance: prev[id].shapeInstance, shapeClass: prev[id].shapeClass, label: prev[id].label, origin: newOrigin });
+                        updated[id] = { ...prev[id] };
+                    }
+                }
+                sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
+                return updated;
+            });
+            useEditorStore.getState().pushUndoableAction({
+                label: 'UPDATE_SHAPES',
+                undo: () => updateShapes(oldShapeArr, 'undo'),
+                redo: () => updateShapes(shapeUpdateArr, 'redo'),
+            });
+        } catch (err) {
+            console.error('Buffer failed:', err);
+            useEditorStore.getState().setApiError(`Buffer failed: ${err}`);
+        }
+    }, [selectedShapeIds, shapes, setShapes, sendSvgToBackend, updateShapes]);
+
+    const handleSimplifySelected = useCallback(async (tolerance: number) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
+        try {
+            const response = await fetch('/api/shapes/transform', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ operation: 'simplify', shapes: shapesData, kwargs: { tolerance } }),
+            });
+            if (!response.ok) { useEditorStore.getState().setApiError(`Simplify failed: ${await extractApiErrorMessage(response)}`); return; }
+            const data = await response.json();
+            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
+            applyRingsMapToShapes(ringsMap);
+        } catch (err) {
+            console.error('Simplify failed:', err);
+            useEditorStore.getState().setApiError(`Simplify failed: ${err}`);
+        }
+    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
+
+    const handleAddSkeletonToSelected = useCallback(async (kwargs: { progress: number; hole_bias: number; join_style: number; mitre_limit: number; resolution: number; simplify_tolerance: number; dist_factor: number }) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        if (ids.length === 0 || !drawInstance.current) return;
+        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
+        try {
+            const response = await fetch('/api/shapes/skeleton', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ shapes: shapesData, kwargs }),
+            });
+            if (!response.ok) { useEditorStore.getState().setApiError(`Skeleton failed: ${await extractApiErrorMessage(response)}`); return; }
+            const data = await response.json();
+            useEditorStore.getState().cleanRedoStack();
+            const allExistingLabels = () => Object.values(shapes).map(s => s.label ?? '');
+            for (const { id: origId, polygons } of data.shapes) {
+                if (!polygons || polygons.length === 0) continue;
+                const origShape = shapes[origId];
+                const shapeClass = origShape?.shapeClass === 'dumb-shape' ? 'dumb-shape' : 'smart-shape';
+                const origLabel = origShape?.label ?? origId;
+                const skelLabel = nextShapeLabel(`${origLabel} Skel`, allExistingLabels());
+                const rings: ShapeRings = backendPolygonsToRings(polygons as number[][][][]);
+                const newId = Date.now().toString();
+                const resultInstance = createSvgShape(getActiveContainer(), rings);
+                (resultInstance.node as SVGElement).classList.add(shapeClass);
+                addHoverListeners(resultInstance, newId);
+                const resultRecord: ShapeRecord = { id: newId, shapeClass, shapeInstance: resultInstance, label: skelLabel };
+                useEditorStore.getState().pushUndoableAction({
+                    label: 'UNION_SHAPES',
+                    undo: () => {
+                        resultRecord.shapeInstance.hide();
+                        setShapes(prev => {
+                            const next = { ...prev };
+                            delete next[resultRecord.id];
+                            return next;
+                        });
+                    },
+                    redo: () => {
+                        resultRecord.shapeInstance.show();
+                        elementToShapeIdRef.current.set(resultRecord.shapeInstance.node, resultRecord.id);
+                        setShapes(prev => ({ ...prev, [resultRecord.id]: resultRecord }));
+                    },
+                });
+                setShapes(prev => ({ ...prev, [newId]: resultRecord }));
+            }
+        } catch (err) {
+            console.error('Skeleton failed:', err);
+            useEditorStore.getState().setApiError(`Skeleton failed: ${err}`);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see the ref/functional-setState note near shapesRef
+    }, [selectedShapeIds, shapes, drawInstance]);
+
+    const handleRemoveCollinear = useCallback(async (kwargs: { tolerance: number }) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
+        try {
+            const response = await fetch('/api/shapes/transform', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ operation: 'remove_collinear_points', shapes: shapesData, kwargs }),
+            });
+            if (!response.ok) { useEditorStore.getState().setApiError(`Remove collinear failed: ${await extractApiErrorMessage(response)}`); return; }
+            const data = await response.json();
+            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
+            applyRingsMapToShapes(ringsMap);
+        } catch (err) { console.error('Remove collinear failed:', err); useEditorStore.getState().setApiError(`Remove collinear failed: ${err}`); }
+    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
+
+    const handleDensifyPolygon = useCallback(async (kwargs: { points_per_segment: number }) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
+        try {
+            const response = await fetch('/api/shapes/transform', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ operation: 'densify_polygon', shapes: shapesData, kwargs }),
+            });
+            if (!response.ok) { useEditorStore.getState().setApiError(`Densify failed: ${await extractApiErrorMessage(response)}`); return; }
+            const data = await response.json();
+            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
+            applyRingsMapToShapes(ringsMap);
+        } catch (err) { console.error('Densify failed:', err); useEditorStore.getState().setApiError(`Densify failed: ${err}`); }
+    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
+
+    const handleDensifySmart = useCallback(async (kwargs: { iterations: number; curvature_influence: number; sharp_corner_threshold: number }) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        const shapesData = ids.map(id => ({ id, rings: shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) }));
+        try {
+            const response = await fetch('/api/shapes/transform', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ operation: 'densify_smart', shapes: shapesData, kwargs }),
+            });
+            if (!response.ok) { useEditorStore.getState().setApiError(`Densify smart failed: ${await extractApiErrorMessage(response)}`); return; }
+            const data = await response.json();
+            const ringsMap = Object.fromEntries(data.shapes.map(({ id, polygons }: { id: string; polygons: number[][][][] }) => [id, polygons]));
+            applyRingsMapToShapes(ringsMap);
+        } catch (err) { console.error('Densify smart failed:', err); useEditorStore.getState().setApiError(`Densify smart failed: ${err}`); }
+    }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
+
+    return {
+        handleCutSelected, handleRotateSelected, handleScaleSelected, handleSkewSelected,
+        handleBufferSelected, handleSimplifySelected, handleAddSkeletonToSelected,
+        handleRemoveCollinear, handleDensifyPolygon, handleDensifySmart,
+    };
+}

@@ -17,6 +17,8 @@ export interface ImageLayer {
   svgH: number;
   opacity: number;
   rotation: number;  // degrees, -180 to 180, around the image's center
+  skewX: number;     // degrees, -80 to 80 -- parity with shapes' Transform group skew
+  skewY: number;     // degrees, -80 to 80
   visible: boolean;
   collapsed: boolean;
 }
@@ -150,6 +152,41 @@ export function applyPixelToDiscrete(px: ImageData, categories: Category[]): Ima
   return out;
 }
 
+/** ROADMAP "guess" button for Pixel to Discrete: auto-derive a set of categories from the
+ *  image's own color histogram instead of the user hand-picking swatches. Quantizes each pixel
+ *  to a coarse bucket (16 levels/channel -- fine enough to keep visually-distinct colors apart,
+ *  coarse enough that anti-aliasing/noise around a real color doesn't fragment it into dozens of
+ *  near-duplicate buckets, which would otherwise favor soft gradients over the "hard cutoffs"
+ *  this is meant to bias toward), tallies each bucket's share of all pixels, keeps only buckets
+ *  at or above `minSharePercent`, and returns them sorted by share (largest first) with each
+ *  category's color set to its bucket's true average (not the quantized bucket center, so the
+ *  guessed swatch still matches the source image closely). Capped at 12 categories so a very
+ *  busy/noisy image doesn't produce an unusable wall of categories even if many buckets clear
+ *  the share threshold. */
+export function guessDiscreteCategories(px: ImageData, minSharePercent: number): Category[] {
+  const BUCKET = 16; // quantization step per channel
+  const buckets = new Map<number, { count: number; r: number; g: number; b: number }>();
+  const totalPixels = px.width * px.height;
+  for (let i = 0; i < px.data.length; i += 4) {
+    const r = px.data[i], g = px.data[i + 1], b = px.data[i + 2];
+    const qr = Math.round(r / BUCKET), qg = Math.round(g / BUCKET), qb = Math.round(b / BUCKET);
+    const key = (qr << 16) | (qg << 8) | qb;
+    const entry = buckets.get(key);
+    if (entry) { entry.count++; entry.r += r; entry.g += g; entry.b += b; }
+    else buckets.set(key, { count: 1, r, g, b });
+  }
+  const minCount = (minSharePercent / 100) * totalPixels;
+  const kept = [...buckets.values()]
+    .filter(e => e.count >= minCount)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 12);
+  return kept.map((e, i) => ({
+    id: uid(),
+    name: `Cat ${i + 1}`,
+    color: [Math.round(e.r / e.count), Math.round(e.g / e.count), Math.round(e.b / e.count)] as [number, number, number],
+  }));
+}
+
 export function applyResize(px: ImageData, scaleX: number, scaleY: number): ImageData {
   const newW = Math.max(1, Math.round(px.width * scaleX));
   const newH = Math.max(1, Math.round(px.height * scaleY));
@@ -172,7 +209,7 @@ export function computeImageSvgLayout(
   viewBoxCenterX: number, viewBoxCenterY: number, zoom: number
 ) {
   const vbSize = 10000 / zoom;
-  const fitScale = Math.min(vbSize * 0.9 / imgW, vbSize * 0.9 / imgH);
+  const fitScale = Math.min(vbSize * 0.95 / imgW, vbSize * 0.95 / imgH);
   const svgW = imgW * fitScale;
   const svgH = imgH * fitScale;
   return {
@@ -187,7 +224,7 @@ function makeLayer(name: string): ImageLayer {
     id: uid(), name, type: 'rgb',
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
-    opacity: 1, rotation: 0, visible: true, collapsed: false,
+    opacity: 1, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
   };
 }
 

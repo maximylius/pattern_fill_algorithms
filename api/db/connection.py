@@ -1,8 +1,8 @@
 """
 SQLite connection helper for the (in-progress) persistence layer.
 
-Per DATABASE_ROADMAP.md §0 the eventual model is one SQLite file per "project" —
-that concept doesn't exist in the codebase yet (see DATABASE_ROADMAP.md §4). Until
+Per ROADMAP_DATABASE.md §0 the eventual model is one SQLite file per "project" —
+that concept doesn't exist in the codebase yet (see ROADMAP_DATABASE.md §4). Until
 projects land, everything persisted by this session's work goes into a single
 default dev database at ``api/db/app.sqlite`` (gitignored — see .gitignore). Tests
 must NEVER use this path; they always pass an explicit tempfile path to

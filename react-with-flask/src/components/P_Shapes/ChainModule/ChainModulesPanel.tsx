@@ -10,6 +10,7 @@ import { type RandomizersData, RandomizerPicker } from '../SmartShape/SmartShape
 import { ReactivePicker } from '../ParamValueEditors/ReactivePicker';
 import { defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type LayerOption } from '../../../reactiveHelpers';
 import ParamEditorModal from '../ParamValueEditors/ParamEditorModal';
+import { useDebouncedFetch } from '../ParamValueEditors/useDebouncedFetch';
 import { isCalculationValue, defaultCalculationValue } from '../../../calcHelpers';
 import { chainNodeToShapeModule } from '../../../shapeModule';
 import type { ChainNodeData, ShapeModuleData, ShapeRings } from '../../../types';
@@ -345,7 +346,7 @@ function chainIsValid(node: ChainNode): boolean {
 function ShapeSelector({ value, onChange, shapeEntries, selectedShapeIds = [], onStartPicking, onHoverShape, isInvalid = false }: {
   value: string[];
   onChange: (v: string[]) => void;
-  shapeEntries: { id: string; label: string }[];
+  shapeEntries: { id: string; label: string; shapeClass?: string }[];
   selectedShapeIds?: string[];
   onStartPicking?: (onPicked: (id: string | null) => void) => void;
   onHoverShape?: (id: string | null) => void;
@@ -358,6 +359,21 @@ function ShapeSelector({ value, onChange, shapeEntries, selectedShapeIds = [], o
 
   // Lookup label for a given id (or the value itself for predefined shapes)
   const getLabel = (id: string) => shapeEntries.find(e => e.id === id)?.label ?? id;
+  // Roadmap ask: color shape names by type. Reuses the same per-class CSS vars the canvas fill
+  // and sidebar list already key off (index.css), so a shape's color here matches its color
+  // everywhere else, rather than introducing a second color mapping to keep in sync.
+  const getTypeColor = (id: string): string | undefined => {
+    switch (shapeEntries.find(e => e.id === id)?.shapeClass) {
+      case 'dumb-shape': return 'rgb(var(--layer-color-dumb, var(--default-dumb-color)))';
+      case 'simple-shape': return 'rgb(var(--layer-simple-dumb, var(--default-simple-color)))';
+      case 'text-shape': return 'rgb(var(--layer-text-dumb, var(--default-text-color)))';
+      case 'smart-shape': return 'rgb(var(--layer-color-smart, var(--default-smart-color)))';
+      case 'module-shape': case 'chain-shape': return 'rgb(var(--layer-color-chain, var(--default-chain-color)))';
+      case 'lattice-shape': return 'rgb(var(--layer-color-lattice, var(--default-lattice-color)))';
+      case 'line-shape': return 'rgb(220 53 69)';
+      default: return undefined;
+    }
+  };
 
   useEffect(() => {
     const h = (e: MouseEvent) => {
@@ -411,7 +427,7 @@ function ShapeSelector({ value, onChange, shapeEntries, selectedShapeIds = [], o
             style={{ background: '#e9ecef', borderRadius: '3px', padding: '1px 5px', fontSize: '0.72rem', lineHeight: 1.4 }}
             onMouseEnter={() => onHoverShape?.(v)}
             onMouseLeave={() => onHoverShape?.(null)}>
-            {getLabel(v)}
+            <span style={{ color: getTypeColor(v), fontWeight: getTypeColor(v) ? 600 : undefined }}>{getLabel(v)}</span>
             <button
               onClick={e => { e.stopPropagation(); remove(v); }}
               style={{ background: 'none', border: 'none', padding: 0, lineHeight: 1, cursor: 'pointer', color: '#888', fontSize: '0.65rem' }}>
@@ -439,7 +455,9 @@ function ShapeSelector({ value, onChange, shapeEntries, selectedShapeIds = [], o
               </div>
               {filteredLoaded.map(e => (
                 <div key={e.id} className="px-2 py-1" style={{ cursor: 'pointer', fontSize: '0.78rem' }}
-                  onMouseDown={() => add(e.id)}>{e.label}</div>
+                  onMouseDown={() => add(e.id)}>
+                  <span style={{ color: getTypeColor(e.id), fontWeight: getTypeColor(e.id) ? 600 : undefined }}>{e.label}</span>
+                </div>
               ))}
             </>
           )}
@@ -703,7 +721,7 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
 // ---------------------------------------------------------------------------
 
 type SharedEditorProps = {
-  shapeEntries: { id: string; label: string }[];
+  shapeEntries: { id: string; label: string; shapeClass?: string }[];
   randomizersData: RandomizersData;
   selectedShapeIds: string[];
   onStartPicking: (onPicked: (id: string | null) => void) => void;
@@ -868,7 +886,7 @@ function ChainNodeEditor({ node, onUpdate, depth, shared }: {
 
 export type ChainModulesPanelProps = {
   onClose: () => void;
-  shapeEntries: { id: string; label: string }[];
+  shapeEntries: { id: string; label: string; shapeClass?: string }[];
   /** Full shape data keyed by ID: {geom: rings} for simple, {origin} for smart/module */
   shapesFullData: Record<string, { id: string; label: string; shapeClass: string; geom?: number[][][]; origin?: import('../../../types').ShapeOriginData }>;
   onInsert: (polygons: number[][][][], label: string, dumb?: boolean, module?: ShapeModuleData, chainNode?: ChainNodeData) => void;
@@ -989,10 +1007,7 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
     });
   }, [configStore.subscribeToUpdate]);
 
-  const previewDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const previewAbortRef = useRef<AbortController | null>(null);
-  const previewCacheRef = useRef<{ chainKey: string; polygons: number[][][][] } | null>(null);
-  const inFlightPreviewRef = useRef<{ key: string; promise: Promise<number[][][][] | null> } | null>(null);
+  const debouncedFetch = useDebouncedFetch<number[][][][]>();
   const onPreviewUpdateRef = useRef(onPreviewUpdate);
   useEffect(() => { onPreviewUpdateRef.current = onPreviewUpdate; }, [onPreviewUpdate]);
   // Clear the ghost preview on unmount — otherwise a stale preview from the last fetched chain
@@ -1000,57 +1015,30 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
   useEffect(() => () => { onPreviewUpdateRef.current?.([]); }, []);
   useEffect(() => {
     if (!onPreviewUpdate) return;
-    if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current);
-    if (!chainIsValid(chain)) return; // don't fetch with missing shape inputs
-    previewDebounceRef.current = setTimeout(async () => {
-      let key: string;
-      try { key = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })); } catch { key = ''; }
-
-      // ── Cache hit ─────────────────────────────────────────────────────────
-      if (key && previewCacheRef.current?.chainKey === key) {
-        onPreviewUpdate(previewCacheRef.current.polygons);
-        return;
-      }
-
-      // ── In-flight deduplication ───────────────────────────────────────────
-      if (key && inFlightPreviewRef.current?.key === key) {
-        try {
-          const result = await inFlightPreviewRef.current.promise;
-          if (result) onPreviewUpdate(result);
-        } catch { /* aborted */ }
-        return;
-      }
-
-      // ── New request ───────────────────────────────────────────────────────
-      previewAbortRef.current?.abort();
-      const ctrl = new AbortController();
-      previewAbortRef.current = ctrl;
-
-      const promise: Promise<number[][][][] | null> = fetch('/api/chain/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: key || JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })),
-      }).then(async res => {
-        if (!res.ok) return null;
-        const data = await res.json();
-        return data.polygons?.length > 0 ? data.polygons as number[][][][] : null;
-      }).catch(() => null);
-
-      if (key) inFlightPreviewRef.current = { key, promise };
-
-      try {
-        const result = await promise;
-        if (!ctrl.signal.aborted && result) {
-          if (key) {
-            previewCacheRef.current = { chainKey: key, polygons: result };
-            inFlightPreviewRef.current = null;
-          }
-          onPreviewUpdate(result);
-        }
-      } catch { /* aborted */ }
-    }, 500);
-    return () => { if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current); };
+    if (!chainIsValid(chain)) { debouncedFetch.reset(); return; } // don't fetch with missing shape inputs
+    debouncedFetch.trigger(
+      () => {
+        let key: string;
+        try { key = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })); } catch { key = ''; }
+        return {
+          key,
+          fetch: (signal: AbortSignal) => fetch('/api/chain/execute', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal,
+            body: key || JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })),
+          }).then(async res => {
+            if (!res.ok) return null;
+            const data = await res.json();
+            return data.polygons?.length > 0 ? data.polygons as number[][][][] : null;
+          }).catch(() => null),
+        };
+      },
+      {
+        delayMs: 500,
+        onResult: (result) => { if (result) onPreviewUpdate(result); },
+      },
+    );
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chain, shapesFullData]);
 
@@ -1238,11 +1226,10 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
 
       // Reuse cached preview result if the base chain hasn't changed
       const cacheKey = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData }));
-      const cached = previewCacheRef.current;
       let polygons: number[][][][] | null = null;
 
-      if (cached && cached.chainKey === cacheKey) {
-        polygons = cached.polygons;
+      if (debouncedFetch.lastKeyRef.current === cacheKey && debouncedFetch.lastResultRef.current) {
+        polygons = debouncedFetch.lastResultRef.current;
       } else {
         const res = await fetch('/api/chain/execute', {
           method: 'POST',

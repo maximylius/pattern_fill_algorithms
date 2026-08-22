@@ -12,6 +12,16 @@ class Context:
         randomizer_id_to_seed=None,
     ):
         self.input_lookup = input_lookup if input_lookup is not None else {}
+        # Parallel to input_lookup, keyed the same way ((cell_index, path, input_index)):
+        # (lowerbound, upperbound) for the RAW value stored at that key, e.g. (0, nrows-1) for
+        # a row_index. Populated by PatternModule._resolve_input_group() alongside input_lookup
+        # (the same place that already has the lattice/coords context needed to know the real
+        # range). ReactiveInput.realize() reads this to normalize the raw value into [0,1]
+        # before handing it to an easing function -- see progress_easing.normalize_progress().
+        # A missing entry means "no known range, assume already [0,1]" (identity normalization),
+        # which is also the correct behavior for subtypes that already report a [0,1] value
+        # (pixel/unit, pixel/rgb-via-layer, shape/self area-fraction subtypes).
+        self.input_ranges = {}
         self.prebuild = prebuild if prebuild is not None else {}
         self.inputs = inputs if inputs is not None else {}
         self.input_groups = input_groups if input_groups is not None else {}
@@ -58,6 +68,7 @@ class Context:
         new_ctx = Context()
         # Tiefe Kopie der Dicts, falls nötig
         new_ctx.input_lookup = self.input_lookup.copy()
+        new_ctx.input_ranges = self.input_ranges.copy()
         new_ctx.prebuild = self.prebuild.copy()
         new_ctx.inputs = self.inputs.copy()
         new_ctx.input_groups = self.input_groups.copy()

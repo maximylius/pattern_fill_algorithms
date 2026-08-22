@@ -3,9 +3,10 @@ import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import { allExteriorPoints, cloneRings, transformRings } from '../VectorShape/svg_shape';
 import { rotatePointsAround, getOriginForPoints, updateBboxOverlayDom } from './transformMath';
+import { useEditorStore } from '../../../stores/editorStore';
 import type {
     Point, ShapeId, ShapeRings, ShapeRecord, ShapesDict, ShapeObjItem, ShapeOriginData,
-    SelectedShapeEntry, UndoableAction,
+    SelectedShapeEntry,
 } from '../../../types';
 // Mirrors P_Shapes.tsx's own (component-body-local, not exported) RotCenterMode type.
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
@@ -22,7 +23,6 @@ export interface UseTransformHandlesArgs {
     drawInstance: RefObject<Svg | null>;
     shapes: ShapesDict;
     shapesRef: RefObject<ShapesDict>;
-    selectedShapeIdsRef: RefObject<SelectedShapeEntry[]>;
     elementToShapeIdRef: RefObject<WeakMap<object, ShapeId>>;
     draggingPoints: { current: boolean };
     draggingBodyRef: RefObject<boolean>;
@@ -56,8 +56,6 @@ export interface UseTransformHandlesArgs {
     setBboxDragPreview: (bbox: Bbox | null) => void;
     setActiveTransformHandle: (handle: 'rotate' | 'skew' | 'buffer' | null) => void;
     setShapes: (updater: (prev: ShapesDict) => ShapesDict) => void;
-    cleanRedoStack: () => void;
-    pushUndoableAction: (action: UndoableAction) => void;
     updateShapes: (records: ShapeRecord[], mode: 'undo' | 'redo') => void;
     sendSvgToBackend: (items: ShapeObjItem[]) => void;
     ringsAreEqual: (a: ShapeRings, b: ShapeRings) => boolean;
@@ -71,14 +69,14 @@ export interface UseTransformHandlesArgs {
 export function useTransformHandles(args: UseTransformHandlesArgs) {
     const {
         selectedShapeIds, shapesInteractable, drawingAreaRef, drawInstance, shapes, shapesRef,
-        selectedShapeIdsRef, elementToShapeIdRef, draggingPoints, draggingBodyRef, lastBodyCoordsRef,
+        elementToShapeIdRef, draggingPoints, draggingBodyRef, lastBodyCoordsRef,
         bodyDragOriginalRingsRef, preVertexDragSnapshotRef, transformDragRef, pivotDragRef,
         pivotDragLastPosRef, pivotLastMouseEventRef, pivotRafIdRef, bboxDragRef, bboxLastMouseEventRef,
         bboxRafIdRef, bboxDragPreview, bboxOriginalRingsRef, transformLastMouseEventRef,
         transformRafIdRef, transformOriginalRingsRef, rotCenterModeRef, customRotCenterRef,
         resolvedRotatePivotRef, resolvedSkewPivotRef, skewPivotRef, rebuildModuleShapeWithOpRef,
         handleBufferSelectedRef, setRotCenterMode, setCustomRotCenter, setSkewPivot, setGhostPolygons,
-        setBboxDragPreview, setActiveTransformHandle, setShapes, cleanRedoStack, pushUndoableAction,
+        setBboxDragPreview, setActiveTransformHandle, setShapes,
         updateShapes, sendSvgToBackend, ringsAreEqual,
     } = args;
 
@@ -105,7 +103,7 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 e.preventDefault();
                 // Save pre-drag snapshot for state finalization
                 preVertexDragSnapshotRef.current = {};
-                for (const [shapeId, , ptids] of selectedShapeIdsRef.current) {
+                for (const [shapeId, , ptids] of useEditorStore.getState().selectedShapeIds) {
                     if (ptids.length === 0) continue;
                     const shape = shapesRef.current[shapeId];
                     if (shape) {
@@ -241,7 +239,10 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 // from before this mode-awareness was added.
                 const startAngle = Math.atan2(start.y - drag.centerY, start.x - drag.centerX);
                 const curAngle = Math.atan2(cur.y - drag.centerY, cur.x - drag.centerX);
-                const deltaDeg = ((curAngle - startAngle) * 180) / Math.PI;
+                let deltaDeg = ((curAngle - startAngle) * 180) / Math.PI;
+                // Shift snaps rotation to 45° steps (standard modifier convention in
+                // design tools — Illustrator/Figma etc.), unsnapped by default.
+                if (e.shiftKey) deltaDeg = Math.round(deltaDeg / 45) * 45;
                 const mode = rotCenterModeRef.current;
                 const ids = selectedShapeIds.map(([id]) => id).filter(id => transformOriginalRingsRef.current[id]);
                 let groupPivot: [number, number] | null = null;
@@ -283,8 +284,15 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 // around one shared pivot Y for the whole selection (resolvedSkewPivot — the
                 // draggable marker's position, defaulting to the selection's combined centroid),
                 // not each shape's own center, so multi-select skews as a single rigid group.
-                const dx = cur.x - start.x;
-                const skewDeg = Math.max(-80, Math.min(80, dx * 0.15));
+                // ROADMAP "too sensitive": the old `dx` was measured in SVG world units (post-CTM-
+                // inverse), which scale with 1/zoom -- the same screen-space drag distance produced
+                // a bigger skew the further zoomed OUT you were, which is what actually made it
+                // feel wildly inconsistent/oversensitive depending on current zoom. Measuring in
+                // raw screen pixels instead keeps the feel identical at every zoom level; 0.05
+                // deg/px chosen so a full-width mouse drag on a typical viewport (~1000px) covers
+                // the whole +-50deg practical range without the old at-zoom=1 hair-trigger feel.
+                const dxScreenPx = e.clientX - drag.startX;
+                const skewDeg = Math.max(-80, Math.min(80, dxScreenPx * 0.05));
                 const tanX = Math.tan((skewDeg * Math.PI) / 180);
                 const cy = resolvedSkewPivotRef.current ? resolvedSkewPivotRef.current[1] : drag.centerY;
                 for (const [shapeId] of selectedShapeIds) {
@@ -633,14 +641,16 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                         });
                     }
                     // Sync into the smart shape's own rotation/skew_x args, not just the rendered
-                    // SVG -- same reasoning as the bbox-handle scale sync above. Scoped to the
-                    // default per-shape-centroid pivot only (rotCenterMode 'shape', and for skew,
-                    // only when no custom pivot marker has been dragged) -- that's the one case
-                    // that maps cleanly onto apply_geom_transforms' rotation_origin/skew_origin
+                    // SVG -- same reasoning as the bbox-handle scale sync above. The default
+                    // per-shape-centroid pivot (rotCenterMode 'shape' / no skew pivot marker
+                    // dragged) maps onto apply_geom_transforms' rotation_origin/skew_origin
                     // ('centroid'), which pivots around the shape's OWN bbox center recomputed at
-                    // build time, not an arbitrary point. Other pivot modes (group/origin/custom/
-                    // corner) would need a real custom-origin capability (still open in ROADMAP)
-                    // to reproduce exactly, so those are left SVG-only rather than guessed at.
+                    // build time. 'custom' and 'origin' pivots are a single fixed absolute point
+                    // (not per-shape-recomputed), so those now sync too, as a raw (x,y) tuple --
+                    // apply_geom_transforms accepts `Union[str, Tuple[float,float]]` for both.
+                    // Corner modes (bottom-left/...) and 'group' still have no fixed-point
+                    // equivalent the backend can reproduce exactly (per-shape/per-selection
+                    // recomputed), so those remain SVG-only.
                     const oldOriginSnapshot: Record<ShapeId, ShapeOriginData | undefined> = {};
                     const newOriginSnapshot: Record<ShapeId, ShapeOriginData | undefined> = {};
                     const svgElForRecompute = drawInstance.current?.node as SVGSVGElement | undefined;
@@ -656,7 +666,13 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                             };
                             const start2 = toSvg2(transformDragRef.current!.startX, transformDragRef.current!.startY);
                             const cur2 = toSvg2(lastMouse.clientX, lastMouse.clientY);
-                            if (kind === 'rotate' && rotCenterModeRef.current === 'shape') {
+                            const rotMode = rotCenterModeRef.current;
+                            const rotOriginValue: 'centroid' | [number, number] | null =
+                                rotMode === 'shape' ? 'centroid'
+                                : rotMode === 'custom' ? customRotCenterRef.current
+                                : rotMode === 'origin' ? [0, 0]
+                                : null;
+                            if (kind === 'rotate' && rotOriginValue !== null) {
                                 const startAngle2 = Math.atan2(start2.y - transformDragRef.current!.centerY, start2.x - transformDragRef.current!.centerX);
                                 const curAngle2 = Math.atan2(cur2.y - transformDragRef.current!.centerY, cur2.x - transformDragRef.current!.centerX);
                                 const deltaDeg2 = ((curAngle2 - startAngle2) * 180) / Math.PI;
@@ -681,14 +697,17 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                                         oldOriginSnapshot[id] = origin;
                                         const oldRot = typeof origin.args['rotation'] === 'number' ? origin.args['rotation'] as number : 0;
                                         const newRot = ((oldRot + deltaDeg2) % 360 + 360) % 360;
-                                        const newOrigin: ShapeOriginData = { ...origin, args: { ...origin.args, rotation: newRot, rotation_origin: 'centroid' } };
+                                        const newOrigin: ShapeOriginData = { ...origin, args: { ...origin.args, rotation: newRot, rotation_origin: rotOriginValue } };
                                         shape.origin = newOrigin;
                                         newOriginSnapshot[id] = newOrigin;
                                     }
                                 }
-                            } else if (kind === 'skew' && !skewPivotRef.current) {
-                                const dx2 = cur2.x - start2.x;
-                                const skewDeg2 = Math.max(-80, Math.min(80, dx2 * 0.15));
+                            } else if (kind === 'skew') {
+                                const skewOriginValue: 'centroid' | [number, number] = skewPivotRef.current ?? 'centroid';
+                                // Same zoom-independence fix as the live-preview skew branch above --
+                                // screen px, not SVG world units, so sensitivity doesn't swing with zoom.
+                                const dxScreenPx2 = lastMouse.clientX - transformDragRef.current!.startX;
+                                const skewDeg2 = Math.max(-80, Math.min(80, dxScreenPx2 * 0.05));
                                 if (Math.abs(skewDeg2) > 1e-6) {
                                     for (const id of ids) {
                                         const shape = shapesRef.current[id];
@@ -704,7 +723,7 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                                         if (origin?.type !== 'smart') continue;
                                         oldOriginSnapshot[id] = origin;
                                         const oldSkewX = typeof origin.args['skew_x'] === 'number' ? origin.args['skew_x'] as number : 0;
-                                        const newOrigin: ShapeOriginData = { ...origin, args: { ...origin.args, skew_x: oldSkewX + skewDeg2, skew_origin: 'centroid' } };
+                                        const newOrigin: ShapeOriginData = { ...origin, args: { ...origin.args, skew_x: oldSkewX + skewDeg2, skew_origin: skewOriginValue } };
                                         shape.origin = newOrigin;
                                         newOriginSnapshot[id] = newOrigin;
                                     }
@@ -725,11 +744,11 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
 
                         setShapes(prev => {
                             const updated = { ...prev };
-                            for (const id of ids) if (id in updated) updated[id] = { ...updated[id] };
+                            for (const id of ids) if (id in updated) updated[id] = { ...updated[id], updatedAt: new Date().toISOString() };
                             return updated;
                         });
-                        cleanRedoStack();
-                        pushUndoableAction({
+                        useEditorStore.getState().cleanRedoStack();
+                        useEditorStore.getState().pushUndoableAction({
                             label: kind === 'rotate' ? 'ROTATE_SHAPES' : 'SKEW_SHAPES',
                             undo: () => {
                                 setShapes(prev => {
@@ -886,6 +905,12 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                         }));
 
                         updated[shapeId].shapeInstance.plot(newRings);
+                        // ROADMAP: shape last-modified tracking -- bbox-resize is a real geometry
+                        // commit; force a fresh object reference here (the origin-type branches
+                        // below already do this for smart shapes via spread, but a plain dumb
+                        // shape with no smart/module origin never got one otherwise) so updatedAt
+                        // sticks regardless of shape kind.
+                        updated[shapeId] = { ...updated[shapeId], updatedAt: new Date().toISOString() };
 
                         // Sync the smart shape's own data (scale_x/scale_y args), not just the
                         // rendered SVG -- otherwise the resize is invisible to the SMART tab and
@@ -940,8 +965,8 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 for (const { shapeId, params } of moduleOpsToApply) rebuildModuleShapeWithOpRef.current?.(shapeId, 'scale', params);
 
                 // Add to undo stack
-                cleanRedoStack();
-                pushUndoableAction({
+                useEditorStore.getState().cleanRedoStack();
+                useEditorStore.getState().pushUndoableAction({
                     label: 'UPDATE_SHAPES',
                     undo: () => updateShapes(oldShapeArr, 'undo'),
                     redo: () => updateShapes(shapeUpdateArr as unknown as ShapeRecord[], 'redo'),
@@ -963,39 +988,70 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 // never actually restored the pre-drag position. Only pushes an action if something
                 // actually moved (a plain click on an already-selected shape shouldn't create a
                 // no-op undo entry).
-                const moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
+                const moves: Array<{
+                    shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings;
+                    oldOrigin?: ShapeOriginData; newOrigin?: ShapeOriginData;
+                }> = [];
                 for (const [shapeId] of selectedShapeIds) {
                     const shape = shapesRef.current[shapeId];
                     const oldRings = bodyDragOriginalRingsRef.current[shapeId];
                     if (!shape || !oldRings) continue;
                     const newRings = cloneRings(shape.shapeInstance.rings);
                     if (ringsAreEqual(oldRings, newRings)) continue;
-                    moves.push({ shapeId, oldRings, newRings });
+
+                    // Keep the smart-shape's own anchor_x/anchor_y args in sync with the dragged
+                    // position (ROADMAP "not all of its interactable UI gets dragged along") --
+                    // otherwise the offset-marker overlay (anchor/vanishing_point/concentric_offset,
+                    // computed FROM these args in SmartShapeForm's offsetMarkers memo) doesn't
+                    // follow a plain body drag, and reopening the shape's props snaps the geometry
+                    // straight back to the stale pre-drag anchor the next time SmartShapeForm
+                    // resolves args -> preview. A body drag is a pure rigid translation (same
+                    // transformRings(..., ([x,y]) => [x+dx,y+dy]) call for every point), so any one
+                    // corresponding point pair gives the exact (dx,dy) -- no centroid needed.
+                    let oldOrigin: ShapeOriginData | undefined;
+                    let newOrigin: ShapeOriginData | undefined;
+                    if (shape.origin?.type === 'smart' && oldRings[0]?.exterior[0] && newRings[0]?.exterior[0]) {
+                        const [ox, oy] = oldRings[0].exterior[0];
+                        const [nx, ny] = newRings[0].exterior[0];
+                        const dx = nx - ox, dy = ny - oy;
+                        if (dx !== 0 || dy !== 0) {
+                            const args = shape.origin.args as Record<string, unknown>;
+                            const sizeRef = (args['radius'] ?? args['scale']) as unknown;
+                            const rOuter = typeof sizeRef === 'number' && sizeRef !== 0 ? sizeRef : 1;
+                            const oldAnchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
+                            const oldAnchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
+                            oldOrigin = shape.origin;
+                            newOrigin = { ...shape.origin, args: { ...args, anchor_x: oldAnchorX + dx / rOuter, anchor_y: oldAnchorY + dy / rOuter } };
+                            shape.origin = newOrigin;
+                        }
+                    }
+                    moves.push({ shapeId, oldRings, newRings, oldOrigin, newOrigin });
                 }
                 bodyDragOriginalRingsRef.current = {};
                 if (moves.length > 0) {
-                    cleanRedoStack();
+                    useEditorStore.getState().cleanRedoStack();
                     setShapes(prev => {
                         const updated = { ...prev };
                         const toSend: ShapeObjItem[] = [];
                         for (const { shapeId } of moves) {
                             if (shapeId in prev) {
-                                updated[shapeId] = { ...prev[shapeId] };
+                                updated[shapeId] = { ...prev[shapeId], updatedAt: new Date().toISOString() };
                                 toSend.push({ id: shapeId, shapeInstance: prev[shapeId].shapeInstance, shapeClass: prev[shapeId].shapeClass });
                             }
                         }
                         sendSvgToBackend(toSend.map(({ id }) => updated[id]));
                         return updated;
                     });
-                    pushUndoableAction({
+                    useEditorStore.getState().pushUndoableAction({
                         label: 'MOVE_SHAPES',
                         undo: () => {
                             setShapes(prev => {
                                 const next = { ...prev };
-                                for (const { shapeId, oldRings } of moves) {
+                                for (const { shapeId, oldRings, oldOrigin } of moves) {
                                     if (shapeId in next) {
                                         next[shapeId].shapeInstance.plot(oldRings);
                                         next[shapeId] = { ...next[shapeId] };
+                                        if (oldOrigin) next[shapeId].origin = oldOrigin;
                                     }
                                 }
                                 return next;
@@ -1004,10 +1060,11 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                         redo: () => {
                             setShapes(prev => {
                                 const next = { ...prev };
-                                for (const { shapeId, newRings } of moves) {
+                                for (const { shapeId, newRings, newOrigin } of moves) {
                                     if (shapeId in next) {
                                         next[shapeId].shapeInstance.plot(newRings);
                                         next[shapeId] = { ...next[shapeId] };
+                                        if (newOrigin) next[shapeId].origin = newOrigin;
                                     }
                                 }
                                 return next;
@@ -1024,7 +1081,7 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 lastCoords[1] = null;
                 // Collect moves: old rings from snapshot, new rings from current state
                 const moves: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
-                for (const [shapeId, , ptids] of selectedShapeIdsRef.current) {
+                for (const [shapeId, , ptids] of useEditorStore.getState().selectedShapeIds) {
                     if (ptids.length === 0 || !(shapeId in shapesRef.current)) continue;
                     const snap = preVertexDragSnapshotRef.current[shapeId];
                     if (!snap) continue;
@@ -1035,20 +1092,20 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                     });
                 }
                 if (moves.length > 0) {
-                    cleanRedoStack();
+                    useEditorStore.getState().cleanRedoStack();
                     setShapes(prev => {
                         const updated = { ...prev };
                         const toSend: ShapeObjItem[] = [];
                         for (const { shapeId } of moves) {
                             if (shapeId in prev) {
-                                updated[shapeId] = { ...prev[shapeId] };
+                                updated[shapeId] = { ...prev[shapeId], updatedAt: new Date().toISOString() };
                                 toSend.push({ id: shapeId, shapeInstance: prev[shapeId].shapeInstance, shapeClass: prev[shapeId].shapeClass });
                             }
                         }
                         sendSvgToBackend(toSend.map(({ id }) => updated[id]));
                         return updated;
                     });
-                    pushUndoableAction({
+                    useEditorStore.getState().pushUndoableAction({
                         label: 'MOVE_VERTICES',
                         undo: () => {
                             setShapes(prev => {

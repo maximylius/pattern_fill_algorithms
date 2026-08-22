@@ -51,7 +51,12 @@ export function useShapesLayerGroups(
             if (layer.kind !== 'shapes') continue;
             const g = groups.get(layer.id);
             if (!g) continue;
-            if (layer.color) {
+            // ROADMAP 45: 'type' priority means the shape-type default (index.css's own
+            // --default-*-color) must always win, even though this layer's own color is still
+            // stored/remembered for whenever priority switches back -- so the CSS var itself must
+            // not be set in that mode, not just left for some other mechanism to override.
+            const layerColorPriority = (layer as { colorPriority?: string }).colorPriority ?? 'individual';
+            if (layer.color && layerColorPriority !== 'type') {
                 g.node.style.setProperty('--layer-color-dumb', layer.color);
                 g.node.style.setProperty('--layer-color-smart', layer.color);
                 g.node.style.setProperty('--layer-color-chain', layer.color);

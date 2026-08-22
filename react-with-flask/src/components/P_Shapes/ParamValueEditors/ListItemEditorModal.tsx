@@ -62,17 +62,18 @@ export type ListItemEditorModalProps = {
 
 function stripRandPrefix(t: string) { return t.replace(/^Randomizer/, ''); }
 
-function initRandForType(typeName: string, randomizersData: RandomizersData, elementDefault?: number | null, elementIsInt?: boolean): RandomizerValue {
+function initRandForType(typeName: string, randomizersData: RandomizersData, elementDefault?: number | null, elementIsInt?: boolean, paramName?: string): RandomizerValue {
     const params = randomizersData[typeName] ?? [];
     const rv: RandomizerValue = { __type__: typeName };
     const hasLowHigh = params.some(pp => pp.name === 'low') && params.some(pp => pp.name === 'high');
     const roundIfInt = (v: number) => elementIsInt ? Math.round(v) : v;
+    const isRingsOrCuts = paramName === 'rings' || paramName === 'cuts';
     for (const p of params) {
         if (p.name === 'size') continue;
-        if (p.name === 'low' && hasLowHigh && elementDefault != null) {
-            rv[p.name] = roundIfInt(Math.min(elementDefault * 0.5, elementDefault));
-        } else if (p.name === 'high' && hasLowHigh && elementDefault != null) {
-            rv[p.name] = roundIfInt(Math.max(elementDefault * 0.5, elementDefault));
+        if (p.name === 'low' && hasLowHigh) {
+            rv[p.name] = isRingsOrCuts ? 0 : (elementDefault != null ? roundIfInt(Math.min(elementDefault * 0.5, elementDefault)) : (p.default ?? null));
+        } else if (p.name === 'high' && hasLowHigh) {
+            rv[p.name] = isRingsOrCuts ? 1 : (elementDefault != null ? roundIfInt(Math.max(elementDefault * 0.5, elementDefault)) : (p.default ?? null));
         } else {
             rv[p.name] = p.default ?? null;
         }
@@ -81,8 +82,11 @@ function initRandForType(typeName: string, randomizersData: RandomizersData, ele
 }
 
 /** 0.5x-1x of the element default, rounded if the element type is int; falls back to a flat
- *  [0.25, 0.75] range when no representative default is available. */
-function seqDefaultRange(elementDefault: number | null | undefined, elementIsInt?: boolean): [number, number] {
+ *  [0.25, 0.75] range when no representative default is available. `rings`/`cuts` always get a
+ *  flat [0, 1] range instead (their own values are already 0-1 fractions of radius, so a
+ *  half-of-default range doesn't make sense there). */
+function seqDefaultRange(elementDefault: number | null | undefined, elementIsInt?: boolean, paramName?: string): [number, number] {
+    if (paramName === 'rings' || paramName === 'cuts') return [0, 1];
     if (elementDefault == null) return [0.25, 0.75];
     const round = (v: number) => elementIsInt ? Math.round(v) : v;
     const lo = round(elementDefault * 0.5);
@@ -127,17 +131,17 @@ export default function ListItemEditorModal({
     const [tab, setTab] = useState<ListItemTab>(() => initialTab ?? 'seq');
 
     // ── Sequence state ───────────────────────────────────────────────────────
-    const [[defaultSeqStart, defaultSeqStop]] = useState(() => seqDefaultRange(elementDefault, elementIsInt));
+    const [[defaultSeqStart, defaultSeqStop]] = useState(() => seqDefaultRange(elementDefault, elementIsInt, paramName));
     const [seqStart, setSeqStart] = useState(defaultSeqStart);
     const [seqStop, setSeqStop] = useState(defaultSeqStop);
-    const [seqNum, setSeqNum] = useState(3);
+    const [seqNum, setSeqNum] = useState(paramName === 'rings' || paramName === 'cuts' ? 5 : 3);
 
     // ── Randomizer state ─────────────────────────────────────────────────────
     const [randValue, setRandValue] = useState<RandomizerValue | null>(() =>
         (initialValue && isRandomizerValue(initialValue))
             ? { ...initialValue as RandomizerValue }
             : (initialTab === 'rand' && randTypes.length > 0)
-                ? initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt)
+                ? initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName)
                 : null
     );
 
@@ -177,7 +181,7 @@ export default function ListItemEditorModal({
             setTab(defaultTab);
             setSeqStart(defaultSeqStart); setSeqStop(defaultSeqStop); setSeqNum(3);
             if (defaultTab === 'rand' && randTypes.length > 0) {
-                setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt));
+                setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName));
             }
             if (defaultTab === 'reactive') {
                 setReactiveValue(defaultReactiveValue(Object.keys(REACTIVE_REL_LABELS)[0]));
@@ -189,7 +193,7 @@ export default function ListItemEditorModal({
     // Auto-init randValue when switching to rand tab with nothing set
     useEffect(() => {
         if (tab === 'rand' && !randValue && randTypes.length > 0) {
-            setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt));
+            setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName));
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tab]);
@@ -411,7 +415,7 @@ export default function ListItemEditorModal({
                             <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>type</span>
                             <Form.Select size="sm"
                                 value={randValue.__type__}
-                                onChange={e => setRandValue(initRandForType(e.target.value, randomizersData, elementDefault, elementIsInt))}
+                                onChange={e => setRandValue(initRandForType(e.target.value, randomizersData, elementDefault, elementIsInt, paramName))}
                                 style={{ fontSize: '0.75rem' }}>
                                 {randTypes.map(t => (
                                     <option key={t} value={t}>{stripRandPrefix(t)}</option>

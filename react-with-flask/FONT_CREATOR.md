@@ -1,4 +1,9 @@
 # Font Creator / Font Editor — Implementation Specification
+- i just had an idea for the layout: it could be a plain empty svg and it would have grid lines sepearating each glymph from the other. and there would be a 10% padding. and rectangular boxes with the correct lines inplace and a watermark with the default alphabet letter in the background. Then we would have keybinds to move to the next glyph horizontally or vertically. on the left directly next to the glyph we would have svg buttons to 1) use the glyph from the default font, 2) import import shapes from other layers here that would then be inserted centered in the letter field or even another letter from the same field. 3) add variant 4) input field for current variant odds (default is 1). 5) a checkbox default on whether the symbol adjusts to changes in lineheight or spacings. The shapes drawn in the field shall get an id based on {unicode code}-{variantId}-{strokeId} and the id shall be counting up from zero and we want a mechanisms that consolidates them down when saving the font: i.e. if stroke 0 got deleted strokes 1 and 2 will be renamed to stroke 0 and 1. their name shall be {glyph}-{variantId}-{strokeId}. and the combined shape module shall be called {glyph}-{variantId} and have an id of {unicode code}-{variantId}.
+- then we need a section to the left side of it that can be a bit smaller s.t. you have to zoom in where you see you the same grid layout as in the larger picture and now in each case you see the current letter in all its variants (or as many variants as you not unselect) and its appended by another glyph for each cell like if our letter is "d" then first cell would be "dA" and have three sliders: one slider to control the horizontal distance between the to letters. If you want you can also set a min-max range here. And on the left and on the right you have vertical sliders telling you which of the letter moves into which vertical direction. The type will have global defaults (and take over the default spacings from its parent font).
+- a glyph we be able to include any combination of dumb shapes, smart shapes, brush lines and modules. 
+- the layout of the grid shall be the following: first column All capital letters. Second column all lower case letters. And then the remaining symbols spread in this order across the next two columns  ÄÖÜäöüß0123456789!?.,:;"'()[]{}<>_&@#$€%*+-=/|\~^
+- when using the font we would need an optional version to compress down the svg size as much as possible (By building a pipeline with: Simplify-js / Paper.js -> SVGO -> Gzip/Brotli)
 
 ## Goal
 
@@ -790,8 +795,8 @@ The main panel must contain a live text preview.
 Default text:
 
     As Beverly Carefully Designed Every Font, George Helped Identify Just Key Letters.
-    Many New Options Provided Quite Remarkable Styles To User Views, While Xavier Yearned for Zeal.
-    0123456789!?.,:;"'()[]{}<>_&@#$€%*+-=/|\~^
+    Many New Options Provided Quite Remarkable Styles To User Views, While Xavier Yearned for Zeal. ÄÖÜäöüß
+    0123456789!?.,:;"'()[]{}<>_&@#$€%*+-=/|\~^`
 
 Preserve the line breaks.
 

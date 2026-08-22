@@ -5,7 +5,7 @@ import { useEditorStore } from '../../../stores/editorStore';
 
 // Zoom bounds for the joystick-style rate slider (log-scale range: 0.01x - 100x).
 const ZOOM_MIN = 0.01;
-const ZOOM_MAX = 100;
+const ZOOM_MAX = 1000;
 // Doublings-per-second of zoom at full joystick deflection (+/-50). Exponential/multiplicative
 // scaling per frame keeps the perceived rate sensible across the whole 0.01x-100x log range.
 const JOYSTICK_MAX_DOUBLINGS_PER_SEC = 3;

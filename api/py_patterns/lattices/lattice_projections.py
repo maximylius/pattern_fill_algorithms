@@ -22,8 +22,40 @@ import numpy as np
 from typing import Literal, Union
 from shapely.geometry import Polygon, MultiPolygon
 from shapely.ops import unary_union, transform as shp_transform
+from shapely.affinity import scale as affine_scale, skew as affine_skew
 from ..interpolate_poly import remove_collinear_points_np
 GeomInput = Union[Polygon, MultiPolygon, list[Union[Polygon, MultiPolygon]]]
+
+
+def apply_lattice_transforms(polys, scale_x=1.0, scale_y=1.0, skew_x=0.0, skew_y=0.0,
+                              buffer=0.0, scale_origin='center', skew_origin='center'):
+    """ROADMAP: lattice Transform group -- adds the pieces smart shapes' own Transform section
+    has that lattices didn't (scale_x/scale_y, skew_x/skew_y, buffer), applied as a final
+    post-hoc step over the flat list of already-built cell polygons, right before each
+    generator's own return_type-specific reshaping. `rotation`/`anchor_x`/`anchor_y` stay each
+    generator's own native params -- they already pivot correctly on the lattice's own center
+    cell (rotation) or apply as a rigid final placement offset (anchor, fixed separately in
+    api.py) -- only the missing knobs are added here, sharing shapely's own 'center'/'centroid'/
+    (x,y) origin convention smart shapes' rotation_origin/scale_origin/skew_origin already use.
+    Applied per-polygon (not on a unioned whole), so buffer/scale/skew act on each cell
+    individually rather than merging touching cells into one blob."""
+    if scale_x == 1 and scale_y == 1 and skew_x == 0 and skew_y == 0 and buffer == 0:
+        return polys
+    non_empty = [p for p in polys if p is not None and not p.is_empty]
+    out = list(polys)
+    if not non_empty:
+        return out
+    if skew_x != 0 or skew_y != 0 or scale_x != 1 or scale_y != 1:
+        mp = MultiPolygon(non_empty)
+        if skew_x != 0 or skew_y != 0:
+            mp = affine_skew(mp, xs=skew_x, ys=skew_y, origin=skew_origin)
+        if scale_x != 1 or scale_y != 1:
+            mp = affine_scale(mp, xfact=scale_x, yfact=scale_y, origin=scale_origin)
+        transformed = iter(mp.geoms)
+        out = [(next(transformed) if (p is not None and not p.is_empty) else p) for p in polys]
+    if buffer != 0:
+        out = [(p.buffer(buffer) if (p is not None and not p.is_empty) else p) for p in out]
+    return out
 
 # --- 1. GLOBALE TRANSFORMATIONEN ---
 
@@ -292,7 +324,12 @@ def transform_to_cell(points, target_params, origin_params=None, preserve_rot=Fa
         # Welt -> Flach
         pts_flat = invert_warp(points, curv_orig)
         # Flach -> UV
-        vertices = origin_params[:8].reshape(-1, 2).astype(np.float64)
+        # Was hardcoded to [:8] (= exactly 4 vertices), silently truncating any origin cell with
+        # more than 4 vertices to just its first 4 -- e.g. a hexagon origin (13 params: 6 verts +
+        # curvature) lost 2 of its 6 vertices here, corrupting the encode step for every non-quad
+        # origin cell. `target_params` a few lines below already uses the correct `[:-1]` (all
+        # coords except the trailing curvature value) -- this now matches that convention.
+        vertices = origin_params[:-1].reshape(-1, 2).astype(np.float64)
 
         if len(origin_params) == 9 or proj_meth == 'homography' or proj_meth == 'auto':
             points_uv = get_uv_homography(pts_flat, vertices, preserve_rot=preserve_rot, clip=clip)
@@ -331,23 +368,37 @@ def transform_to_cell(points, target_params, origin_params=None, preserve_rot=Fa
         p_top = f[3] * (1-u)[:, None] + f[2] * u[:, None]
         p_flat = p_bot * (1-v)[:, None] + p_top * v[:, None]
     else:
-        # Radiales Mapping für n-Ecke
-        center = np.mean(f_target, axis=0)
+        # Radiales Mapping für n-Ecke -- must mirror get_uv_radial's own per-vertex angular
+        # segments exactly, not a uniform 2*pi/num_sides division. A uniform division silently
+        # assumes every vertex sits evenly spaced around the center; get_uv_radial's forward
+        # encode uses each vertex's REAL angle instead, so for any polygon that isn't perfectly
+        # regular the two diverged -- confirmed empirically (up to full-shape-scale error
+        # round-tripping an irregular quad through proj_meth='radial'). This block now uses the
+        # same a_start/a_end/diff_total/diff_pts scheme get_uv_radial uses, so encode/decode are
+        # true inverses of each other for any vertex layout.
+        f_use = f_target if preserve_rot else _normalize_order(f_target)
+        center = np.mean(f_use, axis=0)
+        f_rel = f_use - center
+        f_angles = np.arctan2(f_rel[:, 1], f_rel[:, 0])
+
         du, dv = u - 0.5, v - 0.5
         dist = np.sqrt(du**2 + dv**2) * 2
-        angle = (np.arctan2(dv, du) + 2*np.pi) % (2*np.pi)
-        
-        num_sides = len(f_target)
-        seg_size = 2 * np.pi / num_sides
-        s_idx = (angle // seg_size).astype(int)
+        angle = np.arctan2(dv, du)
 
+        num_sides = len(f_use)
         p_flat = np.zeros_like(points_uv)
         for i in range(num_sides):
-            m = (s_idx == i)
-            if not np.any(m): continue
-            alpha = (angle[m] % seg_size) / seg_size
-            edge_pt = (1-alpha)[:, None] * f_target[i] + alpha[:, None] * f_target[(i+1)%num_sides]
-            p_flat[m] = (1-dist[m])[:, None] * center + dist[m][:, None] * edge_pt
+            a_start, a_end = f_angles[i], f_angles[(i + 1) % num_sides]
+            diff_total = (a_end - a_start + np.pi) % (2 * np.pi) - np.pi
+            diff_pts = (angle - a_start + np.pi) % (2 * np.pi) - np.pi
+
+            mask = (diff_pts >= 0) & (diff_pts < diff_total + 1e-10) if diff_total > 0 else \
+                   (diff_pts <= 0) & (diff_pts > diff_total - 1e-10)
+            if not np.any(mask): continue
+
+            alpha = diff_pts[mask] / diff_total
+            edge_pt = (1 - alpha)[:, None] * f_use[i] + alpha[:, None] * f_use[(i + 1) % num_sides]
+            p_flat[mask] = (1 - dist[mask])[:, None] * center + dist[mask][:, None] * edge_pt
 
     # --- 4. FINALES WARPING (BIEGUNG) ---
     # Nutzt die vektorisierte warp_points von oben

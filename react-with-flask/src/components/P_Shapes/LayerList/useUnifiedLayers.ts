@@ -17,6 +17,17 @@ export interface ShapesLayerMeta {
   opacity: number;       // 0-1, drives the --layer-opacity CSS var (index.css already reads it
                           // everywhere, e.g. fill-opacity: calc(0.5 * var(--layer-opacity, 1)) --
                           // it was just always hardcoded to 1 with no way to actually change it)
+  /** ROADMAP 45: layer-level border/edge color, parallel to `color` (the layer's face color) --
+   *  same "r g b" format, null = no edge color set for this layer. */
+  edgeColor?: string | null;
+  /** ROADMAP 45: which of the three tiers wins for shapes in this layer -- 'individual' (default,
+   *  current/existing behavior: each shape's own styleOverride.color/edgecolor wins if set, else
+   *  falls through to this layer's color/edgeColor, else the shape-type default from index.css),
+   *  'layer' (this layer's color/edgeColor always wins regardless of any individual shape
+   *  override), or 'type' (the shape-type default from index.css always wins, ignoring both this
+   *  layer's color/edgeColor AND any individual override). Resolved in P_Shapes.tsx's
+   *  layer-color-priority effect. */
+  colorPriority?: 'individual' | 'layer' | 'type';
 }
 
 export interface ImageLayerEntry extends ImageLayer {
@@ -41,7 +52,7 @@ function makeImageLayer(name: string): ImageLayerEntry {
     kind: 'image', id: uid(), name, type: 'rgb',
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
-    opacity: 1, rotation: 0, visible: true, collapsed: false,
+    opacity: 1, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
   };
 }
 
@@ -61,7 +72,10 @@ export function useUnifiedLayers() {
   const activeLayer = layers.find(l => l.id === activeId) ?? layers[0];
   const isImageMode = activeLayer?.kind === 'image';
 
-  const allHidden = layers.length > 0 && layers.every(l => !l.visible);
+  // "Isolated" (all layers but the active one hidden) -- replaces the old plain hide-ALL toggle,
+  // which hid the active layer too and so was indistinguishable from just closing the tab; this
+  // is a genuinely useful "solo" state instead. See ROADMAP 1.10.
+  const othersHidden = layers.length > 1 && layers.every(l => (l.id === activeId ? l.visible : !l.visible));
 
   // ── Undo / Redo ────────────────────────────────────────────────────────
 
@@ -126,7 +140,7 @@ export function useUnifiedLayers() {
     return layer.id;
   }, [pushAction]);
 
-  const addImageLayer = useCallback(() => {
+  const addImageLayer = useCallback((): string => {
     const n = layersRef.current.filter(l => l.kind === 'image').length;
     const layer = makeImageLayer(`Image Layer ${n + 1}`);
     // Insert just above the topmost existing image layer
@@ -139,25 +153,42 @@ export function useUnifiedLayers() {
     });
     setActiveId(layer.id);
     pushAction({ type: 'ADD', layer });
+    return layer.id;
   }, [pushAction]);
 
   const removeLayer = useCallback((id: string) => {
-    const idx = layersRef.current.findIndex(l => l.id === id);
-    const layer = layersRef.current[idx];
-    if (!layer) return;
-    pushAction({ type: 'REMOVE', layer, index: idx });
-    if (layersRef.current.length === 1) {
-      // Keep at least one shapes layer
-      const fresh = makeShapesLayer('Shapes Layer 1');
-      setLayers([fresh]);
-      setActiveId(fresh.id);
-    } else {
-      setLayers(ls => ls.filter(l => l.id !== id));
-      if (activeId === id) {
-        const next = layersRef.current.find(l => l.id !== id);
-        if (next) setActiveId(next.id);
+    // idx/layer/next are DERIVED inside the `setLayers` functional updater, against the LIVE
+    // `ls` the updater receives, not `layersRef.current` -- that ref is only refreshed on
+    // re-render, so a caller that removes a layer in the same synchronous tick as an add/rename
+    // (e.g. openProjectFromBackend clearing the reset's placeholder layer right after adding the
+    // project's real ones, no render in between) would otherwise see a stale, pre-batch length/
+    // index and could wrongly hit the "keep at least one" branch, replacing the whole real layer
+    // list with a single fresh placeholder (confirmed live: a reopened 2-layer project collapsed
+    // to 1 layer named "Shapes Layer 1"). The derivation is written into `outcome` (outer-scoped,
+    // read right after) rather than calling pushAction/setActiveId from inside the updater itself
+    // -- React StrictMode double-invokes updater functions in dev, and those two are real side
+    // effects that must fire exactly once, not read-only derivation.
+    type Outcome = { layer: UnifiedLayer; index: number; replacedWithFresh?: UnifiedLayer; nextActiveId?: string };
+    const outcomeRef: { current: Outcome | null } = { current: null };
+    setLayers(ls => {
+      const idx = ls.findIndex(l => l.id === id);
+      const layer = ls[idx];
+      if (!layer) return ls;
+      if (ls.length === 1) {
+        // Keep at least one shapes layer
+        const fresh = makeShapesLayer('Shapes Layer 1');
+        outcomeRef.current = { layer, index: idx, replacedWithFresh: fresh };
+        return [fresh];
       }
-    }
+      const next = ls.filter(l => l.id !== id);
+      outcomeRef.current = { layer, index: idx, nextActiveId: activeId === id ? next.find(l => l.id !== id)?.id : undefined };
+      return next;
+    });
+    const outcome = outcomeRef.current;
+    if (!outcome) return;
+    pushAction({ type: 'REMOVE', layer: outcome.layer, index: outcome.index });
+    if (outcome.replacedWithFresh) setActiveId(outcome.replacedWithFresh.id);
+    else if (outcome.nextActiveId) setActiveId(outcome.nextActiveId);
   }, [activeId, pushAction]);
 
   const duplicateLayer = useCallback((id: string) => {
@@ -179,11 +210,21 @@ export function useUnifiedLayers() {
   }, [pushAction]);
 
   const updateLayerProps = useCallback((id: string, props: Partial<UnifiedLayer>) => {
+    // Reads layersRef.current only for the undo-action's "prev" snapshot -- that ref is a plain
+    // `layersRef.current = layers` mirror updated on RE-RENDER, so a caller that adds a layer and
+    // immediately updates its props in the same synchronous tick (e.g. openProjectFromBackend's
+    // uniAddShapesLayer() -> uniUpdateLayerProps() pair, with no render in between) sees a STALE
+    // ref that doesn't have the just-added layer yet. Previously this bailed out entirely
+    // (`if (!prev) return`), silently dropping the update -- confirmed live: a reopened project's
+    // layer kept its auto-generated "Shapes Layer N" name instead of the saved one. The actual
+    // state write below goes through the `setLayers` functional updater, which always sees the
+    // live `ls`, so only the undo-snapshot needs the fallback, not the update itself.
     const prev = layersRef.current.find(l => l.id === id);
-    if (!prev) return;
     const prevSlice: Partial<UnifiedLayer> = {};
-    for (const k of Object.keys(props) as (keyof UnifiedLayer)[]) {
-      (prevSlice as Record<string, unknown>)[k] = prev[k as keyof typeof prev];
+    if (prev) {
+      for (const k of Object.keys(props) as (keyof UnifiedLayer)[]) {
+        (prevSlice as Record<string, unknown>)[k] = prev[k as keyof typeof prev];
+      }
     }
     setLayers(ls => ls.map(l => l.id === id ? { ...l, ...props } as UnifiedLayer : l));
     pushAction({ type: 'UPDATE', layerId: id, prev: prevSlice, next: props });
@@ -191,9 +232,10 @@ export function useUnifiedLayers() {
 
   const toggleAllVisibility = useCallback(() => {
     const all = layersRef.current;
-    const newVisible = !all.every(l => !l.visible);
-    setLayers(ls => ls.map(l => ({ ...l, visible: newVisible }) as UnifiedLayer));
-  }, []);
+    if (all.length <= 1) return;
+    const isolated = all.every(l => (l.id === activeId ? l.visible : !l.visible));
+    setLayers(ls => ls.map(l => ({ ...l, visible: isolated ? true : l.id === activeId }) as UnifiedLayer));
+  }, [activeId]);
 
   // ── Image layer operations ─────────────────────────────────────────────
 
@@ -248,14 +290,40 @@ export function useUnifiedLayers() {
     pushAction({ type: 'APPLY_FILTER', layerId: activeId, prevPx, prevUrl, nextPx, nextUrl });
   }, [activeId, pushAction]);
 
-  const exportLayer = useCallback((layer: UnifiedLayer, format: 'png' | 'jpg') => {
+  const exportLayer = useCallback(async (layer: UnifiedLayer, format: 'png' | 'jpg', fileName?: string) => {
     if (layer.kind !== 'image' || !layer.pixels) return;
     const c = document.createElement('canvas');
     c.width = layer.pixels.width; c.height = layer.pixels.height;
     c.getContext('2d')!.putImageData(layer.pixels, 0, 0);
+    const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
+    const name = `${(fileName || layer.name).replace(/\s+/g, '_')}.${format}`;
+
+    // ROADMAP 1.1 "Save As" -- prefer the File System Access API's native save dialog (lets the
+    // user actually pick a folder, not just always land in Downloads), falling back to a plain
+    // <a download> link on browsers that don't support it (Firefox/Safari as of this writing).
+    const picker = (window as unknown as {
+      showSaveFilePicker?: (opts: unknown) => Promise<{ createWritable: () => Promise<{ write: (b: Blob) => Promise<void>; close: () => Promise<void> }> }>
+    }).showSaveFilePicker;
+    if (picker) {
+      try {
+        const handle = await picker({
+          suggestedName: name,
+          types: [{ description: format.toUpperCase(), accept: { [mime]: [`.${format}`] } }],
+        });
+        const blob: Blob = await new Promise(resolve => c.toBlob(b => resolve(b!), mime, 0.95));
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return;
+      } catch (err) {
+        // AbortError = user cancelled the picker -- not a failure, just don't fall through to
+        // the download-link path (which would otherwise save anyway despite the cancel).
+        if ((err as { name?: string })?.name === 'AbortError') return;
+      }
+    }
     const a = document.createElement('a');
-    a.href = c.toDataURL(format === 'jpg' ? 'image/jpeg' : 'image/png', 0.95);
-    a.download = `${layer.name.replace(/\s+/g, '_')}.${format}`;
+    a.href = c.toDataURL(mime, 0.95);
+    a.download = name;
     a.click();
   }, []);
 
@@ -324,7 +392,7 @@ export function useUnifiedLayers() {
     activeLayer,
     activeImageLayer,
     isImageMode,
-    allHidden,
+    othersHidden,
     undoStack,
     redoStack,
     setActive,

@@ -11,7 +11,7 @@ from numpy import empty, array, clip
 import numpy as np
 from ..models.randomizer import resolveRandomizer
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
-from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress
+from .lattice_projections import warp_points, rotate_points, transform_to_cell, permute_lattice_vertices, get_shading_progress, apply_lattice_transforms
 from typing import Annotated, List, Tuple, Union, Literal, Optional
 from annotated_types import Gt, Ge, Interval
 import numpy as np
@@ -94,7 +94,8 @@ def create_octa_sq_lattice(
     progress: Annotated[List[float], Interval(ge=0, le=1), "Per-cell fill/reveal progress, cycled across cells"] = [1.0],
     scale: Annotated[float, Gt(0), "Base scale of the cells"] = 1000.0,
     aspect_ratio: Annotated[float, Gt(0), "Aspect ratio of the cells"] = 1.0,
-    rotation: Annotated[float, "Global rotation in degrees"] = 0.0,
+    rotation: Annotated[float, "Rigid rotation of the whole lattice in degrees, around the center of its center cell"] = 0.0,
+    cell_rotations: Annotated[List[float], "Per-cell rotation in degrees, around each cell's own center, cycled across cells like progress"] = [0.0],
     curvature: Annotated[float, "Global projection curvature"] = 0.0,
     auto_curvature: Annotated[bool, "Calculate curvature from width"] = False,
     shading_widths: Annotated[Tuple[float, float], "Min/max shading width range"] = (1.0, 0.7),
@@ -105,6 +106,13 @@ def create_octa_sq_lattice(
     shading_radial: Annotated[bool, "Apply radial shading"] = False,
     anchor_x: Annotated[float, "Rigid whole-lattice offset x"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-lattice offset y"] = 0.,
+    scale_x: Annotated[float, "Post-hoc horizontal scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    scale_y: Annotated[float, "Post-hoc vertical scale of the whole lattice (Transform group, applied after generation)"] = 1.0,
+    skew_x: Annotated[float, "Post-hoc skew angle along x (Transform group, applied after generation)"] = 0.0,
+    skew_y: Annotated[float, "Post-hoc skew angle along y (Transform group, applied after generation)"] = 0.0,
+    buffer: Annotated[float, "Per-cell outline buffer distance, positive grows/negative shrinks (Transform group)"] = 0.0,
+    scale_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for scale_x/scale_y ('center', 'centroid', or (x,y))"] = 'center',
+    skew_origin: Annotated[Union[str, Tuple[float, float]], "Pivot for skew_x/skew_y ('center', 'centroid', or (x,y))"] = 'center',
     seed: Annotated[Optional[int], "Set the random seed"] = None,
     return_type: Annotated[Literal['list', 'array', 'MultiPolygon'], "Output format"] = 'MultiPolygon',
     plot: Annotated[bool, "Show a debug matplotlib plot of the result"] = False,
@@ -171,13 +179,31 @@ def create_octa_sq_lattice(
     # Track 5.2: Build Squares Matrix -> shape: (nrows, ncols, 4, 2)
     squares = centers_q[..., np.newaxis, :] + (q_off[np.newaxis, np.newaxis, ...] * total_scale_factor)
 
-    # Global rotation mapping rule
+    # Per-cell rotation around each cell's own center (restores the old "spin in place"
+    # behavior as an explicit, opt-in feature) -- octagon rotates around its own center_o,
+    # square around its own center_q, both from the same per-cell angle.
+    cell_rotations_arr = cycle_list(cell_rotations, nrows * ncols, np.array).reshape(nrows, ncols)
+    if np.any(cell_rotations_arr != 0):
+        theta_cell = np.radians(cell_rotations_arr)[..., None]
+        rel_o = octas - centers_o[..., np.newaxis, :]
+        rel_o_c = (rel_o[..., 0] + 1j * rel_o[..., 1]) * np.exp(1j * theta_cell)
+        octas = centers_o[..., np.newaxis, :] + np.stack([rel_o_c.real, rel_o_c.imag], axis=-1)
+        rel_q = squares - centers_q[..., np.newaxis, :]
+        rel_q_c = (rel_q[..., 0] + 1j * rel_q[..., 1]) * np.exp(1j * theta_cell)
+        squares = centers_q[..., np.newaxis, :] + np.stack([rel_q_c.real, rel_q_c.imag], axis=-1)
+
+    # Global rotation mapping rule -- pivots around the center of the lattice's own CENTER
+    # CELL (not the overall bbox; ROADMAP: rotation must spin the whole lattice as one rigid
+    # body while keeping that one cell in place -- the old per-cell-spin behavior is still
+    # available, explicitly, as `cell_rotations` above).
     if abs(rotation) > 1e-6:
         theta = np.radians(rotation)
         rot_m = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
-        
-        octas = (octas - centers_o[..., np.newaxis, :]) @ rot_m.T + centers_o[..., np.newaxis, :]
-        squares = (squares - centers_q[..., np.newaxis, :]) @ rot_m.T + centers_q[..., np.newaxis, :]
+
+        r_c, c_c = nrows // 2, ncols // 2
+        lattice_pivot = (centers_o[r_c, c_c] + centers_q[r_c, c_c]) / 2
+        octas = (octas - lattice_pivot) @ rot_m.T + lattice_pivot
+        squares = (squares - lattice_pivot) @ rot_m.T + lattice_pivot
 
     # Global projection curvature warping rule -- must actually go through warp_points (bends a
     # flat strip into a circular arc). The previous inline formula (theta = atan2(y,x) +
@@ -210,6 +236,8 @@ def create_octa_sq_lattice(
     for idx in range(nrows * ncols):
         polys.append(polys_octas_list[idx])
         polys.append(polys_squares_list[idx])
+
+    polys = apply_lattice_transforms(polys, scale_x, scale_y, skew_x, skew_y, buffer, scale_origin, skew_origin)
 
     # 7. VISUALIZATION AND PREVIEW RENDERING
     if plot:

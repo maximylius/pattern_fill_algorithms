@@ -5,6 +5,7 @@ import type { ShapeOriginData, ShapeModuleData } from '../../../types';
 import { isReactiveValue, type ReactiveValue } from '../../../reactiveHelpers';
 import { perfFetch } from '../../../utils/perf';
 import { extractApiErrorMessage } from '../../../utils/apiError';
+import { useDebouncedFetch } from '../ParamValueEditors/useDebouncedFetch';
 
 /** One entry in the shapes dict sent to /api/create-pattern */
 export type PatternShapeEntry =
@@ -47,22 +48,27 @@ export interface CreatePatternParams {
     output_layer_assignment: OutputLayerAssignment;
     /** Global RNG seed. null = unique realizations per run/cell. */
     seed: number | null;
-    /** Mirror the face element left-right in every other row/column for an alternating look. */
-    alternate: boolean;
-    /** Which axis `alternate` counts parity on. */
-    alternate_axis: 'rows' | 'columns';
-    /** Wallpaper-group-based repetition mode (see WALLPAPER_GROUPS below). Only a subset of
-     *  the 17 groups is actually implemented server-side (PatternModule._group_transform_for_cell)
-     *  — everything else falls back to 'p1' (no-op) rather than faking a transform. */
+    /** Wallpaper-group-based repetition mode (see WALLPAPER_GROUPS below). All 17 groups are
+     *  implemented server-side (PatternModule._group_transform_for_cell) as practical per-cell
+     *  stand-ins. The old standalone "Alternate" checkbox (mirror left-right on row/column
+     *  parity) was removed — that behavior is just 'pm' (or a custom per-cell override), so a
+     *  separate toggle for it was redundant with the wallpaper-group picker itself. */
     repetition_group: WallpaperGroupId;
     /** For repetition_group='custom' — per-cell rotation/reflection overrides, keyed by cell
-     *  index (stringified) or "row,col". */
-    custom_transforms: Record<string, { rotation: number; reflect: boolean }>;
+     *  index (stringified) or "row,col". `reflect_angle` is the actual mirror-axis angle in
+     *  degrees (not a bool at a hardcoded 90°) — null/absent means no reflection. Both rotation
+     *  and reflection always pivot on the cell's own center (UV (0.5, 0.5)), never the shape's
+     *  own centroid — see PatternModule._apply_group_transform's `origin=(0.5, 0.5)`. */
+    custom_transforms: Record<string, { rotation: number; reflect_angle: number | null }>;
+    /** ROADMAP "Background Element": default ON -- shapes this pattern run inserts get
+     *  `isBackground: true` (non-interactable on the canvas), matching how a lattice fill is
+     *  normally meant to sit behind the shapes you actually work with. */
+    insert_as_background: boolean;
 }
 
 /** Underlying symmetry-lattice class a wallpaper group requires — coarse-grained (5 of the
- *  standard 2D crystal systems), used only to grey out groups that don't apply to the picked
- *  lattice. 'any' groups (p1, p2) work regardless of the lattice's underlying shape. */
+ *  standard 2D crystal systems), used to filter which groups apply to the picked lattice.
+ *  'any' groups (p1, p2, custom) work regardless of the lattice's underlying shape. */
 export type LatticeSymmetryType = 'rectangular' | 'square' | 'hexagonal' | 'rhombic' | 'other';
 
 export type WallpaperGroupId =
@@ -72,37 +78,42 @@ export type WallpaperGroupId =
 interface WallpaperGroupMeta {
     id: WallpaperGroupId;
     label: string;
-    /** Which of the 5 underlying lattice shapes this group requires; 'any' = works everywhere. */
-    underlying: LatticeSymmetryType | 'any';
-    /** True if PatternModule actually implements this group's transform today. */
-    implemented: boolean;
+    /** Every lattice type this group is valid on (not just its "most general" one) — e.g. pm
+     *  works on both rectangular AND square lattices, since a square is a special case of a
+     *  rectangle. 'any' = works on every lattice type regardless. Sourced from your own pasted
+     *  compatibility table (group → necessary symmetry elements → primary lattice → ALL
+     *  compatible lattices) rather than each group's single "most general" lattice, which
+     *  under-included the broader-but-still-valid combinations. */
+    underlying: (LatticeSymmetryType | 'any')[];
     hint: string;
 }
 
 /** The 17 wallpaper groups (IUC notation) as a picklist for "Repetition Pattern", plus the
- *  'custom' per-cell-override option. Only p1/p2/pm are implemented server-side as of this pass
- *  (see CHANGELOG) — the rest are listed (so the full picture is visible / not hidden) but
- *  disabled in the dropdown with a "(not yet implemented)" suffix rather than silently aliasing
- *  to p1's no-op behavior. */
+ *  'custom' per-cell-override option. All 17 are implemented server-side (`PatternModule.
+ *  _group_transform_for_cell`) as practical per-cell stand-ins — not full crystallographic
+ *  orbifold constructions (a rectangular row/col grid can only approximate true rotation-center
+ *  placement for the hexagonal-only groups, and "centered" cm/cmm get a half-cell-offset
+ *  approximation rather than a real centered lattice model) — see that function's own docstring
+ *  for exactly how each group is built. */
 const WALLPAPER_GROUPS: WallpaperGroupMeta[] = [
-    { id: 'p1',   label: 'p1 — translations only',                         underlying: 'any',         implemented: true,  hint: 'No rotation/reflection — the plain default repetition (translations only).' },
-    { id: 'p2',   label: 'p2 — 180° rotations',                            underlying: 'any',         implemented: true,  hint: 'Every other cell (checkerboard parity of row+col) is rotated 180°.' },
-    { id: 'pm',   label: 'pm — parallel reflections',                      underlying: 'rectangular', implemented: true,  hint: 'Mirror reflection alternating by column parity.' },
-    { id: 'pg',   label: 'pg — glide reflections',                         underlying: 'rectangular', implemented: false, hint: 'Not yet implemented — needs a sub-cell translation offset in addition to reflection.' },
-    { id: 'cm',   label: 'cm — reflections + glide (centered)',            underlying: 'rhombic', implemented: false, hint: 'Not yet implemented — needs a centered/rhombic lattice model.' },
-    { id: 'pmm',  label: 'pmm — perpendicular reflections',                underlying: 'rectangular', implemented: false, hint: 'Not yet implemented.' },
-    { id: 'pmg',  label: 'pmg — reflections + perpendicular glide + 180°', underlying: 'rectangular', implemented: false, hint: 'Not yet implemented.' },
-    { id: 'pgg',  label: 'pgg — perpendicular glide reflections + 180°',   underlying: 'rectangular', implemented: false, hint: 'Not yet implemented.' },
-    { id: 'cmm',  label: 'cmm — perpendicular reflections + 180° (centered)', underlying: 'rhombic', implemented: false, hint: 'Not yet implemented.' },
-    { id: 'p4',   label: 'p4 — 90° rotations',                             underlying: 'square',      implemented: false, hint: 'Not yet implemented.' },
-    { id: 'p4m',  label: 'p4m — 90° rotations + reflections at 45°',       underlying: 'square',      implemented: false, hint: 'Not yet implemented.' },
-    { id: 'p4g',  label: 'p4g — 90° rotations + reflections + glide',      underlying: 'square',      implemented: false, hint: 'Not yet implemented.' },
-    { id: 'p3',   label: 'p3 — 120° rotations',                            underlying: 'hexagonal',   implemented: false, hint: 'Not yet implemented — needs genuine hexagonal-lattice rotation-center math.' },
-    { id: 'p3m1', label: 'p3m1 — 120° rotations + reflections (all centers)', underlying: 'hexagonal', implemented: false, hint: 'Not yet implemented.' },
-    { id: 'p31m', label: 'p31m — 120° rotations + reflections (not all centers)', underlying: 'hexagonal', implemented: false, hint: 'Not yet implemented.' },
-    { id: 'p6',   label: 'p6 — 60° rotations',                             underlying: 'hexagonal',   implemented: false, hint: 'Not yet implemented.' },
-    { id: 'p6m',  label: 'p6m — 60° rotations + reflections at 30°',       underlying: 'hexagonal',   implemented: false, hint: 'Not yet implemented.' },
-    { id: 'custom', label: 'Custom — per-cell rotation/reflection override', underlying: 'any', implemented: true, hint: 'Pick a reference cell (e.g. "#1") and add a per-cell rotation (deg) + reflect override.' },
+    { id: 'p1',   label: 'p1 — translations only',                         underlying: ['any'],                                    hint: 'No rotation/reflection — the plain default repetition (translations only).' },
+    { id: 'p2',   label: 'p2 — 180° rotations',                            underlying: ['any'],                                    hint: 'Every other cell (checkerboard parity of row+col) is rotated 180°.' },
+    { id: 'pm',   label: 'pm — parallel reflections',                      underlying: ['rectangular', 'square'],                  hint: 'Mirror reflection alternating by column parity.' },
+    { id: 'pg',   label: 'pg — glide reflections',                         underlying: ['rectangular', 'square'],                  hint: 'Like pm, but the mirror slides half a cell along its own axis (a glide, not a plain reflection).' },
+    { id: 'cm',   label: 'cm — reflections + glide (centered)',            underlying: ['rhombic', 'square', 'hexagonal'],         hint: 'Like pm, plus a half-cell horizontal offset on alternating rows (approximates a centered lattice).' },
+    { id: 'pmm',  label: 'pmm — perpendicular reflections',                underlying: ['rectangular', 'square'],                  hint: 'Two independent perpendicular mirrors (row parity × column parity); both-on composes into a 180° rotation.' },
+    { id: 'pmg',  label: 'pmg — reflections + perpendicular glide + 180°', underlying: ['rectangular', 'square'],                  hint: 'One 180° rotation axis (row parity) plus one independent glide-mirror (column parity).' },
+    { id: 'pgg',  label: 'pgg — perpendicular glide reflections + 180°',   underlying: ['rectangular', 'square'],                  hint: '180° rotation (row+col parity) plus a glide — no plain mirror lines, only glides.' },
+    { id: 'cmm',  label: 'cmm — perpendicular reflections + 180° (centered)', underlying: ['rhombic', 'square', 'hexagonal'],      hint: "pmm's perpendicular-mirror combination plus cm's centering offset." },
+    { id: 'p4',   label: 'p4 — 90° rotations',                             underlying: ['square'],                                 hint: 'Four rotation states (0/90/180/270°) from (row%2, col%2) — no mirrors.' },
+    { id: 'p4m',  label: 'p4m — 90° rotations + reflections at 45°',       underlying: ['square'],                                 hint: "p4's four rotation states plus a plain mirror (column parity)." },
+    { id: 'p4g',  label: 'p4g — 90° rotations + reflections + glide',      underlying: ['square'],                                 hint: "p4's four rotation states plus a glide mirror (column parity) instead of a plain one." },
+    { id: 'p3',   label: 'p3 — 120° rotations',                            underlying: ['hexagonal'],                              hint: 'Three rotation states (0/120/240°) from (row + 2×col) mod 3.' },
+    { id: 'p3m1', label: 'p3m1 — 120° rotations + reflections (all centers)', underlying: ['hexagonal'],                           hint: "p3's rotation plus a mirror on column parity." },
+    { id: 'p31m', label: 'p31m — 120° rotations + reflections (not all centers)', underlying: ['hexagonal'],                       hint: "p3's rotation plus a mirror on row parity (distinguishes it from p3m1)." },
+    { id: 'p6',   label: 'p6 — 60° rotations',                             underlying: ['hexagonal'],                              hint: 'Six rotation states (0/60/.../300°) from (row+col) mod 6.' },
+    { id: 'p6m',  label: 'p6m — 60° rotations + reflections at 30°',       underlying: ['hexagonal'],                              hint: "p6's rotation plus a mirror on column parity." },
+    { id: 'custom', label: 'Custom — per-cell rotation/reflection override', underlying: ['any'], hint: 'Pick a reference cell (e.g. "#1") and add a per-cell rotation (deg) + reflection axis angle override.' },
 ];
 
 export interface ShapeLayerOption {
@@ -217,6 +228,72 @@ function findIndexReactiveValuesInOrigin(origin: ShapeOriginData | undefined, ou
     return out;
 }
 
+/** Same walk as findIndexReactiveValues, but collecting rel === 'coords' values instead --
+ *  scoped to geo_ref === 'cell' only (Shape Itself/'self' is left unhelped for now, per your own
+ *  answer: "Shape Layer/Shape Itself can stay unhelped"). */
+function findCoordsReactiveValues(value: unknown, out: ReactiveValue[] = []): ReactiveValue[] {
+    if (value == null) return out;
+    if (isReactiveValue(value)) {
+        if (value.rel === 'coords' && ((value.geo_ref as string) ?? 'cell') === 'cell') out.push(value);
+        return out;
+    }
+    if (Array.isArray(value)) {
+        for (const v of value) findCoordsReactiveValues(v, out);
+        return out;
+    }
+    if (typeof value === 'object') {
+        for (const v of Object.values(value as Record<string, unknown>)) findCoordsReactiveValues(v, out);
+    }
+    return out;
+}
+
+function findCoordsReactiveValuesInOrigin(origin: ShapeOriginData | undefined, out: ReactiveValue[] = []): ReactiveValue[] {
+    if (!origin) return out;
+    if (origin.type === 'smart') {
+        findCoordsReactiveValues(origin.args, out);
+    } else if (origin.type === 'module') {
+        const walkModule = (m: ShapeModuleData | string | undefined) => {
+            if (!m || typeof m === 'string') return;
+            findCoordsReactiveValues(m.args, out);
+            findCoordsReactiveValues(m.kwargs, out);
+            if (m.shape && typeof m.shape !== 'string') walkModule(m.shape);
+        };
+        walkModule(origin.module);
+    }
+    return out;
+}
+
+/** Combined x/y bounding box across every raw-geometry ('geom') face element currently in the
+ *  pattern -- smart/module face elements (origin-only, no pre-built geometry client-side) can't
+ *  contribute without an actual build, so they're skipped, same "not attempted" honesty as the
+ *  geo_ref==='self' skip above. Returns null if no geom-bearing entry is present. */
+function faceElementGeomBounds(repetition: string[], shapesData: Record<string, PatternShapeEntry>): { minX: number; maxX: number; minY: number; maxY: number } | null {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    let found = false;
+    for (const id of repetition) {
+        const entry = shapesData[id];
+        if (!entry || !('geom' in entry)) continue;
+        // PatternShapeEntry's `geom: number[][][]` understates its own nesting by one level (see
+        // its construction in P_Shapes.tsx's shapesDataForPattern, which forces the same gap via
+        // `as unknown as number[][][]`) -- the real runtime shape is parts -> rings -> points ->
+        // [x,y], one level deeper. Re-asserting the precise type here rather than looping against
+        // the understated one, which would iterate individual numbers instead of point pairs.
+        const parts = entry.geom as unknown as number[][][][];
+        for (const part of parts) {
+            for (const ring of part) {
+                for (const [x, y] of ring) {
+                    found = true;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+    }
+    return found ? { minX, maxX, minY, maxY } : null;
+}
+
 /** row/col dimensions available for the picked lattice, from its own cell_positions metadata. */
 function latticeDims(cellPositions: [number, number, number][] | undefined): { nrows: number; ncols: number } | null {
     if (!cellPositions || cellPositions.length === 0) return null;
@@ -299,6 +376,10 @@ export default function CreatePatternPanel({
     const [splitMultipolygons, setSplitMultipolygons] = useState<boolean>(() =>
         (lsGetCP().splitMultipolygons as boolean) ?? true
     );
+    // ROADMAP "Background Element": default ON.
+    const [insertAsBackground, setInsertAsBackground] = useState<boolean>(() =>
+        (lsGetCP().insertAsBackground as boolean) ?? true
+    );
     const [assigningRule, setAssigningRule] = useState<AssigningRule>(() =>
         (lsGetCP().assigningRule as AssigningRule) ?? 'none'
     );
@@ -322,24 +403,41 @@ export default function CreatePatternPanel({
         const sv = lsGetCP().seed;
         return (typeof sv === 'number') ? sv : null;
     });
-    const [alternate, setAlternate] = useState<boolean>(() =>
-        (lsGetCP().alternate as boolean) ?? false
-    );
-    const [alternateAxis, setAlternateAxis] = useState<'rows' | 'columns'>(() =>
-        (lsGetCP().alternateAxis as 'rows' | 'columns') ?? 'rows'
-    );
     const [repetitionGroup, setRepetitionGroup] = useState<WallpaperGroupId>(() =>
         (lsGetCP().repetitionGroup as WallpaperGroupId) ?? 'p1'
     );
+    // The "Repetition Pattern" dropdown now only lists groups valid for the picked lattice's
+    // underlying shape (filtered, not just disabled -- see that section's own comment) -- if the
+    // user picks a different lattice and the currently-selected group is no longer in that
+    // filtered list, fall back to 'p1' (always valid/implemented) rather than leaving a stale
+    // selection state the dropdown itself can no longer render as a matching option.
+    useEffect(() => {
+        const symType = getLatticeSymmetryType?.(lattice);
+        const meta = WALLPAPER_GROUPS.find(g => g.id === repetitionGroup);
+        const stillApplies = meta && (meta.underlying.includes('any') || !symType || meta.underlying.includes(symType));
+        if (!stillApplies) setRepetitionGroup('p1');
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-check when the lattice
+    // selection itself changes, not on every repetitionGroup change (which would fight the
+    // user's own selection: this effect exists purely to react to symType changing out from
+    // under an already-made choice, not to re-validate on every render).
+    }, [lattice]);
     /** Custom per-cell overrides, keyed by cell ref string ("#<index>" or "row,col") typed by
      *  the user -- deliberately a lightweight list editor rather than reusing the full
      *  bind-to-cell pick-mode UI (that infrastructure targets picking a *shape* to bind an
      *  input to; here we need to reference an already-placed lattice *cell index*, which
      *  latticeCellPositionsByShapeIdRef/cell_positions already expose via the same "#1"-style
      *  labeling used elsewhere in this panel's reactive-input hints). */
-    const [customTransforms, setCustomTransforms] = useState<Array<{ cellRef: string; rotation: number; reflect: boolean }>>(() => {
+    const [customTransforms, setCustomTransforms] = useState<Array<{ cellRef: string; rotation: number; reflectAngle: number | null }>>(() => {
         const sv = lsGetCP().customTransforms;
-        return Array.isArray(sv) ? sv as Array<{ cellRef: string; rotation: number; reflect: boolean }> : [];
+        if (!Array.isArray(sv)) return [];
+        // Migrate old saved shape ({reflect: boolean}, fixed 90°) to the new
+        // ({reflectAngle: number | null}) shape -- preserves old "reflect: true" entries as a
+        // 90° axis (the old hardcoded value) rather than silently dropping the reflection.
+        return (sv as Array<{ cellRef: string; rotation: number; reflect?: boolean; reflectAngle?: number | null }>).map(t => ({
+            cellRef: t.cellRef,
+            rotation: t.rotation,
+            reflectAngle: t.reflectAngle !== undefined ? t.reflectAngle : (t.reflect ? 90 : null),
+        }));
     });
     const [previewing, setPreviewing] = useState(false);
     /** Surfaces a failed auto-preview request the same way a failed "Create Pattern" run does —
@@ -348,159 +446,118 @@ export default function CreatePatternPanel({
     const [previewError, setPreviewError] = useState<string | null>(null);
     const [rerollNonce, setRerollNonce] = useState(0);
     const suppressPreviewRef = useRef(false);
-    const previewAbortRef = useRef<AbortController | null>(null);
-    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const debouncedFetch = useDebouncedFetch<number[][][][]>();
 
     // Persist form state to localStorage
     useEffect(() => {
         localStorage.setItem(CP_KEY, JSON.stringify({
             lattice, repetition, proj_meth, outputLayers,
             splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId,
-            tileSize, colorAggregation, penaltyExponent, seed, alternate, alternateAxis,
-            repetitionGroup, customTransforms,
+            tileSize, colorAggregation, penaltyExponent, seed,
+            repetitionGroup, customTransforms, insertAsBackground,
         }));
-    }, [lattice, repetition, proj_meth, outputLayers, splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId, tileSize, colorAggregation, penaltyExponent, seed, alternate, alternateAxis, repetitionGroup, customTransforms]);
+    }, [lattice, repetition, proj_meth, outputLayers, splitMultipolygons, assigningRule, fitBgColor, fitImageLayerId, tileSize, colorAggregation, penaltyExponent, seed, repetitionGroup, customTransforms, insertAsBackground]);
 
-    /** {cellRef: {rotation, reflect}} sent to the backend for repetition_group='custom'. */
-    const buildCustomTransformsPayload = useCallback((): Record<string, { rotation: number; reflect: boolean }> => {
-        const out: Record<string, { rotation: number; reflect: boolean }> = {};
+    /** {cellRef: {rotation, reflect_angle}} sent to the backend for repetition_group='custom'. */
+    const buildCustomTransformsPayload = useCallback((): Record<string, { rotation: number; reflect_angle: number | null }> => {
+        const out: Record<string, { rotation: number; reflect_angle: number | null }> = {};
         for (const t of customTransforms) {
             const ref = t.cellRef.trim().replace(/^#/, '');
             if (!ref) continue;
-            out[ref] = { rotation: Number(t.rotation) || 0, reflect: !!t.reflect };
+            out[ref] = { rotation: Number(t.rotation) || 0, reflect_angle: t.reflectAngle };
         }
         return out;
     }, [customTransforms]);
-    /** Key (JSON body string) of the last successfully completed preview */
-    const lastCacheKeyRef = useRef<string | null>(null);
-    /** Polygons from the last successfully completed preview */
-    const lastResultRef = useRef<number[][][][] | null>(null);
-    /** Currently in-flight request, so identical concurrent triggers can share it */
-    const inFlightRef = useRef<{ key: string; promise: Promise<number[][][][] | null> } | null>(null);
 
     // Debounced live preview whenever params change
     useEffect(() => {
         if (!onPreviewUpdate) return;
-
-        if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(async () => {
-            // If preview was frozen after a run (and nothing meaningful changed), show cached result
-            if (suppressPreviewRef.current) {
-                suppressPreviewRef.current = false;
-                if (lastResultRef.current !== null) onPreviewUpdate(lastResultRef.current);
-                return;
-            }
-
-            if (lattice === BACKGROUND_LATTICE || lattice === '' || repetition.length === 0) {
-                onPreviewUpdate(null);
-                lastCacheKeyRef.current = null;
-                lastResultRef.current = null;
-                setPreviewError(null);
-                return;
-            }
-
-            // Build the API body (no nonce — backend ignores it anyway, but keep clean)
-            const body = {
-                lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData,
-                alternate, alternate_axis: alternateAxis,
-                repetition_group: repetitionGroup,
-                custom_transforms: repetitionGroup === 'custom' ? buildCustomTransformsPayload() : undefined,
-                cell_positions: (alternate || repetitionGroup !== 'p1') ? getLatticeCellPositions?.(lattice) : undefined,
-            };
-            // Cache key includes nonce so Re-roll always busts it
-            let key: string;
-            try {
-                key = JSON.stringify({ ...body, rerollNonce });
-            } catch {
-                key = '';
-            }
-
-            // ── Cache hit: params unchanged since last completed request ──────────
-            if (key && key === lastCacheKeyRef.current) {
-                onPreviewUpdate(lastResultRef.current);
-                return;
-            }
-
-            // ── In-flight deduplication: same request already running ─────────────
-            if (key && inFlightRef.current?.key === key) {
-                setPreviewing(true);
-                try {
-                    onPreviewUpdate(await inFlightRef.current.promise);
-                } catch { /* aborted / network */ } finally {
-                    setPreviewing(false);
-                }
-                return;
-            }
-
-            // ── New request ───────────────────────────────────────────────────────
-            previewAbortRef.current?.abort();
-            const ctrl = new AbortController();
-            previewAbortRef.current = ctrl;
-
-            const promise: Promise<number[][][][] | null> = perfFetch('create-pattern', '/api/create-pattern', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                signal: ctrl.signal,
-                body: JSON.stringify(body),
-            }).then(async res => {
-                if (!res.ok) {
-                    // Previously discarded entirely — a backend failure looked identical to "no
-                    // preview yet", with no indication anything had gone wrong. Use the same
-                    // extractApiErrorMessage() JSON/HTML/traceback fallback chain SmartShapeForm.tsx
-                    // and ChainModulesPanel.tsx use, instead of only reading `data.error`.
-                    setPreviewError(await extractApiErrorMessage(res));
+        debouncedFetch.trigger(
+            () => {
+                // If preview was frozen after a run (and nothing meaningful changed), show cached result
+                if (suppressPreviewRef.current) {
+                    suppressPreviewRef.current = false;
+                    if (debouncedFetch.lastResultRef.current !== null) onPreviewUpdate(debouncedFetch.lastResultRef.current);
                     return null;
                 }
-                const data = await res.json();
-                setPreviewError(null);
-                if (data.geoms_by_layer) {
-                    const all: number[][][][] = [];
-                    for (const layerData of Object.values(data.geoms_by_layer)) {
-                        if (Array.isArray(layerData)) {
-                            all.push(...(layerData as number[][][][]));
-                        } else if (layerData && typeof layerData === 'object' && 'cells' in (layerData as object)) {
-                            for (const cell of (layerData as {cells: {polygons: number[][][][]}[]}).cells) {
-                                all.push(...cell.polygons);
-                            }
+
+                if (lattice === BACKGROUND_LATTICE || lattice === '' || repetition.length === 0) {
+                    onPreviewUpdate(null);
+                    debouncedFetch.reset();
+                    setPreviewError(null);
+                    return null;
+                }
+
+                // Build the API body (no nonce — backend ignores it anyway, but keep clean)
+                const body = {
+                    lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData,
+                    repetition_group: repetitionGroup,
+                    custom_transforms: repetitionGroup === 'custom' ? buildCustomTransformsPayload() : undefined,
+                    cell_positions: repetitionGroup !== 'p1' ? getLatticeCellPositions?.(lattice) : undefined,
+                };
+                // Cache key includes nonce so Re-roll always busts it
+                let key: string;
+                try {
+                    key = JSON.stringify({ ...body, rerollNonce });
+                } catch {
+                    key = '';
+                }
+
+                return {
+                    key,
+                    fetch: (signal: AbortSignal) => perfFetch('create-pattern', '/api/create-pattern', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        signal,
+                        body: JSON.stringify(body),
+                    }).then(async res => {
+                        if (!res.ok) {
+                            // Previously discarded entirely — a backend failure looked identical to "no
+                            // preview yet", with no indication anything had gone wrong. Use the same
+                            // extractApiErrorMessage() JSON/HTML/traceback fallback chain SmartShapeForm.tsx
+                            // and ChainModulesPanel.tsx use, instead of only reading `data.error`.
+                            setPreviewError(await extractApiErrorMessage(res));
+                            return null;
                         }
-                    }
-                    return all.length ? all : null;
-                }
-                return (Array.isArray(data.polygons) && data.polygons.length)
-                    ? data.polygons as number[][][][]
-                    : null;
-            }).catch((e: unknown) => {
-                if ((e as { name?: string })?.name !== 'AbortError') {
-                    setPreviewError(e instanceof Error ? e.message : String(e));
-                }
-                return null;
-            });
-
-            if (key) inFlightRef.current = { key, promise };
-            setPreviewing(true);
-
-            try {
-                const result = await promise;
-                if (!ctrl.signal.aborted) {
-                    if (key) {
-                        lastCacheKeyRef.current = key;
-                        lastResultRef.current = result;
-                        inFlightRef.current = null;
-                    }
-                    onPreviewUpdate(result);
-                }
-            } catch { /* aborted */ } finally {
-                if (!ctrl.signal.aborted) setPreviewing(false);
-            }
-        }, 400);
-
-        return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-    }, [lattice, repetition, proj_meth, seed, rerollNonce, shapesData, onPreviewUpdate, alternate, alternateAxis, getLatticeCellPositions, repetitionGroup, customTransforms, buildCustomTransformsPayload]);
+                        const data = await res.json();
+                        setPreviewError(null);
+                        if (data.geoms_by_layer) {
+                            const all: number[][][][] = [];
+                            for (const layerData of Object.values(data.geoms_by_layer)) {
+                                if (Array.isArray(layerData)) {
+                                    all.push(...(layerData as number[][][][]));
+                                } else if (layerData && typeof layerData === 'object' && 'cells' in (layerData as object)) {
+                                    for (const cell of (layerData as {cells: {polygons: number[][][][]}[]}).cells) {
+                                        all.push(...cell.polygons);
+                                    }
+                                }
+                            }
+                            return all.length ? all : null;
+                        }
+                        return (Array.isArray(data.polygons) && data.polygons.length)
+                            ? data.polygons as number[][][][]
+                            : null;
+                    }).catch((e: unknown) => {
+                        if ((e as { name?: string })?.name !== 'AbortError') {
+                            setPreviewError(e instanceof Error ? e.message : String(e));
+                        }
+                        return null;
+                    }),
+                };
+            },
+            {
+                delayMs: 400,
+                onStart: () => setPreviewing(true),
+                onResult: (result) => onPreviewUpdate(result),
+                onSettle: () => setPreviewing(false),
+            },
+        );
+    }, [lattice, repetition, proj_meth, seed, rerollNonce, shapesData, onPreviewUpdate, getLatticeCellPositions, repetitionGroup, customTransforms, buildCustomTransformsPayload, debouncedFetch]);
 
     // Clear preview on unmount
     useEffect(() => {
         return () => {
-            previewAbortRef.current?.abort();
+            debouncedFetch.abortRef.current?.abort();
             onPreviewUpdate?.(null);
         };
     }, []);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -550,10 +607,9 @@ export default function CreatePatternPanel({
             face_element_repetition: repetition,
             proj_meth,
             seed,
-            alternate,
-            alternate_axis: alternateAxis,
             repetition_group: repetitionGroup,
             custom_transforms: repetitionGroup === 'custom' ? buildCustomTransformsPayload() : {},
+            insert_as_background: insertAsBackground,
             output_layer_assignment: {
                 layers: outputLayers,
                 split_multipolygons: splitMultipolygons,
@@ -574,13 +630,12 @@ export default function CreatePatternPanel({
         try {
             const key = JSON.stringify({
                 lattice, face_element_repetition: repetition, proj_meth, seed, shapes: shapesData, rerollNonce,
-                alternate, alternate_axis: alternateAxis,
                 repetition_group: repetitionGroup,
                 custom_transforms: repetitionGroup === 'custom' ? buildCustomTransformsPayload() : undefined,
-                cell_positions: (alternate || repetitionGroup !== 'p1') ? getLatticeCellPositions?.(lattice) : undefined,
+                cell_positions: repetitionGroup !== 'p1' ? getLatticeCellPositions?.(lattice) : undefined,
             });
-            if (key && key === lastCacheKeyRef.current && lastResultRef.current) {
-                cached = lastResultRef.current;
+            if (key && key === debouncedFetch.lastKeyRef.current && debouncedFetch.lastResultRef.current) {
+                cached = debouncedFetch.lastResultRef.current;
             }
         } catch { /* ignore */ }
         suppressPreviewRef.current = true;
@@ -661,6 +716,37 @@ export default function CreatePatternPanel({
                         </div>
                     );
                 })()}
+                {/* Valid-range hint for any rel:'coords'/geo_ref:'cell' reactive input used by the
+                    face elements -- per your answer, uses each raw-geometry face element's own
+                    coordinate extent (dumb shapes only; smart/module face elements have no
+                    pre-built geometry client-side to measure, so they don't contribute) and each
+                    reactive value's own `anchor` (or 0,0) as the reference point, same as the
+                    index hint above but keyed off shape geometry instead of lattice dimensions --
+                    doesn't depend on which lattice is picked, so shown regardless of `lattice`. */}
+                {(() => {
+                    const bounds = faceElementGeomBounds(repetition, shapesData);
+                    if (!bounds) return null;
+                    const found: ReactiveValue[] = [];
+                    for (const id of repetition) {
+                        const entry = shapesData[id];
+                        if (entry && 'origin' in entry) findCoordsReactiveValuesInOrigin(entry.origin, found);
+                    }
+                    if (found.length === 0) return null;
+                    const parts = found.map((v, i) => {
+                        const [ax, ay] = (v.anchor as [number, number]) ?? [0, 0];
+                        const subtype = (v.subtype as string) ?? 'xy';
+                        const segs: string[] = [];
+                        if (subtype === 'x' || subtype === 'xy') segs.push(`x ${(bounds.minX - ax).toFixed(2)} to ${(bounds.maxX - ax).toFixed(2)}`);
+                        if (subtype === 'y' || subtype === 'xy') segs.push(`y ${(bounds.minY - ay).toFixed(2)} to ${(bounds.maxY - ay).toFixed(2)}`);
+                        return `#${i + 1} (${subtype}, anchor ${ax},${ay}): ${segs.join(', ')}`;
+                    });
+                    return (
+                        <div style={{ fontSize: '0.7rem', color: '#0f766e', marginTop: '4px', background: '#f0fdf4', borderRadius: '3px', padding: '3px 6px' }}>
+                            Face-element geometry spans x {bounds.minX.toFixed(2)} to {bounds.maxX.toFixed(2)}, y {bounds.minY.toFixed(2)} to {bounds.maxY.toFixed(2)} (dumb-shape face elements only). Coords-based reactive input range{parts.length > 1 ? 's' : ''} (extent − anchor):{' '}
+                            {parts.join('; ')} — set easing lb/ub to match.
+                        </div>
+                    );
+                })()}
             </div>
 
             {/* Face Elements */}
@@ -717,75 +803,25 @@ export default function CreatePatternPanel({
                 </Button>
             </div>
 
-            {/* Transformation */}
+            {/* Repetition Pattern -- the standalone "Alternate" checkbox (mirror left-right on
+                row/column parity) that used to live in its own section above this one was
+                removed per your note: that behavior is just 'pm' (or a custom per-cell override)
+                in the wallpaper-group picker below, so a separate toggle for it was redundant.
+                All 17 wallpaper groups are implemented (see WALLPAPER_GROUPS' own comment) and
+                the dropdown filters to only those valid for the picked lattice's underlying
+                shape. */}
             <div style={sectionStyle}>
                 <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
-                    Transformation
-                </label>
-                <OverlayTrigger placement="top" overlay={<Tooltip>{PROJ_METH_HINTS[proj_meth]}</Tooltip>}>
-                    <select
-                        value={proj_meth}
-                        onChange={e => setReproj_meth(e.target.value as typeof proj_meth)}
-                        style={{
-                            padding: '3px 8px', border: '1px solid #ced4da',
-                            borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
-                            background: 'white', color: '#555',
-                        }}
-                    >
-                        {(['homography', 'radial', 'mvc', 'bounds'] as const).map(t => (
-                            <option key={t} value={t} title={PROJ_METH_HINTS[t]}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
-                        ))}
-                    </select>
-                </OverlayTrigger>
-            </div>
-
-            {/* Alternate repetition */}
-            <div style={sectionStyle}>
-                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
-                    Repetition
-                </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <OverlayTrigger placement="top" overlay={<Tooltip>Mirrors the face element left-right in every other row (or column), so a single shape alternates between its normal and mirrored orientation across the pattern.</Tooltip>}>
-                        <div>
-                            <Form.Check
-                                type="checkbox"
-                                id="alternate-repetition"
-                                checked={alternate}
-                                onChange={e => setAlternate(e.target.checked)}
-                                label="Alternate"
-                                style={{ fontSize: '0.82rem', margin: 0 }}
-                            />
-                        </div>
-                    </OverlayTrigger>
-                    {alternate && (
-                        <select
-                            value={alternateAxis}
-                            onChange={e => setAlternateAxis(e.target.value as 'rows' | 'columns')}
-                            style={{
-                                padding: '3px 8px', border: '1px solid #ced4da',
-                                borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
-                                background: 'white', color: '#555',
-                            }}
-                        >
-                            <option value="rows">Rows</option>
-                            <option value="columns">Columns</option>
-                        </select>
-                    )}
-                </div>
-                {alternate && !getLatticeCellPositions?.(lattice) && lattice !== BACKGROUND_LATTICE && (
-                    <div style={{ fontSize: '0.7rem', color: '#b45309', marginTop: '4px' }}>
-                        No row/column metadata for this lattice — Alternate has no effect. Insert the lattice via the Lattice tab to get cell positions.
-                    </div>
-                )}
-            </div>
-
-            {/* Wallpaper-group repetition pattern */}
-            <div style={sectionStyle}>
-                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
-                    Repetition Pattern
+                    Repetition Pattern{(() => {
+                        const symType = getLatticeSymmetryType?.(lattice);
+                        return symType ? ` (${symType})` : '';
+                    })()}
                 </label>
                 {(() => {
                     const symType = getLatticeSymmetryType?.(lattice);
+                    const available = WALLPAPER_GROUPS.filter(g =>
+                        g.underlying.includes('any') || !symType || g.underlying.includes(symType)
+                    );
                     return (
                         <>
                             <select
@@ -797,16 +833,11 @@ export default function CreatePatternPanel({
                                     background: 'white', color: '#555',
                                 }}
                             >
-                                {WALLPAPER_GROUPS.map(g => {
-                                    const applies = g.underlying === 'any' || !symType || g.underlying === symType;
-                                    const disabled = !g.implemented || !applies;
-                                    const suffix = !g.implemented ? ' (not yet implemented)' : (!applies ? ` (needs ${g.underlying} lattice)` : '');
-                                    return (
-                                        <option key={g.id} value={g.id} disabled={disabled} title={g.hint}>
-                                            {g.label}{suffix}
-                                        </option>
-                                    );
-                                })}
+                                {available.map(g => (
+                                    <option key={g.id} value={g.id} title={g.hint}>
+                                        {g.label}
+                                    </option>
+                                ))}
                             </select>
                             <div style={{ fontSize: '0.7rem', color: '#777', marginTop: '4px' }}>
                                 {WALLPAPER_GROUPS.find(g => g.id === repetitionGroup)?.hint}
@@ -825,11 +856,13 @@ export default function CreatePatternPanel({
                     <div style={{ marginTop: '8px' }}>
                         <div style={{ fontSize: '0.7rem', color: '#777', marginBottom: '6px' }}>
                             Reference a cell by its index (e.g. <code>#1</code>) or <code>row,col</code> (from the
-                            lattice's cell_positions) and give it a rotation (degrees) and/or a left-right reflection.
-                            Cells not listed here use the face element unmodified.
+                            lattice's cell_positions) and give it a rotation (degrees) and/or a reflection across a
+                            mirror axis at any angle (not just a fixed left-right flip). Both rotation and reflection
+                            always pivot on the cell's own center, never the face element's own centroid. Cells not
+                            listed here use the face element unmodified.
                         </div>
                         {customTransforms.map((t, idx) => (
-                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', flexWrap: 'wrap' }}>
                                 <input
                                     type="text"
                                     placeholder="#1 or row,col"
@@ -848,11 +881,23 @@ export default function CreatePatternPanel({
                                 <Form.Check
                                     type="checkbox"
                                     id={`custom-reflect-${idx}`}
-                                    checked={t.reflect}
-                                    onChange={e => setCustomTransforms(prev => prev.map((v, i) => i === idx ? { ...v, reflect: e.target.checked } : v))}
+                                    checked={t.reflectAngle !== null}
+                                    onChange={e => setCustomTransforms(prev => prev.map((v, i) => i === idx ? { ...v, reflectAngle: e.target.checked ? 90 : null } : v))}
                                     label="Reflect"
                                     style={{ fontSize: '0.75rem', margin: 0 }}
                                 />
+                                {t.reflectAngle !== null && (
+                                    <>
+                                        <input
+                                            type="number"
+                                            value={t.reflectAngle}
+                                            onChange={e => setCustomTransforms(prev => prev.map((v, i) => i === idx ? { ...v, reflectAngle: Number(e.target.value) } : v))}
+                                            style={{ width: '64px', padding: '2px 6px', fontSize: '0.75rem', border: '1px solid #ced4da', borderRadius: '4px' }}
+                                            title="Mirror axis angle (degrees) — 90° is a left-right flip, 0° is top-bottom"
+                                        />
+                                        <span style={{ fontSize: '0.72rem', color: '#777' }}>axis°</span>
+                                    </>
+                                )}
                                 <Button
                                     variant="link"
                                     size="sm"
@@ -866,7 +911,7 @@ export default function CreatePatternPanel({
                         <Button
                             variant="outline-secondary"
                             size="sm"
-                            onClick={() => setCustomTransforms(prev => [...prev, { cellRef: `#${prev.length + 1}`, rotation: 0, reflect: false }])}
+                            onClick={() => setCustomTransforms(prev => [...prev, { cellRef: `#${prev.length + 1}`, rotation: 0, reflectAngle: null }])}
                             style={{ fontSize: '0.75rem' }}
                         >
                             <MdAdd /> Add cell override
@@ -907,6 +952,29 @@ export default function CreatePatternPanel({
                         {seed === null ? 'unique per run' : 'fixed realizations'}
                     </span>
                 </div>
+            </div>
+
+
+            {/* Projection Transformation */}
+            <div style={sectionStyle}>
+                <label style={{ fontWeight: 600, marginBottom: '6px', display: 'block', color: '#555' }}>
+                    Projection Transformation
+                </label>
+                <OverlayTrigger placement="top" overlay={<Tooltip>{PROJ_METH_HINTS[proj_meth]}</Tooltip>}>
+                    <select
+                        value={proj_meth}
+                        onChange={e => setReproj_meth(e.target.value as typeof proj_meth)}
+                        style={{
+                            padding: '3px 8px', border: '1px solid #ced4da',
+                            borderRadius: '4px', fontSize: '0.78rem', cursor: 'pointer',
+                            background: 'white', color: '#555',
+                        }}
+                    >
+                        {(['homography', 'radial', 'mvc', 'bounds'] as const).map(t => (
+                            <option key={t} value={t} title={PROJ_METH_HINTS[t]}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
+                        ))}
+                    </select>
+                </OverlayTrigger>
             </div>
 
             {/* Output Layers */}
@@ -1096,6 +1164,17 @@ export default function CreatePatternPanel({
                         {error || previewError}
                     </div>
                 )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                    <Form.Check
+                        type="checkbox"
+                        id="insert-as-background"
+                        checked={insertAsBackground}
+                        onChange={e => setInsertAsBackground(e.target.checked)}
+                        label="Insert as Background"
+                        style={{ fontSize: '0.82rem', margin: 0 }}
+                        title="Inserted shapes become non-interactable on the canvas (click/hover pass through them) -- toggle per-shape later in the Properties panel"
+                    />
+                </div>
                 <div style={{ display: 'flex', gap: '6px' }}>
                     <Button
                         size="sm"

@@ -8,9 +8,13 @@ interface SvgGridProps {
   size?: number;
   showLatticeElement?: boolean;
   latticeElementType?: string;
-  latticeElementParams?: any;
-  polygonsToSvgPaths?: (polygons: any[]) => string[];
-  generateLatticeElementPath?: (type: string, bounds: any, params: any) => string;
+  latticeElementParams?: Record<string, unknown>;
+  polygonsToSvgPaths?: (polygons: number[][][][]) => string[];
+  generateLatticeElementPath?: (
+    type: string,
+    bounds: { minX: number; maxX: number; minY: number; maxY: number },
+    params: Record<string, unknown>,
+  ) => string;
   showImageBackground?: boolean;
 }
 
@@ -62,6 +66,16 @@ function SvgGrid({
     return createPortal(
     <>
         <defs id="grid-defs">
+            {/* ROADMAP: hides the tick marks that land exactly at the true origin (0,0), where they
+                overlapped the coordinate-axis lines and read as a "blurry square". White = shown,
+                black = hidden; a small centered black square blanks out just the origin crossing,
+                sized generously (10x the largest tick_size) so it fully covers every zoom level's
+                thickest ("10th") tick stroke regardless of current zoom. */}
+            <mask id="origin-tick-mask" maskUnits="userSpaceOnUse"
+                x={-svg_units / 2} y={-svg_units / 2} width={svg_units} height={svg_units}>
+                <rect x={-svg_units / 2} y={-svg_units / 2} width={svg_units} height={svg_units} fill="white" />
+                <rect x={-tick_size * 5} y={-tick_size * 5} width={tick_size * 10} height={tick_size * 10} fill="black" />
+            </mask>
             {showGrid && zoom_classes.map((zoom_class, index) => {
                 const w = size * 2 ** index;
                 return (
@@ -178,10 +192,13 @@ function SvgGrid({
                 return (
                     <g key={`ticks-${zoom_class}`} className={`axis-ticks ${zoom_class}`}
                         style={{ opacity, pointerEvents: 'none' }}>
+                        {/* Masked out right at the origin: without this, both strips' tick marks
+                            overlap the coordinate-axis lines exactly at (0,0), reading as a
+                            "blurry square" there. */}
                         <rect x={-svg_units / 2} y={-tick_size / 2} width={svg_units} height={tick_size}
-                            fill={`url(#x-ticks-${zoom_class})`} />
+                            fill={`url(#x-ticks-${zoom_class})`} mask="url(#origin-tick-mask)" />
                         <rect x={-tick_size / 2} y={-svg_units / 2} width={tick_size} height={svg_units}
-                            fill={`url(#y-ticks-${zoom_class})`} />
+                            fill={`url(#y-ticks-${zoom_class})`} mask="url(#origin-tick-mask)" />
                     </g>
                 );
             })}
@@ -190,8 +207,8 @@ function SvgGrid({
             {showLatticeElement && polygonsToSvgPaths && generateLatticeElementPath && (() => {
                 // If we have fetched polygons, render them individually so we can mark the centered one
                 if (latticeElementParams.polygons && Array.isArray(latticeElementParams.polygons)) {
-                    const paths = polygonsToSvgPaths(latticeElementParams.polygons);
-                    const centeredIndex = latticeElementParams.centered_index ?? 0;
+                    const paths = polygonsToSvgPaths(latticeElementParams.polygons as number[][][][]);
+                    const centeredIndex = (latticeElementParams.centered_index as number | undefined) ?? 0;
                     // One <path> per cell here used to mean hundreds of DOM elements for a large
                     // lattice preview (e.g. a default 20x20 grid = 400 paths) just to give the
                     // center cell its own highlighted style. Only the center cell actually needs

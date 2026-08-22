@@ -7,7 +7,7 @@ from .context import Context
 from .inputs import InputLayer, ReactiveInput, OptimizingInput
 from .smart_shape import SmartShape, SelectShape
 from .shape_module import ShapeModule
-from .shape_operations import ext_rotate, ext_mirror
+from .shape_operations import ext_rotate, ext_mirror, ext_translate
 from ..pixel_transformer import zonal_stats, get_pixel_color_score, save_score_as_image, rgb_to_lab, rgb_to_luminance, fit_colors_to_layers
 from typing import Union, List, Any, Callable, Literal
 from py_patterns.lattices.lattice_projections import geom_to_uv, uv_to_geom
@@ -130,17 +130,15 @@ class PatternModule:
         # `repetition_group` selects a simplified per-cell rotation/reflection
         # rule (see _group_transform_for_cell), applied in UV space (around
         # (0.5, 0.5)) via ext_rotate/ext_mirror before projection into the
-        # cell. Only a handful of the 17 wallpaper groups are implemented so
-        # far (p1 = no-op/default, p2 = 180° rotation alternating on
-        # (row+col) parity, pm = mirror reflection alternating by row/column
-        # parity — this subsumes the older `alternate` flag's behavior but
-        # `alternate` is kept working standalone for backward compatibility;
-        # the two stack if both are set). Any other group name (including
-        # the not-yet-implemented p3/p4/p6-family groups) falls back to a
-        # p1 no-op rather than silently aliasing to something incorrect.
+        # cell. All 17 wallpaper groups are now implemented, each as a practical per-cell
+        # stand-in rather than a full crystallographic orbifold construction (see
+        # _group_transform_for_cell's own docstring for exactly how each group is approximated —
+        # a rectangular row/col grid can only approximate true rotation-center placement for the
+        # hexagonal-only groups and "centered" cm/cmm). p1 = no-op/default. Unknown group names
+        # fall back to the p1 no-op rather than silently aliasing to something incorrect.
         # `custom_transforms` implements the "custom" option: a dict keyed
         # by cell index (as a string), or by "row,col", mapping to
-        # {"rotation": degrees, "reflect": bool} overrides for that cell.
+        # {"rotation": degrees, "reflect_angle": degrees | None} overrides for that cell.
         self.repetition_group = repetition_group or 'p1'
         self.custom_transforms = custom_transforms or {}
         self.uv_to_geom = uv_to_geom
@@ -276,9 +274,45 @@ class PatternModule:
         return row, col
 
     def _group_transform_for_cell(self, n: int):
-        """Return (rotation_deg, mirror_axis_deg_or_None) for cell n under
-        self.repetition_group. Unimplemented / unknown groups return the
-        p1 no-op (0.0, None) rather than faking a transform."""
+        """Return (rotation_deg, mirror_axis_deg_or_None, glide_offset_uv_or_None) for cell n
+        under self.repetition_group.
+
+        Every group below is a PRACTICAL PER-CELL STAND-IN, not a full crystallographic orbifold
+        construction — same honesty the original p1/p2/pm implementations already documented (a
+        rectangular row/col grid can only approximate true rotation-center placement for the
+        square/hexagonal-only groups, and "centered" lattices (cm/cmm) don't have a real centered
+        addressing scheme here, just a half-cell offset approximation). Real per-group behavior:
+
+        - p1: no-op.
+        - p2: 180° rotation on (row+col) checkerboard parity.
+        - pm: mirror (vertical axis) on column parity.
+        - pg: like pm, but a GLIDE — the mirror is followed by a half-cell slide along the mirror
+          line, not a plain reflection.
+        - cm: like pm, plus a half-cell horizontal offset on alternating rows (the "centered"
+          approximation).
+        - pmm: two independent perpendicular mirrors (row parity × column parity) — the 2x2
+          combination naturally includes the "both" cell as a 180° rotation, matching pmm's own
+          derived symmetry.
+        - pmg: pmg's rotation (row parity) and its single glide-mirror (column parity) are
+          independent triggers, combined the same way pmm's two mirrors are.
+        - pgg: two independent perpendicular GLIDES (both mirrors carry a slide) plus the (row+col)
+          180° rotation, no plain mirrors — the defining pgg trait.
+        - cmm: pmm's 2x2 mirror combination plus cm's centering offset.
+        - p4: four rotation states (0/90/180/270) from (row%2, col%2) — no mirrors.
+        - p4m: p4's four rotation states plus a plain mirror (column parity).
+        - p4g: p4's four rotation states plus a GLIDE mirror (column parity) instead of a plain one
+          — p4g's defining difference from p4m.
+        - p3: three rotation states (0/120/240) from (row + 2*col) mod 3.
+        - p3m1 / p31m: p3's rotation plus a mirror — the two differ (per their own real symmetry)
+          in which axis the mirror lines run along; approximated here as column-parity vs.
+          row-parity triggers respectively, since a plain rectangular grid can't distinguish
+          "through every rotation center" from "through alternating ones" more precisely.
+        - p6: six rotation states (0/60/.../300) from (row+col) mod 6.
+        - p6m: p6's rotation plus a mirror (column parity).
+        - custom: explicit per-cell {rotation, reflect_angle} override (unchanged).
+
+        Unknown group names fall back to the p1 no-op rather than faking a transform.
+        """
         group = self.repetition_group
 
         if group == 'custom':
@@ -292,42 +326,118 @@ class PatternModule:
                     t = self.custom_transforms[k]
                     break
             if not t:
-                return (0.0, None)
+                return (0.0, None, None)
             rot = float(t.get('rotation', 0) or 0)
-            mirror_axis = 90.0 if t.get('reflect') else None
-            return (rot, mirror_axis)
+            # reflect_angle is the actual mirror-axis angle (degrees) now, not just a boolean
+            # toggle at a hardcoded 90° -- None/absent means "no reflection" (falsy 0 is a
+            # legitimate axis angle, e.g. reflecting across the horizontal, so this checks
+            # presence/None explicitly rather than truthiness like the old `t.get('reflect')` did).
+            raw_angle = t.get('reflect_angle')
+            mirror_axis = float(raw_angle) if raw_angle is not None else None
+            return (rot, mirror_axis, None)
 
         row, col = self._group_cell_position(n)
         if row is None or col is None:
-            return (0.0, None)
+            return (0.0, None, None)
         row, col = int(row), int(col)
 
         if group == 'p2':
-            # Simplified p2: 180° rotation on every other cell in a
-            # checkerboard pattern (a practical stand-in for p2's three
-            # distinct half-turn centers, not a full orbifold construction).
-            return (180.0 if (row + col) % 2 == 1 else 0.0, None)
+            return (180.0 if (row + col) % 2 == 1 else 0.0, None, None)
 
         if group == 'pm':
-            # Mirror reflection alternating by column parity (vertical
-            # mirror axis through the cell center).
-            return (0.0, 90.0 if col % 2 == 1 else None)
+            return (0.0, 90.0 if col % 2 == 1 else None, None)
 
-        # 'p1' and anything else not yet implemented (pg, cm, pmm, pmg, pgg,
-        # cmm, p4, p4m, p4g, p3, p3m1, p31m, p6, p6m) — no-op. See
-        # CHANGELOG.md for which groups are implemented; the frontend
-        # dropdown greys out the rest so this branch should only be hit for
-        # 'p1' itself or old saved values.
-        return (0.0, None)
+        if group == 'pg':
+            # Glide: same trigger as pm, but slide half a cell along the (vertical) mirror line.
+            return (0.0, (90.0 if col % 2 == 1 else None), ((0.0, 0.5) if col % 2 == 1 else None))
+
+        if group == 'cm':
+            mirror = 90.0 if col % 2 == 1 else None
+            # "Centered" approximation: alternating rows get an extra half-cell horizontal offset.
+            offset = (0.5, 0.0) if row % 2 == 1 else None
+            return (0.0, mirror, offset)
+
+        if group in ('pmm', 'cmm'):
+            # Two independent perpendicular mirrors: row parity picks a horizontal mirror,
+            # column parity picks a vertical one. Both-on naturally composes into a 180°
+            # rotation (rotate-then-mirror already handles that via ext_rotate+ext_mirror
+            # stacking), matching pmm's own derived symmetry rather than needing a special case.
+            row_on, col_on = row % 2 == 1, col % 2 == 1
+            if row_on and col_on:
+                rot, mirror = 180.0, None
+            elif col_on:
+                rot, mirror = 0.0, 90.0
+            elif row_on:
+                rot, mirror = 0.0, 0.0
+            else:
+                rot, mirror = 0.0, None
+            offset = (0.5, 0.0) if (group == 'cmm' and row % 2 == 1) else None
+            return (rot, mirror, offset)
+
+        if group == 'pmg':
+            # One rotation axis (row parity) and one independent glide-mirror (column parity).
+            rot = 180.0 if row % 2 == 1 else 0.0
+            mirror = 90.0 if col % 2 == 1 else None
+            offset = (0.0, 0.5) if col % 2 == 1 else None
+            return (rot, mirror, offset)
+
+        if group == 'pgg':
+            # 180° rotation on (row+col) checkerboard, plus a horizontal-axis glide (not a plain
+            # mirror — pgg has no plain mirror lines at all, only glides) on column parity.
+            rot = 180.0 if (row + col) % 2 == 1 else 0.0
+            mirror = 0.0 if col % 2 == 1 else None
+            offset = (0.5, 0.0) if col % 2 == 1 else None
+            return (rot, mirror, offset)
+
+        if group == 'p4':
+            state = (row % 2, col % 2)
+            rot = {(0, 0): 0.0, (0, 1): 90.0, (1, 0): 180.0, (1, 1): 270.0}[state]
+            return (rot, None, None)
+
+        if group == 'p4m':
+            state = (row % 2, col % 2)
+            rot = {(0, 0): 0.0, (0, 1): 90.0, (1, 0): 180.0, (1, 1): 270.0}[state]
+            mirror = 90.0 if col % 2 == 1 else None
+            return (rot, mirror, None)
+
+        if group == 'p4g':
+            state = (row % 2, col % 2)
+            rot = {(0, 0): 0.0, (0, 1): 90.0, (1, 0): 180.0, (1, 1): 270.0}[state]
+            mirror = 90.0 if col % 2 == 1 else None
+            offset = (0.0, 0.5) if col % 2 == 1 else None
+            return (rot, mirror, offset)
+
+        if group == 'p3':
+            return (120.0 * ((row + 2 * col) % 3), None, None)
+
+        if group == 'p3m1':
+            rot = 120.0 * ((row + 2 * col) % 3)
+            return (rot, 90.0 if col % 2 == 1 else None, None)
+
+        if group == 'p31m':
+            rot = 120.0 * ((row + 2 * col) % 3)
+            return (rot, 0.0 if row % 2 == 1 else None, None)
+
+        if group == 'p6':
+            return (60.0 * ((row + col) % 6), None, None)
+
+        if group == 'p6m':
+            rot = 60.0 * ((row + col) % 6)
+            return (rot, 90.0 if col % 2 == 1 else None, None)
+
+        # 'p1' and any unknown group name — no-op.
+        return (0.0, None, None)
 
     def _apply_group_transform(self, uv_geom, n: int):
         if uv_geom is None:
             return uv_geom
-        rot, mirror_axis = self._group_transform_for_cell(n)
+        rot, mirror_axis, glide_offset = self._group_transform_for_cell(n)
         if rot:
             uv_geom = ext_rotate(uv_geom, rot, origin=(0.5, 0.5))
         if mirror_axis is not None:
             uv_geom = ext_mirror(uv_geom, mode='axis', angle=mirror_axis, origin=(0.5, 0.5))
+        if glide_offset is not None:
+            uv_geom = ext_translate(uv_geom, xoff=glide_offset[0], yoff=glide_offset[1])
         return uv_geom
 
     @staticmethod
@@ -577,6 +687,10 @@ class PatternModule:
                     n += 1
                     cell_uuid = str(_uuid_mod.uuid4())
                     fe_id = self.face_element_repetition[n]
+                    # Seed actually used to realize this cell's geometry, if any (None for
+                    # non-random/static face elements) — captured here so it can be handed back
+                    # to the caller for per-cell seed reuse (ROADMAP 2.46: reproducible ungroup).
+                    cell_seed_used = None
                     try:
                         if fe_id not in self._prebuild_uv:
                             # Random / reactive face element — build per cell
@@ -593,11 +707,12 @@ class PatternModule:
                                 # • no user seed, n>0    → unique realization per cell
                                 if n<1: print("face_element._seed_user_set",face_element._seed_user_set,flush=True)
                                 if face_element._seed_user_set:
-                                    _np.random.seed(face_element.seed)
+                                    cell_seed_used = face_element.seed
                                 elif n == 0:
-                                    _np.random.seed(face_element.seed)
+                                    cell_seed_used = face_element.seed
                                 else:
-                                    _np.random.seed(per_cell_seeds[n])
+                                    cell_seed_used = per_cell_seeds[n]
+                                _np.random.seed(cell_seed_used)
                             if n<1: print("face_element",type(face_element),flush=True)
                             # Tag which cell this build is for so resolve_all_inputs()'s
                             # per-cell input_lookup entries (keyed by (n, path, input_index)) are
@@ -613,7 +728,7 @@ class PatternModule:
                             if n<1: print("uv_element.uv.area",uv_element.uv.area,flush=True)
                             uv_src = self._mirror_uv(uv_element.uv) if self._alternate_flip(n) else uv_element.uv
                             uv_src = self._apply_group_transform(uv_src, n)
-                            finalbuild[n] = (None, cell_uuid, uv_to_geom(uv_src, cell, proj_meth=self.proj_meth))
+                            finalbuild[n] = (None, cell_uuid, uv_to_geom(uv_src, cell, proj_meth=self.proj_meth), fe_id, cell_seed_used)
                             if n<1: print("finalbuild[n]",type(finalbuild[n]),flush=True)
                             if n<1: print("types",type(face_element),type(build_element),type(uv_element),flush=True)
                         else:
@@ -622,7 +737,7 @@ class PatternModule:
                             if self._alternate_flip(n):
                                 static_uv = self._cached_mirrored_uv(fe_id, static_uv)
                             static_uv = self._apply_group_transform(static_uv, n)
-                            finalbuild[n] = (None, cell_uuid, uv_to_geom(static_uv, cell, proj_meth=self.proj_meth))
+                            finalbuild[n] = (None, cell_uuid, uv_to_geom(static_uv, cell, proj_meth=self.proj_meth), fe_id, cell_seed_used)
                             if n<1: print("cell.area",cell.area,flush=True)
                             if n<1: print("self._prebuild_uv[fe_id].area",self._prebuild_uv[fe_id].area,flush=True)
                             if n<1: print("uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area",uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area,flush=True)
@@ -634,9 +749,9 @@ class PatternModule:
         print("done.", len(finalbuild), flush=True)
         if not by_layer:
             if format == 'flat':
-                return [geom for n, (_, _cid, geom) in finalbuild.items()]
+                return [geom for n, (_, _cid, geom, _fe, _sd) in finalbuild.items()]
             if format in ('nested', 'geom'):
-                return [geom for n, (_, _cid, geom) in finalbuild.items()]
+                return [geom for n, (_, _cid, geom, _fe, _sd) in finalbuild.items()]
 
         from shapely.geometry import MultiPolygon as _MPoly
 
@@ -654,7 +769,7 @@ class PatternModule:
                 and self.input_layers['main_image'].pixels is not None):
 
             all_polys = []
-            for (_, _cid, geom) in finalbuild.values():
+            for (_, _cid, geom, _fe, _sd) in finalbuild.values():
                 all_polys.extend(_collect_polys(geom, self.split_multipolygons))
 
             il = self.input_layers['main_image']
@@ -697,11 +812,16 @@ class PatternModule:
             first_layer_id = self.output_layers[0][0] if self.output_layers else None
             geoms_by_layer = {ol[0]: {'pattern_id': self.id, 'cells': []} for ol in self.output_layers}
 
-            for (output_layer_id, cell_uuid, geom) in finalbuild.values():
+            for (output_layer_id, cell_uuid, geom, fe_id, cell_seed_used) in finalbuild.values():
                 ol_id = output_layer_id if output_layer_id is not None else first_layer_id
                 cell_polys = _collect_polys(geom, self.split_multipolygons)
                 if cell_polys:
-                    geoms_by_layer[ol_id]['cells'].append({'cell_id': cell_uuid, 'geoms': cell_polys})
+                    geoms_by_layer[ol_id]['cells'].append({
+                        'cell_id': cell_uuid,
+                        'geoms': cell_polys,
+                        'source_id': fe_id,
+                        'seed': cell_seed_used,
+                    })
 
         print("done.", len(finalbuild), flush=True)
         return geoms_by_layer

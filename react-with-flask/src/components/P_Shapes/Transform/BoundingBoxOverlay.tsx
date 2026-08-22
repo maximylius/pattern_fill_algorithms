@@ -2,6 +2,7 @@ import React, { useMemo, useEffect, useLayoutEffect, useRef, memo } from 'react'
 import { createPortal } from 'react-dom';
 import type { ShapesDict, SelectedShapeEntry, ShapeId } from '../../../types';
 import { allExteriorPoints } from '../VectorShape/svg_shape';
+import { useEditorStore } from '../../../stores/editorStore';
 
 interface BoundingBox {
     minX: number;
@@ -87,6 +88,7 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     vertexPriority,
     onPromoteShapes,
 }) => {
+    const zoom = useEditorStore(s => s.zoom);
     const ids = useMemo(
         () => selectedShapeIds.map(([id]) => id).filter(id => id in shapes),
         [selectedShapeIds, shapes]
@@ -159,15 +161,18 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     const displayBbox = dragPreview || bbox;
 
     // Rotate/skew handles — a stick rising (rotate, top edge) or dropping (skew, bottom edge)
-    // from the bbox, both at 50% width, with a symbol at the end. Stick length scales with the
-    // bbox so it stays proportionate at any shape size. The buffer handle instead sits directly
-    // on the top edge itself (no stick) at 25% — dragging it up/down maps straight to a
+    // from the bbox, both at 50% width, with a symbol at the end. The buffer handle instead sits
+    // directly on the top edge itself (no stick) at 25% — dragging it up/down maps straight to a
     // positive/negative buffer distance, so there's no "raised" position to imply.
     const topY = displayBbox.minY;
     const bottomY = displayBbox.maxY;
     const bboxWidth = displayBbox.maxX - displayBbox.minX;
-    const bboxHeight = displayBbox.maxY - displayBbox.minY;
-    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 1.5;
+    // Fixed absolute screen-space distance (not tied to the shape's own bbox size — a large shape
+    // and a tiny one both get a stick that clears the top/bottom-center resize handles by the same
+    // apparent amount on screen). world units = screen px / zoom, matching the same "180px /
+    // var(--zoom, 1)" convention the handle circles below already use for their radius, just
+    // computed here as a plain number since these values feed cy/y2 coordinates, not a CSS calc.
+    const stickLen = 220 / zoom;
     const handleTopY = topY - stickLen;
     const handleBottomY = bottomY + stickLen;
 

@@ -6,9 +6,24 @@
 // P_Shapes.tsx. Deliberately a thin mirror of the useState API it replaced (raw state + a
 // functional setter each) rather than baking stack push/pop semantics into the store: undoStack
 // pushes/pops at the END, but redoStack pushes/pops at the FRONT (`[action, ...prev]`) -- an
-// asymmetry only visible by reading the actual undoLast/redoLast logic, so the actual stack
-// operations (pushUndoableAction, undoLast, redoLast, cleanRedoStack) stay in P_Shapes.tsx
-// exactly as they were, just reading/writing through the store instead of useState.
+// asymmetry only visible by reading the actual undoLast/redoLast logic. `undoLast`/`redoLast`
+// themselves stay in P_Shapes.tsx (they orchestrate a lot of shape/DOM state beyond the stacks),
+// but `pushUndoableAction`/`cleanRedoStack` moved into the store as real actions in Step 4 below
+// once it turned out their bodies only ever touched undoStack/redoStack anyway.
+//
+// Step 4 (this file's `selection` slice): `selectedShapeIds`/`hoveredShapeId`/`apiError`/
+// `clipboard`/`selectionMode`, plus `pushUndoableAction`/`cleanRedoStack` as real store actions.
+// Motivation: every P_Shapes.tsx extraction hook (useShapeBooleanOps, useTransformHandles,
+// useRerollSmartShape, ...) had to take these as explicit args purely because they lived in local
+// useState -- 10-40-prop hook signatures were prop-drilling this state, not a Zustand problem, it
+// just hadn't been migrated yet. Moving them here let every already-extracted hook drop the props
+// entirely and read `useEditorStore.getState().X` directly instead. Refs (`drawInstance`,
+// `elementToShapeIdRef`, `shapesRef`, ...) deliberately did NOT move here -- a ref's whole point is
+// that mutating `.current` doesn't trigger a re-render, which is orthogonal to what this store is
+// for; stuffing them in here would invite someone eventually writing a selector against
+// `.current` that silently never updates. High-frequency per-frame state (live drag coordinates,
+// etc.) also deliberately stayed local/ref-based to avoid every subscriber re-rendering on every
+// drag tick.
 //
 // `currentShape` was scaffolded here originally and then dropped: it turned out to hold the
 // live in-progress SVG.js drawing instance (not a shape ID as assumed while scaffolding),
@@ -29,11 +44,14 @@
 //    functional updates with a shallow top-level spread (`{ ...prev, [layerId]: ... }`), never a
 //    deep in-place mutation, so immer wasn't actually buying anything here anyway.
 import { create } from 'zustand';
-import type { ShapesDict, UndoableAction } from '../types';
+import type { ShapesDict, UndoableAction, ShapeId, SelectedShapeEntry, ShapeRings, SelectionMode } from '../types';
 
 export type OutlineTool = 'freehand' | 'click-poly';
 export type BrushTool = 'draw-brush' | 'click-brush';
 export type VectorPathTool = 'draw-vector-path' | 'vector-path';
+export type DumbShapeTool = 'drag-dumb-shape' | 'click-dumb-shape';
+
+export type ClipboardShape = { rings: ShapeRings; shapeClass: string; label?: string };
 
 type Point = { x: number; y: number };
 
@@ -51,10 +69,12 @@ interface ToolSlice {
     outlineTool: OutlineTool;
     brushTool: BrushTool;
     vectorPathTool: VectorPathTool;
+    dumbShapeTool: DumbShapeTool;
     setShapeType: (type: string | ((prev: string) => string)) => void;
     setOutlineTool: (tool: OutlineTool) => void;
     setBrushTool: (tool: BrushTool) => void;
     setVectorPathTool: (tool: VectorPathTool) => void;
+    setDumbShapeTool: (tool: DumbShapeTool) => void;
 }
 
 interface ShapesSlice {
@@ -66,9 +86,49 @@ interface ShapesSlice {
     setRedoStack: (value: UndoableAction[] | ((prev: UndoableAction[]) => UndoableAction[])) => void;
 }
 
-export type EditorStore = ViewSlice & ToolSlice & ShapesSlice;
+interface SelectionSlice {
+    selectedShapeIds: SelectedShapeEntry[];
+    hoveredShapeId: ShapeId | number;
+    apiError: string | null;
+    clipboard: ClipboardShape[] | null;
+    selectionMode: SelectionMode;
+    setSelectedShapeIds: (value: SelectedShapeEntry[] | ((prev: SelectedShapeEntry[]) => SelectedShapeEntry[])) => void;
+    setHoveredShapeId: (id: ShapeId | number) => void;
+    setApiError: (msg: string | null) => void;
+    setClipboard: (value: ClipboardShape[] | null) => void;
+    setSelectionMode: (mode: SelectionMode) => void;
+    /** Pushes an undo entry and clears the redo stack -- was a plain closure in P_Shapes.tsx that
+     *  only ever touched undoStack/redoStack, so it's a real store action now, not a passed prop. */
+    pushUndoableAction: (action: UndoableAction) => void;
+    /** Discards every pending redo action's `discard` cleanup (if any) then clears the redo stack
+     *  -- same "was already store-only" reasoning as pushUndoableAction above. */
+    cleanRedoStack: () => void;
+}
 
-export const useEditorStore = create<EditorStore>((set) => ({
+/** Which project (if any) the canvas currently reflects, plus a registration slot for the File
+ *  menu's actual Save/Open/New logic (ROADMAP_DATABASE.md's File-menu ask). The top nav
+ *  (App.tsx) renders the File menu, but the real save/load logic needs the actual shape/layer
+ *  data, which only P_Shapes.tsx has -- rather than prop-drill through the 3 simultaneously-
+ *  mounted pages (App.tsx shows/hides them via CSS, doesn't unmount), P_Shapes.tsx registers its
+ *  handlers here on mount and the File menu just calls whatever's currently registered. null
+ *  handlers (e.g. while on the Repetition/Stencil page, or before P_Shapes has mounted) means
+ *  the File menu's actions are disabled. */
+interface ProjectSlice {
+    currentProjectId: string | null;
+    currentProjectName: string;
+    setCurrentProject: (id: string | null, name: string) => void;
+    fileMenuHandlers: {
+        onNew: (name: string, props?: Record<string, unknown>) => void;
+        onOpen: (projectId: string) => void;
+        onSave: () => void;
+        onSaveAs: (name: string) => void;
+    } | null;
+    setFileMenuHandlers: (h: ProjectSlice['fileMenuHandlers']) => void;
+}
+
+export type EditorStore = ViewSlice & ToolSlice & ShapesSlice & SelectionSlice & ProjectSlice;
+
+export const useEditorStore = create<EditorStore>((set, get) => ({
     zoom: 4,
     viewBoxCenter: { x: 0, y: 0 },
     isPanning: false,
@@ -84,12 +144,14 @@ export const useEditorStore = create<EditorStore>((set) => ({
     outlineTool: 'freehand',
     brushTool: 'draw-brush',
     vectorPathTool: 'draw-vector-path',
+    dumbShapeTool: 'drag-dumb-shape',
     setShapeType: (shapeType) => set((state) => ({
         shapeType: typeof shapeType === 'function' ? shapeType(state.shapeType) : shapeType,
     })),
     setOutlineTool: (outlineTool) => set({ outlineTool }),
     setBrushTool: (brushTool) => set({ brushTool }),
     setVectorPathTool: (vectorPathTool) => set({ vectorPathTool }),
+    setDumbShapeTool: (dumbShapeTool) => set({ dumbShapeTool }),
 
     shapesPerLayer: {},
     undoStack: [],
@@ -103,4 +165,31 @@ export const useEditorStore = create<EditorStore>((set) => ({
     setRedoStack: (value) => set((state) => ({
         redoStack: typeof value === 'function' ? value(state.redoStack) : value,
     })),
+
+    selectedShapeIds: [],
+    hoveredShapeId: -1,
+    apiError: null,
+    clipboard: null,
+    selectionMode: 'touched',
+    setSelectedShapeIds: (value) => set((state) => ({
+        selectedShapeIds: typeof value === 'function' ? value(state.selectedShapeIds) : value,
+    })),
+    setHoveredShapeId: (hoveredShapeId) => set({ hoveredShapeId }),
+    setApiError: (apiError) => set({ apiError }),
+    setClipboard: (clipboard) => set({ clipboard }),
+    setSelectionMode: (selectionMode) => set({ selectionMode }),
+    pushUndoableAction: (action) => set((state) => ({
+        undoStack: [...state.undoStack, action],
+        redoStack: [],
+    })),
+    cleanRedoStack: () => {
+        for (const action of get().redoStack) action.discard?.();
+        set({ redoStack: [] });
+    },
+
+    currentProjectId: null,
+    currentProjectName: 'Untitled',
+    setCurrentProject: (currentProjectId, currentProjectName) => set({ currentProjectId, currentProjectName }),
+    fileMenuHandlers: null,
+    setFileMenuHandlers: (fileMenuHandlers) => set({ fileMenuHandlers }),
 }));

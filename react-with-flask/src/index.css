@@ -200,10 +200,10 @@ button:focus-visible {
      wrapper, and (3rd branch) either case PLUS one more unclassed wrapping group — needed for
      patterns, whose DOM is [shapes-layer] > g.smart-shape#patternId > g#cellId > path, i.e. one
      level deeper than every other shape type because of the extra per-cell group. */
-  & > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
-  & > g > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
-  & > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path,
-  & > g > g:is(.dumb-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path {
+  & > g:is(.dumb-shape, .line-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
+  & > g > g:is(.dumb-shape, .line-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
+  & > g:is(.dumb-shape, .line-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path,
+  & > g > g:is(.dumb-shape, .line-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path {
     stroke: #000;
     stroke-width: 2px;
     vector-effect: non-scaling-stroke;
@@ -225,6 +225,16 @@ button:focus-visible {
   & > g > g.selected:not(.shapes-layer) > g > path {
     stroke-width: 3px;
     fill-opacity: calc(0.8 * var(--layer-opacity, 1));
+  }
+  /* Only an already-selected shape's body actually starts a drag on mousedown (see
+     handleMouseDown's `isSelected` check in useTransformHandles.ts) -- hovering an unselected
+     shape does nothing but select it, so "move" cursor only belongs on the selected case
+     (ROADMAP "hover should correctly indicate the shape is draggable"). */
+  & > g.selected:not(.shapes-layer) > path:hover,
+  & > g > g.selected:not(.shapes-layer) > path:hover,
+  & > g.selected:not(.shapes-layer) > g > path:hover,
+  & > g > g.selected:not(.shapes-layer) > g > path:hover {
+    cursor: move;
   }
   & > g.selected.hovered:not(.shapes-layer) > path,
   & > g > g.selected.hovered:not(.shapes-layer) > path,
@@ -283,13 +293,13 @@ button:focus-visible {
   & line.axis-tick {
     fill: none;
     stroke: #333;
-    stroke-width: 1.5;
+    stroke-width: 1;
     vector-effect: non-scaling-stroke;
     will-change: opacity;
 
-    &[data-tick-level="10th"] { stroke-width: 3; }
-    &[data-tick-level="5th"]  { 
-      stroke-width: 2.25; 
+    &[data-tick-level="10th"] { stroke-width: 2; }
+    &[data-tick-level="5th"]  {
+      stroke-width: 1.5;
       opacity: clamp(0.3, calc(1.5 * var(--zoom, 1) - 0.2), 1);
     }
   }
@@ -382,7 +392,9 @@ button:focus-visible {
   & .offset-marker {
     fill: #e0d4fd;
     stroke: #6d28d9;
-    stroke-width: calc(3px / var(--zoom, 1));
+    /* stroke-width: calc(3px / var(--zoom, 1)); */
+    stroke-width: 3px;
+    vector-effect: non-scaling-stroke;
 
     &:hover  { fill: #cbb6fb; }
     &:active { fill: #b795f8; }
@@ -390,7 +402,9 @@ button:focus-visible {
 
   & .offset-marker-icon-stroke {
     stroke: #6d28d9;
-    stroke-width: calc(6px / var(--zoom, 1));
+    /* stroke-width: calc(6px / var(--zoom, 1)); */
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
@@ -398,6 +412,8 @@ button:focus-visible {
   & .offset-marker-line {
     stroke: #a78bfa;
     stroke-width: calc(3px / var(--zoom, 1));
+    stroke-width: 3px;
+    vector-effect: non-scaling-stroke;
     stroke-dasharray: 5, 5;
     opacity: 0.8;
   }
@@ -408,7 +424,8 @@ button:focus-visible {
     stroke-width: 2;
   }
 
-  & .image-layer-rotate-stick {
+  & .image-layer-rotate-stick,
+  & .image-layer-skew-stick {
     stroke: #0d6efd;
     stroke-width: 2;
     stroke-dasharray: 3, 3;
@@ -453,6 +470,16 @@ button:focus-visible {
     opacity: 0.7;
   }
 
+  /* ROADMAP: persistent (not just while-dragging) background ring circles -- same blue as the
+     anchor/offset markers, low-opacity so they read as a passive reference and don't compete
+     visually with the shape's own outline or the brighter green live-drag preview above. */
+  & .offset-ring-background-circle {
+    fill: none;
+    stroke: #3b82f6;
+    stroke-width: calc(3px / var(--zoom, 1));
+    opacity: 0.25;
+  }
+
   /* --- Ring-radius drag handles + "+" add-cut/add-ring buttons (ROADMAP 0.3) --- */
   & .ring-radius-handle {
     fill: #dcfce7;
@@ -477,12 +504,24 @@ button:focus-visible {
     pointer-events: none;
   }
 
-  & .offset-marker-tick {
-    stroke: #6d28d9;
-    stroke-width: calc(3px / var(--zoom, 1));
-    opacity: 0.7;
+  & .offset-marker-composite {
     pointer-events: none;
+
+    & .diameter-line {
+      stroke: #6d28d9;
+      stroke-width: 2px;                 /* Konstante Dicke auf dem Bildschirm */
+      opacity: 0.4;                      /* Subtil im Hintergrund */
+      vector-effect: non-scaling-stroke; /* Verhindert das "Fettwerden" beim Zoomen */
+    }
+
+    & .center-dot {
+      r: 12px;                            /* Feste Punktgröße im CSS */
+      fill: #6d28d9;
+      opacity: 0.9;                      /* Höhere Deckkraft für den Fokus */
+      vector-effect: non-scaling-stroke; /* Schützt den Kreisinhalt vor dem Schrumpfen */
+    }
   }
+
 
   /* --- 7. ANCHORS & LATTICE ELEMENTS --- */
   & :is(line, circle).circle-anchor {
@@ -500,6 +539,23 @@ button:focus-visible {
     fill: black;
     r: 1;
     stroke-width: 15;
+  }
+
+  /* ROADMAP: live bbox (no resize handles) + center point while drawing circle/ellipse/triangles
+     (and a non-axis-aligned rectangle/square) -- purely informational, not interactive. */
+  & rect.draw-preview-bbox {
+    fill: none;
+    stroke: #666;
+    stroke-width: 1.5;
+    stroke-dasharray: 6, 4;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  & circle.draw-preview-center {
+    fill: black;
+    r: 1;
+    stroke-width: 12;
+    pointer-events: none;
   }
 
   & path.lattice-element {
@@ -522,7 +578,8 @@ button:focus-visible {
   & g.ghost-overlay :is(polygon, path) {
     fill: rgba(13, 110, 253, 0.15);
     stroke: rgba(13, 110, 253, 0.8);
-    stroke-width: calc(8px / var(--zoom, 1));
+    /* stroke-width: calc(2px / var(--zoom, 1)); */
+    stroke-width: 3px;
     /* stroke-width: calc(10px / var(--zoom, 1)); */
     /* stroke-dasharray: 8 5; */
     pointer-events: none;

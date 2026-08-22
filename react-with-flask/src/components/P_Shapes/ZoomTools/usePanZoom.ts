@@ -74,7 +74,10 @@ export function usePanZoom(drawingAreaRef: RefObject<HTMLDivElement | null>, dra
             // used everywhere else) rather than the --zoom CSS var, so this stays correct even if
             // a render hasn't flushed the CSS var write yet.
             const currentZoom = 10000 / vb.width;
-            const newZoom = Math.max(0.1, Math.min(20, currentZoom * factor));
+            // Bounds match ZoomInput.tsx's ZOOM_MIN/ZOOM_MAX (0.01/1000) -- this used to clamp to
+            // a much lower 20 here, an inconsistency where the scroll wheel couldn't even reach
+            // the manual zoom input's own max.
+            const newZoom = Math.max(0.01, Math.min(1000, currentZoom * factor));
             const newVbSize = 10000 / newZoom;
             const mouseX = e.clientX - rect.left;
             const mouseY = e.clientY - rect.top;

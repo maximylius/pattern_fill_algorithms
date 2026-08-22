@@ -1,11 +1,14 @@
 import inspect
+import numpy as np
 from functools import wraps
 from typing import Annotated, Union, Tuple, List
 from annotated_types import Interval
 from shapely.affinity import rotate, skew, scale
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, LineString
 from shapely.ops import unary_union
+from shapely import make_valid
 from ..param_preparation import cycle_list
+from ..geom_helpers.curve_modifications import make_artistic_curve
 
 def apply_geom_transforms(func):
     # 1. Definiere die Standard-Transform-Parameter als Metadaten
@@ -100,25 +103,43 @@ def apply_geom_transforms(func):
 
 
 def apply_linear_cuts(func):
-    """Ported from circle_segments' cuts/cut_angles/slice_angle logic so every smart shape can
+    """Ported from circle_segments' cuts/cut_angles/cut_axis logic so every smart shape can
     use it, not just circle_segments. Adds `cuts` (alternating solid/gap stripe boundaries,
-    0.0=center to 1.0=edge) and `cut_angles` (rotation per cut) — applied as a post-processing
-    intersection against the wrapped function's own geometry, using its bounding-box half-extent
-    as the radius reference. The equivalent of circle_segments' `slice_angle` (a global rotation)
-    is already covered by `apply_geom_transforms`'s `rotation` param — not duplicated here."""
+    0.0=center to 1.0=edge), `cut_angles` (rotation per cut), and `cut_axis` (ROADMAP: "the cut
+    axis shall be adjustable for all smart shapes" — a single global rotation added on top of
+    every individual `cut_angles` entry, giving the whole cut assembly an axis independent of
+    the shape's own `rotation`, matching circle_segments' own `cut_axis` param, formerly named
+    `slice_angle`, which already worked this way) — applied as a post-processing intersection
+    against the wrapped function's own geometry, using its bounding-box half-extent as the
+    radius reference."""
     extra_params = [
         inspect.Parameter('cuts', inspect.Parameter.POSITIONAL_OR_KEYWORD,
                          default=[],
                          annotation=Annotated[Union[float, List[float]], "Linear cut positions (0.0=center, 1.0=edge); alternating pairs define solid stripes, others are gaps"]),
         inspect.Parameter('cut_angles', inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                         default=0.0,
+                         default=[0.0],
                          annotation=Annotated[Union[float, List[float]], "Rotation angle for each linear cut"]),
+        inspect.Parameter('cut_axis', inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                         default=0.0,
+                         annotation=Annotated[float, "Global rotation added on top of every cut_angles entry -- an independent axis for the whole cut assembly"]),
+        inspect.Parameter('cut_wiggle', inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                         default={},
+                         annotation=Annotated[dict, "Parameters for organic distortion of the cut boundary lines, passed to make_artistic_curve"]),
     ]
 
     @wraps(func)
     def wrapper(*args, **kwargs):
         cuts = kwargs.pop('cuts', [])
-        cut_angles = kwargs.pop('cut_angles', 0.0)
+        cut_angles = kwargs.pop('cut_angles', [0.0])
+        cut_axis = kwargs.pop('cut_axis', 0.0)
+        cut_wiggle = kwargs.pop('cut_wiggle', {})
+        # Frontend/legacy callers may still pass a stale non-dict (e.g. an old-schema list) --
+        # normalize so `len(cut_wiggle) > 0` can't pass on a non-empty list and then crash on
+        # `**cut_wiggle` below.
+        cut_wiggle = cut_wiggle if isinstance(cut_wiggle, dict) else {}
+        # avoid_touch belongs to the wrapped shape's own signature (used for its edge/ring taming
+        # too) -- peek without popping so the inner func still receives it.
+        avoid_touch = kwargs.get('avoid_touch', True)
 
         geom = func(*args, **kwargs)
 
@@ -135,13 +156,46 @@ def apply_linear_cuts(func):
                 if i % 2 == 0:
                     p1 = (c_sorted[i] * 2 - 1) * r_ref
                     p2 = (c_sorted[i + 1] * 2 - 1) * r_ref
-                    h1 = rotate(Polygon([(-bound_size, p1), (bound_size, p1),
-                                         (bound_size, -bound_size), (-bound_size, -bound_size)]),
-                                angles_list[i], origin=(0, 0))
-                    h2 = rotate(Polygon([(-bound_size, bound_size), (bound_size, bound_size),
-                                         (bound_size, p2), (-bound_size, p2)]),
-                                angles_list[i + 1], origin=(0, 0))
-                    slice_seg = h1.intersection(h2)
+
+                    if len(cut_wiggle) > 0:
+                        seg_top = [(-bound_size, p1), (bound_size, p1)]
+                        seg_bot = [(-bound_size, p2), (bound_size, p2)]
+
+                        pars_top = cut_wiggle.copy()
+                        pars_bot = cut_wiggle.copy()
+                        if pars_top.get("seed") is not None:
+                            pars_top["seed"] = pars_top["seed"] + (i * 50)
+                            pars_bot["seed"] = pars_bot["seed"] + (i * 50) + 25
+
+                        top_w = np.array(make_artistic_curve(seg_top, **pars_top))
+                        bot_w = np.array(make_artistic_curve(seg_bot, **pars_bot))
+                        top_s = np.array(make_artistic_curve(seg_top, **{**pars_top, "amplitude": 0.0, "anchor_strictness": 1.0}))
+                        bot_s = np.array(make_artistic_curve(seg_bot, **{**pars_bot, "amplitude": 0.0, "anchor_strictness": 1.0}))
+
+                        current_top = top_w.copy()
+                        current_bot = bot_w.copy()
+
+                        max_iter = 20 if avoid_touch else 0
+                        for it in range(max_iter):
+                            if LineString(current_top).intersects(LineString(current_bot)):
+                                t = (it + 1) / max_iter
+                                current_top = (1.0 - t) * top_w + t * top_s
+                                current_bot = (1.0 - t) * bot_w + t * bot_s
+                            else:
+                                break
+
+                        h1 = rotate(make_valid(Polygon(list(current_top) + [(bound_size, -bound_size), (-bound_size, -bound_size)])),
+                                    angles_list[i] + cut_axis, origin=(0, 0))
+                        h2 = rotate(make_valid(Polygon([(-bound_size, bound_size), (bound_size, bound_size)] + list(current_bot)[::-1])),
+                                    angles_list[i + 1] + cut_axis, origin=(0, 0))
+                    else:
+                        h1 = rotate(make_valid(Polygon([(-bound_size, p1), (bound_size, p1),
+                                             (bound_size, -bound_size), (-bound_size, -bound_size)])),
+                                    angles_list[i] + cut_axis, origin=(0, 0))
+                        h2 = rotate(make_valid(Polygon([(-bound_size, bound_size), (bound_size, bound_size),
+                                             (bound_size, p2), (-bound_size, p2)])),
+                                    angles_list[i + 1] + cut_axis, origin=(0, 0))
+                    slice_seg = make_valid(h1.intersection(h2))
                     if not slice_seg.is_empty:
                         slice_geoms.append(slice_seg)
 

@@ -108,6 +108,48 @@ export function flattenListItems(items: unknown[]): unknown[] {
     });
 }
 
+/** Surgical counterpart to flattenListItems: sets the value at a given position in the
+ *  *flattened* view of `items` back into the ORIGINAL (possibly Seq/randomizer-mixed) list,
+ *  touching as little structure as possible instead of flattening the whole thing. ROADMAP
+ *  ask ("if a Seq value is dragged, explode just that Seq chip into flat entries; if a plain
+ *  value is dragged, just alter it in place") for the offset-marker/ring/cut drag handles:
+ *  `=[Seq(0,0.25,0.5,0.75,1), 0.5]` dragging the flat position that came from the Seq's `0.25`
+ *  entry becomes `[0, 0.25, 0.5, 0.75, 1, <newValue>, 0.5]` (that one Seq chip expanded in place,
+ *  the touched slot set to the drag result, everything else — including the trailing plain `0.5`
+ *  — left completely untouched); dragging the flat position that came from the plain `0.5` entry
+ *  instead just replaces that literal in place, `[Seq(...), <newValue>]`, no explosion at all.
+ *  Non-Seq items are treated as occupying exactly one flat slot (matches flattenListItems' own
+ *  1-slot-per-item handling of everything that isn't a SeqItem/sized-unrealized-randomizer);
+ *  `flatIndex` outside the flattened list's own range is a no-op (returns `items` unchanged) --
+ *  callers computed `flatIndex` from the same flattened view they're displaying, so this should
+ *  only happen if that view went stale mid-drag. */
+export function explodeAndSetListValue(items: unknown[], flatIndex: number, newValue: number): unknown[] {
+    let consumed = 0;
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (isSeqItem(item)) {
+            const { start, stop, num } = item;
+            const slots = Math.max(num, 0);
+            if (flatIndex >= consumed && flatIndex < consumed + slots) {
+                const localIdx = flatIndex - consumed;
+                const expanded = num === 1 ? [start] : Array.from({ length: num }, (_, k) =>
+                    parseFloat((start + (stop - start) * k / (num - 1)).toPrecision(10)));
+                expanded[localIdx] = newValue;
+                return [...items.slice(0, i), ...expanded, ...items.slice(i + 1)];
+            }
+            consumed += slots;
+            continue;
+        }
+        if (flatIndex === consumed) {
+            const next = [...items];
+            next[i] = newValue;
+            return next;
+        }
+        consumed += 1;
+    }
+    return items;
+}
+
 /** Recursively strip __config_id__ and realization from any value (objects and arrays).
  *  These are frontend-only bookkeeping fields — never sent to the backend. */
 export function stripConfigIds(v: unknown): unknown {
@@ -130,7 +172,17 @@ export function stripConfigIds(v: unknown): unknown {
 // reaching empty in the first place. Applied uniformly (no per-param "is empty actually fine"
 // metadata available here) -- a param that genuinely wants to send `[]` will instead send `[0]`,
 // an accepted tradeoff per explicit request.
-const emptyArrayFallback = (arr: unknown[]): unknown[] => arr.length > 0 ? arr : [0];
+//
+// Confirmed real exception: `create_ngon`'s own `angles`/`side_lengths` treat an actually-empty
+// list as "auto-fill every entry" (`angles = (angles + [None] * n)[:n]`, all `None`) -- an explicit
+// `[0]` there is NOT a harmless placeholder, it pins vertex 0's interior angle to a degenerate 0°
+// spike, visibly collapsing an n-gon down to what looks like one fewer vertex (ROADMAP: "the ngon
+// seems to insert one too few vertices" -- confirmed live: n=4 with default args produced a
+// triangle). These two names are excluded from the fallback so they reach the backend genuinely
+// empty, matching what `create_ngon` already expects.
+const EMPTY_ARRAY_SAFE_PARAMS = new Set(['angles', 'side_lengths']);
+const emptyArrayFallback = (arr: unknown[], paramName?: string): unknown[] =>
+    arr.length > 0 || (paramName && EMPTY_ARRAY_SAFE_PARAMS.has(paramName)) ? arr : [0];
 
 /** Recursively flatten SeqItems in args (handles lists and dicts of lists).
  *  Scalar randomizers with a stored realization are replaced by their concrete value
@@ -141,7 +193,7 @@ export function prepareArgsForApi(args: Record<string, unknown>): Record<string,
         if (isRandomizerValue(v) && v.realization !== undefined && v.realization !== null) {
             return [k, v.realization];
         }
-        if (Array.isArray(v)) return [k, emptyArrayFallback(flattenListItems(v).map(stripConfigIds))];
+        if (Array.isArray(v)) return [k, emptyArrayFallback(flattenListItems(v).map(stripConfigIds), k)];
         if (v && typeof v === 'object' && !isSeqItem(v)) {
             // e.g. wiggle_args dict whose values are lists
             return [k, stripConfigIds(Object.fromEntries(

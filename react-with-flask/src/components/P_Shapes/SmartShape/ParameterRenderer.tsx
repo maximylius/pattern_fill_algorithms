@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useId } from 'react';
-import { Form, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { Form, Badge, OverlayTrigger, Tooltip, InputGroup, Button } from 'react-bootstrap';
 import ListItemEditorModal, { type ListItemTab } from '../ParamValueEditors/ListItemEditorModal';
 import { type ReactiveValue, isReactiveValue } from '../../../reactiveHelpers';
 import {
@@ -464,7 +464,7 @@ export function NumericInput({
 
     const handleChange = (s: string) => {
         setRaw(s);
-        if (s === '') {
+        if (s.trim() === '') {
             if (allowNull) {
                 lastValidRef.current = null;
                 setInvalid(false);
@@ -493,7 +493,7 @@ export function NumericInput({
 
     const handleBlur = () => {
         if (invalid) {
-            if (allowNull && raw === '') {
+            if (allowNull && raw.trim() === '') {
                 setInvalid(false);
             } else if (lastValidRef.current !== null) {
                 setRaw(String(lastValidRef.current));
@@ -506,21 +506,48 @@ export function NumericInput({
         ? 'None'
         : (defaultValue !== null && defaultValue !== undefined ? `Default: ${defaultValue}` : undefined);
 
+    // Plain type="text" (not type="number") so mid-typing states like a trailing "." or a lone
+    // "-" don't get silently truncated by the browser -- see handleChange/parse above -- which
+    // also means no native spinner arrows. Small +/- stepper buttons instead (postponed-roadmap
+    // ask, picked up), incrementing/decrementing by `step` (default 1) and clamped to `min`, so
+    // a shape's own "n" (or any other bounded int/float param) can't be stepped below its
+    // minimum.
+    const bump = (dir: 1 | -1) => {
+        const cur = lastValidRef.current ?? (typeof defaultValue === 'number' ? defaultValue : 0);
+        const delta = (typeof step === 'number' ? step : 1) * dir;
+        let next = cur + delta;
+        if (min !== undefined) next = Math.max(min, next);
+        if (max !== undefined) next = Math.min(max, next);
+        handleChange(String(next));
+    };
+    const atMin = min !== undefined && lastValidRef.current !== null && lastValidRef.current <= min;
+    const atMax = max !== undefined && lastValidRef.current !== null && lastValidRef.current >= max;
+
     return (
-        <Form.Control
-            size="sm"
-            type="text"
-            inputMode={isFloat ? 'decimal' : 'numeric'}
-            value={raw}
-            onChange={e => handleChange(e.target.value)}
-            onBlur={handleBlur}
-            placeholder={placeholder}
-            min={min}
-            max={max}
-            step={step}
-            disabled={disabled}
-            style={{ borderColor: invalid ? '#dc3545' : undefined, fontFamily: 'monospace', fontSize: '0.75rem' }}
-        />
+        <InputGroup size="sm">
+            <Form.Control
+                size="sm"
+                type="text"
+                inputMode={isFloat ? 'decimal' : 'numeric'}
+                value={raw}
+                onChange={e => handleChange(e.target.value)}
+                onBlur={handleBlur}
+                placeholder={placeholder}
+                min={min}
+                max={max}
+                step={step}
+                disabled={disabled}
+                style={{ borderColor: invalid ? '#dc3545' : undefined, fontFamily: 'monospace', fontSize: '0.75rem' }}
+            />
+            <div className="d-flex flex-column" style={{ width: '1.1rem', flexShrink: 0 }}>
+                <Button variant="outline-secondary" disabled={disabled || atMax} onClick={() => bump(1)}
+                    style={{ flex: 1, padding: 0, fontSize: '0.5rem', lineHeight: 1, borderBottom: 'none', borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+                    tabIndex={-1} title="Increase">▲</Button>
+                <Button variant="outline-secondary" disabled={disabled || atMin} onClick={() => bump(-1)}
+                    style={{ flex: 1, padding: 0, fontSize: '0.5rem', lineHeight: 1, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 0 }}
+                    tabIndex={-1} title="Decrease">▼</Button>
+            </div>
+        </InputGroup>
     );
 }
 

@@ -1,6 +1,6 @@
 import React, { forwardRef } from 'react';
 import { Button } from 'react-bootstrap';
-import LatticeElementForm, { type LatticesData, type CurvatureHandle, type FaceElementShapeEntry, type FaceElementShapeData } from './LatticeElementForm';
+import LatticeElementForm, { type LatticesData, type CurvatureHandle } from './LatticeElementForm';
 
 interface LatticeElementPanelProps {
     preloadedLatticesData?: LatticesData;
@@ -8,12 +8,8 @@ interface LatticeElementPanelProps {
     collapsed?: boolean;
     setCollapsed?: (collapsed: boolean) => void;
     onUpdate?: (latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number }) => void;
-    onInsertCenterElement?: (polygons: number[][][][], latticeName: string) => void;
-    onInsertLattice?: (polygons: number[][][][], latticeName: string) => void;
-    /** Existing on-canvas shapes offered as the lattice's per-cell content (roadmap 2.32) --
-     *  same data ChainModulesPanel/CreatePatternPanel already receive from P_Shapes. */
-    shapeEntries?: FaceElementShapeEntry[];
-    shapesFullData?: Record<string, FaceElementShapeData>;
+    onInsertCenterElement?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => void;
+    onInsertLattice?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => void;
     onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;
     onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
     /** External request to select a lattice type (+ optional args) -- see LatticeElementForm. */
@@ -22,7 +18,7 @@ interface LatticeElementPanelProps {
 }
 
 const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>(
-    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice, shapeEntries, shapesFullData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }, ref) => {
+    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }, ref) => {
 
         return (
             <div ref={ref} style={{ borderTop: '1px solid #dee2e6', paddingTop: '0.5rem', marginTop: '0.5rem' }}>
@@ -39,16 +35,14 @@ const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>
                 <div style={{ display: collapsed ? 'none' : undefined, paddingBottom: '0.5rem' }}>
                     <LatticeElementForm
                         preloadedLatticesData={preloadedLatticesData}
-                        shapeEntries={shapeEntries}
-                        shapesFullData={shapesFullData}
                         onUpdate={(latticeData) => {
                             onUpdate?.(latticeData);
                         }}
-                        onInsertCenterElement={(polygons, latticeName) => {
-                            onInsertCenterElement?.(polygons, latticeName);
+                        onInsertCenterElement={(polygons, latticeName, cellPositions, args) => {
+                            onInsertCenterElement?.(polygons, latticeName, cellPositions, args);
                         }}
-                        onInsertLattice={(polygons, latticeName) => {
-                            onInsertLattice?.(polygons, latticeName);
+                        onInsertLattice={(polygons, latticeName, cellPositions, args) => {
+                            onInsertLattice?.(polygons, latticeName, cellPositions, args);
                             onClose?.();
                         }}
                         onClose={onClose}

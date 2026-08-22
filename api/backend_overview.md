@@ -38,13 +38,13 @@ Repairs invalid Shapely geometries via a scale-up/precision-snap/`make_valid`/sc
 | `smooth_geom(polygon, simplify_tolerance=0.5, buffer_distance=1.0)` | Repairs invalid input, does a buffer(+d)/buffer(-d) morphological close to smooth zigzags/small gaps, then Douglas-Peucker simplifies. | `api.py` route `POST /api/line/post-process` — final step of the freehand-line cleanup pipeline (after `buffer(0)` + `unary_union`). |
 
 ### `curve_modifications.py`
-Procedural "wiggly"/hand-drawn line generation and taming; used by the circle-family and `ngon` smart shapes for organic edges.
+Procedural "wiggly"/hand-drawn line generation and taming; used by all four circle/ngon smart shapes for organic edges.
 
 | Function | What it does | Used by |
 |---|---|---|
-| `make_wiggly(coords, max_angle=30, step_constrain=15, noise_points=20, smoothing=True, seed=None, max_dist=None)` | Turns a polyline into a jittery/organic version via bounded per-segment random noise (sine-envelope shaped) plus optional B-spline smoothing. | `circle_rays.py`, `circle_sectors.py`, `ngon.py` (wiggly edges); `func_interface.py` (param introspection for the wiggle-params UI). |
-| `make_wiggly_param_variants(max_angle=[30], step_constrain=[15], noise_points=[20], smoothing=[True], seed=[None], max_dist=[None])` | Returns a closure `lambda size: [...]` cycling each param list to `size` and zipping into per-edge variant tuples. | `circle_rays.py`, `circle_sectors.py`, `ngon.py`; `func_interface.py` for `GET /api/load-interface/wiggle-params`. |
-| `tame_curve(coords, taming_factor=0.5, max_angle_limit=None)` | Blends a jittery curve back toward its straight chord, with optional slope clamping and endpoint-exact error correction. | `circle_rays.py`, `circle_sectors.py`, `ngon.py` — progressive straightening of wiggly edges during self-intersection avoidance. |
+| `make_artistic_curve(coords, amplitude=0.05, frequency=0.2, noise_style='organic', smoothness=0.1, anchor_strictness=0.5, seed=None)` | Distorts a polyline into an organic/hand-drawn curve (controlled per-segment noise + smoothing), replacing the older `make_wiggly`. | `circle_rays.py`, `circle_sectors.py`, `circle_segments.py`, `ngon.py`, `smart_shape_helpers.py`'s `apply_linear_cuts` (all `edge_wiggle`/`ring_wiggle`/`cut_wiggle` distortion + their `avoid_touch` wild/straight taming loops); `func_interface.py` (param introspection for the wiggle-params UI). |
+| `make_artistic_curve_param_variants(amplitude=[0.05], frequency=[0.2], noise_style=['organic'], smoothness=[0.1], anchor_strictness=[0.5], seed=[None])` | Returns a closure `lambda size: [...]` cycling each param list to `size` and zipping into per-edge/per-ring variant dicts (one variant per edge/ring — `cut_wiggle` uses `make_artistic_curve` directly instead, since it's one flat dict applied uniformly, not cycled). | `circle_rays.py`, `circle_sectors.py`, `circle_segments.py`, `ngon.py` (`edge_wiggle`/`ring_wiggle` only); `func_interface.py` for `GET /api/load-interface/wiggle-params`. |
+| `make_wiggly(coords, max_angle=30, step_constrain=15, noise_points=20, smoothing=True, seed=None, max_dist=None)` / `make_wiggly_param_variants(...)` / `tame_curve(coords, taming_factor=0.5, max_angle_limit=None)` | The legacy wiggle system `make_artistic_curve` replaced. | **No call sites** — dead code, kept in the module but no longer imported anywhere in `smart_shapes/`. |
 
 ## `py_patterns/lattices/`
 
@@ -210,13 +210,23 @@ Shared parameter-handling decorators used throughout `smart_shapes`/`models` —
 | `apply_on_params(func_to_apply)` | Decorator factory applying `func_to_apply` (typically `resolveRandomizer`) to every arg before the wrapped function runs. | `@apply_on_params(resolveRandomizer)` used extensively across `smart_shapes/*.py`, `models/shape_operations.py` (`ext_*`), `models/shape_module.py`, `models/smart_shape.py`, `interpolate_poly.py`. |
 | `flatten_input(items, is_leaf)` | Recursively flattens nested iterables to leaves (strings/bytes are leaves by default). | No call sites found. |
 
-### `detect_pattern.py`
-Standalone image-analysis pipeline (`cv2`/`scipy`/`skimage`) detecting a wallpaper/pattern image's repeating lattice via 2D FFT autocorrelation + harmonic filtering + lattice-type classification. Own `__main__` CLI demo. **Not wired into `api.py` or the frontend** — this is the draft referenced in the roadmap's low-priority "pattern-detection-from-image tool" item.
+### `detect_pattern_new.py`
+Standalone image-analysis pipeline (`cv2`/`scipy`/`skimage`) detecting a wallpaper/pattern image's repeating lattice via normalized 2D autocorrelation + per-candidate multi-location reconstruction validation (`robust_translation_error`/`validate_lattice`, not just a single peak-correlation score) + lattice-type classification. Wired into `api.py`'s `/api/image/detect-pattern` (+ `/api/image/detect-pattern/crop-tile`) routes, which the frontend's `ImageServicesPanel.tsx` ("Detect Pattern" button, Services tab) calls — this is the roadmap's low-priority "pattern-detection-from-image tool" item, now live. `crop_to_tile`/`candidates_to_json` were ported into this file (unchanged/adapted respectively) from the original draft below so `api.py` only needs one module.
 
 | Function | What it does | Used by |
 |---|---|---|
-| `preprocess_color_aware`, `get_subpixel_peak`, `extract_raw_vectors`, `filter_harmonics_and_twins`, `classify_lattice_type`, `generate_and_score_candidates` | Pipeline stages: denoise+edge-map → FFT autocorrelation peak extraction → harmonic collapsing → lattice-type classification → candidate scoring. | All internal to `run_lattice_pipeline` only. |
-| `run_lattice_pipeline(image_path)` | Orchestrates the full detection pipeline. | Only invoked from `__main__` — not called from `api.py`/frontend yet. |
+| `load_image`, `preprocess_image`, `normalized_autocorrelation` (+ `_sliding_full_overlap_sum` helper), `subpixel_peak`, `extract_translation_candidates`, `deduplicate_translation_candidates`, `lattice_geometry`, `classify_lattice`, `validate_lattice`, `robust_translation_error` (+ `_stratified_unit_square_samples`/`default_patch_size` helpers), `boundary_discontinuity` (+ `_boundary_discontinuity_single`), `candidate_evidence_score`, `lattice_preference`, `rank_candidates` (+ `_assign_confidence_scores`), `generate_lattice_candidates` (+ `_build_candidate`/`_quick_reject`/`reduce_to_primitive` helpers), `bases_equivalent` (+ `_bases_equivalent_geometry`) | Pipeline stages: high-pass structural representation → autocorrelation peak extraction (via an integral-image energy computation, not 3x FFT) → translation-candidate pairing into lattice bases, cheaply pre-filtered before the expensive per-basis multi-location reconstruction validation (all four directional checks sharing one patch size, stratified-jittered sample positions) → primitive-vector reduction (bias toward the minimal tile, not an arbitrary harmonic of it) → seam/boundary-aware ranking with a within-batch-relative confidence score. | All internal to `run_lattice_pipeline` only. |
+| `run_lattice_pipeline(image_path_or_array, max_translation_peaks=50, max_results=10, full_verify_top_n=3)` | Orchestrates the full detection pipeline; the top `full_verify_top_n` ranked candidates get an extra-dense confirmation resample before the final sort. Returns ranked candidate dicts. | `api.py`'s `detect_pattern_route`. |
+| `candidates_to_json(candidates, max_candidates=5)` | Flattens candidate dicts (and their nested `geometry`) into the JSON shape `ImageServicesPanel.tsx`'s `DetectCandidate` type expects. | `api.py`'s `detect_pattern_route`. |
+| `crop_to_tile(image, v1, v2, origin=None)` | Crops an image to one tile's bounding box given a chosen candidate's v1/v2 vectors. | `api.py`'s `detect_pattern_crop_tile_route`. |
+
+Tests: `api/py_patterns/tests/test_detect_pattern_new.py` (11 tests — primitive-tile detection,
+hexagonal classification, the box-filter/FFT numerical equivalence, confidence-score scaling,
+`crop_to_tile`, the `candidates_to_json` frontend contract, and an explicit "known limitation"
+test for small-tile detection, which is not yet reliable — see `ROADMAP.md`).
+
+### `detect_pattern.py`
+The original draft pipeline `detect_pattern_new.py` replaced — kept alongside for reference/history, **not imported anywhere live**. Same general approach (FFT autocorrelation + harmonic filtering + lattice-type classification) but scored candidates via single-point peak correlation rather than the newer file's multi-location reconstruction validation.
 
 ## `py_patterns/models/`
 
@@ -368,27 +378,115 @@ Shared decorators used by every smart-shape generator.
 | Function | What it does | Used by |
 |---|---|---|
 | `apply_geom_transforms(func)` | Adds `rotation`, `scale_x`/`scale_y`, `skew_x`/`skew_y`, `buffer`, per-transform origin params; applies skew→scale→rotate→buffer after the wrapped generator runs, skipping any param name already owned by the wrapped function. | Applied to `create_circle_rays`, `create_circle_sectors`, `create_circle_segments`, `create_ngon`. |
-| `apply_linear_cuts(func)` | Adds `cuts`/`cut_angles`; intersects the wrapped function's geometry with alternating solid/gap stripes using the shape's own bbox half-extent as the radius reference. | Applied to `create_circle_rays`, `create_circle_sectors` (not `circle_segments`/`ngon`, which implement cuts inline). |
+| `apply_linear_cuts(func)` | Adds `cuts`/`cut_angles`/`cut_wiggle`; intersects the wrapped function's geometry with alternating solid/gap stripes using the shape's own bbox half-extent as the radius reference. `cut_wiggle` (a flat scalar dict, fed straight to `make_artistic_curve`) organically distorts the stripe boundary lines, with `avoid_touch` wild/straight collision-blend taming between the two boundary lines of the same stripe. | Applied to `create_circle_rays`, `create_circle_sectors` (not `circle_segments`/`ngon`, which implement cuts — and their own `cut_wiggle` — inline). |
 
 ## `py_patterns/utils/__init__.py`
 Empty (package marker only).
 
 ---
 
-## `api.py` — route layer
+## `api.py` — route handlers
 
-Not yet covered in this pass (would need a dedicated read-through of all 22 `@app.route` handlers).
-Per `api/CLAUDE.md`, routes should be thin (parse → call into `py_patterns` → serialize); the tables
-above already capture what each route ultimately calls into. Worth a follow-up pass if a route-level
-index is specifically wanted (URL, method, one-line purpose, request/response shape).
+All 41 `@app.route` handlers (confirmed via `grep -n "^@app.route" api/api.py`), grouped by area.
+Per `api/CLAUDE.md`, routes should be thin (parse → call into `py_patterns` → serialize); most
+genuinely are — the module-level tables earlier in this file already cover what each route
+ultimately calls into (e.g. `PatternModule.build()`, `create_quad_lattice`, `ext_*` ops), so this
+section doesn't re-describe that logic, just what each route does and where it hands off.
+
+### Image processing
+
+| Route | What it does | Calls into |
+|---|---|---|
+| `GET /api/image/local-file` | Serves a local image file as a base64 data URL, for the frontend to display images referenced by filesystem path. Resolves and checks the path against the project root before opening — an unauthenticated arbitrary-path read would otherwise be reachable by anything on the local network. | Local filesystem only, no `py_patterns`. |
+| `POST /api/image/detect-pattern` | Wallpaper/pattern-image lattice detection: decodes an uploaded/data-URL image and returns ranked repeating-lattice candidates. Roadmap LOW item; still missing `n_reps_vert`/`hori` bounds and the full repetition-pattern checklist. | `detect_pattern_new.py`'s `run_lattice_pipeline`/`candidates_to_json` (documented under that module above). |
+| `POST /api/image/detect-pattern/crop-tile` | Second slice of Detect Pattern: crops the uploaded image down to one tile's bounding box for a chosen candidate's `v1`/`v2` lattice vectors. Request `{image, v1, v2, origin?}` → response `{image: dataURL}` (PNG) or `{error}` if the crop region is degenerate/off-image. | `detect_pattern_new.py`'s `crop_to_tile`. |
+| `POST /api/image/infer-stencil-layers` | K-means-based multi-layer stencil/color-layer extraction from an uploaded image. Writes the decoded upload to a `NamedTemporaryFile` (the pipeline only takes a path) and removes it in a `finally` either way. `mode='jigsaw'` is rejected with a 400 — its coverage-repair pass doesn't reliably fill the canvas yet, so it's disabled server-side (not just hidden in the frontend dropdown) until `repair_coverage()` is fixed. Converts `min_area_pixels` (absolute pixel count from the frontend) into the new pipeline's `min_region_area_fraction` by dividing by the *original* pre-downscale image area — an approximation, since the pipeline's own internal `max_dimension` downscale changes the resolution the fraction actually applies at. | `infer_stencil_layers_new.py`'s `process_stencil_pipeline`/`PipelineConfig` (the rewritten pipeline that replaced the older `infer_stencil_layers.py`, which is kept on disk but no longer imported live). |
+| `POST /api/image/infer-stencil-palette-preview` | Lightweight companion to the route above: runs only image load + preprocessing + palette-candidate scoring at the pipeline's smaller preview resolution, without generating production geometry, so the frontend can show selectable palette-candidate cards before committing to the slower full extraction. The frontend passes the chosen `candidate_id` back to the main route as `selected_candidate_id`. | `infer_stencil_layers_new.py`'s `generate_palette_preview`. |
+| `POST /api/image/pixel-color-score` | Per-pixel color-distance score map against a weighted list of target colors, rendered through a matplotlib colormap and returned as a PNG data URL. | `pixel_transformer.py`'s `get_pixel_color_score`. |
+
+### Dead/stub routes
+
+| Route | What it does | Calls into |
+|---|---|---|
+| `POST /api/process-shapes` | **Dead/stub** — `CREATE_SHAPES` operation only prints a message and returns success; doesn't build or store anything. Real shape creation happens client-side plus the geometry routes below. | None. |
+| `POST /api/delete-shapes` | **Dead/stub** — same as above, `DELETE_SHAPES` only prints; deletion is handled entirely client-side. | None. |
+
+### Progress-easing / wiggle / randomizer param interfaces
+
+| Route | What it does | Calls into |
+|---|---|---|
+| `GET /api/load-interface/progress-easing/defaults` | Default param values for every `progress_easing.py` function, for the easing-picker UI. | `func_interface.get_default_params_for_funcs_from_progress_easing`. |
+| `GET /api/load-interface/progress-easing/descriptions` | One-line docstring-derived description per easing function, shown as `EasingPicker.tsx` tooltips. | `func_interface.get_progress_easing_descriptions`. |
+| `POST /api/progress-easing/values` | Evaluates one named easing function's output curve for the given kwargs (for previewing the curve shape in the UI). | `func_interface.get_vals_non_default_params` over `progress_easing.py`. |
+| `GET /api/load-interface/wiggle-params` | Introspects `make_artistic_curve`/`make_artistic_curve_param_variants`'s params for the `edge_wiggle`/`ring_wiggle`/`cut_wiggle` editor UI. | `func_interface.get_make_wiggly_interface`. |
+| `GET /api/load-interface/randomizers` | Param interface for every `Randomizer` subclass, for the randomizer-picker UI. | `func_interface.get_randomizers`. |
+
+### Smart shapes & lattices generation
+
+| Route | What it does | Calls into |
+|---|---|---|
+| `GET /api/load-interface/smart-shapes` | Full param interface (types, constraints, defaults) for every registered smart shape — what `SmartShapeForm.tsx` renders its param form from. | `func_interface.get_smart_shapes`. |
+| `GET /api/load-interface/lattice-elements` | Same, for every registered lattice generator. | `func_interface.get_lattice_interface`. |
+| `POST /api/load-interface/smart-shapes/generate` | Builds one smart shape from `{shape_name, args, scale}` and returns its coordinate rings — the core "generate a smart shape" endpoint `SmartShapeForm.tsx`'s live preview hits on every debounced edit. Eagerly runs any top-level `Randomizer` args (including inside lists) so it can both build with concrete values and return the realized values (`realizations`) to the frontend for storage/display. | `func_interface.get_smart_shapes_function_map`; `SmartShape.build()`. |
+| `POST /api/reroll` | Batch re-roll: re-runs randomizer resolution for a list of smart-shape instances in one request (body `{shapes: [{id, shape_name, args, scale?}, ...]}`), returning new realizations + polygons per shape — keeps linked randomizers (same `__config_id__`) in sync and re-rolls all of a shape module's input shapes together. Per-item errors are caught and returned inline rather than failing the whole batch. | Same `SmartShape.build()` path as the single-shape generate route above, looped. |
+| `POST /api/load-interface/lattice-elements/generate` | Builds one lattice-element preview cell from `{name, args, scale, row_index, col_index, el_index}`, centers it at the origin, and returns it plus `cell_positions`/`ncols`/`nrows` so the frontend can place the preview without redoing empty-cell-skipping arithmetic itself. Decorated `@_log_perf('lattice-load')` plus its own internal setup/generate/normalize/serialize timing breakdown (investigating a reported "first lattice load is slow" pattern — traced to concurrent CPU-bound requests thrashing under the GIL, not per-function warm-up cost). The heavy generate+normalize+scale section runs under a module-level `_LATTICE_GENERATE_LOCK` so concurrent requests queue instead of fighting each other. | `func_interface.get_lattice_function_map`; the relevant `create_*_lattice` function; `ext_scale`/`ext_translate`/`ext_MultiPolygon`. |
+
+### Shape geometry operations
+
+| Route | What it does | Calls into |
+|---|---|---|
+| `POST /api/shapes/transform` | Dispatch table for `buffer`/`simplify`/`remove_collinear_points`/`densify_polygon`/`densify_smart` on one or more raw shapes (rings or points, not smart-shape args) — the generic "props panel" geometry ops used by dumb-shape and multi-selection editing. | `ext_buffer`/`ext_simplify`; `interpolate_poly.py`'s `remove_collinear_points`/`densify_polygon`/`densify_smart`. |
+| `POST /api/line/post-process` | Freehand-line cleanup: `buffer(0)` self-intersection fix → `unary_union` merge → optional pen-tip-rotation-aware smoothing. The pen-tip effect is modeled as a rotated non-uniform scale (`pen_scale_y`/`tip_rotation`) applied before smoothing and inverted after, via an explicit rotation-matrix composition. Decorated `@_log_perf('line-post-process')`. | `ext_unary_union`, `ext_affine_transform`; `geom_helpers/smooth.py`'s `smooth_geom`. |
+| `POST /api/shapes/skeleton` | Runs a medial-axis-ish erosion "skeleton guess" on one or more shapes. **Bug**: the route imports `generate_skeleton_guess` from `shape_operations` but calls an undefined name `skeleton_guess(...)` instead — this route raises `NameError` on every request (would need `traceback.print_exc()`-visible confirmation via an actual call to be 100% sure it's never monkeypatched in, but no such name is defined or imported anywhere else in `api.py`). | Intended: `interpolate_poly.py`'s `generate_skeleton_guess` (per that function's own docstring/existing table entry above); actual: none, crashes first. |
+| `POST /api/shapes/union` | Unions a list of raw shapes (rings or points) into one geometry. | `ext_unary_union`. |
+| `POST /api/shapes/difference` | `pos - union(subtract)` — a single primary shape minus the union of a list of shapes to remove from it (subtracting several overlapping shapes in one call behaves the same as subtracting them one at a time). | `ext_unary_union`, `ext_difference`. |
+| `POST /api/subtract-hole` | Cuts a single hand-drawn hole polygon out of a list of shapes independently (each shape's own difference against the same hole), unlike `/api/shapes/difference`'s single-primary-vs-many model. Calls Shapely's `.difference()` directly rather than going through `ext_difference`. | Raw Shapely `Polygon.difference`. |
+| `POST /api/split-path` | AREA split: cuts each given shape's polygon(s) along an open `LineString` (a finalized Vector Path) via `shapely.ops.split`, producing separate closed polygon pieces — used by Substract-mode + Vector Path (distinct from the "Split Path" tool, see `/api/open-along-path` below, despite the similar name). A shape whose polygon(s) the path never actually crosses comes back with `split: false`. Multi-part shapes fan out untouched parts into their own pieces too (documented tradeoff, not silent). | `shapely.ops.split`. |
+| `POST /api/open-along-path` | The actual "Split Path" tool: "opens" a closed polygon into one or more open Vector Paths by cutting its boundary ring(s) — exterior AND every hole ring, each treated as an independent closed ring — at the points a finalized Vector Path crosses them, via the module-level `_open_ring` helper (`shapely.ops.substring`). NOT an area split into closed pieces (that's `/api/split-path` above — the two were previously wired to the same backend call, which was the actual bug this route fixes: Split Path never had its own distinct implementation). Holes are opened into their own arcs/loops rather than dropped. | Module-level `_open_ring` (this file); `shapely.ops.substring`/`linemerge`. |
+
+### Chain modules / patterns
+
+| Route | What it does | Calls into |
+|---|---|---|
+| `POST /api/chain/execute` | Evaluates a `ShapeModule` operation chain sent from the frontend's ChainModulesPanel preview/insert flow. A chain resolving to `None` (e.g. a leaf shape id no longer on canvas — a stale live-preview request racing a canvas reset) returns an empty-polygons response rather than a 500. | Module-level `_chain_node_to_module_data` (Python port of the frontend's `chainNodeToShapeModule()`), `_shape_module_data_to_py`, `_eval_chain_node` (this file); `ShapeModule.build()`/`SmartShape.build()`. |
+| `POST /api/create-pattern` | Builds a `PatternModule` (face elements — simple shapes, `SmartShape`s, or full `ShapeModule` chains — projected into every lattice cell) and returns the full pattern geometry grouped by output layer. Also assembles an optional `main_image` `InputLayer` from a base64 data URL for `fit_colors` color-layer assignment, and best-effort persists the recipe (`pm.id`, face elements, repetition, output-layer assignment, etc.) to SQLite — a persistence failure is logged but never breaks the actual build response. Decorated `@_log_perf('create-pattern')`. Rejects `lattice == 'Background Lattice'` (not yet supported) and empty `face_element_repetition` with 400s. | `PatternModule.__init__`/`build()`; `_chain_node_to_module_data`/`_shape_module_data_to_py` (for `module`-origin face elements); `func_interface.get_smart_shapes_function_map` (for `smart`-origin face elements); `api/db/persistence.py`'s `save_pattern_module`/`save_pattern_dependencies`. |
+| `GET /api/patterns/<pattern_id>` | Reloads a previously-saved `PatternModule` *recipe* (lattice shape id, face elements, repetition, output-layer assignment, etc.) plus its dependency edges — not a rebuilt geometry. Full automatic rebuild-to-geometry is a documented follow-up (needs lattice-generator params threaded through from the frontend, which this route's save side doesn't receive today). | `api/db/persistence.py`'s `get_pattern_module`/`get_dependencies`. |
+
+### Smart shapes / shape modules / presets / projects persistence
+
+All twelve routes below are thin CRUD wrappers around `api/db/persistence.py` (SQLite, `api/db/`) — parse request → call one persistence function → serialize. None do their own geometry work; the "recipe inspection, not server-side rebuild" contract matches `GET /api/patterns/<pattern_id>` above.
+
+| Route | What it does | Calls into |
+|---|---|---|
+| `POST /api/smart-shapes/save` | Explicit save of a `SmartShape` recipe (`{shape_id, shape_name, args, label?, seed?, path?}`). Deliberately a separate route from the live-preview `generate` endpoint (which fires on every keystroke) so persistence only happens on an explicit save action. | `save_smart_shape`. |
+| `GET /api/smart-shapes/<shape_id>` | Reload a previously-saved `SmartShape` recipe by id. | `get_smart_shape`. |
+| `POST /api/shape-modules/save` | Explicit save of a `ShapeModule` recipe, plus optional `dependencies` edges ({id, type} list) for nested references. | `save_shape_module`, `save_shape_module_dependencies`. |
+| `GET /api/shape-modules/<module_id>` | Reload a previously-saved `ShapeModule` recipe by id, plus its dependency edges. | `get_shape_module`, `get_dependencies`. |
+| `POST /api/presets/save` | Explicit save of a smart-shape preset; schema mirrors the frontend's `Preset` type (`SmartShapeForm.tsx`) field-for-field. | `save_preset`. |
+| `GET /api/presets` | List presets, optionally filtered by `?shape_name=...&project_id=...`. | `list_presets`. |
+| `GET /api/presets/<preset_id>` | Reload a single saved preset by id. | `get_preset`. |
+| `DELETE /api/presets/<preset_id>` | Delete a single preset by id; 404 if it didn't exist. | `delete_preset`. |
+| `GET /api/projects` | List all saved projects. | `list_projects`. |
+| `GET /api/projects/<project_id>` | "Open Project" — the full canvas snapshot for one project: every layer and every dumb_shape/lattice/smart_shape/shape_module on it, in z-order. | `get_project`, `get_project_snapshot`. |
+| `POST /api/projects/save` | "Save Project"/"Save Project As" — persists project meta plus every layer and its contents in one request; "Save As" is the same route with a fresh `project_id`. Requires at minimum `{project_id, name}`; an empty project is a valid save. | `save_project_snapshot`. |
+| `DELETE /api/projects/<project_id>` | Delete a project (cascades to soft-delete resources that lose their last project link — see the module-level soft-delete sweep below this section, which later hard-purges those after a recovery window). | `delete_project`. |
 
 ## Notable findings from this pass (worth a look, not acted on here)
 
 - **Dead/unwired modules**: `test_physical_stress.py`, `pattern_3d_projection_pipeline.py`,
-  `geometry_avoidance.py`, `detect_pattern.py`, `create_pixel_fields.py`, `pattern_fill_value.py`,
-  `helpers.py` — none imported by `api.py` or anything under `models/`/`smart_shapes/`; standalone
-  experiments parked in the package. `spiral_hex_lattice.py`/`einstein_tile.py` (lattices) likewise
-  unregistered — the latter matches the roadmap's own "lower priority" note.
+  `geometry_avoidance.py`, `create_pixel_fields.py`, `pattern_fill_value.py`,
+  `helpers.py`, and now `detect_pattern.py` (the original draft pipeline, superseded by
+  `detect_pattern_new.py` — kept for reference only) — none imported by `api.py` or anything under
+  `models/`/`smart_shapes/`; standalone experiments parked in the package. `spiral_hex_lattice.py`/
+  `einstein_tile.py` (lattices) likewise unregistered — the latter matches the roadmap's own
+  "lower priority" note. (`detect_pattern_new.py`/`infer_stencil_layers.py` were both dead/unwired
+  as of an earlier pass, but are now wired up via `POST /api/image/detect-pattern`/
+  `POST /api/image/infer-stencil-layers` respectively — see the route table above, not dead anymore.)
+- **Dead/stub routes**: `POST /api/process-shapes` and `POST /api/delete-shapes` — both only accept
+  a `CREATE_SHAPES`/`DELETE_SHAPES` operation, print a message, and return success without building,
+  storing, or deleting anything. Real shape creation/deletion happens entirely client-side (and via
+  the other routes above for server-side geometry ops); these two appear to predate that and were
+  never removed.
 - **Real bugs found while documenting** (not yet fixed):
   - `spiral_hex_lattice.py` imports `warp_point`/`rotate_point` (singular) from
     `lattice_projections.py`, which only defines the plural forms — this module would raise
@@ -412,3 +510,17 @@ index is specifically wanted (URL, method, one-line purpose, request/response sh
     alternate shading approach.
   - `Calculation.resolve_randomizer`/`resolve_reactive` (`models/inputs.py`) are still literal
     placeholders — this is the known, already-tracked open ❓ 0.8 sub-question #4 in ROADMAP.md.
+  - `api.py`'s `POST /api/shapes/skeleton` imports `generate_skeleton_guess` from
+    `shape_operations` but calls an undefined name `skeleton_guess(...)` instead — every request
+    to this route raises `NameError`. Found while documenting the route table below.
+  - `api.py` defines two unused module-level helpers, `svg_path_to_shapely`/`shapely_to_svg_path`
+    (German docstrings/comments, SVG-path↔Shapely conversion) — not called by any route or
+    anything else in the file; look like leftover scaffolding from before the rings-based
+    coordinate contract was settled on.
+- **A route not previously listed here**: `POST /api/image/detect-pattern/crop-tile` and
+  `POST /api/image/infer-stencil-palette-preview` (both companions to already-documented image
+  routes), and `POST /api/open-along-path` (the real "Split Path" tool backend, distinct from the
+  area-split `/api/split-path` it used to be wired to) were missing from the previous pass of this
+  table — all three are now covered in the `api.py` route section below, which also expanded from
+  25 to the current 41 routes (the difference is mostly the smart-shapes/shape-modules/presets/
+  projects persistence CRUD routes, added since the last time this section was written).

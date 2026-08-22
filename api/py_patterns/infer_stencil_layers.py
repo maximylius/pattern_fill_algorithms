@@ -90,7 +90,6 @@ def process_stencil_pipeline(
 
     centers = np.uint8(centers)
     quantized_lab = centers[labels.flatten()].reshape(smoothed.shape)
-    quantized_bgr = cv2.cvtColor(quantized_lab, cv2.COLOR_LAB2BGR)
 
     # Calculate color luminosity to sort layers from darkest to lightest automatically
     # This ensures "Overlap Mode" prints the dark shadows over light colors naturally
@@ -187,12 +186,14 @@ def process_stencil_pipeline(
                     "points": points
                 })
 
-        # Generate a clean BGR color pick representative of the current layer
-        # (quantized_bgr is (h, w, 3); flatten to (h*w, 3) to match labels.flatten()'s boolean mask
-        # -- indexing the unflattened array against a per-pixel mask raised an IndexError, since
-        # axis 0 there is only `h` rows deep, not h*w pixels)
-        sample_pixel_bgr = quantized_bgr.reshape(-1, 3)[labels.flatten() == target_idx][0]
-        hex_color = f"#{sample_pixel_bgr[2]:02x}{sample_pixel_bgr[1]:02x}{sample_pixel_bgr[0]:02x}"
+        # True average color of the ORIGINAL image's pixels in this layer's area (not a single
+        # sampled pixel off the K-means-quantized/flat-colored region, which just reproduces the
+        # cluster center verbatim) -- roadmap ask: "detect the average color within the area of
+        # each of those layers." img is (h, w, 3) BGR; flatten to (h*w, 3) to match
+        # labels.flatten()'s boolean mask (mask is per-pixel over h*w, not per-row over h).
+        layer_pixel_mask = labels.flatten() == target_idx
+        avg_pixel_bgr = img.reshape(-1, 3)[layer_pixel_mask].mean(axis=0)
+        hex_color = f"#{int(round(avg_pixel_bgr[2])):02x}{int(round(avg_pixel_bgr[1])):02x}{int(round(avg_pixel_bgr[0])):02x}"
 
         stencil_layers.append({
             "layer_id": int(target_idx),

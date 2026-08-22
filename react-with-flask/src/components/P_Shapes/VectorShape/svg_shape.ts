@@ -1,5 +1,5 @@
 import type { G, Path, Svg } from '@svgdotjs/svg.js';
-import type { Point, PolygonRings, ShapeRings, ShapeStyleOverride } from '../../../types';
+import type { Point, PolygonRings, ShapeOriginData, ShapeRings, ShapeStyleOverride, SvgShape } from '../../../types';
 
 const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, string> = {
     solid: '',
@@ -13,13 +13,28 @@ const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, 
  *  field left out of `override` has its inline property removed so it falls back through to that
  *  default, unchanged from today's behavior. `cmap` is intentionally not applied here -- see the
  *  `ShapeStyleOverride` doc comment in types.ts. */
-export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOverride | undefined): void {
-    const style = node.style;
+function _applyStyleToNode(style: CSSStyleDeclaration, override: ShapeStyleOverride | undefined): void {
     if (override?.color) style.fill = override.color; else style.removeProperty('fill');
     if (override?.edgecolor) style.stroke = override.edgecolor; else style.removeProperty('stroke');
     if (override?.linewidth != null) style.strokeWidth = `${override.linewidth}px`; else style.removeProperty('stroke-width');
     if (override?.linestyle) style.strokeDasharray = LINESTYLE_DASHARRAY[override.linestyle]; else style.removeProperty('stroke-dasharray');
     if (override?.opacity != null) style.opacity = `${override.opacity}`; else style.removeProperty('opacity');
+}
+
+export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOverride | undefined): void {
+    _applyStyleToNode(node.style, override);
+    // For group shapes (SvgGroupShape/SvgNestedGroupShape's outer <g>), index.css's per-shape-
+    // class rules (e.g. "& > g.dumb-shape > path { fill: ... }") set fill/stroke/etc. directly on
+    // the descendant <path> elements, not just inherited from the <g> -- a directly-matched rule
+    // on an element always wins over an inherited value regardless of the ancestor's specificity,
+    // so a styleOverride applied only to the outer <g> silently had no visible effect on any
+    // grouped/multi-ring shape (e.g. Extract Stencil Layers' per-color-layer fill, ROADMAP
+    // "doesn't apply colors correctly to the shapes"). Apply the same inline style directly to
+    // every descendant <path> too -- an inline style on the element itself always beats a class
+    // selector rule, regardless of that rule's specificity.
+    if (node.tagName.toLowerCase() === 'g') {
+        node.querySelectorAll('path').forEach(p => _applyStyleToNode((p as unknown as SVGElement).style, override));
+    }
 }
 
 /** Convert ShapeRings to an SVG path `d` string (fill-rule: evenodd).
@@ -52,6 +67,11 @@ function _ringToSubpath(ring: Point[], closed: boolean): string {
 /** All exterior points across all polygon parts — used for hit-testing and centroid. */
 export function allExteriorPoints(rings: ShapeRings): Point[] {
     return rings.flatMap(r => r.exterior);
+}
+
+/** Returns all SVG shape instances belonging to a shape record. */
+export function getAllInstances(record: { shapeInstance: SvgShape }): SvgShape[] {
+    return [record.shapeInstance];
 }
 
 /** Every point in the shape (exterior + holes, all parts). */
@@ -217,7 +237,10 @@ export function createSvgShapeGroup(drawInst: Svg | any, rings: ShapeRings): Svg
     return new SvgGroupShape(group, rings);
 }
 
-export type PatternCell = { id: string; rings: ShapeRings };
+// `origin`, when present, is the ready-to-use generation recipe for this specific cell (a clone
+// of its source face element's own ShapeOriginData with the actual per-cell seed folded in — see
+// ROADMAP 2.46) — set by the caller at pattern-insert time (P_Shapes.tsx), not derived here.
+export type PatternCell = { id: string; rings: ShapeRings; origin?: ShapeOriginData };
 
 /**
  * Two-level group: outer <g id="pattern_id"> containing per-cell <g id="cell_id"> elements.

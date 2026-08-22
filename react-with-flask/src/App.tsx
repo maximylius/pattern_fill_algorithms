@@ -8,6 +8,7 @@ import P_ShapesWithZoom from './P_Shapes';
 import P_Repetition from './P_Repetition';
 import P_Stencil from './P_Stencil';
 import { ConfigStoreProvider } from './RandomizerConfigStore';
+import FileMenu from './components/FileMenu';
 
 function AppContent() {
   const location = useLocation();
@@ -40,7 +41,8 @@ function App() {
             <Navbar.Brand as={Link} to="/">PatternCreator</Navbar.Brand>
             <Navbar.Toggle aria-controls="basic-navbar-nav" />
             <Navbar.Collapse id="basic-navbar-nav">
-              <Nav className="me-auto">
+              <Nav className="me-auto align-items-center">
+                <FileMenu />
                 <Nav.Link as={Link} to="/shapes">Editor</Nav.Link>
                 <Nav.Link as={Link} to="/repetition">Repetition Style</Nav.Link>
                 <Nav.Link as={Link} to="/stencil">Stencil</Nav.Link>
