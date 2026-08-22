@@ -1,5 +1,16 @@
 # Changelog
 
+**Removed a stale Zustand-migration leftover: `shapeTypeRef`** (`P_Shapes.tsx`) -- `shapeType`
+already lives in the Zustand store (`useEditorStore(s => s.shapeType)`), but a
+`shapeTypeRef = useRef(shapeType)` mirror (manually synced every render) still existed alongside
+it, with exactly one real read (the delegated canvas click-listener's Color Fill check) -- exactly
+the "ref mirror to dodge stale closures" pattern the Zustand migration was meant to replace with
+direct `useEditorStore.getState().shapeType` reads inside callbacks. Removed the ref and its sync
+line, switched the one usage to read the store directly. `colorFillPatchRef` stays as-is -- it
+mirrors a genuinely separate local `useState`, not Zustand-backed state, so it still needs the
+mirror. `tsc` clean; confirmed live via Playwright that Color Fill still correctly paints a
+clicked shape after the change.
+
 **Ring/edge/cut wiggle "hard breaks" fixed at the root** (`curve_modifications.py`'s
 `make_artistic_curve`, shared by every wiggle feature across all 4 smart shape families) -- your
 own hypothesis was exactly right: with many circle segments, each segment's wiggle noise was

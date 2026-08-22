@@ -1029,8 +1029,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // much later in this component (needs `shapes` in scope) -- safe because, like
     // `deleteShapesRef`, it's only ever invoked from a later user click, well after that
     // assignment has run at least once.
-    const shapeTypeRef = useRef(shapeType);
-    shapeTypeRef.current = shapeType;
     const colorFillPatchRef = useRef(colorFillPatch);
     colorFillPatchRef.current = colorFillPatch;
     const applyStyleToIdsRef = useRef<(ids: ShapeId[], patch: Partial<ShapeStyleOverride>) => void>(() => {});
@@ -1196,7 +1194,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             // instead of selecting it -- lets you click through several shapes in sequence,
             // painting each, without the normal select-tool behavior (single-select, opens the
             // Style panel, etc.) getting in the way.
-            if (shapeTypeRef.current === 'color-fill') {
+            // shapeType already lives in the Zustand store (ROADMAP: cleanup of a leftover
+            // ref-mirror from before the Zustand migration) -- read it fresh via getState()
+            // instead of a manually-synced ref, same as every other stale-closure-avoidance
+            // read in this delegated listener.
+            if (useEditorStore.getState().shapeType === 'color-fill') {
                 e.preventDefault();
                 applyStyleToIdsRef.current([hit.id], colorFillPatchRef.current);
                 return;
