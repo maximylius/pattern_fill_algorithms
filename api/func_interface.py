@@ -230,7 +230,12 @@ def apply_param_type(val: Any, func: callable, kwarg: str):
 
         # 6. Basis-Typen
         try:
-            if annotation in (int, float, str):
+            if annotation is int:
+                # round(), not a bare int() truncation -- int(2.9) silently drops to 2 instead of
+                # rounding to 3, a systematic downward bias for any eased/transformed value that
+                # lands on a non-integer (e.g. a channel's start_val + factor*easing(...) result).
+                return int(round(value))
+            if annotation in (float, str):
                 return annotation(value)
             if annotation is bool:
                 if isinstance(value, str):

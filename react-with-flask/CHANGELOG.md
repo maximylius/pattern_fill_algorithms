@@ -1,5 +1,12 @@
 # Changelog
 
+**Fixed int-param rounding bias** (`func_interface.py`'s `apply_param_type`, found while designing
+the item #41 channels rearchitecture below). The cast for `int`-annotated params was a bare
+`int(value)`, which truncates toward zero instead of rounding (`int(2.9)` → `2`, not `3`) --
+a systematic downward bias for every existing Reactive-driven int param whenever the eased value
+landed on a non-integer. Changed to `int(round(value))`. Verified directly: `2.9→3`, `2.4→2`,
+`-2.6→-3`; backend import clean.
+
 **"Apply to future dumb/smart/module shapes" attempted -- NOT confirmed working, real bug found
 and left open** (item 45, remaining piece). New per-session `defaultStyleByClass` state
 (`P_Shapes.tsx`) with "Apply to future: Dumb/Smart/Module" checkboxes in `ShapePropsPanel.tsx`'s
