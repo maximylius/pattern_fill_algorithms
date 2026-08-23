@@ -5,7 +5,7 @@ from typing import Union, List, Any, Callable, Literal, TYPE_CHECKING
 from py_patterns.param_preparation import apply_on_params, cycle_list
 from ..models.randomizer import Randomizer, resolveRandomizer
 from ..models.channels import ChannelBinding
-from api.func_interface import get_smart_shapes_function_map, get_nth_arg_key
+from api.func_interface import get_smart_shapes_function_map, get_nth_arg_key, apply_param_type
 
 if TYPE_CHECKING:
     from .shape_module import ShapeModule
@@ -233,7 +233,18 @@ class SmartShape:
         _prev_shape_seed = getattr(context, 'current_shape_seed', None)
         context.current_shape_seed = self.seed
         try:
-            resolved = {k: _resolve_value(v, context, inputs_iter) for k, v in self.args.items()}
+            # apply_param_type here (not just inside the separate Reactive/Optimizing
+            # pre-resolution pass below) is a real safety net, not a channels-only patch: a bare
+            # Randomizer/Calculation/ChannelBinding resolving directly through _resolve_value was
+            # NEVER cast against func's own type annotation at this level before -- it happened to
+            # look fine for plain Randomizers because e.g. RandomizerRandint's own distribution
+            # already produces an int natively, but a channel's start_val+factor*easing(...)
+            # transform always produces a float, with nothing here to cast it back for an
+            # int-typed param (found live: `n` ending up a float crashed cycle_list's `l * n`,
+            # "can't multiply sequence by non-int of type 'float'"). apply_param_type already
+            # recurses into lists/dicts safely, so applying it uniformly to every resolved arg is
+            # strictly additive, not just a special case for channel-bound ones.
+            resolved = {k: apply_param_type(_resolve_value(v, context, inputs_iter), func, k) for k, v in self.args.items()}
         finally:
             context.current_shape_seed = _prev_shape_seed
         self.inputs_resolved = 0 == len([

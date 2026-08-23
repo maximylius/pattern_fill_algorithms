@@ -220,7 +220,7 @@ export default function ChannelParamEditorModal({
                                 parentParamType={paramType} parentDefaultValue={paramDefault} parentParamName={paramName} />
                         )}
                         {draftKind === 'reactive' && (
-                            <ReactivePicker value={reactiveDraft} onChange={setReactiveDraft} imageLayers={imageLayers} shapeLayers={shapeLayers} />
+                            <ReactivePicker value={reactiveDraft} onChange={setReactiveDraft} imageLayers={imageLayers} shapeLayers={shapeLayers} hideInterpretation />
                         )}
                         {draftKind === 'calc' && (
                             <CalcPicker value={calcDraft} onChange={setCalcDraft} randomizersData={randomizersData} paramInfo={paramInfo}
