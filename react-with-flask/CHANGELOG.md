@@ -1,5 +1,58 @@
 # Changelog
 
+**Five small Active-section bugs/asks fixed in one autonomous pass**:
+- **Rectangle rotation not applied in simple-shape draw preview** (`useSimpleShapeDrawing.ts`).
+  `handleMouseMove`'s live-preview dispatch only routed `circle`/`ellipse` and the `isDumb` set
+  (square/triangle/lozenge) through `dumbShapePoints` (which applies `rotationDumb`) -- `rectangle`
+  fell into the plain unrotated four-corner fallback branch instead, so the live preview stayed
+  axis-aligned while the shape actually committed on mouseup (via `finalizeShape` ->
+  `getBoundaryShapePoints`) snapped to the correct rotation. Preview now mirrors `finalizeShape`'s
+  dispatch for rectangle too.
+- **Auto-merge tool no longer auto-selects the merged shape** (`useAutoMergeNewShape.ts`). It used
+  to call `setSelectedShapeIds` on the freshly-merged shape at the end of every successful merge,
+  popping that shape's bbox handle over the canvas mid-drawing-session -- disruptive when the user
+  just wanted to keep drawing the next shape. Removed; the merge still happens and is still
+  undoable, it just doesn't hijack selection anymore.
+- **Shape selection now disabled while a drawing tool (outline/brush/vector-path/simple-shape) is
+  active** (`P_Shapes.tsx`), reusing the same `isDrawToolActive` classification `ShapeToolbar.tsx`
+  already uses to grey out its own Draw-only controls -- folded into the existing
+  `shapesInteractable`/Pan-tool pointer-events gate on the SVG root. `DUMB_SHAPE_KINDS` exported
+  from `ShapeToolbar.tsx` instead of being redefined.
+- **Lattice `nrows`/`ncols` merged into one input row** (`LatticeElementForm.tsx`), matching the ask.
+- **Pivot-point pick-on-canvas option missing when editing an existing shape**: `ShapePropsPanel.tsx`'s
+  "Edit Smart Shape" section (`SmartShapeForm mode="update"`) never received `onStartAnchorPick` --
+  only the separate "insert new shape" `SmartShapeForm` instance in `P_Shapes.tsx` did -- so the ⊕
+  click-to-set-on-canvas button for anchor/vanishing_point/concentric_offset/rotation_origin/etc.
+  silently never rendered while editing an already-placed shape. Threaded the prop through
+  `ShapePropsPanelProps` and wired it up.
+
+`tsc` clean (same 4 pre-existing, unrelated baseline errors throughout); backend import clean;
+live Playwright smoke passes (page load, tool switching, a full click-mode vector-path draw) with
+zero console errors after each change.
+
+**Channels (item 41) UX corrections**, following up on the initial end-to-end build:
+- `ReactivePicker.tsx` no longer owns "interpretation" controls (start_val/factor/easing/bounds/
+  default/res_order) via a `hideInterpretation` boolean flag -- that was serving two callers with
+  genuinely different needs from one component. Split into `ReactivePicker` (source only: rel/
+  subtype/geo_ref/layer/anchor/...) + a new `ReactiveInterpretationForm` (the easing/bounds/default/
+  res_order layer), composed explicitly by the 3 remaining legacy consumers
+  (`ParamEditorModal.tsx`/`ListItemEditorModal.tsx`) that still need both together, while
+  `ChannelParamEditorModal.tsx` renders `ReactivePicker` alone since its own bottom half already is
+  the real per-field interpretation layer.
+- `InputWithRandom`'s "+ Dynamic" trigger is focus-triggered again (click into the field, trigger
+  appears below it), matching the pre-channels Rndm/Reactive/Calc behavior, instead of sitting
+  permanently next to every input. Restyled to the same floating-dropdown look `ListEditor` already
+  uses for its own "+ Add Dynamic" (just without the Sequence option, which only applies to lists).
+- List-element "+ Add Randomizer"/"+ Add Reactive" buttons (`ListEditor` in `ParameterRenderer.tsx`,
+  covers wiggle params too since `WiggleEditor` reuses `ListEditor` per sub-param) collapsed into a
+  single "+ Add Dynamic" opening `ChannelParamEditorModal` for new list elements -- the backend
+  already resolved `ChannelBinding` items nested inside lists/dicts (`_resolve_value`'s existing
+  recursion), this was purely a frontend gap. Existing legacy Randomizer/Reactive list-item chips
+  from before the channels rework still edit via the old modal, unchanged.
+- Pivot-origin custom x/y ordinates (`rotation_origin`/`scale_origin`/`skew_origin` when set to
+  "custom") can now individually be channel-bound, via a new compact `DynamicNumberInput` in
+  `SmartShapeForm.tsx`.
+
 **Fixed int-param rounding bias** (`func_interface.py`'s `apply_param_type`, found while designing
 the item #41 channels rearchitecture below). The cast for `int`-annotated params was a bare
 `int(value)`, which truncates toward zero instead of rounding (`int(2.9)` → `2`, not `3`) --
