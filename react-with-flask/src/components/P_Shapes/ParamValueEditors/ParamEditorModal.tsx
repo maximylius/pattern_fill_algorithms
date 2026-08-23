@@ -15,7 +15,7 @@ import { ConfigStoreContext, generateConfigLabel } from '../../../configStoreHel
 import { CalcPicker } from './CalcPicker';
 import { isCalculationValue, defaultCalculationValue, type CalculationValue } from '../../../calcHelpers';
 import { useEditorStore } from '../../../stores/editorStore';
-import type { RandomChannel } from '../../../types';
+import type { RandomChannel, ReactiveChannel } from '../../../types';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -125,6 +125,10 @@ export default function ParamEditorModal({
     const existingChannels = useEditorStore(s => s.channels);
     const randomChannels = Object.values(existingChannels).filter((c): c is RandomChannel => c.kind === 'random');
     const [existingChannelId, setExistingChannelId] = useState('');
+    const [saveReactiveAsChannel, setSaveReactiveAsChannel] = useState(false);
+    const [reactiveChannelName, setReactiveChannelName] = useState('');
+    const reactiveChannels = Object.values(existingChannels).filter((c): c is ReactiveChannel => c.kind === 'reactive');
+    const [existingReactiveChannelId, setExistingReactiveChannelId] = useState('');
 
     // ── Init on open ─────────────────────────────────────────────────────────
     useEffect(() => {
@@ -134,6 +138,9 @@ export default function ParamEditorModal({
         setSaveAsChannel(false);
         setChannelName('');
         setExistingChannelId('');
+        setSaveReactiveAsChannel(false);
+        setReactiveChannelName('');
+        setExistingReactiveChannelId('');
         if (isCalculationValue(value)) {
             setTab('calc');
             setCalcValue({ ...value });
@@ -226,6 +233,22 @@ export default function ParamEditorModal({
             const { __config_id__: _cid, ...clean } = reactiveValue as ReactiveValue & { __config_id__?: string };
             void _cid;
             finalValue = clean as ReactiveValue;
+            if (existingReactiveChannelId) {
+                const existing = existingChannels[existingReactiveChannelId] as ReactiveChannel;
+                finalValue = {
+                    ...(existing.source as unknown as ReactiveValue),
+                    __reactive__: true,
+                    __channel__: { id: existing.id, name: existing.name, start_val: 0, factor: 1, easing_fun: 'linear', easing_kwargs: { lowerbound: 0, upperbound: 1 } },
+                };
+            } else if (saveReactiveAsChannel) {
+                const newId = `ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const name = reactiveChannelName.trim() || `Channel Reactive ${Object.keys(existingChannels).length + 1}`;
+                addChannel({ id: newId, name, kind: 'reactive', source: finalValue as unknown as ReactiveChannel['source'] });
+                finalValue = {
+                    ...finalValue,
+                    __channel__: { id: newId, name, start_val: 0, factor: 1, easing_fun: 'linear', easing_kwargs: { lowerbound: 0, upperbound: 1 } },
+                };
+            }
         } else if (tab === 'calc') {
             const { __config_id__: _cid, ...clean } = calcValue as CalculationValue & { __config_id__?: string };
             void _cid;
@@ -402,7 +425,33 @@ export default function ParamEditorModal({
 
                 {/* ── Reactive form ─────────────────────────────────────────── */}
                 {tab === 'reactive' && (
-                    <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
+                    <>
+                        <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
+                        {reactiveChannels.length > 0 && (
+                            <Form.Group className="mt-2">
+                                <Form.Label className="mb-1" style={{ fontSize: '0.8rem' }}>Use existing channel</Form.Label>
+                                <Form.Select size="sm" value={existingReactiveChannelId}
+                                    onChange={e => { setExistingReactiveChannelId(e.target.value); if (e.target.value) setSaveReactiveAsChannel(false); }}>
+                                    <option value="">— none, use a fresh value —</option>
+                                    {reactiveChannels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                </Form.Select>
+                            </Form.Group>
+                        )}
+                        {!existingReactiveChannelId && (
+                            <Form.Group className="mt-2 d-flex align-items-center gap-2">
+                                <Form.Check type="checkbox" id="save-reactive-as-channel-check"
+                                    label="Save as reusable channel"
+                                    checked={saveReactiveAsChannel}
+                                    onChange={e => setSaveReactiveAsChannel(e.target.checked)} />
+                                {saveReactiveAsChannel && (
+                                    <Form.Control size="sm" style={{ maxWidth: '220px' }}
+                                        placeholder={`Channel Reactive ${Object.keys(existingChannels).length + 1}`}
+                                        value={reactiveChannelName}
+                                        onChange={e => setReactiveChannelName(e.target.value)} />
+                                )}
+                            </Form.Group>
+                        )}
+                    </>
                 )}
 
                 {/* ── Calculation form ─────────────────────────────────────── */}
