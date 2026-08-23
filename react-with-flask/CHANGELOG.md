@@ -1,5 +1,18 @@
 # Changelog
 
+**`cmap` (colormap) rendering added for shapes** (item 45, remaining piece) -- new
+`utils/colormaps.ts`: a small fixed set of colormaps (viridis, plasma, inferno, coolwarm,
+grayscale), each approximated with a handful of hardcoded hex stops along the real curve (no live
+matplotlib dependency needed in the frontend). Rendered as shared `<linearGradient>` defs in
+`svg_grid.tsx` with `gradientUnits="objectBoundingBox"` -- one gradient def per colormap covers
+every shape that uses it, since objectBoundingBox automatically maps the gradient across each
+shape's own bounding box, no per-shape gradient instances required. `svg_shape.ts`'s
+`_applyStyleToNode` now applies `fill: url(#cmap-<name>)` when `styleOverride.cmap` is set (wins
+over `color`, consistent with the rest of the style-override precedence). New "Colormap" dropdown
+in `ShapePropsPanel.tsx`'s Style section. `tsc` clean; confirmed live via Playwright that picking
+a colormap changes the shape's actual rendered fill to `url("#cmap-<name>")` and the corresponding
+gradient def exists in the DOM, with zero console errors.
+
 **New feature: Image "Pixel Extension / Edge Padding"** (item 50, partial) -- a buffer-tool
 equivalent for image layers. New `extend_image_edges()` (`api/py_patterns/image_edge_extend.py`)
 extends an image outward by N px on all four sides via `cv2.copyMakeBorder(BORDER_REPLICATE)` by

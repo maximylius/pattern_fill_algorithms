@@ -1,6 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { memo } from 'react';
+import { COLORMAPS } from '../utils/colormaps';
 
 interface SvgGridProps {
   svgRef: SVGSVGElement;
@@ -66,6 +67,18 @@ function SvgGrid({
     return createPortal(
     <>
         <defs id="grid-defs">
+            {/* ROADMAP 45: "cmap is stored but not yet rendered" -- one shared <linearGradient>
+                per colormap (not per shape), gradientUnits defaults to objectBoundingBox so each
+                shape using `fill: url(#cmap-<name>)` gets the gradient mapped across its OWN
+                bounding box for free, no per-shape gradient instances needed. See
+                utils/colormaps.ts for the actual stop colors (shared with the picker dropdown). */}
+            {COLORMAPS.map(({ name, stops }) => (
+                <linearGradient key={name} id={`cmap-${name}`} x1="0" y1="0" x2="1" y2="1">
+                    {stops.map((color, i) => (
+                        <stop key={i} offset={`${(i / (stops.length - 1)) * 100}%`} stopColor={color} />
+                    ))}
+                </linearGradient>
+            ))}
             {/* ROADMAP: hides the tick marks that land exactly at the true origin (0,0), where they
                 overlapped the coordinate-axis lines and read as a "blurry square". White = shown,
                 black = hidden; a small centered black square blanks out just the origin crossing,

@@ -1,5 +1,6 @@
 import type { G, Path, Svg } from '@svgdotjs/svg.js';
 import type { Point, PolygonRings, ShapeOriginData, ShapeRings, ShapeStyleOverride, SvgShape } from '../../../types';
+import { cmapUrl } from '../utils/colormaps';
 
 const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, string> = {
     solid: '',
@@ -11,10 +12,12 @@ const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, 
  *  element (ROADMAP 2.20). Inline style always beats a class-based CSS rule, so an explicitly-set
  *  field overrides the `--layer-color-*`/`--default-*` CSS-variable cascade in index.css; any
  *  field left out of `override` has its inline property removed so it falls back through to that
- *  default, unchanged from today's behavior. `cmap` is intentionally not applied here -- see the
- *  `ShapeStyleOverride` doc comment in types.ts. */
+ *  default, unchanged from today's behavior. `cmap`, when set, wins over `color` (a shared
+ *  `<linearGradient>` def per colormap, `svg_grid.tsx` -- see `colormaps.ts`) -- ROADMAP 45:
+ *  "cmap is stored but not yet rendered". */
 function _applyStyleToNode(style: CSSStyleDeclaration, override: ShapeStyleOverride | undefined): void {
-    if (override?.color) style.fill = override.color; else style.removeProperty('fill');
+    if (override?.cmap) style.fill = cmapUrl(override.cmap);
+    else if (override?.color) style.fill = override.color; else style.removeProperty('fill');
     if (override?.edgecolor) style.stroke = override.edgecolor; else style.removeProperty('stroke');
     if (override?.linewidth != null) style.strokeWidth = `${override.linewidth}px`; else style.removeProperty('stroke-width');
     if (override?.linestyle) style.strokeDasharray = LINESTYLE_DASHARRAY[override.linestyle]; else style.removeProperty('stroke-dasharray');

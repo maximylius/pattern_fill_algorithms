@@ -69,10 +69,10 @@ export interface SvgPolygon {
  * always beats a class-based CSS rule regardless of selector specificity, so this rides the
  * existing cascade instead of fighting it.
  *
- * `cmap` is captured for forward-compatibility (matching the smart-shape/image-filter "cmap"
- * vocabulary) but is NOT currently applied to rendering -- shapes are flat-fill SVG paths with a
- * single solid fill, so there is no gradient/colormap rendering path for a single shape yet. Only
- * UI storage today; wiring an actual visual effect is a followup.
+ * `cmap` (ROADMAP 45) is a colormap name from `utils/colormaps.ts`'s `COLORMAPS` list -- when set,
+ * it wins over `color` and renders as `fill: url(#cmap-<name>)`, referencing one of the shared
+ * `<linearGradient>` defs `svg_grid.tsx` renders (gradientUnits="objectBoundingBox", so each
+ * shape's own bounding box becomes the gradient's 0..1 frame with no per-shape gradient needed).
  */
 export interface ShapeStyleOverride {
   cmap?: string;

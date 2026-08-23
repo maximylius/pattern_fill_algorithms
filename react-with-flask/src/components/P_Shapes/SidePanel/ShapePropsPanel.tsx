@@ -5,6 +5,7 @@ import { GiRollingDices } from 'react-icons/gi';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from '../SmartShape/SmartShapeForm';
 import type { LinePenOptions, LineStyleOptions } from '../utils/line-polygon';
 import { JoystickSlider } from '../utils/JoystickSlider';
+import { COLORMAPS } from '../utils/colormaps';
 import type { Point, ShapeStyleOverride } from '../../../types';
 import { isRandomizerValue } from '../../../parameterHelpers';
 
@@ -676,6 +677,17 @@ function ShapePropsPanel({
                     onClick={() => set({ color: undefined })}>Clear</Button>
                 </div>
                 <div style={rowStyle}>
+                  {/* ROADMAP 45: cmap rendering -- wins over Fill above when set (see
+                      _applyStyleToNode's own comment in svg_shape.ts). */}
+                  <span style={labelSty}>Colormap</span>
+                  <Form.Select size="sm" value={ov.cmap ?? ''}
+                    onChange={e => set({ cmap: e.target.value === '' ? undefined : e.target.value })}
+                    style={{ fontSize: '0.72rem' }}>
+                    <option value="">none (use Fill)</option>
+                    {COLORMAPS.map(({ name, label }) => <option key={name} value={name}>{label}</option>)}
+                  </Form.Select>
+                </div>
+                <div style={rowStyle}>
                   <span style={labelSty}>Edge</span>
                   <input type="color" value={ov.edgecolor && ov.edgecolor !== 'transparent' ? ov.edgecolor : '#000000'}
                     onChange={e => set({ edgecolor: e.target.value })}
@@ -719,7 +731,7 @@ function ShapePropsPanel({
                 <Button size="sm" variant="outline-secondary" className="w-100 mt-1"
                   disabled={Object.keys(ov).length === 0}
                   style={{ fontSize: '0.7rem' }}
-                  onClick={() => set({ color: undefined, edgecolor: undefined, linewidth: undefined, linestyle: undefined, opacity: undefined })}>
+                  onClick={() => set({ color: undefined, cmap: undefined, edgecolor: undefined, linewidth: undefined, linestyle: undefined, opacity: undefined })}>
                   Clear All Overrides
                 </Button>
               </div>
