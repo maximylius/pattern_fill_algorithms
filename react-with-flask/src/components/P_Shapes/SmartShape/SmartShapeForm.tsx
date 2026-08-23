@@ -513,7 +513,11 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
     const containerRef = useRef<HTMLDivElement>(null);
     const prevModeRef = useRef(mode);
     useEffect(() => {
-        if ((mode === 'random' || mode === 'reactive' || mode === 'calc' || mode === 'channel') && prevModeRef.current === 'static') {
+        // 'channel' deliberately excluded -- it's reached either from inside the modal (which
+        // closes itself on commit, not needing to reopen) or via the inline "bind to existing
+        // channel" picker below (a direct bind, no modal at all) -- auto-opening the modal for
+        // either case would be a confusing extra popup right after the user just finished.
+        if ((mode === 'random' || mode === 'reactive' || mode === 'calc') && prevModeRef.current === 'static') {
             setModalShow(true);
         }
         prevModeRef.current = mode;
@@ -528,23 +532,62 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
+    // Inline "bind to an existing channel" sub-picker (ROADMAP #41) -- a direct bind, no modal,
+    // since there's nothing to configure (unlike Random/Reactive, a Manual channel has no
+    // distribution/source to author here -- ChannelsPanel is where those get created/edited).
+    // Lists every channel of every kind, not just Manual -- binding an existing Random/Reactive
+    // channel to a second param this way is equally valid, just without the "create new" option
+    // the Random/Reactive tabs offer inside the modal.
+    const [showChannelPicker, setShowChannelPicker] = useState(false);
+    const allChannels = useEditorStore(s => s.channels);
+    const channelList = Object.values(allChannels);
+
     // Pill shown when mode is random, reactive, calc, or channel — click to re-open modal, × to revert
     if (mode === 'random' || mode === 'reactive' || mode === 'calc' || mode === 'channel') {
         const pillColor = mode === 'random' ? '#7c3aed' : mode === 'reactive' ? '#0f766e' : mode === 'calc' ? '#b45309' : '#be185d';
         const pillLabel = mode === 'random' ? 'Rndm' : mode === 'reactive' ? 'React' : mode === 'calc' ? 'Calc' : 'Chnl';
         const detectCommitMode = (v: unknown): ParamMode =>
             isChannelBoundValue(v) ? 'channel' : isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive';
+        // A Manual/Optimizing-bound param has no ParamEditorModal tab to reopen into (that modal
+        // only authors Random/Reactive) -- clicking its pill re-opens the lightweight inline
+        // channel picker instead (same one the "Channel ▸" menu item above uses) so it can at
+        // least be re-bound to a different channel, rather than popping open a modal that would
+        // show an unrelated fresh Random draft.
+        const boundChannel = mode === 'channel' && isChannelBoundValue(value) ? allChannels[value.channelId] : undefined;
+        const needsInlinePicker = mode === 'channel' && boundChannel && (boundChannel.kind === 'manual' || boundChannel.kind === 'optimizing');
         return (
             <>
-                <div className="d-flex align-items-center gap-1 border rounded px-2"
-                    style={{ background: '#fff', minHeight: '1.8rem', fontSize: '0.75rem', fontFamily: 'monospace', cursor: 'pointer' }}
-                    onClick={() => setModalShow(true)}>
-                    <span style={{ color: pillColor }}>{pillLabel}</span>
-                    <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onModeChange('static'); }}
-                        onClick={e => e.stopPropagation()}
-                        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: '2px' }}>
-                        ×
-                    </button>
+                <div className="d-flex align-items-center gap-1 border rounded px-2" style={{ position: 'relative' }}>
+                    <div className="d-flex align-items-center gap-1"
+                        style={{ background: '#fff', minHeight: '1.8rem', fontSize: '0.75rem', fontFamily: 'monospace', cursor: 'pointer' }}
+                        onClick={() => needsInlinePicker ? setShowChannelPicker(v => !v) : setModalShow(true)}>
+                        <span style={{ color: pillColor }}>{pillLabel}</span>
+                        <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onModeChange('static'); }}
+                            onClick={e => e.stopPropagation()}
+                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: '2px' }}>
+                            ×
+                        </button>
+                    </div>
+                    {needsInlinePicker && showChannelPicker && (
+                        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 1050, background: 'white', border: '1px solid #dee2e6', borderRadius: '4px', boxShadow: '0 2px 8px rgba(0,0,0,0.15)', marginTop: '2px' }}>
+                            {channelList.map(c => (
+                                <button
+                                    key={c.id}
+                                    onMouseDown={e => {
+                                        e.preventDefault();
+                                        onChange({
+                                            __channelBinding__: true, channelId: c.id,
+                                            start_val: 0, factor: 1, easing_fun: 'linear',
+                                            easing_kwargs: { lowerbound: 0, upperbound: 1 }, res_order: 1,
+                                        });
+                                        setShowChannelPicker(false);
+                                    }}
+                                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.72rem', color: '#495057' }}>
+                                    {c.name} <span style={{ color: '#adb5bd' }}>({c.kind})</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
                 </div>
                 <ParamEditorModal
                     show={modalShow}
@@ -589,6 +632,35 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
                         style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#b45309' }}>
                         Calc
                     </button>
+                    {channelList.length > 0 && (
+                        <button
+                            onMouseDown={e => { e.preventDefault(); setShowChannelPicker(v => !v); }}
+                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#be185d' }}>
+                            Channel ▸
+                        </button>
+                    )}
+                    {showChannelPicker && (
+                        <div style={{ borderTop: '1px solid #eee' }}>
+                            {channelList.map(c => (
+                                <button
+                                    key={c.id}
+                                    onMouseDown={e => {
+                                        e.preventDefault();
+                                        onChange({
+                                            __channelBinding__: true, channelId: c.id,
+                                            start_val: 0, factor: 1, easing_fun: 'linear',
+                                            easing_kwargs: { lowerbound: 0, upperbound: 1 }, res_order: 1,
+                                        });
+                                        onModeChange('channel');
+                                        setFocused(false);
+                                        setShowChannelPicker(false);
+                                    }}
+                                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 10px 4px 20px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.72rem', color: '#495057' }}>
+                                    {c.name} <span style={{ color: '#adb5bd' }}>({c.kind})</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
         </div>
