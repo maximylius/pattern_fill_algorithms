@@ -550,16 +550,28 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
             onBlur={e => { if (!wrapRef.current?.contains(e.relatedTarget as Node)) setFocused(false); }}>
             <div>{children}</div>
             {focused && (
-                <button
-                    // preventDefault on mousedown keeps the input's focus (and this button
-                    // mounted) through the click, instead of the blur it would otherwise fire
-                    // first stealing focus and unmounting the button before onClick runs.
-                    onMouseDown={e => e.preventDefault()}
-                    onClick={() => setModalShow(true)}
-                    title="Bind to a channel (random / reactive / calc / manual / optimizing)"
-                    style={{ marginTop: '2px', background: 'none', border: '1px solid #dee2e6', borderRadius: '4px', padding: '1px 6px', cursor: 'pointer', fontSize: '0.68rem', color: '#495057', whiteSpace: 'nowrap' }}>
-                    + Dynamic
-                </button>
+                // Same floating-dropdown look as ListEditor's own "+ Add Dynamic" (ParameterRenderer.tsx)
+                // for a scalar field — just without "+ Add Sequence", which only makes sense for lists.
+                <div style={{
+                    position: 'absolute', left: 0, right: 0, zIndex: 1050,
+                    background: 'white', border: '1px solid #dee2e6', borderRadius: '4px',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.15)', marginTop: '2px',
+                }}>
+                    <button
+                        // preventDefault on mousedown keeps the input's focus (and this dropdown
+                        // mounted) through the click, instead of the blur it would otherwise fire
+                        // first stealing focus and unmounting the dropdown before onClick runs.
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => setModalShow(true)}
+                        title="Bind to a channel (random / reactive / calc / manual / optimizing)"
+                        style={{
+                            display: 'block', width: '100%', textAlign: 'left',
+                            padding: '5px 10px', background: 'none', border: 'none',
+                            cursor: 'pointer', fontSize: '0.78rem', color: '#be185d',
+                        }}>
+                        + Add Dynamic
+                    </button>
+                </div>
             )}
             <ChannelParamEditorModal
                 show={modalShow}
@@ -624,13 +636,23 @@ function DynamicNumberInput({ value, onChange, title, width = '3.2rem', paramNam
                 style={{ width, fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }}
                 title={title} />
             {focused && (
-                <button
-                    onMouseDown={e => e.preventDefault()}
-                    onClick={() => setModalShow(true)}
-                    title="Bind to a channel"
-                    style={{ position: 'absolute', top: '100%', left: 0, zIndex: 5, marginTop: '1px', background: 'white', border: '1px solid #dee2e6', borderRadius: '3px', padding: '0 4px', cursor: 'pointer', fontSize: '0.6rem', color: '#495057', whiteSpace: 'nowrap' }}>
-                    + Dyn
-                </button>
+                <div style={{
+                    position: 'absolute', top: '100%', left: 0, zIndex: 1050,
+                    background: 'white', border: '1px solid #dee2e6', borderRadius: '4px',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.15)', marginTop: '2px', whiteSpace: 'nowrap',
+                }}>
+                    <button
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => setModalShow(true)}
+                        title="Bind to a channel"
+                        style={{
+                            display: 'block', width: '100%', textAlign: 'left',
+                            padding: '4px 8px', background: 'none', border: 'none',
+                            cursor: 'pointer', fontSize: '0.7rem', color: '#be185d',
+                        }}>
+                        + Add Dynamic
+                    </button>
+                </div>
             )}
             <ChannelParamEditorModal show={modalShow} onHide={() => setModalShow(false)}
                 onCommit={v => { onChange(v); setModalShow(false); }} value={value}

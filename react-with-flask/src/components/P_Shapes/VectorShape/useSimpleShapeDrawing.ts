@@ -258,7 +258,11 @@ export function useSimpleShapeDrawing(args: UseSimpleShapeDrawingArgs) {
                 poly.plot(pts);
                 updateBboxPreview(pts);
             } else {
-                const pts: Point[] = [[anchor_x, anchor_y], [cx, anchor_y], [cx, cy], [anchor_x, cy]];
+                // 'rectangle' is the only shape reaching this branch (circle/ellipse handled
+                // above, everything else is `isDumb`) — it needs the same rotation `finalizeShape`
+                // already applies via `getBoundaryShapePoints` -> `dumbShapePoints`, or the live
+                // preview stays axis-aligned while the committed shape on mouseup snaps rotated.
+                const pts = getBoundaryShapePoints(shapeType as DumbShapeKind, anchor_x, anchor_y, cx, cy);
                 poly.plot(pts);
                 updateBboxPreview(pts);
             }

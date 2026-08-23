@@ -124,6 +124,9 @@ export function useAutoMergeNewShape(args: UseAutoMergeNewShapeArgs) {
             for (const source of sources) delete next[source.id];
             return next;
         });
-        useEditorStore.getState().setSelectedShapeIds([[mergedRecord.id, [], []]]);
+        // Deliberately NOT auto-selecting the merged shape here (it used to be, via
+        // setSelectedShapeIds) -- auto-merge runs silently after every draw when the toggle is on,
+        // and selecting the result popped its bbox handle up over the canvas mid-drawing-session,
+        // which was disruptive when the user just wanted to keep drawing the next shape.
     };
 }
