@@ -4,9 +4,7 @@ import {
     type RandomizerValue,
     type RandomizersData,
     type ParamInfo,
-    type ChannelBoundValue,
     isRandomizerValue,
-    isChannelBoundValue,
     isSeqItem,
     pickBestRandomizer,
 } from '../../../parameterHelpers';
@@ -16,12 +14,18 @@ import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersCo
 import { ConfigStoreContext, generateConfigLabel } from '../../../configStoreHelpers';
 import { CalcPicker } from './CalcPicker';
 import { isCalculationValue, defaultCalculationValue, type CalculationValue } from '../../../calcHelpers';
-import { useEditorStore } from '../../../stores/editorStore';
-import type { RandomChannel, ReactiveChannel } from '../../../types';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+//
+// NOTE: this modal's own New/Link/Copy + configStore mechanism was the direct precedent for the
+// channels architecture (ROADMAP #41) -- SmartShapeForm.tsx's dynamic-value params now use the
+// dedicated ChannelParamEditorModal instead (channels are a strict superset: persisted, backend-
+// resolvable, works for Manual/Optimizing too). This modal stays as-is for its remaining 3
+// consumers (ChainModulesPanel's op-param editing, ListItemEditorModal/CalcPicker's nested-value
+// editing), which don't need channel support -- see git history for the removed channel-checkbox
+// experiment this file briefly carried before the dedicated modal replaced it there.
 
 export type ParamEditorTab = 'rand' | 'reactive' | 'calc';
 
@@ -29,7 +33,7 @@ export type ParamEditorModalProps = {
     show: boolean;
     onHide: () => void;
     /** Called with the updated value when the user clicks Set / Set All */
-    onCommit: (v: RandomizerValue | ReactiveValue | CalculationValue | ChannelBoundValue) => void;
+    onCommit: (v: RandomizerValue | ReactiveValue | CalculationValue) => void;
     /** Current value — determines which tab opens and pre-fills the form */
     value?: RandomizerValue | ReactiveValue | CalculationValue | unknown;
     /** Which tab to open on a fresh (non-typed) value — e.g. the caller clicked "Add Reactive"
@@ -54,14 +58,6 @@ export type ParamEditorModalProps = {
      *  two centered modals stack exactly on top of each other with no visual cue you're now
      *  editing a nested value. */
     nestLevel?: number;
-    /** Whether the "save/use as reusable channel" affordance is offered at all (ROADMAP #41).
-     *  Defaults true for SmartShapeForm's usage (verified end-to-end). ChainModulesPanel's own
-     *  usage passes false explicitly -- its `OpParamValue` union (RandomizerValue | ReactiveValue,
-     *  no ChannelBoundValue) and its own local mode-tracking don't recognize a channel-bound value
-     *  yet, so committing one there would silently misclassify it rather than actually work; this
-     *  flag keeps that surface out of scope until it gets its own verified pass, instead of
-     *  shipping a checkbox that looks like it works but doesn't, there. */
-    enableChannels?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -98,7 +94,6 @@ export default function ParamEditorModal({
     imageLayers = [],
     shapeLayers = [],
     nestLevel = 0,
-    enableChannels = true,
 }: ParamEditorModalProps) {
     const randTypes = Object.keys(randomizersData);
     const hasRandomizers = randTypes.length > 0;
@@ -124,64 +119,14 @@ export default function ParamEditorModal({
     const [linkCopyMode, setLinkCopyMode] = useState<'none' | 'link' | 'copy'>('none');
     const [selectedConfigId, setSelectedConfigId] = useState('');
 
-    // ── Channel state (ROADMAP #41) ──────────────────────────────────────────
-    // "Save as reusable channel" defaults OFF -- keeps the one-click Randomizer flow exactly as
-    // easy as before by default; checking it registers a project-level channel (Zustand's channels
-    // slice) and commits a uniform ChannelBoundValue (`__channelBinding__: true`) referencing it,
-    // regardless of channel kind -- ONE committed-value shape for every channel kind, not a
-    // per-kind tag on the existing Randomizer/Reactive value shapes (an earlier, cheaper-but-
-    // inconsistent attempt at this same feature -- see git history / CHANGELOG for why it was
-    // reworked before Manual/Optimizing channels could compound the inconsistency further).
-    const [saveAsChannel, setSaveAsChannel] = useState(false);
-    const [channelName, setChannelName] = useState('');
-    const addChannel = useEditorStore(s => s.addChannel);
-    const existingChannels = useEditorStore(s => s.channels);
-    const randomChannels = Object.values(existingChannels).filter((c): c is RandomChannel => c.kind === 'random');
-    const [existingChannelId, setExistingChannelId] = useState('');
-    const [saveReactiveAsChannel, setSaveReactiveAsChannel] = useState(false);
-    const [reactiveChannelName, setReactiveChannelName] = useState('');
-    const reactiveChannels = Object.values(existingChannels).filter((c): c is ReactiveChannel => c.kind === 'reactive');
-    const [existingReactiveChannelId, setExistingReactiveChannelId] = useState('');
-
     // ── Init on open ─────────────────────────────────────────────────────────
     useEffect(() => {
         if (!show) return;
         setLinkCopyMode('none');
         setSelectedConfigId('');
-        setSaveAsChannel(false);
-        setChannelName('');
-        setExistingChannelId('');
-        setSaveReactiveAsChannel(false);
-        setReactiveChannelName('');
-        setExistingReactiveChannelId('');
         if (isCalculationValue(value)) {
             setTab('calc');
             setCalcValue({ ...value });
-        } else if (isChannelBoundValue(value)) {
-            // Reopen a channel-bound param: reconstruct the draft form from the referenced
-            // channel's own underlying distribution/source, and pre-select it in the "use
-            // existing channel" dropdown so it's clear (and easy to keep) which channel this
-            // param is bound to, rather than looking like a fresh unbound value.
-            const channel = existingChannels[value.channelId];
-            if (channel?.kind === 'random') {
-                setTab('rand');
-                setRandValue({ ...(channel.distribution as RandomizerValue) });
-                setExistingChannelId(value.channelId);
-            } else if (channel?.kind === 'reactive') {
-                setTab('reactive');
-                setReactiveValue({ ...(channel.source as unknown as ReactiveValue), __reactive__: true });
-                setExistingReactiveChannelId(value.channelId);
-            } else {
-                // Channel was deleted/unknown, or is a kind this modal doesn't author yet
-                // (manual/optimizing) -- fall back to a fresh Random draft rather than crash.
-                const defaultTab: ParamEditorTab = hasRandomizers ? 'rand' : 'reactive';
-                setTab(defaultTab);
-                if (defaultTab === 'rand' && randTypes.length > 0) {
-                    setRandValue(initRandForType(pickBestRandomizer(paramInfo, randTypes), randomizersData));
-                } else {
-                    setReactiveValue(defaultReactiveValue(Object.keys(REACTIVE_REL_LABELS)[0]));
-                }
-            }
         } else if (isReactiveValue(value)) {
             setTab('reactive');
             setReactiveValue({ ...value });
@@ -235,53 +180,8 @@ export default function ParamEditorModal({
         }
     };
 
-    // Identity-reproducing default transform for a freshly-bound channel (see channels.py's
-    // default_binding_for): start_val=0/factor=1/linear -- the real bound-value UI (editing these
-    // per-param) doesn't exist yet, so every new binding starts as a pure passthrough of the
-    // channel's own raw value.
-    const defaultChannelBinding = (channelId: string): ChannelBoundValue => ({
-        __channelBinding__: true, channelId,
-        start_val: 0, factor: 1, easing_fun: 'linear',
-        easing_kwargs: { lowerbound: 0, upperbound: 1 }, res_order: 1,
-    });
-
     // ── Commit ───────────────────────────────────────────────────────────────
     const handleCommit = () => {
-        // Channel-bound commit is its own path -- one uniform ChannelBoundValue regardless of
-        // channel kind, bypassing the config-store link/copy machinery below entirely (a channel
-        // IS the "shared value" mechanism here; linking it to a config too would be a second,
-        // redundant sharing concept layered on the same value).
-        if (enableChannels && tab === 'rand' && randValue && existingChannelId) {
-            onCommit(defaultChannelBinding(existingChannelId));
-            onHide();
-            return;
-        }
-        if (enableChannels && tab === 'rand' && randValue && saveAsChannel) {
-            const { __config_id__: _cid, realization: _r, ...distribution } = randValue as RandomizerValue & { __config_id__?: string; realization?: unknown };
-            void _cid; void _r;
-            const newId = `ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const name = channelName.trim() || `Channel Random ${Object.keys(existingChannels).length + 1}`;
-            addChannel({ id: newId, name, kind: 'random', distribution: distribution as RandomizerValue });
-            onCommit(defaultChannelBinding(newId));
-            onHide();
-            return;
-        }
-        if (enableChannels && tab === 'reactive' && existingReactiveChannelId) {
-            onCommit(defaultChannelBinding(existingReactiveChannelId));
-            onHide();
-            return;
-        }
-        if (enableChannels && tab === 'reactive' && saveReactiveAsChannel) {
-            const { __config_id__: _cid, ...source } = reactiveValue as ReactiveValue & { __config_id__?: string };
-            void _cid;
-            const newId = `ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const name = reactiveChannelName.trim() || `Channel Reactive ${Object.keys(existingChannels).length + 1}`;
-            addChannel({ id: newId, name, kind: 'reactive', source: source as unknown as ReactiveChannel['source'] });
-            onCommit(defaultChannelBinding(newId));
-            onHide();
-            return;
-        }
-
         let finalValue: RandomizerValue | ReactiveValue | CalculationValue;
         if (tab === 'rand' && randValue) {
             const { __config_id__: _cid, realization: _r, ...clean } = randValue as RandomizerValue & { __config_id__?: string; realization?: unknown };
@@ -429,71 +329,19 @@ export default function ParamEditorModal({
 
                 {/* ── Randomizer form ───────────────────────────────────────── */}
                 {tab === 'rand' && hasRandomizers && (
-                    <>
-                        <RandomizerPicker
-                            value={randValue}
-                            onChange={v => setRandValue(v as RandomizerValue)}
-                            randomizersData={randomizersData}
-                            parentParamType={paramType}
-                            parentDefaultValue={paramDefault}
-                            parentParamName={paramName}
-                        />
-                        {enableChannels && randomChannels.length > 0 && (
-                            <Form.Group className="mt-2">
-                                <Form.Label className="mb-1" style={{ fontSize: '0.8rem' }}>Use existing channel</Form.Label>
-                                <Form.Select size="sm" value={existingChannelId}
-                                    onChange={e => { setExistingChannelId(e.target.value); if (e.target.value) setSaveAsChannel(false); }}>
-                                    <option value="">— none, use a fresh value —</option>
-                                    {randomChannels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                                </Form.Select>
-                            </Form.Group>
-                        )}
-                        {enableChannels && !existingChannelId && (
-                            <Form.Group className="mt-2 d-flex align-items-center gap-2">
-                                <Form.Check type="checkbox" id="save-as-channel-check"
-                                    label="Save as reusable channel"
-                                    checked={saveAsChannel}
-                                    onChange={e => setSaveAsChannel(e.target.checked)} />
-                                {saveAsChannel && (
-                                    <Form.Control size="sm" style={{ maxWidth: '220px' }}
-                                        placeholder={`Channel Random ${Object.keys(existingChannels).length + 1}`}
-                                        value={channelName}
-                                        onChange={e => setChannelName(e.target.value)} />
-                                )}
-                            </Form.Group>
-                        )}
-                    </>
+                    <RandomizerPicker
+                        value={randValue}
+                        onChange={v => setRandValue(v as RandomizerValue)}
+                        randomizersData={randomizersData}
+                        parentParamType={paramType}
+                        parentDefaultValue={paramDefault}
+                        parentParamName={paramName}
+                    />
                 )}
 
                 {/* ── Reactive form ─────────────────────────────────────────── */}
                 {tab === 'reactive' && (
-                    <>
-                        <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
-                        {enableChannels && reactiveChannels.length > 0 && (
-                            <Form.Group className="mt-2">
-                                <Form.Label className="mb-1" style={{ fontSize: '0.8rem' }}>Use existing channel</Form.Label>
-                                <Form.Select size="sm" value={existingReactiveChannelId}
-                                    onChange={e => { setExistingReactiveChannelId(e.target.value); if (e.target.value) setSaveReactiveAsChannel(false); }}>
-                                    <option value="">— none, use a fresh value —</option>
-                                    {reactiveChannels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                                </Form.Select>
-                            </Form.Group>
-                        )}
-                        {enableChannels && !existingReactiveChannelId && (
-                            <Form.Group className="mt-2 d-flex align-items-center gap-2">
-                                <Form.Check type="checkbox" id="save-reactive-as-channel-check"
-                                    label="Save as reusable channel"
-                                    checked={saveReactiveAsChannel}
-                                    onChange={e => setSaveReactiveAsChannel(e.target.checked)} />
-                                {saveReactiveAsChannel && (
-                                    <Form.Control size="sm" style={{ maxWidth: '220px' }}
-                                        placeholder={`Channel Reactive ${Object.keys(existingChannels).length + 1}`}
-                                        value={reactiveChannelName}
-                                        onChange={e => setReactiveChannelName(e.target.value)} />
-                                )}
-                            </Form.Group>
-                        )}
-                    </>
+                    <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
                 )}
 
                 {/* ── Calculation form ─────────────────────────────────────── */}

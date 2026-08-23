@@ -212,7 +212,7 @@ export type SelectionMode = 'touched' | 'contained' | 'majority';
 // ---------------------------------------------------------------------------
 
 export type ChannelId = string;
-export type ChannelKind = 'random' | 'reactive' | 'optimizing' | 'manual';
+export type ChannelKind = 'random' | 'reactive' | 'optimizing' | 'manual' | 'calc';
 
 export interface ChannelBase {
   id: ChannelId;
@@ -256,9 +256,20 @@ export interface ManualChannel extends ChannelBase {
   value: number;
   min: number;
   max: number;
+  /** Tracked separately from `value` (live slider position) as a future reset baseline -- not
+   *  wired to any reset action yet, just kept in sync with `value` at creation time for now. */
+  default: number;
 }
 
-export type AnyChannel = RandomChannel | ReactiveChannel | OptimizingChannel | ManualChannel;
+export interface CalcChannel extends ChannelBase {
+  kind: 'calc';
+  /** CalcPicker.tsx's CalculationValue ({__calculation__:true, tokens, expr?}) -- matches
+   *  api.py's apply_classes' existing __calculation__ recognition, so a CalcChannel's tokens
+   *  deserialize exactly like a standalone Calc value's always have. */
+  calculation: { __calculation__: true; tokens: unknown[]; expr?: string };
+}
+
+export type AnyChannel = RandomChannel | ReactiveChannel | OptimizingChannel | ManualChannel | CalcChannel;
 
 /** What a single param actually stores -- a reference to a shared channel plus this param's OWN
  *  per-consumption transform. Not every field applies to every channel kind (`default` is

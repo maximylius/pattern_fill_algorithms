@@ -5,13 +5,13 @@ import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd, MdLock, MdLockOpen } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
 import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, NumericInput, TooltipLabel, SimpleInput } from './ParameterRenderer';
-import { prepareArgsForApi, isRandomizerValue, isChannelBoundValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
+import { prepareArgsForApi, isRandomizerValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
 import { ReactivePicker } from '../ParamValueEditors/ReactivePicker';
 import { ReactiveLayersContext, type LayerOption } from '../../../reactiveHelpers';
-import ParamEditorModal from '../ParamValueEditors/ParamEditorModal';
+import ChannelParamEditorModal from '../ParamValueEditors/ChannelParamEditorModal';
 import { CalcPicker } from '../ParamValueEditors/CalcPicker';
 import { useEditorStore } from '../../../stores/editorStore';
-import { isCalculationValue, type CalculationValue } from '../../../calcHelpers';
+import { type CalculationValue } from '../../../calcHelpers';
 import { ConfigStoreContext, type ConfigStore, type ConfigValue } from '../../../configStoreHelpers';
 import { nextShapeLabel } from '../../../utils/shapeLabels';
 import { extractApiErrorMessage } from '../../../utils/apiError';
@@ -508,93 +508,29 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
     moduleName?: string;
     children: React.ReactNode;
 }) {
-    const [focused, setFocused] = useState(false);
     const [modalShow, setModalShow] = useState(false);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const prevModeRef = useRef(mode);
-    useEffect(() => {
-        // 'channel' deliberately excluded -- it's reached either from inside the modal (which
-        // closes itself on commit, not needing to reopen) or via the inline "bind to existing
-        // channel" picker below (a direct bind, no modal at all) -- auto-opening the modal for
-        // either case would be a confusing extra popup right after the user just finished.
-        if ((mode === 'random' || mode === 'reactive' || mode === 'calc') && prevModeRef.current === 'static') {
-            setModalShow(true);
-        }
-        prevModeRef.current = mode;
-    }, [mode]);
 
-    useEffect(() => {
-        const handler = (e: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(e.target as Node))
-                setFocused(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, []);
-
-    // Inline "bind to an existing channel" sub-picker (ROADMAP #41) -- a direct bind, no modal,
-    // since there's nothing to configure (unlike Random/Reactive, a Manual channel has no
-    // distribution/source to author here -- ChannelsPanel is where those get created/edited).
-    // Lists every channel of every kind, not just Manual -- binding an existing Random/Reactive
-    // channel to a second param this way is equally valid, just without the "create new" option
-    // the Random/Reactive tabs offer inside the modal.
-    const [showChannelPicker, setShowChannelPicker] = useState(false);
-    const allChannels = useEditorStore(s => s.channels);
-    const channelList = Object.values(allChannels);
-
-    // Pill shown when mode is random, reactive, calc, or channel — click to re-open modal, × to revert
-    if (mode === 'random' || mode === 'reactive' || mode === 'calc' || mode === 'channel') {
-        const pillColor = mode === 'random' ? '#7c3aed' : mode === 'reactive' ? '#0f766e' : mode === 'calc' ? '#b45309' : '#be185d';
-        const pillLabel = mode === 'random' ? 'Rndm' : mode === 'reactive' ? 'React' : mode === 'calc' ? 'Calc' : 'Chnl';
-        const detectCommitMode = (v: unknown): ParamMode =>
-            isChannelBoundValue(v) ? 'channel' : isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive';
-        // A Manual/Optimizing-bound param has no ParamEditorModal tab to reopen into (that modal
-        // only authors Random/Reactive) -- clicking its pill re-opens the lightweight inline
-        // channel picker instead (same one the "Channel ▸" menu item above uses) so it can at
-        // least be re-bound to a different channel, rather than popping open a modal that would
-        // show an unrelated fresh Random draft.
-        const boundChannel = mode === 'channel' && isChannelBoundValue(value) ? allChannels[value.channelId] : undefined;
-        const needsInlinePicker = mode === 'channel' && boundChannel && (boundChannel.kind === 'manual' || boundChannel.kind === 'optimizing');
+    // Pill shown once this field is channel-bound — click to reopen the modal, × to revert to a
+    // plain static value. ROADMAP #41: every dynamic value is a channel now, so there's only ever
+    // this one mode to show a pill for (no separate Rndm/React/Calc pills anymore).
+    if (mode === 'channel') {
         return (
             <>
-                <div className="d-flex align-items-center gap-1 border rounded px-2" style={{ position: 'relative' }}>
-                    <div className="d-flex align-items-center gap-1"
-                        style={{ background: '#fff', minHeight: '1.8rem', fontSize: '0.75rem', fontFamily: 'monospace', cursor: 'pointer' }}
-                        onClick={() => needsInlinePicker ? setShowChannelPicker(v => !v) : setModalShow(true)}>
-                        <span style={{ color: pillColor }}>{pillLabel}</span>
-                        <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onModeChange('static'); }}
-                            onClick={e => e.stopPropagation()}
-                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: '2px' }}>
-                            ×
-                        </button>
-                    </div>
-                    {needsInlinePicker && showChannelPicker && (
-                        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 1050, background: 'white', border: '1px solid #dee2e6', borderRadius: '4px', boxShadow: '0 2px 8px rgba(0,0,0,0.15)', marginTop: '2px' }}>
-                            {channelList.map(c => (
-                                <button
-                                    key={c.id}
-                                    onMouseDown={e => {
-                                        e.preventDefault();
-                                        onChange({
-                                            __channelBinding__: true, channelId: c.id,
-                                            start_val: 0, factor: 1, easing_fun: 'linear',
-                                            easing_kwargs: { lowerbound: 0, upperbound: 1 }, res_order: 1,
-                                        });
-                                        setShowChannelPicker(false);
-                                    }}
-                                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.72rem', color: '#495057' }}>
-                                    {c.name} <span style={{ color: '#adb5bd' }}>({c.kind})</span>
-                                </button>
-                            ))}
-                        </div>
-                    )}
+                <div className="d-flex align-items-center gap-1 border rounded px-2"
+                    style={{ background: '#fff', minHeight: '1.8rem', fontSize: '0.75rem', fontFamily: 'monospace', cursor: 'pointer' }}
+                    onClick={() => setModalShow(true)}>
+                    <span style={{ color: '#be185d' }}>Chnl</span>
+                    <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onModeChange('static'); }}
+                        onClick={e => e.stopPropagation()}
+                        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: '2px' }}>
+                        ×
+                    </button>
                 </div>
-                <ParamEditorModal
+                <ChannelParamEditorModal
                     show={modalShow}
                     onHide={() => setModalShow(false)}
-                    onCommit={v => { onChange(v); onModeChange(detectCommitMode(v)); }}
+                    onCommit={v => { onChange(v); onModeChange('channel'); setModalShow(false); }}
                     value={value}
-                    initialTab={mode === 'random' ? 'rand' : mode === 'reactive' ? 'reactive' : mode === 'channel' ? 'rand' : 'calc'}
                     randomizersData={randomizersData}
                     paramType={param.type}
                     paramDefault={param.default}
@@ -607,62 +543,28 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
     }
 
     return (
-        <div ref={containerRef} style={{ position: 'relative' }} onFocus={() => setFocused(true)}>
-            {children}
-            {focused && (
-                <div style={{
-                    position: 'absolute', left: 0, right: 0, zIndex: 1050,
-                    background: 'white', border: '1px solid #dee2e6', borderRadius: '4px',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.15)', marginTop: '2px',
-                }}>
-                    {Object.keys(randomizersData).length > 0 && (
-                        <button
-                            onMouseDown={e => { e.preventDefault(); onModeChange('random'); setFocused(false); setModalShow(true); }}
-                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#7c3aed' }}>
-                            Rndm
-                        </button>
-                    )}
-                    <button
-                        onMouseDown={e => { e.preventDefault(); onModeChange('reactive'); setFocused(false); setModalShow(true); }}
-                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#0f766e' }}>
-                        Reactive
-                    </button>
-                    <button
-                        onMouseDown={e => { e.preventDefault(); onModeChange('calc'); setFocused(false); setModalShow(true); }}
-                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#b45309' }}>
-                        Calc
-                    </button>
-                    {channelList.length > 0 && (
-                        <button
-                            onMouseDown={e => { e.preventDefault(); setShowChannelPicker(v => !v); }}
-                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '5px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: '#be185d' }}>
-                            Channel ▸
-                        </button>
-                    )}
-                    {showChannelPicker && (
-                        <div style={{ borderTop: '1px solid #eee' }}>
-                            {channelList.map(c => (
-                                <button
-                                    key={c.id}
-                                    onMouseDown={e => {
-                                        e.preventDefault();
-                                        onChange({
-                                            __channelBinding__: true, channelId: c.id,
-                                            start_val: 0, factor: 1, easing_fun: 'linear',
-                                            easing_kwargs: { lowerbound: 0, upperbound: 1 }, res_order: 1,
-                                        });
-                                        onModeChange('channel');
-                                        setFocused(false);
-                                        setShowChannelPicker(false);
-                                    }}
-                                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 10px 4px 20px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.72rem', color: '#495057' }}>
-                                    {c.name} <span style={{ color: '#adb5bd' }}>({c.kind})</span>
-                                </button>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
+        <div style={{ position: 'relative' }}>
+            <div className="d-flex align-items-center gap-1">
+                <div className="flex-grow-1">{children}</div>
+                <button
+                    onClick={() => setModalShow(true)}
+                    title="Bind to a channel (random / reactive / calc / manual / optimizing)"
+                    style={{ background: 'none', border: '1px solid #dee2e6', borderRadius: '4px', padding: '1px 6px', cursor: 'pointer', fontSize: '0.68rem', color: '#495057', whiteSpace: 'nowrap' }}>
+                    + Dynamic
+                </button>
+            </div>
+            <ChannelParamEditorModal
+                show={modalShow}
+                onHide={() => setModalShow(false)}
+                onCommit={v => { onChange(v); onModeChange('channel'); setModalShow(false); }}
+                value={value}
+                randomizersData={randomizersData}
+                paramType={param.type}
+                paramDefault={param.default}
+                paramName={paramKey}
+                paramInfo={param}
+                moduleName={moduleName}
+            />
         </div>
     );
 }

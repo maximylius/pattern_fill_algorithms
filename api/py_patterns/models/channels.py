@@ -85,11 +85,15 @@ class OptimizingChannel(Channel):
 
 
 class ManualChannel(Channel):
-    def __init__(self, id: str, name: str, value: float, min: float, max: float):
+    def __init__(self, id: str, name: str, value: float, min: float, max: float, default: Optional[float] = None):
         super().__init__(id, name, 'manual')
         self.value = value
         self.min = min
         self.max = max
+        # Tracked separately from `value` (live, whatever the slider currently shows) so a future
+        # "reset" action has a real baseline to return to -- not wired to any UI action yet
+        # (explicitly deferred per user request), just stored for now.
+        self.default = default if default is not None else value
 
 
 def channel_from_dict(d: dict) -> Channel:
@@ -117,7 +121,7 @@ def channel_from_dict(d: dict) -> Channel:
             reference_shape_ids=d.get('referenceShapeIds', []),
         )
     if kind == 'manual':
-        return ManualChannel(d['id'], d['name'], d['value'], d['min'], d['max'])
+        return ManualChannel(d['id'], d['name'], d['value'], d['min'], d['max'], default=d.get('default'))
     if kind == 'calc':
         import api.api as _api  # same local-import pattern as the 'random' branch above
         tokens = [_api.apply_classes(t) for t in d.get('calculation', {}).get('tokens', [])]
