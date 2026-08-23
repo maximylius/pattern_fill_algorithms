@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef, useId } from 'react';
 import { Form, Badge, OverlayTrigger, Tooltip, InputGroup, Button } from 'react-bootstrap';
 import ListItemEditorModal, { type ListItemTab } from '../ParamValueEditors/ListItemEditorModal';
+import ChannelParamEditorModal from '../ParamValueEditors/ChannelParamEditorModal';
 import { type ReactiveValue, isReactiveValue } from '../../../reactiveHelpers';
 import {
     type ParamInfo, type ParamMode, type NumberInputConfig,
     type SeqItem, isSeqItem,
     type RandomizerValue, type RandomizersData, isRandomizerValue,
+    type ChannelBoundValue, isChannelBoundValue,
     constraintsToInputProps, parseToken,
 } from '../../../parameterHelpers';
 
@@ -118,6 +120,7 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
     moduleName?: string;
     paramName?: string;
 }) {
+    const elementParamInfo: ParamInfo = { name: paramName ?? '', type: elementType ?? 'float', default: Array.isArray(paramDefault) ? paramDefault[0] : paramDefault };
     const items: unknown[] = Array.isArray(value) ? value : [];
     const defaultArr = Array.isArray(paramDefault) ? paramDefault : undefined;
     const elementDefault: number | null =
@@ -135,6 +138,13 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
     const [modalInitialValue, setModalInitialValue] = useState<SeqItem | RandomizerValue | null>(null);
     const [modalInitialTab, setModalInitialTab] = useState<ListItemTab>('seq');
     const [modalKey, setModalKey] = useState(0);
+
+    // Channel modal state (unified "+ Add Dynamic" — replaces the old separate Randomizer/
+    // Reactive add buttons for NEW items; existing raw Randomizer/Reactive chips from before the
+    // channels rework still edit via the legacy ListItemEditorModal above, unchanged).
+    const [channelModalShow, setChannelModalShow] = useState(false);
+    const [channelEditingIdx, setChannelEditingIdx] = useState<number | null>(null);
+    const [channelInitialValue, setChannelInitialValue] = useState<ChannelBoundValue | null>(null);
 
     useEffect(() => {
         const handler = (e: MouseEvent) => {
@@ -183,7 +193,22 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
         }
     };
 
-    const hasRandomizers = randomizersData && Object.keys(randomizersData).length > 0;
+    const openChannelModal = (editIdx?: number, editValue?: ChannelBoundValue) => {
+        setChannelEditingIdx(editIdx ?? null);
+        setChannelInitialValue(editValue ?? null);
+        setChannelModalShow(true);
+        setOpen(false);
+    };
+
+    const handleChannelCommit = (item: ChannelBoundValue) => {
+        if (channelEditingIdx !== null) {
+            const next = [...items];
+            next[channelEditingIdx] = item;
+            onChange(next);
+        } else {
+            onChange([...items, item]);
+        }
+    };
 
     const chipStyle = (i: number): React.CSSProperties => ({
         background: dragIdx === i ? '#d4e4ff' : '#e9ecef',
@@ -223,7 +248,14 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
                         onDragEnd={() => setDragIdx(null)}
                         style={chipStyle(i)}
                     >
-                        {isReactiveValue(item)
+                        {isChannelBoundValue(item)
+                            ? <span
+                                title="Dynamic (channel-bound)"
+                                style={{ cursor: 'pointer', color: '#be185d', textDecoration: 'underline dotted' }}
+                                onClick={e => { e.stopPropagation(); openChannelModal(i, item); }}>
+                                Chnl
+                            </span>
+                            : isReactiveValue(item)
                             ? <span
                                 title={`Reactive: ${item.operation}`}
                                 style={{ cursor: 'pointer', color: '#0f766e', textDecoration: 'underline dotted' }}
@@ -311,18 +343,13 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
                     <button onMouseDown={e => { e.preventDefault(); openModal('seq'); }} style={dropdownBtnStyle}>
                         + Add Sequence
                     </button>
-                    {hasRandomizers && (
-                        <button onMouseDown={e => { e.preventDefault(); openModal('rand'); }} style={dropdownBtnStyle}>
-                            + Add Randomizer
-                        </button>
-                    )}
-                    <button onMouseDown={e => { e.preventDefault(); openModal('reactive'); }} style={{ ...dropdownBtnStyle, color: '#0f766e' }}>
-                        + Add Reactive
+                    <button onMouseDown={e => { e.preventDefault(); openChannelModal(); }} style={{ ...dropdownBtnStyle, color: '#be185d' }}>
+                        + Add Dynamic
                     </button>
                 </div>
             )}
 
-            {/* Modal editor */}
+            {/* Modal editor (Sequence, and legacy Randomizer/Reactive items from before channels) */}
             <ListItemEditorModal
                 key={modalKey}
                 show={modalShow}
@@ -336,6 +363,20 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
                 elementDefault={elementDefault}
                 elementIsInt={elementType === 'int'}
                 elementType={elementType}
+            />
+
+            {/* Channel modal — unified "+ Add Dynamic" for new/edited list elements */}
+            <ChannelParamEditorModal
+                show={channelModalShow}
+                onHide={() => setChannelModalShow(false)}
+                onCommit={v => { handleChannelCommit(v); setChannelModalShow(false); }}
+                value={channelInitialValue ?? undefined}
+                randomizersData={randomizersData}
+                paramType={elementParamInfo.type}
+                paramDefault={elementParamInfo.default}
+                paramName={paramName}
+                paramInfo={elementParamInfo}
+                moduleName={moduleName}
             />
         </div>
     );

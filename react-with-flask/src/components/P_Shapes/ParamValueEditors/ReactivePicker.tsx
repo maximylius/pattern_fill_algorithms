@@ -79,7 +79,7 @@ const EASING_TOOLTIP = (
     </Tooltip>
 );
 
-function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+export function EasingSection({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
     const easing_fun = (value.easing_fun as string) ?? 'linear';
     const extra = EASING_EXTRA_PARAMS[easing_fun] ?? [];
 
@@ -299,7 +299,7 @@ function ProgressForm({ value, onChange }: { value: ReactiveValue; onChange: (v:
 // PixelImageForm
 // ---------------------------------------------------------------------------
 
-function PixelImageForm({ value, onChange, imageLayers, hideInterpretation }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; imageLayers: LayerOption[]; hideInterpretation?: boolean }) {
+function PixelImageForm({ value, onChange, imageLayers }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; imageLayers: LayerOption[] }) {
     return (
         <>
             <div className="d-flex align-items-center gap-2 mb-2">
@@ -313,7 +313,6 @@ function PixelImageForm({ value, onChange, imageLayers, hideInterpretation }: { 
             <ImageLayerInput value={value} onChange={onChange} imageLayers={imageLayers} />
             <GeoRefForm value={value} onChange={onChange} />
             <ProgressForm value={value} onChange={onChange} />
-            {!hideInterpretation && <EasingSection value={value} onChange={onChange} />}
         </>
     );
 }
@@ -322,7 +321,7 @@ function PixelImageForm({ value, onChange, imageLayers, hideInterpretation }: { 
 // LatticePositionForm
 // ---------------------------------------------------------------------------
 
-function LatticePositionForm({ value, onChange, hideInterpretation }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; hideInterpretation?: boolean }) {
+function LatticePositionForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
     const subtype = (value.subtype as string) ?? 'Row Index';
     const hasRow  = subtype === 'row_col_index' || subtype === 'row_index';
     const hasCol  = subtype === 'row_col_index' || subtype === 'col_index';
@@ -381,7 +380,6 @@ function LatticePositionForm({ value, onChange, hideInterpretation }: { value: R
             {hasRow  && anchorField('anchor row',  0, true)}
             {hasCol  && anchorField('anchor col',  1, true)}
             {hasCell && anchorField('anchor cell', 0, true)}
-            {!hideInterpretation && <EasingSection value={value} onChange={onChange} />}
         </>
     );
 }
@@ -390,7 +388,7 @@ function LatticePositionForm({ value, onChange, hideInterpretation }: { value: R
 // CellCoordinatesForm
 // ---------------------------------------------------------------------------
 
-function CellCoordinatesForm({ value, onChange, hideInterpretation }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; hideInterpretation?: boolean }) {
+function CellCoordinatesForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
     const subtype = (value.subtype as string) ?? 'x-y Coordinates';
     const hasX = subtype === 'xy' || subtype === 'x';
     const hasY = subtype === 'xy' || subtype === 'y';
@@ -446,7 +444,6 @@ function CellCoordinatesForm({ value, onChange, hideInterpretation }: { value: R
             </div>
             {hasX  && anchorField('anchor x',  0, true)}
             {hasY  && anchorField('anchor y',  1, true)}
-            {!hideInterpretation && <EasingSection value={value} onChange={onChange} />}
         </>
     );
 }
@@ -455,7 +452,7 @@ function CellCoordinatesForm({ value, onChange, hideInterpretation }: { value: R
 // ShapeLayerForm
 // ---------------------------------------------------------------------------
 
-function ShapeLayerForm({ value, onChange, shapeLayers, hideInterpretation }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; shapeLayers: LayerOption[]; hideInterpretation?: boolean }) {
+function ShapeLayerForm({ value, onChange, shapeLayers }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; shapeLayers: LayerOption[] }) {
     return (
         <>
             <div className="d-flex align-items-center gap-2 mb-2">
@@ -487,27 +484,53 @@ function ShapeLayerForm({ value, onChange, shapeLayers, hideInterpretation }: { 
                     <option value="self">Self</option>
                 </Form.Select>
             </div>
-            {!hideInterpretation && <EasingSection value={value} onChange={onChange} />}
         </>
     );
 }
 
 // ---------------------------------------------------------------------------
-// ReactivePicker — main exported component
+// ReactiveInterpretationForm — the "how a field reads this reactive value" layer
+// (easing/bounds/start_val/factor/default/res_order). Deliberately NOT rendered by
+// ReactivePicker itself: ReactivePicker only ever configures the raw SOURCE (rel/
+// subtype/geo_ref/layer/anchor/progress/...). Callers that want the old all-in-one
+// behavior (ParamEditorModal's 3 remaining consumers, where a ReactiveValue carries
+// both source and interpretation together) render this explicitly alongside
+// ReactivePicker. ChannelParamEditorModal doesn't: its bottom half is the binding's
+// own interpretation controls, on a different shape (ChannelBinding, not ReactiveValue),
+// so it renders ReactivePicker alone for the channel's source.
 // ---------------------------------------------------------------------------
 
-export function ReactivePicker({ value, onChange, imageLayers = [], shapeLayers = [], hideInterpretation = false }: {
+export function ReactiveInterpretationForm({ value, onChange }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void }) {
+    return (
+        <div>
+            <EasingSection value={value} onChange={onChange} />
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Default</span>
+                <Form.Control size="sm" type="number" step="any" min={0} max={1}
+                    value={(value.default as number) ?? 1.0}
+                    onChange={e => onChange({ ...value, default: parseFloat(e.target.value) || 1.0 })}
+                    style={{ fontSize: '0.73rem', width: '5rem' }} />
+            </div>
+            <div className="d-flex align-items-center gap-2 mb-2">
+                <span style={labelStyle}>Resolution Order</span>
+                <Form.Control size="sm" type="number" step="any" min={0} max={1}
+                    value={(value.res_order as number) ?? 1.0}
+                    onChange={e => onChange({ ...value, res_order: parseFloat(e.target.value) || 1.0 })}
+                    style={{ fontSize: '0.73rem', width: '5rem' }} />
+            </div>
+        </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ReactivePicker — main exported component. SOURCE only (see ReactiveInterpretationForm above).
+// ---------------------------------------------------------------------------
+
+export function ReactivePicker({ value, onChange, imageLayers = [], shapeLayers = [] }: {
     value: unknown;
     onChange: (v: ReactiveValue) => void;
     imageLayers?: LayerOption[];
     shapeLayers?: LayerOption[];
-    /** ROADMAP #41: true when this picker is only configuring a ChannelChannel's SOURCE (rel/
-     *  subtype/geo_ref/layer/anchor/...) inside ChannelParamEditorModal, which owns its own real
-     *  start_val/factor/easing_fun/easing_kwargs/default/res_order controls (the per-field
-     *  interpretation of whichever channel is selected) -- showing this component's own copies of
-     *  those same fields there would be pure dead-looking duplication: editing them wouldn't do
-     *  anything, since only the channel's rel/subtype/etc. actually gets persisted as `source`. */
-    hideInterpretation?: boolean;
 }) {
     const rv = isReactiveValue(value) ? value : null;
     const currentOp = ((rv?.rel) as ReactiveOp | undefined) ?? Object.keys(REACTIVE_REL_LABELS)[0];
@@ -523,29 +546,11 @@ export function ReactivePicker({ value, onChange, imageLayers = [], shapeLayers 
                     {Object.entries(REACTIVE_REL_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </Form.Select>
             </div>
-            {currentOp === 'pixel'  && <PixelImageForm      value={current} onChange={onChange} imageLayers={imageLayers} hideInterpretation={hideInterpretation} />}
-            {currentOp === 'index'  && <LatticePositionForm value={current} onChange={onChange} hideInterpretation={hideInterpretation} />}
-            {currentOp === 'coords' && <CellCoordinatesForm value={current} onChange={onChange} hideInterpretation={hideInterpretation} />}
-            {currentOp === 'shape'  && <ShapeLayerForm      value={current} onChange={onChange} shapeLayers={shapeLayers} hideInterpretation={hideInterpretation} />}
-            {currentOp === 'self'   && <ShapeLayerForm      value={current} onChange={onChange} shapeLayers={shapeLayers} hideInterpretation={hideInterpretation} />}
-            {!hideInterpretation && (
-                <>
-                    <div className="d-flex align-items-center gap-2 mb-2">
-                        <span style={labelStyle}>Default</span>
-                        <Form.Control size="sm" type="number" step="any" min={0} max={1}
-                            value={(current.default as number) ?? 1.0}
-                            onChange={e => onChange({ ...current, default: parseFloat(e.target.value) || 1.0 })}
-                            style={{ fontSize: '0.73rem', width: '5rem' }} />
-                    </div>
-                    <div className="d-flex align-items-center gap-2 mb-2">
-                        <span style={labelStyle}>Resolution Order</span>
-                        <Form.Control size="sm" type="number" step="any" min={0} max={1}
-                            value={(current.res_order as number) ?? 1.0}
-                            onChange={e => onChange({ ...current, res_order: parseFloat(e.target.value) || 1.0 })}
-                            style={{ fontSize: '0.73rem', width: '5rem' }} />
-                    </div>
-                </>
-            )}
+            {currentOp === 'pixel'  && <PixelImageForm      value={current} onChange={onChange} imageLayers={imageLayers} />}
+            {currentOp === 'index'  && <LatticePositionForm value={current} onChange={onChange} />}
+            {currentOp === 'coords' && <CellCoordinatesForm value={current} onChange={onChange} />}
+            {currentOp === 'shape'  && <ShapeLayerForm      value={current} onChange={onChange} shapeLayers={shapeLayers} />}
+            {currentOp === 'self'   && <ShapeLayerForm      value={current} onChange={onChange} shapeLayers={shapeLayers} />}
         </div>
     );
 }

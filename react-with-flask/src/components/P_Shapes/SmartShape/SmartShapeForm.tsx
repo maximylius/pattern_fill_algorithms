@@ -5,7 +5,7 @@ import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd, MdLock, MdLockOpen } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
 import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, NumericInput, TooltipLabel, SimpleInput } from './ParameterRenderer';
-import { prepareArgsForApi, isRandomizerValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
+import { prepareArgsForApi, isRandomizerValue, isSeqItem, isChannelBoundValue, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
 import { ReactivePicker } from '../ParamValueEditors/ReactivePicker';
 import { ReactiveLayersContext, type LayerOption } from '../../../reactiveHelpers';
 import ChannelParamEditorModal from '../ParamValueEditors/ChannelParamEditorModal';
@@ -509,6 +509,8 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
     children: React.ReactNode;
 }) {
     const [modalShow, setModalShow] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const wrapRef = useRef<HTMLDivElement>(null);
 
     // Pill shown once this field is channel-bound — click to reopen the modal, × to revert to a
     // plain static value. ROADMAP #41: every dynamic value is a channel now, so there's only ever
@@ -543,16 +545,22 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
     }
 
     return (
-        <div style={{ position: 'relative' }}>
-            <div className="d-flex align-items-center gap-1">
-                <div className="flex-grow-1">{children}</div>
+        <div ref={wrapRef} style={{ position: 'relative' }}
+            onFocus={() => setFocused(true)}
+            onBlur={e => { if (!wrapRef.current?.contains(e.relatedTarget as Node)) setFocused(false); }}>
+            <div>{children}</div>
+            {focused && (
                 <button
+                    // preventDefault on mousedown keeps the input's focus (and this button
+                    // mounted) through the click, instead of the blur it would otherwise fire
+                    // first stealing focus and unmounting the button before onClick runs.
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => setModalShow(true)}
                     title="Bind to a channel (random / reactive / calc / manual / optimizing)"
-                    style={{ background: 'none', border: '1px solid #dee2e6', borderRadius: '4px', padding: '1px 6px', cursor: 'pointer', fontSize: '0.68rem', color: '#495057', whiteSpace: 'nowrap' }}>
+                    style={{ marginTop: '2px', background: 'none', border: '1px solid #dee2e6', borderRadius: '4px', padding: '1px 6px', cursor: 'pointer', fontSize: '0.68rem', color: '#495057', whiteSpace: 'nowrap' }}>
                     + Dynamic
                 </button>
-            </div>
+            )}
             <ChannelParamEditorModal
                 show={modalShow}
                 onHide={() => setModalShow(false)}
@@ -565,6 +573,68 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
                 paramInfo={param}
                 moduleName={moduleName}
             />
+        </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// DynamicNumberInput — a single number field (e.g. one ordinate of a pivot-origin
+// tuple) that can itself be channel-bound. Same focus-triggered "+ Dynamic"
+// affordance as InputWithRandom, scaled down for tight inline rows.
+// ---------------------------------------------------------------------------
+function DynamicNumberInput({ value, onChange, title, width = '3.2rem', paramName }: {
+    value: unknown;
+    onChange: (v: unknown) => void;
+    title?: string;
+    width?: string;
+    paramName?: string;
+}) {
+    const [modalShow, setModalShow] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const bound = isChannelBoundValue(value) ? value : null;
+
+    if (bound) {
+        return (
+            <>
+                <span
+                    onClick={() => setModalShow(true)}
+                    title="Dynamic (channel-bound) — click to edit"
+                    style={{ cursor: 'pointer', color: '#be185d', fontSize: '0.68rem', fontFamily: 'monospace', border: '1px solid #dee2e6', borderRadius: '3px', padding: '1px 4px', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                    Chnl
+                    <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onChange(0); }}
+                        onClick={e => e.stopPropagation()}
+                        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.65rem', lineHeight: 1 }}>
+                        ×
+                    </button>
+                </span>
+                <ChannelParamEditorModal show={modalShow} onHide={() => setModalShow(false)}
+                    onCommit={v => { onChange(v); setModalShow(false); }} value={value}
+                    paramName={paramName} paramType="float" />
+            </>
+        );
+    }
+
+    return (
+        <div ref={wrapRef} style={{ position: 'relative', display: 'inline-block' }}
+            onFocus={() => setFocused(true)}
+            onBlur={e => { if (!wrapRef.current?.contains(e.relatedTarget as Node)) setFocused(false); }}>
+            <input type="number" step="any" value={value as number}
+                onChange={e => onChange(parseFloat(e.target.value) || 0)}
+                style={{ width, fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }}
+                title={title} />
+            {focused && (
+                <button
+                    onMouseDown={e => e.preventDefault()}
+                    onClick={() => setModalShow(true)}
+                    title="Bind to a channel"
+                    style={{ position: 'absolute', top: '100%', left: 0, zIndex: 5, marginTop: '1px', background: 'white', border: '1px solid #dee2e6', borderRadius: '3px', padding: '0 4px', cursor: 'pointer', fontSize: '0.6rem', color: '#495057', whiteSpace: 'nowrap' }}>
+                    + Dyn
+                </button>
+            )}
+            <ChannelParamEditorModal show={modalShow} onHide={() => setModalShow(false)}
+                onCommit={v => { onChange(v); setModalShow(false); }} value={value}
+                paramName={paramName} paramType="float" />
         </div>
     );
 }
@@ -1291,7 +1361,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const renderOriginSelect = (key: string) => {
         const raw = args[key];
         const isCustom = Array.isArray(raw) && raw.length === 2;
-        const custom: [number, number] = isCustom ? raw as [number, number] : [0, 0];
+        const custom: [unknown, unknown] = isCustom ? raw as [unknown, unknown] : [0, 0];
         return (
             <span className="d-flex align-items-center gap-1">
                 <select
@@ -1304,14 +1374,8 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 </select>
                 {isCustom && (
                     <>
-                        <input type="number" step="any" value={custom[0]}
-                            onChange={e => handleArgChange(key, [parseFloat(e.target.value) || 0, custom[1]])}
-                            style={{ width: '3.2rem', fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }}
-                            title="Pivot x" />
-                        <input type="number" step="any" value={custom[1]}
-                            onChange={e => handleArgChange(key, [custom[0], parseFloat(e.target.value) || 0])}
-                            style={{ width: '3.2rem', fontSize: '0.68rem', padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }}
-                            title="Pivot y" />
+                        <DynamicNumberInput value={custom[0]} onChange={v => handleArgChange(key, [v, custom[1]])} title="Pivot x" paramName={`${key}_x`} />
+                        <DynamicNumberInput value={custom[1]} onChange={v => handleArgChange(key, [custom[0], v])} title="Pivot y" paramName={`${key}_y`} />
                         {onStartAnchorPick && (
                             <button
                                 onClick={() => {

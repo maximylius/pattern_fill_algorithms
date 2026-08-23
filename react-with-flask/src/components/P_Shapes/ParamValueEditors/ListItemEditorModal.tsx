@@ -12,7 +12,7 @@ import {
     flattenListItems,
     pickBestRandomizer,
 } from '../../../parameterHelpers';
-import { ReactivePicker } from './ReactivePicker';
+import { ReactivePicker, ReactiveInterpretationForm } from './ReactivePicker';
 import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersContext, defaultReactiveValue, REACTIVE_REL_LABELS } from '../../../reactiveHelpers';
 import { ConfigStoreContext, generateConfigLabel } from '../../../configStoreHelpers';
 import ParamEditorModal, { type ParamEditorTab } from './ParamEditorModal';
@@ -482,7 +482,10 @@ export default function ListItemEditorModal({
 
                 {/* ── Reactive form ─────────────────────────────────────── */}
                 {tab === 'reactive' && (
-                    <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
+                    <>
+                        <ReactivePicker value={reactiveValue} onChange={setReactiveValue} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
+                        <ReactiveInterpretationForm value={reactiveValue} onChange={setReactiveValue} />
+                    </>
                 )}
 
                 {/* ── Nested editor for a Randomizer sub-param ─────────────── */}
