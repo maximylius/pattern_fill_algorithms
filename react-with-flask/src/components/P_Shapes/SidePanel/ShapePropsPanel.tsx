@@ -101,6 +101,12 @@ interface ShapePropsPanelProps {
   preloadedRandomizersData?: RandomizersData;
   preloadedWiggleDefaults?: ShapeParams;
   viewBoxCenter?: { x: number; y: number };
+  /** Click-to-set-on-canvas for pivot/offset points (anchor, vanishing_point, concentric_offset,
+   *  rotation_origin/scale_origin/skew_origin) -- ROADMAP: "the pivot point group is missing the
+   *  pick option when adjusting an existing shape" was this prop simply never being threaded
+   *  through to the "update" mode SmartShapeForm below (the "insert" mode one in P_Shapes.tsx
+   *  already gets it). */
+  onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
   onOffsetMarkersChange?: (markers: OffsetMarker[] | null) => void;
   onCutMarkersChange?: (markers: CutMarker[] | null) => void;
   onRingMarkersChange?: (markers: RingMarker[] | null) => void;
@@ -176,6 +182,7 @@ function ShapePropsPanel({
   preloadedRandomizersData,
   preloadedWiggleDefaults,
   viewBoxCenter,
+  onStartAnchorPick,
   onOffsetMarkersChange,
   onCutMarkersChange,
   onRingMarkersChange,
@@ -815,6 +822,7 @@ function ShapePropsPanel({
                 preloadedRandomizersData={preloadedRandomizersData}
                 preloadedWiggleDefaults={preloadedWiggleDefaults}
                 viewBoxCenter={viewBoxCenter}
+                onStartAnchorPick={onStartAnchorPick}
                 onOffsetMarkersChange={onOffsetMarkersChange}
                 onCutMarkersChange={onCutMarkersChange}
                 onRingMarkersChange={onRingMarkersChange}

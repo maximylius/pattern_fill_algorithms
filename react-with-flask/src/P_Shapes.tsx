@@ -3874,6 +3874,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                                 preloadedRandomizersData={preloadedRandomizersData}
                                                 preloadedWiggleDefaults={preloadedWiggleDefaults}
                                                 viewBoxCenter={viewBoxCenter}
+                                                onStartAnchorPick={onStartAnchorPick}
                                                 onOffsetMarkersChange={setOffsetMarkers}
                                                 onCutMarkersChange={setCutMarkers}
                                                 onRingMarkersChange={setRingMarkers}
