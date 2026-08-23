@@ -451,14 +451,34 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
             {selectedParams.length > 0 && (
                 <Form.Group className="mb-3">
                     <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Parameters</Form.Label>
+                    {/* nrows/ncols share one row (ROADMAP: "ncols and nrows could fit into one
+                        input row") -- filtered out of the main list below and rendered here first. */}
+                    {selectedParams.some(p => p.name === 'nrows') && selectedParams.some(p => p.name === 'ncols') && (
+                        <div className="d-flex gap-2 mb-2">
+                            {['nrows', 'ncols'].map(name => {
+                                const p = selectedParams.find(pp => pp.name === name)!;
+                                return (
+                                    <div key={name} className="flex-grow-1">
+                                        <ParameterRenderer
+                                            param={p}
+                                            value={args[name]}
+                                            onChange={(val: unknown) => setArgs(prev => ({ ...prev, [name]: val }))}
+                                            numberInputConfigs={{ nrows: { min: 1, step: 1 }, ncols: { min: 1, step: 1 } }}
+                                        />
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
                     {(() => {
                         // Filter out plot and the anchor pair (rendered separately below, in the
                         // same paired-x/y-with-reset style SmartShapeForm's offset triples use),
                         // and return_type (the backend always forces this to 'list' when serving
                         // the frontend, per api.py -- exposing it as a choice here is a no-op
                         // control). auto_curvature isn't rendered as its own row -- it's folded
-                        // into curvature's row below as an inline toggle button instead.
-                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type' && p.name !== 'auto_curvature' && !TRANSFORM_NAMES.has(p.name));
+                        // into curvature's row below as an inline toggle button instead. nrows/ncols
+                        // rendered together above, in one row.
+                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type' && p.name !== 'auto_curvature' && p.name !== 'nrows' && p.name !== 'ncols' && !TRANSFORM_NAMES.has(p.name));
                         const hasAutoCurvature = selectedParams.some(p => p.name === 'auto_curvature');
                         return filtered.map(param => {
                             const isCurvature = param.name === 'curvature';
