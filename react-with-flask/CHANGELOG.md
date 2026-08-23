@@ -1,5 +1,46 @@
 # Changelog
 
+**Answered/closed items moved out of ROADMAP.md's Answered section** (to shrink the file; these
+are settled, no further action pending):
+- **Axis ticks**: the CSS-variable part (`.axis-tick` classes, `data-tick-level` in `svg_grid.tsx`)
+  is already done. The finer 5th/25th/125th/625th tick hierarchy specifically is architecturally
+  blocked by the current pattern-tiling design -- every zoom level's ticks are one small repeating
+  `<pattern>` tile with no concept of which repeat-index it currently is, so a tick can't know it's
+  specifically the "25th" vs "5th" vs "125th" repeat. Would need abandoning the tiling optimization
+  (individual absolute-position-derived elements instead) -- the exact ~20,000-`<line>` DOM-bloat
+  problem tiling was introduced to avoid. A different strategy entirely (shader/canvas grid) would
+  be needed if finer granularity is still wanted.
+- **Ring wiggle "not working nicely"/hard breaks**: root-caused to `make_artistic_curve`'s
+  per-segment noise (`freq1`/`freq2`/`phase1`/`phase2`) being drawn independently per segment, so
+  at any shared vertex with `anchor_strictness < 1.0` the two segments' noise values didn't match.
+  Fixed by chaining phases sequentially (segment i's start phase continues exactly from segment
+  i-1's end phase). Verified: joint values now match to floating-point precision. Affects
+  `edge_wiggle`/`ring_wiggle`/`cut_wiggle` across all 4 shape families. Known remaining gap: a
+  CLOSED ring's single seam (last segment meeting the first) can still show residual discontinuity
+  (true closure would require giving up the per-segment frequency variety); `noise_style="jagged"`
+  has the same class of issue, not addressed.
+- **Outermost ring not getting `ring_wiggle`**: deliberate, not an oversight -- every
+  `ring_wiggle`-having shape explicitly skips the `s == 1.0` true-outer ring, and
+  `circle_segments.py` additionally clips back to the perfect outer circle when `clip=True`
+  (default) regardless. Matches a real invariant several other features already depend on
+  (`concentric_offset`'s docstring, the frontend's ring-marker math). The 3 shapes that have
+  `edge_wiggle` wiggle a different thing per shape (straight polygon edges / radial spoke lines),
+  none of them the outer arc boundary; `circle_segments.py` has no `edge_wiggle` at all. Relaxing
+  the outer-boundary invariant to allow a genuinely wiggled outer arc would need its own design
+  decision, not attempted.
+- **Lattice melding into one shape via Smart Shapes vs. staying separate via the Lattice tab**: the
+  toggle already exists -- lattice generators are ordinary Smart Shapes returning one MultiPolygon;
+  `SmartShapeForm.tsx`'s existing lock/unlock button (`keepPartsSeparate`) splits that MultiPolygon
+  into separate, individually-selectable shapes exactly like the Lattice tab's own per-cell
+  insertion, when unlocked before inserting.
+- **`densify` not having a visible effect**: working as designed, effect is genuinely subtle, not a
+  bug. `densify` raises the point-sampling density, which the smoothing step's `window_size`
+  compensates for in lockstep, keeping the real-world smoothing bandwidth constant by design --
+  what `densify` actually changes is how finely the noise sine wave gets sampled before smoothing,
+  a real but small effect (confirmed numerically: 1-8% peak-amplitude shift depending on
+  wavelength) since a sine wave's peak is already well-approximated even at sparse sampling.
+  "Rounder transitions" is `smoothness`/`anchor_strictness`, not `densify`.
+
 **Renamed `make_artistic_curve`'s `frequency` param to `wavelength`** (`curve_modifications.py`,
 `make_artistic_curve` + `make_artistic_curve_param_variants`, plus the frontend's
 `WIGGLE_FALLBACK` mirror in `SmartShapeForm.tsx`). Confirmed the reported complaint was correct:
