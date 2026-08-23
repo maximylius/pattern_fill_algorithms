@@ -470,6 +470,55 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                             })}
                         </div>
                     )}
+                    {/* Vertex permutation — off by default (ROADMAP: "the permutation logic shall
+                        be grouped again under a toggle input that is off by default"). Toggling on
+                        sets vertex_permute_iters to 1 (its own default is 0 = off); toggling off
+                        forces it back to 0 -- matches the backend's own `if vertex_permute_iters >
+                        0` gate in every lattice generator, so off really means off, not just hidden. */}
+                    {selectedParams.some(p => p.name === 'vertex_permute_iters') && (() => {
+                        const permuteOn = ((args['vertex_permute_iters'] as number) ?? 0) > 0;
+                        const permuteParams = ['vertex_permute_iters', 'vertex_weight_range']
+                            .map(name => selectedParams.find(p => p.name === name)).filter((p): p is ParamInfo => !!p);
+                        return (
+                            <div className="mb-2">
+                                <Form.Check type="switch" id="vertex-permute-enable" checked={permuteOn}
+                                    label={<span style={{ fontSize: '0.85rem' }}>Permute vertices</span>}
+                                    onChange={e => setArgs(prev => ({ ...prev, vertex_permute_iters: e.target.checked ? 1 : 0 }))} />
+                                {permuteOn && permuteParams.map(p => (
+                                    <ParameterRenderer key={p.name} param={p} value={args[p.name]}
+                                        onChange={(val: unknown) => setArgs(prev => ({ ...prev, [p.name]: val }))}
+                                        numberInputConfigs={{ vertex_permute_iters: { min: 1, step: 1 } }} />
+                                ))}
+                            </div>
+                        );
+                    })()}
+                    {/* Shading — off by default, same toggle convention as vertex permutation
+                        above (ROADMAP: "shall all be gated behind a shading toggle"). Off forces
+                        shading_mode to 'none' (the backend's own no-op value); on switches it to
+                        'add' and seeds a non-zero shading_repeat_h if both repeats were still 0,
+                        so the toggle visibly does something immediately instead of turning on an
+                        effect with zero repeats (invisible). */}
+                    {selectedParams.some(p => p.name === 'shading_mode') && (() => {
+                        const shadingOn = (args['shading_mode'] as string ?? 'none') !== 'none';
+                        const shadingParamNames = ['shading_repeat_h', 'shading_repeat_v', 'shading_widths', 'shading_heights', 'shading_origin', 'shading_mode'];
+                        const shadingParams = shadingParamNames
+                            .map(name => selectedParams.find(p => p.name === name)).filter((p): p is ParamInfo => !!p);
+                        return (
+                            <div className="mb-2">
+                                <Form.Check type="switch" id="shading-enable" checked={shadingOn}
+                                    label={<span style={{ fontSize: '0.85rem' }}>Shading</span>}
+                                    onChange={e => setArgs(prev => {
+                                        if (!e.target.checked) return { ...prev, shading_mode: 'none' };
+                                        const bothZero = !((prev['shading_repeat_h'] as number) > 0) && !((prev['shading_repeat_v'] as number) > 0);
+                                        return { ...prev, shading_mode: 'add', ...(bothZero ? { shading_repeat_h: 1 } : {}) };
+                                    })} />
+                                {shadingOn && shadingParams.map(p => (
+                                    <ParameterRenderer key={p.name} param={p} value={args[p.name]}
+                                        onChange={(val: unknown) => setArgs(prev => ({ ...prev, [p.name]: val }))} />
+                                ))}
+                            </div>
+                        );
+                    })()}
                     {(() => {
                         // Filter out plot and the anchor pair (rendered separately below, in the
                         // same paired-x/y-with-reset style SmartShapeForm's offset triples use),
@@ -477,8 +526,10 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                         // the frontend, per api.py -- exposing it as a choice here is a no-op
                         // control). auto_curvature isn't rendered as its own row -- it's folded
                         // into curvature's row below as an inline toggle button instead. nrows/ncols
-                        // rendered together above, in one row.
-                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type' && p.name !== 'auto_curvature' && p.name !== 'nrows' && p.name !== 'ncols' && !TRANSFORM_NAMES.has(p.name));
+                        // rendered together above, in one row; vertex permutation/shading rendered
+                        // in their own toggle-gated groups above too.
+                        const shadingNames = new Set(['shading_repeat_h', 'shading_repeat_v', 'shading_widths', 'shading_heights', 'shading_origin', 'shading_mode']);
+                        const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type' && p.name !== 'auto_curvature' && p.name !== 'nrows' && p.name !== 'ncols' && p.name !== 'vertex_permute_iters' && p.name !== 'vertex_weight_range' && !shadingNames.has(p.name) && !TRANSFORM_NAMES.has(p.name));
                         const hasAutoCurvature = selectedParams.some(p => p.name === 'auto_curvature');
                         return filtered.map(param => {
                             const isCurvature = param.name === 'curvature';

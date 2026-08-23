@@ -1,5 +1,17 @@
 # Changelog
 
+**Lattice vertex-permutation and shading now gated behind their own toggles** (`LatticeElementForm.tsx`),
+off by default, collapsed until switched on -- matching the existing `auto_curvature`/`WiggleEditor`
+toggle-group convention already used elsewhere in the same form. "Permute vertices" toggles
+`vertex_permute_iters` between `0` (off, matches every lattice generator's own `if
+vertex_permute_iters > 0` gate) and `1` (on, expanding `vertex_permute_iters`/`vertex_weight_range`).
+"Shading" toggles `shading_mode` between `'none'` (off, the backend's own no-op value) and `'add'`
+(on, expanding `shading_repeat_h`/`_v`/`shading_widths`/`shading_heights`/`shading_origin`/
+`shading_mode`), seeding `shading_repeat_h=1` on enable if both repeat values were still `0` so the
+toggle visibly does something immediately instead of turning on an effect with zero repeats.
+Backend already defaulted both features off (`vertex_permute_iters=0`, `shading_repeat_h/v=0.0`) --
+this was purely a frontend grouping/collapse request, no backend behavior change. `tsc` clean.
+
 **Answered/closed items moved out of ROADMAP.md's Answered section** (to shrink the file; these
 are settled, no further action pending):
 - **Axis ticks**: the CSS-variable part (`.axis-tick` classes, `data-tick-level` in `svg_grid.tsx`)
