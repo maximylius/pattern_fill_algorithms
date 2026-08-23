@@ -81,6 +81,59 @@ class ManualChannel(Channel):
         self.max = max
 
 
+def channel_from_dict(d: dict) -> Channel:
+    """Deserialize a plain dict (as sent by the frontend -- mirrors types.ts's AnyChannel) into a
+    real Channel instance. Dispatches on `kind`, the same field name the frontend type union uses."""
+    kind = d.get('kind')
+    if kind == 'random':
+        import api.api as _api  # local import: avoids a hard api.py<->channels.py import cycle
+        distribution = _api._build_randomizer_instance(d['distribution'])
+        return RandomChannel(d['id'], d['name'], distribution)
+    if kind == 'reactive':
+        src = d['source']
+        source = ReactiveInput(
+            rel=src.get('rel', 'pixel'), subtype=src.get('subtype', 'unit'),
+            geo_ref=src.get('geo_ref', 'cell'), layer_id=src.get('layer_id'),
+            color=src.get('color'), progress=src.get('progress', 1.0),
+            geo_mod=src.get('geo_mod', []), anchor=tuple(src.get('anchor', (0, 0))),
+            kwargs=src.get('kwargs', {}),
+        )
+        return ReactiveChannel(d['id'], d['name'], source)
+    if kind == 'optimizing':
+        return OptimizingChannel(
+            d['id'], d['name'], tuple(d['bounds']), d['max_iter'], d['mode'],
+            d['objectiveExpr'], target=d.get('target'),
+            reference_shape_ids=d.get('referenceShapeIds', []),
+        )
+    if kind == 'manual':
+        return ManualChannel(d['id'], d['name'], d['value'], d['min'], d['max'])
+    raise ValueError(f"Unknown channel kind: {kind!r}")
+
+
+def channel_binding_from_dict(d: dict, channels_by_id: dict) -> 'ChannelBinding':
+    """Deserialize a {'__channelBinding__': True, 'channelId': ..., ...} dict (the frontend's
+    ChannelBinding shape) into a real ChannelBinding, resolving `channelId` against
+    `channels_by_id` -- a {id: dict-or-Channel} map, e.g. the current project's channel registry.
+    Channel dicts are converted and cached back into `channels_by_id` in place on first use, so
+    repeated bindings to the same channel within one request don't re-deserialize it."""
+    channel_id = d['channelId']
+    channel = channels_by_id.get(channel_id)
+    if channel is None:
+        raise ValueError(f"ChannelBinding references unknown channelId: {channel_id!r}")
+    if isinstance(channel, dict):
+        channel = channel_from_dict(channel)
+        channels_by_id[channel_id] = channel
+    return ChannelBinding(
+        channel,
+        start_val=d.get('start_val', 0.0),
+        factor=d.get('factor', 1.0),
+        easing_fun=d.get('easing_fun', 'linear'),
+        easing_kwargs=d.get('easing_kwargs', {'lowerbound': 0.0, 'upperbound': 1.0}),
+        default=d.get('default'),
+        res_order=d.get('res_order', 1.0),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Bool/Choice numeric encode/decode -- see ROADMAP #41: both get treated as
 # numeric channels (bool -> {0,1}, choice -> index in [0, n_choices-1]) so they

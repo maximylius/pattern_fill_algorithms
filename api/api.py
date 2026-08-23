@@ -273,9 +273,25 @@ def _sample_reactive_dict(d):
     kwargs = {k: d[k] for k in valid_params if k in d and d[k] is not None}
     return ReactiveInput(**kwargs)
 
+# ROADMAP item 41 (channels): the project's channel registry for the CURRENT request, set by
+# whichever route received a `channels` dict alongside shape args -- apply_classes below resolves
+# a `{'__channelBinding__': True, 'channelId': ...}` dict against this. Module-level rather than
+# threaded through apply_classes' signature (which would mean updating all 7 call sites) since
+# it's genuinely request-scoped, single-threaded Flask dev usage, same lightweight-global
+# convention this file already uses elsewhere for per-build "current" state (Context's own
+# current_cell_index/current_shape_seed are the same idea, just per-Context instead of per-module).
+_current_channels_registry: dict = {}
+
+def set_current_channels_registry(channels: dict) -> None:
+    global _current_channels_registry
+    _current_channels_registry = channels or {}
+
 def apply_classes(param):
     if isinstance(param, dict):
-        if param.get('__reactive__'):
+        if param.get('__channelBinding__'):
+            from api.py_patterns.models.channels import channel_binding_from_dict
+            param = channel_binding_from_dict(param, _current_channels_registry)
+        elif param.get('__reactive__'):
             from api.py_patterns.models.inputs import ReactiveInput
             import inspect
             sig = inspect.signature(ReactiveInput.__init__)
@@ -782,22 +798,28 @@ def generate_smart_shape():
     from api.py_patterns.models.smart_shape import SmartShape
     from api.func_interface import get_smart_shapes_function_map
     from api.py_patterns.models.randomizer import Randomizer
+    from api.py_patterns.models.channels import ChannelBinding
 
     try:
         data = request.get_json()
         shape_name = data.get('shape_name')
         args = data.get('args', {})
         scale_xy = data.get('scale', [1, 1])
+        # ROADMAP item 41: channels are project-scoped and shareable, so the frontend sends
+        # along whichever channel dicts this shape's args actually reference (not the whole
+        # project registry) -- apply_classes' __channelBinding__ branch resolves against this.
+        set_current_channels_registry(data.get('channels', {}))
 
         func_map = get_smart_shapes_function_map()
         func = func_map.get(shape_name)
         if func is None:
             return jsonify({'error': f'Unknown shape: {shape_name}', 'available_shapes': list(func_map.keys())}), 400
 
-        # Resolve raw arg dicts (Randomizer/ReactiveInput) into Python objects
+        # Resolve raw arg dicts (Randomizer/ReactiveInput/ChannelBinding) into Python objects
         clean_args = clean_function_args(func, args)
 
-        # Eagerly run any Randomizer instances so we can:
+        # Eagerly run any Randomizer instances (and Random/Manual ChannelBindings, which are
+        # just as self-contained -- no positional/cell context needed) so we can:
         #   (a) build with concrete values, and
         #   (b) return the realized values to the frontend for storage.
         realizations: dict = {}
@@ -805,6 +827,10 @@ def generate_smart_shape():
         for k, v in clean_args.items():
             if isinstance(v, Randomizer):
                 realized = _resolve_randomizer_to_native(v)
+                realizations[k] = realized
+                resolved_args[k] = realized
+            elif isinstance(v, ChannelBinding) and v.channel.kind in ('random', 'manual'):
+                realized = v.resolve()
                 realizations[k] = realized
                 resolved_args[k] = realized
             elif isinstance(v, list):
