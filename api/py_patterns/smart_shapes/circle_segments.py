@@ -20,7 +20,7 @@ from annotated_types import Gt, Ge, Interval, Len
 @apply_geom_transforms
 def create_circle_segments(
     radius: Annotated[float, Gt(0), "Absolute external radius"] = 650.0,
-    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = 0.3,
+    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
     cuts: Annotated[Union[float, List[float]], "Linear cut positions (0.0 to 1.0)"] = [],
     cut_angles: Annotated[Union[float, List[float]], "Rotation angle for each linear cut"] = [0.0],
     cut_axis: Annotated[float, "Global rotation around the calculated center"] = 0.0,

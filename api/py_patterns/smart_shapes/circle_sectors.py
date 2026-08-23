@@ -22,7 +22,7 @@ def create_circle_sectors(
     rings: Annotated[Union[
         Annotated[float, Interval(ge=0, le=1)],
         List[Annotated[float, Interval(ge=0, le=1)]]
-        ], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = 0.1,
+        ], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
     every_nth: Annotated[List[Annotated[int, Ge(1)]], "Step size for filtering sectors"] = [2],
     keep_nth: Annotated[bool, "Whether to keep or discard every nth sector"] = False,regularity: Annotated[List[Annotated[float, Interval(ge=0, le=1)]], "Relative segment size (cycling)"] = [1.0],
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,

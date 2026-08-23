@@ -1,5 +1,16 @@
 # Changelog
 
+**`rings` default now means "no rings, full solid circle" across all 4 smart shape families**
+(`circle_rays.py`/`circle_sectors.py`/`circle_segments.py`/`ngon.py`, default changed from a
+scalar like `0.1`/`0.3` to `[]`). Traced the existing `pts = [1.0] + lvls` (+ trailing `0.0`) /
+`i % 2 == 0` = solid parity logic already in all four files and confirmed it does exactly what
+was asked, no logic change needed: `rings=[]` -> `pts=[1.0, 0.0]` -> one solid segment (full
+circle); a single ring value close to the edge (e.g. `0.99`) just makes the solid band thin, it
+does NOT flip parity (robust against the "what if the user picks 0.99" concern); flipping which
+band is solid requires an explicit duplicate `1.0` in the list (`rings=[0.5, 1.0]` -> outer band
+becomes a gap, inner becomes solid, no zero-width-ring clutter since the degenerate duplicate-`1.0`
+segment collapses to nothing). Only the default VALUE needed to change, not the parity math.
+
 **Fixed `insertBefore` crash clicking a shape after cut+paste** (`useSelectionRendering.ts`).
 The z-order restoration effect recorded each promoted shape's `{parent, nextSibling}` slot to
 put it back on deselect; a cut+paste in between (moving shapes between layers/groups) could leave

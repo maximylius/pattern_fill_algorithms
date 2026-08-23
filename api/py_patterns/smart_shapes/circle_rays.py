@@ -22,7 +22,7 @@ from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts
 def create_circle_rays(
     n: Annotated[int, Ge(1), "Number of circular rays"] = 16,
     radius: Annotated[float, Gt(0), "Radius of the circle"] = 650,
-    rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1), "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = 0.1,
+    rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1), "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
     width: Annotated[List[float], Ge(0), "Width of the rays"] = [30.0],
     regularity: Annotated[List[float], Interval(ge=0, le=1), "Regularity of the rays"] = [1.0],
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,

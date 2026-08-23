@@ -20,7 +20,7 @@ import numpy as np
 def create_ngon(
     n: Annotated[int, Ge(3), "Number of vertices"] = 4,
     scale: Annotated[float, Gt(0), "Global scaling factor"] = 1000.0,
-    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = 0.3,
+    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
     equiangular: Annotated[bool, "Force equal interior angles"] = False,
     angles: Annotated[List[float], "Custom interior angles"] = [],
     equilateral: Annotated[bool, "Force equal side lengths"] = False,
