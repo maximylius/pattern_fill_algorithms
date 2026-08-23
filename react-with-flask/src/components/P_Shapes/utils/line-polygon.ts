@@ -8,7 +8,7 @@ type DashElement = {
 };
 
 export type LineStyleOptions = {
-    type: 'solid' | 'dashed' | 'dashed-dotted' | 'custom';
+    type: 'solid' | 'dashed' | 'dotted' | 'dashed-dotted' | 'custom';
     totalPatternLength: number; // Skalierungsfaktor für das gesamte Muster (z.B. 10.0)
     customElements: DashElement[];
 };
@@ -207,6 +207,10 @@ function getDashSegments(path: Point[], ts: number[], style: LineStyleOptions): 
     let elements: DashElement[] = [];
     if (style.type === 'dashed') {
         elements = [{ length: 100, round_start: 0, round_end: 0, space_after: 50 }];
+    } else if (style.type === 'dotted') {
+        // Same round-capped short element "dashed-dotted"'s dot half uses, repeated alone
+        // (no long dash in between) -- a plain dotted line.
+        elements = [{ length: 20, round_start: 1, round_end: 1, space_after: 40 }];
     } else if (style.type === 'dashed-dotted') {
         elements = [
             { length: 100, round_start: 0, round_end: 0, space_after: 40 },

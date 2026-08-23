@@ -392,7 +392,11 @@ export default function ShapeToolbar({
                 </OverlayTrigger>
                 <button onClick={() => setBrushMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
                 {brushMenuOpen && (
-                    <div style={{ ...dropdownStyle, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 8px' }}>
+                    // maxHeight/overflowY: the menu no longer collapses its bulk behind an
+                    // "Advanced" toggle (everything's always visible now), so with the Brush
+                    // button sitting low in the toolbar it can extend below the viewport --
+                    // clamp to the visible height below the button and let it scroll instead.
+                    <div style={{ ...dropdownStyle, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 8px', maxHeight: '80vh', overflowY: 'auto' }}>
                         <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Brush</span>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                                 <JoystickSlider
@@ -501,6 +505,7 @@ export default function ShapeToolbar({
                                         >
                                             <option value="solid">Solid</option>
                                             <option value="dashed">Dashed</option>
+                                            <option value="dotted">Dotted</option>
                                             <option value="dashed-dotted">Dashed-Dotted</option>
                                             <option value="custom">Custom</option>
                                         </select>

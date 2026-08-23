@@ -950,6 +950,7 @@ function ShapePropsPanel({
                   style={{ fontSize: '0.75rem', width: '100%', padding: '2px 4px', border: '1px solid #ced4da', borderRadius: '3px' }}>
                   <option value="solid">Solid</option>
                   <option value="dashed">Dashed</option>
+                  <option value="dotted">Dotted</option>
                   <option value="dashed-dotted">Dashed-Dotted</option>
                   <option value="custom">Custom</option>
                 </select>

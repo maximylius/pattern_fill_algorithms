@@ -1,5 +1,19 @@
 # Changelog
 
+**Brush menu now scrolls instead of overflowing past the viewport bottom** -- the "always visible"
+compacting above removed the `<details>` collapse that used to keep it short, so with the Brush
+button sitting low in the toolbar the menu could extend below the screen. Added `maxHeight: 80vh`
++ `overflowY: 'auto'` to the dropdown container. Verified live via Playwright (computed
+`overflowY: auto`).
+
+**New "Dotted" line style** (`LineStyleOptions['type']`, `line-polygon.ts`) -- a plain repeating
+round dot (`{ length: 20, round_start: 1, round_end: 1, space_after: 40 }`, the same round-capped
+short element "Dashed-Dotted" already alternates in, just repeated alone with no long dash between
+dots). Added to both line-style dropdowns (`ShapeToolbar.tsx`'s brush menu, `ShapePropsPanel.tsx`'s
+Edit Line section). No other special-casing needed -- `drawStyledLine`/`getDashSegments` only ever
+branch on `'solid'` vs. everything else. Verified live: selectable, and drawing a brush stroke with
+it applied doesn't error.
+
 **Brush tool settings menu made compact** (`ShapeToolbar.tsx`) -- every control now one line
 (label + slider/input + value) instead of stacked label-above/value-below: "Width (px)" renamed
 to "Size" (`JoystickSlider` gained an `inline` prop for this single-line layout, opt-in so
