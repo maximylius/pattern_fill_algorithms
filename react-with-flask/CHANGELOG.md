@@ -1,5 +1,14 @@
 # Changelog
 
+**Fixed `insertBefore` crash clicking a shape after cut+paste** (`useSelectionRendering.ts`).
+The z-order restoration effect recorded each promoted shape's `{parent, nextSibling}` slot to
+put it back on deselect; a cut+paste in between (moving shapes between layers/groups) could leave
+the recorded `nextSibling` no longer actually a child of the recorded `parent`, and `insertBefore`
+throws `NotFoundError` for that -- matching the exact reported crash (cut, paste, click a shape).
+Now validates the recorded sibling/parent are still attached before using them, falling back to
+appending at the end of the recorded parent, or skipping restoration if the parent itself left the
+document.
+
 **Five small Active-section bugs/asks fixed in one autonomous pass**:
 - **Rectangle rotation not applied in simple-shape draw preview** (`useSimpleShapeDrawing.ts`).
   `handleMouseMove`'s live-preview dispatch only routed `circle`/`ellipse` and the `isDumb` set
