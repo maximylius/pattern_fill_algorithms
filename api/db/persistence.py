@@ -773,6 +773,49 @@ def list_lattices(conn: sqlite3.Connection, layer_id: str) -> list:
     return result
 
 
+def save_channel(
+    conn: sqlite3.Connection,
+    *,
+    channel_id: str,
+    project_id: str,
+    name: str,
+    kind: str,
+    data: dict,
+) -> str:
+    """Insert-or-replace a channels row. Returns channel_id. `data` is the kind-specific payload
+    (distribution/source/bounds+objective/value+min+max -- see types.ts's AnyChannel), stored
+    whole as JSON, same one-JSON-bag convention as dumb_shapes.rings_json/layers.props_json."""
+    conn.execute(
+        """
+        INSERT INTO channels (id, project_id, name, kind, data_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(id) DO UPDATE SET
+            name=excluded.name, kind=excluded.kind, data_json=excluded.data_json,
+            updated_at=datetime('now')
+        """,
+        (channel_id, project_id, name, kind, json.dumps(data)),
+    )
+    conn.commit()
+    return channel_id
+
+
+def list_channels_for_project(conn: sqlite3.Connection, project_id: str) -> list:
+    rows = conn.execute(
+        'SELECT * FROM channels WHERE project_id = ? AND deleted_at IS NULL ORDER BY created_at',
+        (project_id,),
+    ).fetchall()
+    result = []
+    for row in rows:
+        d = dict(row)
+        data = json.loads(d.pop('data_json'))
+        # Reconstruct the frontend's AnyChannel shape directly (id/name/kind at top level, the
+        # kind-specific fields spread in) rather than leaving `data` as a nested sub-object --
+        # matches types.ts's RandomChannel/ReactiveChannel/OptimizingChannel/ManualChannel shape
+        # exactly, so the frontend can use a loaded channel with zero translation.
+        result.append({'id': d['id'], 'name': d['name'], 'kind': d['kind'], **data})
+    return result
+
+
 def get_project_snapshot(conn: sqlite3.Connection, project_id: str) -> dict:
     """Everything needed to rebuild a project's canvas: every layer, and every
     dumb_shape/lattice/layer-scoped-smart_shape/layer-scoped-shape_module on
@@ -805,7 +848,8 @@ def get_project_snapshot(conn: sqlite3.Connection, project_id: str) -> dict:
                 ).fetchall()
             )
         ]
-    return {'project': get_project(conn, project_id), 'layers': layers}
+    channels = {c['id']: c for c in list_channels_for_project(conn, project_id)}
+    return {'project': get_project(conn, project_id), 'layers': layers, 'channels': channels}
 
 
 def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
@@ -816,6 +860,8 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
 
         {
           "project_id": str, "name": str, "props": dict (optional),
+          "channels": {channel_id: {"id", "name", "kind", ...kind-specific fields}, ...} (optional,
+                       item 41 -- project-scoped, reconciled independently of layers below),
           "layers": [
             {
               "layer_id": str, "kind": "shapes"|"image", "name": str,
@@ -851,6 +897,16 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
     """
     project_id = snapshot['project_id']
     save_project(conn, project_id=project_id, name=snapshot.get('name', 'Untitled'), props=snapshot.get('props'))
+
+    # Channels (item 41) -- project-scoped, not layer-scoped, so saved/reconciled independently of
+    # the layers loop below. `snapshot['channels']` is a {id: AnyChannel} dict (frontend's own
+    # Zustand shape, matching what get_project_snapshot returns) -- id/name/kind are pulled out to
+    # their own columns, everything else in the channel object is the kind-specific `data` bag.
+    channels_in = snapshot.get('channels', {}) or {}
+    for channel_id, channel in channels_in.items():
+        data = {k: v for k, v in channel.items() if k not in ('id', 'name', 'kind')}
+        save_channel(conn, channel_id=channel_id, project_id=project_id, name=channel['name'], kind=channel['kind'], data=data)
+    _reconcile_deleted_rows_by_project(conn, 'channels', project_id, set(channels_in.keys()))
 
     kept_layer_ids = {layer['layer_id'] for layer in snapshot.get('layers', [])}
     existing_layer_ids = {
@@ -902,6 +958,25 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
         _reconcile_deleted_rows(conn, 'shape_modules', layer_id, {sm['module_id'] for sm in layer.get('shape_modules', [])})
 
     return project_id
+
+
+def _reconcile_deleted_rows_by_project(conn: sqlite3.Connection, table: str, project_id: str, keep_ids: set) -> None:
+    """Same reconciliation as _reconcile_deleted_rows below, scoped by project_id instead of
+    layer_id -- for project-scoped tables (currently just `channels`, item 41) rather than
+    layer-scoped ones (dumb_shapes/lattices/smart_shapes/shape_modules)."""
+    if keep_ids:
+        placeholders = ','.join('?' for _ in keep_ids)
+        conn.execute(
+            f"UPDATE {table} SET deleted_at = datetime('now') "
+            f"WHERE project_id = ? AND deleted_at IS NULL AND id NOT IN ({placeholders})",
+            (project_id, *keep_ids),
+        )
+    else:
+        conn.execute(
+            f"UPDATE {table} SET deleted_at = datetime('now') WHERE project_id = ? AND deleted_at IS NULL",
+            (project_id,),
+        )
+    conn.commit()
 
 
 def _reconcile_deleted_rows(conn: sqlite3.Connection, table: str, layer_id: str, keep_ids: set) -> None:
