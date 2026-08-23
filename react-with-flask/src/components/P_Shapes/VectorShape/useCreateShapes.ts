@@ -45,6 +45,24 @@ export interface UseCreateShapesArgs {
     discardCreatedShapes: (createdShapeObjArr: Array<{ shapeInstance: { remove(): void }; id: ShapeId }>) => void;
     tryAutoMergeNewShape: (args: { id: ShapeId; label: string; layerId?: string; shapeInstance: SvgShape }) => void | Promise<void>;
     selectShapesLocally: (e: MouseEvent, shapeInstance: SvgPolygon) => void;
+    /** ROADMAP 45: "apply to future dumb/smart/module shapes" persistent-default-store -- a style
+     *  override to merge onto every NEWLY CREATED shape of that class, set via the Style panel's
+     *  "apply to future" checkboxes (`ShapePropsPanel.tsx`). Read here (not the Zustand store --
+     *  it's plain per-session local state in P_Shapes.tsx, mirrored into a ref for the same
+     *  stale-closure reason every other ref in this file exists) since this is the one real
+     *  choke point every new shape passes through. An explicit per-shape `styleOverride` (e.g.
+     *  Extract Stencil Layers' per-color fill) still wins over the class default where they
+     *  overlap -- the default only fills in fields the caller didn't already set. */
+    defaultStyleByClassRef: RefObject<Record<'dumb' | 'smart' | 'module', ShapeStyleOverride>>;
+}
+
+/** `shapeClass` strings (dumb-shape/simple-shape/text-shape/smart-shape/module-shape/chain-shape)
+ *  collapsed to the three buckets the "apply to future" checkboxes offer. */
+function styleDefaultBucket(shapeClass: string): 'dumb' | 'smart' | 'module' | null {
+    if (shapeClass === 'smart-shape') return 'smart';
+    if (shapeClass === 'module-shape' || shapeClass === 'chain-shape') return 'module';
+    if (shapeClass === 'dumb-shape' || shapeClass === 'simple-shape' || shapeClass === 'text-shape') return 'dumb';
+    return null;
 }
 
 /** Finalizes one or more in-progress draw shapes (or a batch of already-built shapes, e.g. a
@@ -60,6 +78,7 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
         shapesRef, getActiveContainer, uniActiveIdRef, autoMergeOnDrawRef, addHoverListeners,
         sendSvgToBackend, setShapes, setCurrentShape,
         deleteShapesRef, discardCreatedShapes, tryAutoMergeNewShape, selectShapesLocally,
+        defaultStyleByClassRef,
     } = args;
 
     const createShapes = (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType: OriginType = 'action', layerId?: string, allowAutoMerge: boolean = false) => {
@@ -104,8 +123,17 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
                 // caller might otherwise set directly, so it participates in the same
                 // styleOverride system the Style panel/Color Fill tool read and edit (undoable,
                 // survives re-renders via applyShapeStyleOverride, not just a one-off attribute).
-                if (styleOverride) applyShapeStyleOverride(finalInstance.node as SVGElement, styleOverride);
-                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton, styleOverride, isBackground });
+                // ROADMAP 45: merged with this shape-class's "apply to future" default (if any) --
+                // the explicit per-shape styleOverride above still wins field-by-field where both
+                // set the same key.
+                const bucket = styleDefaultBucket(shapeClass);
+                const classDefault = bucket ? defaultStyleByClassRef.current[bucket] : undefined;
+                const effectiveStyleOverride: ShapeStyleOverride | undefined =
+                    (classDefault && Object.keys(classDefault).length > 0) || styleOverride
+                        ? { ...classDefault, ...styleOverride }
+                        : undefined;
+                if (effectiveStyleOverride) applyShapeStyleOverride(finalInstance.node as SVGElement, effectiveStyleOverride);
+                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton, styleOverride: effectiveStyleOverride, isBackground });
             }
             sendSvgToBackend(preparedShapes.map(({ finalInstance, shapeClass, id, label }) => ({ shapeInstance: finalInstance, shapeClass, id, label })));
             // Phase 2: Pure state update — no DOM mutations or side effects.

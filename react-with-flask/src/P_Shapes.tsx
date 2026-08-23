@@ -1061,10 +1061,27 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // render has finished and every top-level const in this function body is bound.
     const deleteShapesRef = useRef<(ids: ShapeId[], originType?: OriginType) => void>(() => {});
 
+    // ROADMAP 45: "apply to future dumb/smart/module shapes" persistent-default-store -- plain
+    // per-session local state (not the Zustand store, not DB-persisted -- see its own doc comment
+    // in useCreateShapes.ts for scope), set via the Style panel's "apply to future" checkboxes.
+    // Ref-mirrored for the same reason every other non-Zustand piece of state createShapes reads
+    // is mirrored: createShapes is a stable closure that must read the CURRENT value at call time.
+    const [defaultStyleByClass, setDefaultStyleByClass] = useState<Record<'dumb' | 'smart' | 'module', ShapeStyleOverride>>({ dumb: {}, smart: {}, module: {} });
+    const defaultStyleByClassRef = useRef(defaultStyleByClass);
+    defaultStyleByClassRef.current = defaultStyleByClass;
+    const setFutureStyleDefault = (classes: Array<'dumb' | 'smart' | 'module'>, patch: Partial<ShapeStyleOverride>) => {
+        setDefaultStyleByClass(prev => {
+            const next = { ...prev };
+            for (const c of classes) next[c] = { ...next[c], ...patch };
+            return next;
+        });
+    };
+
     const createShapes = useCreateShapes({
         shapesRef, getActiveContainer, uniActiveIdRef, autoMergeOnDrawRef, addHoverListeners,
         sendSvgToBackend, setShapes, setCurrentShape,
         deleteShapesRef, discardCreatedShapes, tryAutoMergeNewShape, selectShapesLocally,
+        defaultStyleByClassRef,
     });
 
     const stopDrawing = (_shapeInstance2: SvgPolygon | null) => {
@@ -3839,6 +3856,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                                 isModuleShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'module'}
                                                 onEditModule={() => setActiveTab('module')}
                                                 onApplyStyle={handleApplyStyle}
+                                                onSetFutureStyleDefault={setFutureStyleDefault}
                                                 selectedStyleOverride={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.styleOverride : undefined}
                                                 selectedCreatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.createdAt : undefined}
                                                 selectedUpdatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.updatedAt : undefined}

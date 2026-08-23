@@ -109,6 +109,12 @@ interface ShapePropsPanelProps {
    *  overrides that field on every selected shape; a key explicitly set to `undefined` clears the
    *  override for that field, letting it fall back to the layer default again. */
   onApplyStyle?: (patch: Partial<ShapeStyleOverride>) => void;
+  /** ROADMAP 45: "apply to future dumb/smart/module shapes" -- called alongside `onApplyStyle`
+   *  whenever one or more of the "apply to future" checkboxes below are checked, merging the same
+   *  patch into that shape-class's persistent default (applied to every NEW shape of that class
+   *  from then on, see `useCreateShapes.ts`). Selection-only edits (the checkboxes left unchecked,
+   *  the default today) never call this. */
+  onSetFutureStyleDefault?: (classes: Array<'dumb' | 'smart' | 'module'>, patch: Partial<ShapeStyleOverride>) => void;
   /** Current style override of the selected shape -- only populated for a single-shape selection
    *  (multi-selection shows blank fields, matching how Rotate/Scale/etc. don't preload either). */
   selectedStyleOverride?: ShapeStyleOverride;
@@ -175,6 +181,7 @@ function ShapePropsPanel({
   onRingMarkersChange,
   onAddMarkersChange,
   onApplyStyle,
+  onSetFutureStyleDefault,
   selectedStyleOverride,
   isBackgroundChecked,
   onToggleBackground,
@@ -183,6 +190,11 @@ function ShapePropsPanel({
 }: ShapePropsPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [styleExpanded, setStyleExpanded] = useState(false);
+  // ROADMAP 45: "apply to future dumb/smart/module shapes" checkboxes -- unchecked (selection-
+  // only, current/default behavior) unless the user explicitly opts in.
+  const [applyFutureDumb, setApplyFutureDumb] = useState(false);
+  const [applyFutureSmart, setApplyFutureSmart] = useState(false);
+  const [applyFutureModule, setApplyFutureModule] = useState(false);
   const [editSmartExpanded, setEditSmartExpanded] = useState(false);
   const [editLineExpanded, setEditLineExpanded] = useState(false);
   const [lineDraft, setLineDraft] = useState<LinePenOptions | null>(null);
@@ -655,11 +667,30 @@ function ShapePropsPanel({
           </div>
           {styleExpanded && (() => {
             const ov = selectedStyleOverride ?? {};
-            const set = (patch: Partial<ShapeStyleOverride>) => onApplyStyle(patch);
+            const set = (patch: Partial<ShapeStyleOverride>) => {
+              onApplyStyle(patch);
+              const futureClasses: Array<'dumb' | 'smart' | 'module'> = [
+                ...(applyFutureDumb ? ['dumb' as const] : []),
+                ...(applyFutureSmart ? ['smart' as const] : []),
+                ...(applyFutureModule ? ['module' as const] : []),
+              ];
+              if (futureClasses.length > 0) onSetFutureStyleDefault?.(futureClasses, patch);
+            };
             const rowStyle = { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' } as const;
             const labelSty = { width: '4.5rem', flexShrink: 0, color: '#555', fontSize: '0.72rem' } as const;
             return (
               <div className="mt-1">
+                {onSetFutureStyleDefault && (
+                  <div className="d-flex gap-2 mb-2 pb-1 border-bottom" style={{ fontSize: '0.65rem', color: '#888' }}>
+                    <span style={{ flexShrink: 0 }}>Apply to future:</span>
+                    <Form.Check inline type="checkbox" id="future-dumb" label="Dumb" checked={applyFutureDumb}
+                      onChange={e => setApplyFutureDumb(e.target.checked)} style={{ fontSize: '0.65rem', margin: 0 }} />
+                    <Form.Check inline type="checkbox" id="future-smart" label="Smart" checked={applyFutureSmart}
+                      onChange={e => setApplyFutureSmart(e.target.checked)} style={{ fontSize: '0.65rem', margin: 0 }} />
+                    <Form.Check inline type="checkbox" id="future-module" label="Module" checked={applyFutureModule}
+                      onChange={e => setApplyFutureModule(e.target.checked)} style={{ fontSize: '0.65rem', margin: 0 }} />
+                  </div>
+                )}
                 <div style={rowStyle}>
                   <span style={labelSty}>Fill</span>
                   <input type="color" value={ov.color && ov.color !== 'transparent' ? ov.color : '#000000'}

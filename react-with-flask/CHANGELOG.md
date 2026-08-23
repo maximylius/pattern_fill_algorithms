@@ -1,5 +1,24 @@
 # Changelog
 
+**"Apply to future dumb/smart/module shapes" attempted -- NOT confirmed working, real bug found
+and left open** (item 45, remaining piece). New per-session `defaultStyleByClass` state
+(`P_Shapes.tsx`) with "Apply to future: Dumb/Smart/Module" checkboxes in `ShapePropsPanel.tsx`'s
+Style section; `useCreateShapes.ts` merges the relevant class default onto every newly-created
+shape's `styleOverride` (explicit per-shape overrides still win field-by-field, matching the
+existing style-override precedence). Confirmed via direct console instrumentation that the merge
+computes the correct value and that `applyShapeStyleOverride` sets the DOM node's fill correctly
+at the exact moment of creation. **But** live Playwright testing then showed the newly-created
+shape's fill visibly resets to blank/default within milliseconds, specifically for shapes made via
+the interactive drag-to-draw tool (style applied afterward to an already-selected shape does NOT
+show this reset). Spent real effort narrowing it down -- ruled out the layer-color-priority effect
+(confirmed via logging it correctly resolves to `'individual'` and skips every time), ruled out
+auto-merge (early-returns with no overlapping shapes), ruled out the hover-listener registration
+(a trivial WeakMap set, no DOM/style side effect) -- but could not identify the actual resetting
+mechanism within a reasonable debugging budget. Documenting this honestly rather than claiming the
+feature works: the checkbox and default-store plumbing exist and are logically correct up to the
+point of DOM application, but the visible end result is currently broken for the interactive-draw
+path and should not be relied on until root-caused.
+
 **`cmap` (colormap) rendering added for shapes** (item 45, remaining piece) -- new
 `utils/colormaps.ts`: a small fixed set of colormaps (viridis, plasma, inferno, coolwarm,
 grayscale), each approximated with a handful of hardcoded hex stops along the real curve (no live
