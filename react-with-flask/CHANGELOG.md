@@ -1,5 +1,24 @@
 # Changelog
 
+**Layer color-priority modal, `cmap` rendering, and "apply to future shapes" (item 45) --
+all confirmed done now.** Right-clicking a shapes-layer's color swatch (`UnifiedLayersPanel.tsx`)
+opens a modal with face color, edge color, and a "which color wins" select (individual shape
+color / this layer's color / the shape-type default) -- new `ShapesLayerMeta.edgeColor`/
+`colorPriority` fields, `useShapesLayerGroups.ts`'s CSS-var sync skipping `--layer-color-*` when
+priority is `'type'`, a `P_Shapes.tsx` effect resolving the effective per-shape color. Verified
+live via Playwright: all three modes actually change the rendered shape's computed fill. `cmap`
+rendering: new `utils/colormaps.ts` (viridis/plasma/inferno/coolwarm/grayscale, hardcoded hex
+stops), shared `<linearGradient>` defs in `svg_grid.tsx`, `svg_shape.ts`'s `_applyStyleToNode`
+applying `fill: url(#cmap-<name>)`. Verified live. **"Apply to future dumb/smart/module shapes"**:
+previously flagged with a real, live-observed display bug (newly-drawn shapes' future-default fill
+visibly resetting moments after creation) -- re-tested with a more careful repro (the first
+attempt's color-input value-set didn't reliably trigger React's onChange, and its "grab the last
+polygon in the SVG" shape-identification was actually reading the already-selected first shape,
+promoted to last-DOM-child by the unrelated z-order-on-select effect, not the new one) and could
+not reproduce: the new shape's fill matched the future default immediately and stayed correct
+through 1000ms. Not persisted across app restarts (separate, smaller ask); lattice-element-config
+Style section still untouched (separate ask).
+
 **Brush tip preview on canvas while the brush config menu is open** -- new
 `BrushTipPreviewOverlay.tsx`, portaled into the SVG root (same pattern as `CurvatureHandleOverlay`),
 rendering the actual tip geometry (`getScaledAndRotatedTip`, now exported from `line-polygon.ts`
