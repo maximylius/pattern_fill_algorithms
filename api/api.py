@@ -880,9 +880,15 @@ def batch_reroll():
     from api.func_interface import get_smart_shapes_function_map
     from api.py_patterns.models.smart_shape import SmartShape
     from api.py_patterns.models.randomizer import Randomizer
+    from api.py_patterns.models.channels import ChannelBinding
 
     try:
         data = request.get_json()
+        # ROADMAP item 41: same channels-registry contract as /api/load-interface/smart-shapes/
+        # generate -- a re-roll request can also carry channel-bound args (re-rolling a shared
+        # Random channel this way re-draws it for every shape bound to it, not just this one,
+        # since they all reference the same channel by id).
+        set_current_channels_registry(data.get('channels', {}))
         shapes_to_reroll = data.get('shapes', [])
         results = []
         for item in shapes_to_reroll:
@@ -903,6 +909,10 @@ def batch_reroll():
             for k, v in clean_args.items():
                 if isinstance(v, Randomizer):
                     realized = _resolve_randomizer_to_native(v)
+                    realizations[k] = realized
+                    resolved_args[k] = realized
+                elif isinstance(v, ChannelBinding) and v.channel.kind in ('random', 'manual'):
+                    realized = v.resolve()
                     realizations[k] = realized
                     resolved_args[k] = realized
                 elif isinstance(v, list):
@@ -2125,6 +2135,9 @@ def execute_chain():
     import traceback as _tb
     print("exec chain0", flush=True)
     data         = request.get_json()
+    # ROADMAP item 41: same channels-registry contract as the other channel-aware routes -- a
+    # chain node's own args (leaf shape params, buffer/scale/etc. kwargs) can be channel-bound too.
+    set_current_channels_registry(data.get('channels', {}))
     chain        = data.get('chain', {})
     shapes_full  = data.get('shapes', {})
     # Split into geometry data ({id: rings}) and origin data ({id: entry_with_origin})
@@ -2182,6 +2195,10 @@ def create_pattern():
     import traceback as _tb
     try:
         data = request.get_json()
+        # ROADMAP item 41: same channels-registry contract as the other channel-aware routes --
+        # a face element's own params can be channel-bound (this is also the route an Optimizing
+        # channel resolves through, since it needs a real PatternModule cell context).
+        set_current_channels_registry(data.get('channels', {}))
         lattice_key = data.get('lattice', 'Background Lattice')
         repetition_ids = data.get('face_element_repetition', [])
         proj_meth = data.get('proj_meth', 'auto')

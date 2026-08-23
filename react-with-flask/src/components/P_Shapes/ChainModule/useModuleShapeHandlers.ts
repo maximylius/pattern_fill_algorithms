@@ -61,6 +61,11 @@ export function useModuleShapeHandlers(args: UseModuleShapeHandlersArgs) {
                         args: prepareArgsForApi(s.args),
                         scale: s.scale ?? [1, 1],
                     })),
+                    // ROADMAP #41: a shape being re-rolled here may already have a channel-bound
+                    // arg (created elsewhere, e.g. SmartShapeForm) even though this panel itself
+                    // doesn't let you create new bindings -- the registry still needs to travel
+                    // along so the backend can resolve it.
+                    channels: useEditorStore.getState().channels,
                 }),
             });
             if (!res.ok) { useEditorStore.getState().setApiError(`Module re-roll failed: ${await extractApiErrorMessage(res)}`); return; }

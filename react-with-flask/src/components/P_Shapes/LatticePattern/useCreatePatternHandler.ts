@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import type { CreatePatternParams, ImageLayerOption } from './CreatePatternPanel';
 import type { ImageLayerEntry } from '../LayerList/useUnifiedLayers';
 import type { ShapeId } from '../../../types';
+import { useEditorStore } from '../../../stores/editorStore';
 
 export interface UseCreatePatternHandlerArgs {
     setCreatePatternRunning: (running: boolean) => void;
@@ -71,6 +72,9 @@ export function useCreatePatternHandler(args: UseCreatePatternHandlerArgs) {
                         seed: params.seed ?? null,
                         cell_positions: params.repetition_group !== 'p1' ? latticeCellPositionsByShapeIdRef.current[params.lattice] : undefined,
                         shapes: shapesDataForPattern,
+                        // ROADMAP #41: same channels-registry contract as the other channel-aware
+                        // routes -- a face element's own params can be channel-bound.
+                        channels: useEditorStore.getState().channels,
                         image_transform: imageTransform,
                         output_layer_assignment: {
                             layers: params.output_layer_assignment.layers,

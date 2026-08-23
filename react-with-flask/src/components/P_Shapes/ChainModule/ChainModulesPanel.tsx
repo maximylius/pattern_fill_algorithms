@@ -15,6 +15,7 @@ import { isCalculationValue, defaultCalculationValue } from '../../../calcHelper
 import { chainNodeToShapeModule } from '../../../shapeModule';
 import type { ChainNodeData, ShapeModuleData, ShapeRings } from '../../../types';
 import { ConfigStoreContext } from '../../../configStoreHelpers';
+import { useEditorStore } from '../../../stores/editorStore';
 import { findLatticeCellAtPoint } from '../LatticePattern/latticeCellIndex';
 
 // ---------------------------------------------------------------------------
@@ -1020,15 +1021,19 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
     if (!chainIsValid(chain)) { debouncedFetch.reset(); return; } // don't fetch with missing shape inputs
     debouncedFetch.trigger(
       () => {
+        // ROADMAP #41: channels included in the dedup key too, not just the request body --
+        // otherwise a channel's value changing (e.g. a re-roll) without chain/shapesFullData
+        // also changing would be invisible to this cache and incorrectly reuse a stale result.
+        const bodyObj = { chain, shapes: shapesFullData, channels: useEditorStore.getState().channels };
         let key: string;
-        try { key = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })); } catch { key = ''; }
+        try { key = JSON.stringify(stripConfigIds(bodyObj)); } catch { key = ''; }
         return {
           key,
           fetch: (signal: AbortSignal) => fetch('/api/chain/execute', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal,
-            body: key || JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData })),
+            body: key || JSON.stringify(stripConfigIds(bodyObj)),
           }).then(async res => {
             if (!res.ok) return null;
             const data = await res.json();
@@ -1185,7 +1190,7 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
       const res = await fetch('/api/chain/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(stripConfigIds({ chain: editChain, shapes: shapesFullData })),
+        body: JSON.stringify(stripConfigIds({ chain: editChain, shapes: shapesFullData, channels: useEditorStore.getState().channels })),
       });
       if (!res.ok) {
         setEditError(await extractApiErrorMessage(res));
@@ -1227,7 +1232,8 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
       }
 
       // Reuse cached preview result if the base chain hasn't changed
-      const cacheKey = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData }));
+      const currentChannels = useEditorStore.getState().channels;
+      const cacheKey = JSON.stringify(stripConfigIds({ chain, shapes: shapesFullData, channels: currentChannels }));
       let polygons: number[][][][] | null = null;
 
       if (debouncedFetch.lastKeyRef.current === cacheKey && debouncedFetch.lastResultRef.current) {
@@ -1236,7 +1242,7 @@ export default function ChainModulesPanel({ onClose, shapeEntries, shapesFullDat
         const res = await fetch('/api/chain/execute', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(stripConfigIds({ chain: chainToSend, shapes: shapesFullData })),
+          body: JSON.stringify(stripConfigIds({ chain: chainToSend, shapes: shapesFullData, channels: currentChannels })),
         });
         if (!res.ok) {
           setError(await extractApiErrorMessage(res));
