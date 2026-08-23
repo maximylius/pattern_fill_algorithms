@@ -4,6 +4,7 @@ from .context import Context
 from typing import Union, List, Any, Callable, Literal, TYPE_CHECKING
 from py_patterns.param_preparation import apply_on_params, cycle_list
 from ..models.randomizer import Randomizer, resolveRandomizer
+from ..models.channels import ChannelBinding
 from api.func_interface import get_smart_shapes_function_map, get_nth_arg_key
 
 if TYPE_CHECKING:
@@ -25,6 +26,11 @@ def _flatten_lattice_result(result):
 def _contains_randomizer(v) -> bool:
     if isinstance(v, Randomizer):
         return True
+    # A ChannelBinding onto a 'random' channel is exactly as non-deterministic as a bare
+    # Randomizer -- must count the same way for the is_random/caching decision below (item 41:
+    # channels are meant to be a drop-in replacement wherever a Randomizer was used directly).
+    if isinstance(v, ChannelBinding) and v.channel.kind == 'random':
+        return True
     if isinstance(v, list):
         return any(_contains_randomizer(item) for item in v)
     if isinstance(v, dict):
@@ -34,6 +40,8 @@ def _contains_randomizer(v) -> bool:
 def _contains_reactive(v) -> bool:
     if isinstance(v, ReactiveInput):
         return True
+    if isinstance(v, ChannelBinding) and v.channel.kind in ('reactive', 'optimizing'):
+        return True
     if isinstance(v, list):
         return any(_contains_reactive(item) for item in v)
     if isinstance(v, dict):
@@ -41,8 +49,12 @@ def _contains_reactive(v) -> bool:
     return False
 
 def _collect_reactive(v) -> list:
-    """Return a flat depth-first list of all ReactiveInput instances."""
+    """Return a flat depth-first list of all ReactiveInput instances (and Reactive/Optimizing
+    ChannelBindings, which need the exact same input_path-based pre-resolution -- see
+    _realize_stat_or_channel below)."""
     if isinstance(v, ReactiveInput):
+        return [v]
+    if isinstance(v, ChannelBinding) and v.channel.kind in ('reactive', 'optimizing'):
         return [v]
     if isinstance(v, list):
         result = []
@@ -55,6 +67,18 @@ def _collect_reactive(v) -> list:
             result.extend(_collect_reactive(item))
         return result
     return []
+
+
+def _realize_stat_or_channel(inp, input_path, context, func, kwarg):
+    """Same dispatch ReactiveInput.realize_stat already does, extended to ChannelBindings --
+    a Reactive/Optimizing ChannelBinding needs the exact same (input_path, context, func, kwarg)
+    a raw ReactiveInput does. Optimizing channels bound to a standalone (non-pattern) smart shape
+    aren't resolvable yet -- ChannelBinding.resolve() raises a clear ValueError for that case
+    rather than guessing (see channels.py: needs either build_candidate or pattern+full_key,
+    neither available from a lone SmartShape.build())."""
+    if isinstance(inp, ChannelBinding):
+        return inp.resolve(context=context, func=func, kwarg=kwarg, input_path=input_path)
+    return ReactiveInput.realize_stat(inp, input_path=input_path, context=context, func=func, kwarg=kwarg)
 
 def _resolve_value(v, context, inputs_iter):
     """Recursively resolve a single value at build time.
@@ -69,6 +93,14 @@ def _resolve_value(v, context, inputs_iter):
     from .inputs import Calculation
     if isinstance(v, ReactiveInput):
         return next(inputs_iter)
+    if isinstance(v, ChannelBinding):
+        # Reactive/Optimizing bindings were already pre-resolved via _collect_reactive +
+        # _realize_stat_or_channel (same input_path-indexed flow ReactiveInput uses) -- pop that
+        # result instead of resolving twice. Random/Manual bindings need no positional context,
+        # so they resolve directly, right here, same as a bare Randomizer.
+        if v.channel.kind in ('reactive', 'optimizing'):
+            return next(inputs_iter)
+        return v.resolve(context=context)
     if isinstance(v, Randomizer):
         return resolveRandomizer(v, context=context)
     if isinstance(v, Calculation):
@@ -190,7 +222,7 @@ class SmartShape:
 
         cell_idx = getattr(context, 'current_cell_index', None)
         self_inputs = [
-            ReactiveInput.realize_stat(inp, input_path=(cell_idx, self.path, i), context=context, func=func, kwarg=get_nth_arg_key(func, i))
+            _realize_stat_or_channel(inp, input_path=(cell_idx, self.path, i), context=context, func=func, kwarg=get_nth_arg_key(func, i))
             for i, inp in enumerate(self.inputs)
         ]
         inputs_iter = iter(self_inputs)
@@ -334,7 +366,7 @@ class SelectShape:
             context = Context()
 
         self_inputs = [
-            _RI.realize_stat(inp, input_path=(getattr(context, 'current_cell_index', None), self.path, i), context=context, func=None, kwarg=str(i))
+            _realize_stat_or_channel(inp, input_path=(getattr(context, 'current_cell_index', None), self.path, i), context=context, func=None, kwarg=str(i))
             for i, inp in enumerate(self.inputs)
         ]
         inputs_iter = iter(self_inputs)
