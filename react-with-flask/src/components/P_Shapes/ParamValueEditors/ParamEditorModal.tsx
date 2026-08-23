@@ -14,6 +14,8 @@ import { isReactiveValue, type ReactiveValue, type LayerOption, ReactiveLayersCo
 import { ConfigStoreContext, generateConfigLabel } from '../../../configStoreHelpers';
 import { CalcPicker } from './CalcPicker';
 import { isCalculationValue, defaultCalculationValue, type CalculationValue } from '../../../calcHelpers';
+import { useEditorStore } from '../../../stores/editorStore';
+import type { RandomChannel } from '../../../types';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -111,11 +113,27 @@ export default function ParamEditorModal({
     const [linkCopyMode, setLinkCopyMode] = useState<'none' | 'link' | 'copy'>('none');
     const [selectedConfigId, setSelectedConfigId] = useState('');
 
+    // ── Channel state (ROADMAP #41) ──────────────────────────────────────────
+    // "Save as reusable channel" defaults OFF -- keeps the one-click Randomizer flow exactly as
+    // easy as before by default; checking it additionally registers a project-level RandomChannel
+    // (Zustand's channels slice) and tags the committed RandomizerValue with a `__channel__`
+    // reference, which the backend (api.py's apply_classes) recognizes and resolves as a
+    // ChannelBinding instead of a bare Randomizer.
+    const [saveAsChannel, setSaveAsChannel] = useState(false);
+    const [channelName, setChannelName] = useState('');
+    const addChannel = useEditorStore(s => s.addChannel);
+    const existingChannels = useEditorStore(s => s.channels);
+    const randomChannels = Object.values(existingChannels).filter((c): c is RandomChannel => c.kind === 'random');
+    const [existingChannelId, setExistingChannelId] = useState('');
+
     // ── Init on open ─────────────────────────────────────────────────────────
     useEffect(() => {
         if (!show) return;
         setLinkCopyMode('none');
         setSelectedConfigId('');
+        setSaveAsChannel(false);
+        setChannelName('');
+        setExistingChannelId('');
         if (isCalculationValue(value)) {
             setTab('calc');
             setCalcValue({ ...value });
@@ -179,6 +197,31 @@ export default function ParamEditorModal({
             const { __config_id__: _cid, realization: _r, ...clean } = randValue as RandomizerValue & { __config_id__?: string; realization?: unknown };
             void _cid; void _r;
             finalValue = clean as RandomizerValue;
+            if (existingChannelId) {
+                // Bind to an already-existing channel -- identity-reproducing default transform
+                // (see channels.py's default_binding_for): start_val=0/factor=1/linear, bounds
+                // filled from the channel's own distribution when it has a natural range.
+                const existing = existingChannels[existingChannelId] as RandomChannel;
+                finalValue = {
+                    ...(existing.distribution as RandomizerValue),
+                    __channel__: {
+                        id: existing.id, name: existing.name,
+                        start_val: 0, factor: 1, easing_fun: 'linear',
+                        easing_kwargs: { lowerbound: 0, upperbound: 1 },
+                    },
+                };
+            } else if (saveAsChannel) {
+                const newId = `ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const name = channelName.trim() || `Channel Random ${Object.keys(existingChannels).length + 1}`;
+                addChannel({ id: newId, name, kind: 'random', distribution: finalValue });
+                finalValue = {
+                    ...finalValue,
+                    __channel__: {
+                        id: newId, name, start_val: 0, factor: 1, easing_fun: 'linear',
+                        easing_kwargs: { lowerbound: 0, upperbound: 1 },
+                    },
+                };
+            }
         } else if (tab === 'reactive') {
             const { __config_id__: _cid, ...clean } = reactiveValue as ReactiveValue & { __config_id__?: string };
             void _cid;
@@ -321,14 +364,40 @@ export default function ParamEditorModal({
 
                 {/* ── Randomizer form ───────────────────────────────────────── */}
                 {tab === 'rand' && hasRandomizers && (
-                    <RandomizerPicker
-                        value={randValue}
-                        onChange={v => setRandValue(v as RandomizerValue)}
-                        randomizersData={randomizersData}
-                        parentParamType={paramType}
-                        parentDefaultValue={paramDefault}
-                        parentParamName={paramName}
-                    />
+                    <>
+                        <RandomizerPicker
+                            value={randValue}
+                            onChange={v => setRandValue(v as RandomizerValue)}
+                            randomizersData={randomizersData}
+                            parentParamType={paramType}
+                            parentDefaultValue={paramDefault}
+                            parentParamName={paramName}
+                        />
+                        {randomChannels.length > 0 && (
+                            <Form.Group className="mt-2">
+                                <Form.Label className="mb-1" style={{ fontSize: '0.8rem' }}>Use existing channel</Form.Label>
+                                <Form.Select size="sm" value={existingChannelId}
+                                    onChange={e => { setExistingChannelId(e.target.value); if (e.target.value) setSaveAsChannel(false); }}>
+                                    <option value="">— none, use a fresh value —</option>
+                                    {randomChannels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                </Form.Select>
+                            </Form.Group>
+                        )}
+                        {!existingChannelId && (
+                            <Form.Group className="mt-2 d-flex align-items-center gap-2">
+                                <Form.Check type="checkbox" id="save-as-channel-check"
+                                    label="Save as reusable channel"
+                                    checked={saveAsChannel}
+                                    onChange={e => setSaveAsChannel(e.target.checked)} />
+                                {saveAsChannel && (
+                                    <Form.Control size="sm" style={{ maxWidth: '220px' }}
+                                        placeholder={`Channel Random ${Object.keys(existingChannels).length + 1}`}
+                                        value={channelName}
+                                        onChange={e => setChannelName(e.target.value)} />
+                                )}
+                            </Form.Group>
+                        )}
+                    </>
                 )}
 
                 {/* ── Reactive form ─────────────────────────────────────────── */}
