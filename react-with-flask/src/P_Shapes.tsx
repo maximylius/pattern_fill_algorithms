@@ -14,6 +14,7 @@ import ShapePropsPanel from './components/P_Shapes/SidePanel/ShapePropsPanel';
 import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeElementPanel';
 import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
+import BrushTipPreviewOverlay from './components/P_Shapes/VectorShape/BrushTipPreviewOverlay';
 import CreatePatternPanel, { type ShapeLayerOption, type ImageLayerOption } from './components/P_Shapes/LatticePattern/CreatePatternPanel';
 import ShapeToolbar, { DUMB_SHAPE_KINDS } from './components/P_Shapes/Toolbar/ShapeToolbar';
 import TextToolPanel from './components/P_Shapes/VectorShape/TextToolPanel';
@@ -3650,6 +3651,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         <CurvatureHandleOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             handle={curvatureHandle}
+                        />
+                    )}
+                    {/* Brush tip preview — visible at canvas center while the brush config menu is open */}
+                    {svgIsReady && drawInstance.current && (
+                        <BrushTipPreviewOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            show={brushMenuOpen}
+                            center={viewBoxCenter}
+                            linePenOptions={linePenOptions}
                         />
                     )}
                     {/* Ring-radius visualization for selected smart shapes with a `rings` arg —

@@ -1,5 +1,14 @@
 # Changelog
 
+**Brush tip preview on canvas while the brush config menu is open** -- new
+`BrushTipPreviewOverlay.tsx`, portaled into the SVG root (same pattern as `CurvatureHandleOverlay`),
+rendering the actual tip geometry (`getScaledAndRotatedTip`, now exported from `line-polygon.ts`
+instead of module-private) centered on the canvas whenever `brushMenuOpen` is true, so
+width/tip-shape/rotation changes are visible immediately without drawing a test stroke. A static
+centered preview, not a live cursor-following one (a separate, bigger ask). Verified live via
+Playwright: right-clicking the Brush tool renders exactly one `polygon.brush-tip-preview` with no
+console errors; `tsc` clean.
+
 **Lattice vertex-permutation and shading now gated behind their own toggles** (`LatticeElementForm.tsx`),
 off by default, collapsed until switched on -- matching the existing `auto_curvature`/`WiggleEditor`
 toggle-group convention already used elsewhere in the same form. "Permute vertices" toggles

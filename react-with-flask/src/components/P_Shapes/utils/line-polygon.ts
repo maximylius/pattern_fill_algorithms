@@ -73,7 +73,7 @@ export function normalizeShapePoints(pts: Point[]): Point[] {
  */ 
 
 
-const getScaledAndRotatedTip = (opts: any): Point[] => {
+export const getScaledAndRotatedTip = (opts: any): Point[] => {
     const { tipShape, penScaleX, penScaleYPercent, tipRotation } = opts;
     const penScaleY = penScaleX * (penScaleYPercent / 100);
     const rad = (tipRotation * Math.PI) / 180;
