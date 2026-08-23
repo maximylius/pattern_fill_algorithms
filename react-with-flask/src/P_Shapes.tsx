@@ -43,6 +43,7 @@ import ImageFiltersPanel from './components/P_Shapes/PixelImage/ImageFiltersPane
 import ImageLayerPanel from './components/P_Shapes/PixelImage/ImageLayerPanel';
 import ImageServicesPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageServicesPanel';
 import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPanel';
+import ChannelsPanel from './components/P_Shapes/Channels/ChannelsPanel';
 import { useUnifiedLayers, type ImageLayerEntry } from './components/P_Shapes/LayerList/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './components/P_Shapes/PixelImage/useImageLayers';
 import { createSvgShape, backendPolygonsToRings, allExteriorPoints, cloneRings, applyShapeStyleOverride } from './components/P_Shapes/VectorShape/svg_shape';
@@ -3702,7 +3703,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 { id: 'smart', label: 'SMART', icon: 'bi-magic' },
                                 { id: 'module', label: 'MODULE', icon: 'bi-box-seam' },
                                 { id: 'lattice', label: 'LATTICE', icon: 'bi-box-seam' },
-                                { id: 'pattern', label: 'PATTERN', icon: 'bi-grid-3x3' }
+                                { id: 'pattern', label: 'PATTERN', icon: 'bi-grid-3x3' },
+                                { id: 'channels', label: 'CHANNELS', icon: 'bi-share' }
                             ].map((tab) => (
                                 <li className="nav-item" key={tab.id}>
                                     <button 
@@ -3724,6 +3726,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             {activeTab === 'module' && <span><i className="bi bi-arrow-right"></i>Module combining shapes</span>}
                             {activeTab === 'lattice' && <span><i className="bi bi-arrow-right"></i> Lattice to repeat pattern along</span>}
                             {activeTab === 'pattern' && <span><i className="bi bi-arrow-right"></i> Final: Module + Gitter (Lattice)</span>}
+                            {activeTab === 'channels' && <span>Shared value sources any shape's params can bind to</span>}
                         </div>
                     </div>
                 )}
@@ -3998,7 +4001,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 />
                             )}
 
-                            
+                            {/* 7. CHANNELS TAB */}
+                            {activeTab === 'channels' && <ChannelsPanel />}
+
                         </div>
                     )}
 
