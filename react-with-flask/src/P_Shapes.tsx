@@ -2994,7 +2994,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 shape_modules: shapeModulesOut,
             };
         });
-        return { project_id: projectId, name, props: props ?? {}, layers: layersPayload };
+        return {
+            project_id: projectId, name, props: props ?? {}, layers: layersPayload,
+            channels: useEditorStore.getState().channels,
+        };
     }, []);
 
     const saveProjectToBackend = useCallback(async (name: string, projectIdOverride?: string, props?: Record<string, unknown>) => {
@@ -3055,6 +3058,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setShapesPerLayer(() => ({}));
         useEditorStore.getState().setUndoStack([]);
         useEditorStore.getState().setRedoStack([]);
+        useEditorStore.getState().setChannels({});
         setSelectedShapeIds([]);
         const freshShapesLayer = { kind: 'shapes' as const, id: `layer_${Date.now()}`, name: 'Shapes Layer 1', visible: true, collapsed: false, color: null, opacity: 1 };
         setUniLayers([freshShapesLayer]);
@@ -3074,6 +3078,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             // committed before we start adding the loaded project's own layers on top of it --
             // otherwise addShapesLayer/addImageLayer below could race the reset's setUniLayers.
             await new Promise(r => setTimeout(r, 0));
+            // Restore channels BEFORE any smart-shape reload below -- a channel-bound shape's
+            // reload request needs the registry already populated (also sent explicitly in that
+            // request's own body, since this store write and the fetch below could otherwise race).
+            useEditorStore.getState().setChannels(data.channels ?? {});
 
             let firstRealLayerId: string | null = null;
             for (const layer of data.layers ?? []) {
@@ -3133,7 +3141,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     try {
                         const res2 = await fetch('/api/load-interface/smart-shapes/generate', {
                             method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ shape_name: ss.func, args: ss.args }),
+                            body: JSON.stringify({ shape_name: ss.func, args: ss.args, channels: data.channels ?? {} }),
                         });
                         const gen = await res2.json();
                         if (!res2.ok || gen.error || !gen.polygons?.length) continue;

@@ -5,11 +5,12 @@ import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd, MdLock, MdLockOpen } from 'react-icons/md';
 import { GiRollingDices } from 'react-icons/gi';
 import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, NumericInput, TooltipLabel, SimpleInput } from './ParameterRenderer';
-import { prepareArgsForApi, isRandomizerValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
+import { prepareArgsForApi, isRandomizerValue, isChannelBoundValue, isSeqItem, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
 import { ReactivePicker } from '../ParamValueEditors/ReactivePicker';
 import { ReactiveLayersContext, type LayerOption } from '../../../reactiveHelpers';
 import ParamEditorModal from '../ParamValueEditors/ParamEditorModal';
 import { CalcPicker } from '../ParamValueEditors/CalcPicker';
+import { useEditorStore } from '../../../stores/editorStore';
 import { isCalculationValue, type CalculationValue } from '../../../calcHelpers';
 import { ConfigStoreContext, type ConfigStore, type ConfigValue } from '../../../configStoreHelpers';
 import { nextShapeLabel } from '../../../utils/shapeLabels';
@@ -512,7 +513,7 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
     const containerRef = useRef<HTMLDivElement>(null);
     const prevModeRef = useRef(mode);
     useEffect(() => {
-        if ((mode === 'random' || mode === 'reactive' || mode === 'calc') && prevModeRef.current === 'static') {
+        if ((mode === 'random' || mode === 'reactive' || mode === 'calc' || mode === 'channel') && prevModeRef.current === 'static') {
             setModalShow(true);
         }
         prevModeRef.current = mode;
@@ -527,12 +528,12 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
-    // Pill shown when mode is random, reactive, or calc — click to re-open modal, × to revert
-    if (mode === 'random' || mode === 'reactive' || mode === 'calc') {
-        const pillColor = mode === 'random' ? '#7c3aed' : mode === 'reactive' ? '#0f766e' : '#b45309';
-        const pillLabel = mode === 'random' ? 'Rndm' : mode === 'reactive' ? 'React' : 'Calc';
+    // Pill shown when mode is random, reactive, calc, or channel — click to re-open modal, × to revert
+    if (mode === 'random' || mode === 'reactive' || mode === 'calc' || mode === 'channel') {
+        const pillColor = mode === 'random' ? '#7c3aed' : mode === 'reactive' ? '#0f766e' : mode === 'calc' ? '#b45309' : '#be185d';
+        const pillLabel = mode === 'random' ? 'Rndm' : mode === 'reactive' ? 'React' : mode === 'calc' ? 'Calc' : 'Chnl';
         const detectCommitMode = (v: unknown): ParamMode =>
-            isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive';
+            isChannelBoundValue(v) ? 'channel' : isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive';
         return (
             <>
                 <div className="d-flex align-items-center gap-1 border rounded px-2"
@@ -550,7 +551,7 @@ function InputWithRandom({ paramKey, param, value, onChange, mode, onModeChange,
                     onHide={() => setModalShow(false)}
                     onCommit={v => { onChange(v); onModeChange(detectCommitMode(v)); }}
                     value={value}
-                    initialTab={mode === 'random' ? 'rand' : mode === 'reactive' ? 'reactive' : 'calc'}
+                    initialTab={mode === 'random' ? 'rand' : mode === 'reactive' ? 'reactive' : mode === 'channel' ? 'rand' : 'calc'}
                     randomizersData={randomizersData}
                     paramType={param.type}
                     paramDefault={param.default}
@@ -1029,7 +1030,18 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 // same thing, more flexibly, with a configurable origin, as a real arg synced
                 // into the shape's own data) -- removed per user feedback ("don't want scale
                 // twice").
-                const bodyObj = { shape_name: shapeName, args: prepareArgsForApi(currentArgs) };
+                // ROADMAP #41: any arg here can be a ChannelBoundValue ({channelId,...}) --
+                // the backend resolves channelId against a `channels` registry it's sent
+                // alongside args (api.py's set_current_channels_registry). Sending the whole
+                // project registry rather than only the specifically-referenced ones is a
+                // known, deliberate simplification for now (small data either way at this
+                // scale) -- narrowing to just-referenced channels is a later optimization,
+                // not a correctness requirement.
+                const bodyObj = {
+                    shape_name: shapeName,
+                    args: prepareArgsForApi(currentArgs),
+                    channels: useEditorStore.getState().channels,
+                };
                 let key: string;
                 try { key = JSON.stringify(bodyObj); } catch { key = ''; }
                 return {

@@ -298,25 +298,7 @@ def apply_classes(param):
             valid_params = {k for k in sig.parameters if k != 'self'}
             kwargs = {k: apply_classes(v) for k, v in param.items()
                       if not k.startswith('_') and k in valid_params and v is not None}
-            source = ReactiveInput(**kwargs)
-            # Same `__channel__` enrichment as the Randomizer branch above -- a Reactive value
-            # tagged this way is bound to a shareable ReactiveChannel instead of staying a private
-            # one-off ReactiveInput.
-            channel_tag = param.get('__channel__')
-            if channel_tag:
-                from api.py_patterns.models.channels import ReactiveChannel, ChannelBinding
-                channel = ReactiveChannel(channel_tag['id'], channel_tag['name'], source)
-                _current_channels_registry[channel_tag['id']] = channel
-                param = ChannelBinding(
-                    channel,
-                    start_val=channel_tag.get('start_val', 0.0),
-                    factor=channel_tag.get('factor', 1.0),
-                    easing_fun=channel_tag.get('easing_fun', 'linear'),
-                    easing_kwargs=channel_tag.get('easing_kwargs', {'lowerbound': 0.0, 'upperbound': 1.0}),
-                    res_order=channel_tag.get('res_order', 1.0),
-                )
-            else:
-                param = source
+            param = ReactiveInput(**kwargs)
         # Instantiate Calculation from {"__calculation__": true, "tokens": [...]} dicts
         # (CalcPicker.tsx's CalculationValue). Left unconverted before this fix, the raw dict
         # fell through to the generic recursion branch below and was passed straight into the
@@ -333,29 +315,7 @@ def apply_classes(param):
             if cls is not None:
                 # 'realization' is a frontend-only field — never a valid Randomizer kwarg
                 kwargs = {k: apply_classes(v) for k, v in param.items() if not k.startswith('_') and k != 'realization' and v is not None and v != ''}
-                distribution = cls(**kwargs)
-                # ROADMAP item 41: a RandomizerValue dict with an extra `__channel__` field means
-                # "this param is bound to a shareable channel" -- kept as an enrichment of the
-                # EXISTING RandomizerValue wire shape (which already has an open index signature
-                # on the frontend, parameterHelpers.ts) rather than a separate committed-value
-                # type, specifically so the existing isRandomizerValue()-based mode detection /
-                # pill UI in SmartShapeForm.tsx needs zero changes -- only the Random tab's new
-                # "save as reusable channel" checkbox needs to add this field.
-                channel_tag = param.get('__channel__')
-                if channel_tag:
-                    from api.py_patterns.models.channels import RandomChannel, ChannelBinding
-                    channel = RandomChannel(channel_tag['id'], channel_tag['name'], distribution)
-                    _current_channels_registry[channel_tag['id']] = channel
-                    param = ChannelBinding(
-                        channel,
-                        start_val=channel_tag.get('start_val', 0.0),
-                        factor=channel_tag.get('factor', 1.0),
-                        easing_fun=channel_tag.get('easing_fun', 'linear'),
-                        easing_kwargs=channel_tag.get('easing_kwargs', {'lowerbound': 0.0, 'upperbound': 1.0}),
-                        res_order=channel_tag.get('res_order', 1.0),
-                    )
-                else:
-                    param = distribution
+                param = cls(**kwargs)
         elif hasattr(param, 'shapeClass'): # only placeholder code. TODO finish.
             if param['shapeClass'] == 'module-shape':
                 from api.py_patterns.models.shape_module import ShapeModule

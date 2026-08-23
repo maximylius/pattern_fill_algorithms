@@ -263,6 +263,7 @@ export function CalcPicker({ value, onChange, randomizersData = {}, paramInfo, m
                     show={!!editingToken}
                     onHide={() => setEditingTokenId(null)}
                     onCommit={v => { updateNestedValue(editingToken.id, v as RandomizerValue | ReactiveValue | CalculationValue); setEditingTokenId(null); }}
+                    enableChannels={false}
                     value={isNestedValue(editingToken.value) ? editingToken.value : undefined}
                     initialTab={editingInitialTab}
                     randomizersData={randomizersData}

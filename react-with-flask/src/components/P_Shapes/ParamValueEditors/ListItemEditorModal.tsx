@@ -498,6 +498,7 @@ export default function ListItemEditorModal({
                                 setRandValue(prev => prev ? { ...prev, [editingSubParam.key]: v } : prev);
                                 setEditingSubParam(null);
                             }}
+                            enableChannels={false}
                             value={isNested ? (currentSubVal as RandomizerValue | ReactiveValue | CalculationValue) : undefined}
                             initialTab={editingSubParam.initialTab}
                             randomizersData={randomizersData}

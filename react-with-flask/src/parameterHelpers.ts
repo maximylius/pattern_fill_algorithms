@@ -37,7 +37,31 @@ export function constraintsToInputProps(constraints?: Record<string, number | nu
     return props;
 }
 
-export type ParamMode = 'static' | 'random' | 'reactive' | 'calc';
+export type ParamMode = 'static' | 'random' | 'reactive' | 'calc' | 'channel';
+
+// ---------------------------------------------------------------------------
+// Channel-bound param value (ROADMAP #41) -- the ONE uniform committed-value shape for a param
+// bound to ANY channel kind (random/reactive/manual/optimizing), replacing an earlier attempt
+// that tagged the existing RandomizerValue/ReactiveValue shapes instead: that avoided touching
+// ParamMode/detectCommitMode/the pill UI, but meant "is this param channel-bound" had a different
+// answer per channel kind -- a real inconsistency that would only get worse as Manual/Optimizing
+// (which have no existing value-shape to piggyback on) were added. One shape, one guard, used by
+// every channel kind. Matches api.py's `channel_binding_from_dict` wire format exactly.
+// ---------------------------------------------------------------------------
+export type ChannelBoundValue = {
+    __channelBinding__: true;
+    channelId: string;
+    start_val: number;
+    factor: number;
+    easing_fun: string;
+    easing_kwargs: { lowerbound: number; upperbound: number };
+    default?: number;
+    res_order: number;
+};
+
+export function isChannelBoundValue(v: unknown): v is ChannelBoundValue {
+    return !!v && typeof v === 'object' && !Array.isArray(v) && (v as Record<string, unknown>).__channelBinding__ === true;
+}
 
 export type NumberInputConfig = {
     min?: number;

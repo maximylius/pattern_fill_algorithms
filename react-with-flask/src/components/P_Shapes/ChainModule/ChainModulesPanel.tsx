@@ -661,6 +661,7 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
               show={modalShow}
               onHide={() => setModalShow(false)}
               onCommit={v => { onModeChange?.(isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive', v as OpParamValue); }}
+              enableChannels={false}
               value={value}
               initialTab={mode === 'random' ? 'rand' : mode === 'reactive' ? 'reactive' : 'calc'}
               randomizersData={randomizersData}
@@ -704,6 +705,7 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
               show={modalShow}
               onHide={() => setModalShow(false)}
               onCommit={v => { onModeChange?.(isCalculationValue(v) ? 'calc' : isRandomizerValue(v) ? 'random' : 'reactive', v as OpParamValue); }}
+              enableChannels={false}
               value={value}
               randomizersData={randomizersData!}
               paramName={p.name}

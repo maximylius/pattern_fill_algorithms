@@ -138,6 +138,9 @@ interface ChannelsSlice {
     addChannel: (channel: AnyChannel) => void;
     updateChannel: (id: ChannelId, patch: Partial<AnyChannel>) => void;
     removeChannel: (id: ChannelId) => void;
+    /** Bulk replace -- used by project load (P_Shapes.tsx's openProjectFromBackend) and reset
+     *  (resetCanvasForNewOrOpenProject clears to {}) rather than one addChannel() call per entry. */
+    setChannels: (channels: Record<ChannelId, AnyChannel>) => void;
 }
 
 export type EditorStore = ViewSlice & ToolSlice & ShapesSlice & SelectionSlice & ProjectSlice & ChannelsSlice;
@@ -221,4 +224,5 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
         delete next[id];
         return { channels: next };
     }),
+    setChannels: (channels) => set({ channels }),
 }));
