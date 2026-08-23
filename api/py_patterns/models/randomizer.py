@@ -55,14 +55,22 @@ class RandomizerRandom(Randomizer):
 class RandomizerUniform(Randomizer):
     def __init__(self, low:float=0.0, high:float=1.0, seed:int=None, size:int=None):
         super().__init__(fct=lambda: (np.random.random(size=size))*(high-low)+low, seed=seed)
+        # Stored (see RandomizerChoice's own note) so channels.py's _natural_bounds can prefill a
+        # channel binding's easing_kwargs to reproduce the raw draw exactly by default.
+        self.low = low
+        self.high = high
 
 class RandomizerRandint(Randomizer):
     def __init__(self, low:int=10, high:int=36, seed:int=None, size:int=None):
         super().__init__(fct=lambda: np.random.randint(low=low, high=high, size=size), seed=seed, size=size)
+        self.low = low
+        self.high = high
 
 class RandomizerIntStep(Randomizer):
     def __init__(self, low:int=10, high:int=36, step:int=2, seed:int=None, size:int=None):
         super().__init__(fct=lambda: low + np.random.randint(0, (high - low) // step + 1, size=size) * step, seed=seed, size=size)
+        self.low = low
+        self.high = high
 
 class RandomizerNormal(Randomizer):
     def __init__(self, loc:float=0.0, scale:float=1.0, seed:int=None, size:int=None):
@@ -70,11 +78,20 @@ class RandomizerNormal(Randomizer):
 
 class RandomizerBool(Randomizer):
     def __init__(self, odds:float=0.5, seed:int=None, size:int=None):
-        super().__init__(fct=lambda: (np.random.random(size=size) < odds).tolist(), seed=seed)
+        # np.asarray(...).tolist(), not a bare .tolist() -- np.random.random(size=None) < odds
+        # is a scalar comparison that doesn't always yield an ndarray (found while wiring
+        # RandomChannel resolution: a bare `.tolist()` on a plain Python/numpy scalar bool raised
+        # AttributeError). np.asarray(...).tolist() normalizes both the size=None (scalar) and
+        # size=N (array) cases to a plain Python bool / list of bools respectively.
+        super().__init__(fct=lambda: np.asarray(np.random.random(size=size) < odds).tolist(), seed=seed)
 
 class RandomizerChoice(Randomizer):
     def __init__(self, choices:list[any]=[], seed:int=None, size:int=None):
         super().__init__(fct=lambda: np.random.choice(a=choices, size=size), seed=seed)
+        # Stored (not just closed over in fct) so a Channel binding can encode a drawn choice back
+        # to its index (for the start_val/factor/easing numeric pipeline) and decode a transformed
+        # index back to the actual choice value -- see channels.py's _encode_raw/_decode_value.
+        self.choices = choices
 
 
 def resolveRandomizer(val, context=None):
