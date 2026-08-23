@@ -184,12 +184,12 @@ def tame_curve(coords, taming_factor=0.5, max_angle_limit=None):
 def make_artistic_curve(
     coords,
     amplitude: Annotated[float, Ge(0), "Max relative wiggle amplitude"] = 0.05,
-    frequency: Annotated[float, Ge(0), "Relative wave distance"] = 0.2,
+    wavelength: Annotated[float, Ge(0), "Relative wave distance"] = 0.2,
     noise_style: Annotated[Literal["organic", "jagged"], "Style of the wiggling effect"] = "organic",
     smoothness: Annotated[float, Ge(0), "Relative smoothing radius"] = 0.1,
     anchor_strictness: Annotated[float, Interval(ge=0, le=1), "Anchor vertex loyalty"] = 0.5,
     seed: Annotated[int | None, "Random seed for reproducible noise (patterns)"] = None,
-    densify: Annotated[float, Ge(1.0), "Point-density multiplier along each segment. Raise above 1.0 to sample more points per wave and smooth out visible kinks (e.g. at a high frequency/low smoothness combination); 1.0 keeps the existing automatic density"] = 1.0,
+    densify: Annotated[float, Ge(1.0), "Point-density multiplier along each segment. Raise above 1.0 to sample more points per wave and smooth out visible kinks (e.g. at a short wavelength/low smoothness combination); 1.0 keeps the existing automatic density"] = 1.0,
 ):
     """
     Transforms a rigid geometric path into an organic, hand-drawn curve by applying 
@@ -209,8 +209,8 @@ def make_artistic_curve(
     amplitude : float, optional
         The maximum height of the wiggles. Expressed as a percentage of the overall 
         shape size (e.g., 0.02 means wiggles will pop out up to 2% of the total size).
-    frequency : float, optional
-        The physical distance from one wave peak to the next. Smaller values create 
+    wavelength : float, optional
+        The physical distance from one wave peak to the next. Smaller values create
         tight, rapid jitter; larger values create long, sweeping waves.
     noise_style : {'organic', 'jagged'}, optional
         The structural theme of the distortion. 'organic' simulates fluid, natural 
@@ -224,7 +224,7 @@ def make_artistic_curve(
         line flows freely and curves organically right over the vertices.
     densify : float, optional
         Multiplies how many points get sampled per segment. The automatic density (1.0) is
-        tuned for the default frequency/amplitude range; a high frequency (tight, rapid jitter)
+        tuned for the default wavelength/amplitude range; a short wavelength (tight, rapid jitter)
         combined with low smoothness can visibly kink at that density -- raise densify to sample
         more points per wave and round those kinks out into a smooth curve.
 
@@ -248,7 +248,7 @@ def make_artistic_curve(
     if shape_scale == 0: shape_scale = 1.0
 
     abs_amplitude = amplitude * shape_scale
-    abs_wavelength = frequency * shape_scale
+    abs_wavelength = wavelength * shape_scale
     abs_smooth_dist = smoothness * shape_scale
 
     # --- 2. SEGMENT-METRIKEN BERECHNEN (VEKTORISIERT) ---
@@ -364,7 +364,7 @@ def make_artistic_curve(
 
 def make_artistic_curve_param_variants(
         amplitude:Annotated[list[float], "List of max relative wiggle amplitudes"]=[0.05],
-        frequency:Annotated[list[float], "List of Relative wave distances"]=[0.2],
+        wavelength:Annotated[list[float], "List of Relative wave distances"]=[0.2],
         noise_style:Annotated[list[Literal["organic", "jagged"]], "List of noise style values"]=["organic"],
         smoothness:Annotated[list[float], "List of relative smoothing values"]=[0.1],
         anchor_strictness:Annotated[list[float], "List of anchor strictness values"]=[0.5],
@@ -375,7 +375,7 @@ def make_artistic_curve_param_variants(
     # elements) used to reach cycle_list() as len(l)==0, dividing by zero. Fall back to this
     # param's own default instead of crashing, same as if it had never been passed at all.
     amplitude = amplitude or [0.05]
-    frequency = frequency or [0.2]
+    wavelength = wavelength or [0.2]
     noise_style = noise_style or ["organic"]
     smoothness = smoothness or [0.1]
     anchor_strictness = anchor_strictness or [0.5]
@@ -386,12 +386,12 @@ def make_artistic_curve_param_variants(
     # zip()-tuple supports. Keys match make_artistic_curve's own param names exactly.
     return lambda size: [
         dict(zip(
-            ("amplitude", "frequency", "noise_style", "smoothness", "anchor_strictness", "seed", "densify"),
+            ("amplitude", "wavelength", "noise_style", "smoothness", "anchor_strictness", "seed", "densify"),
             variant,
         ))
         for variant in zip(
             cycle_list(amplitude, size),
-            cycle_list(frequency, size),
+            cycle_list(wavelength, size),
             cycle_list(noise_style, size),
             cycle_list(smoothness, size),
             cycle_list(anchor_strictness, size),

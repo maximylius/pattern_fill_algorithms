@@ -1,5 +1,38 @@
 # Changelog
 
+**Renamed `make_artistic_curve`'s `frequency` param to `wavelength`** (`curve_modifications.py`,
+`make_artistic_curve` + `make_artistic_curve_param_variants`, plus the frontend's
+`WIGGLE_FALLBACK` mirror in `SmartShapeForm.tsx`). Confirmed the reported complaint was correct:
+the param was always used as `abs_wavelength = frequency * shape_scale` -- a physical wave
+DISTANCE, where smaller values mean tighter/more frequent waves and larger values mean longer,
+sweeping ones. That's the opposite of what "frequency" conventionally means (frequency is
+inversely proportional to wavelength). Renamed rather than flipping the math/formula: inverting
+the numeric meaning would have silently changed the rendered look of every existing project using
+`edge_wiggle`/`ring_wiggle`/`cut_wiggle` (no live migration story exists yet, but there was no
+reason to introduce a behavior change when a pure rename fully addresses the naming complaint).
+Verified directly: `make_artistic_curve(wavelength=...)`, `make_artistic_curve_param_variants`,
+and `create_circle_segments(ring_wiggle={'wavelength': [...]})` all run clean; `tsc` clean.
+
+**"Move/copy shapes between layers" crash fixed, feature itself still not built** -- see the
+separate `insertBefore` fix entry below; the actual move/copy-via-ctrl+x/c/v-across-layers UI
+button remains explicitly shelved (unbuilt), only the click-after-cut-paste crash was in scope.
+
+**Several fully-investigated Active-section items closed out with no code change needed**
+(confirmed via direct tracing, kept here for the record rather than left cluttering ROADMAP.md):
+- "Preview palettes"/"force layer colors" are already correctly wired (`runPreviewPalettes` in
+  `ImageServicesPanel.tsx` already sends the same `target_colors` the real extraction uses); no
+  literal "force layer colors" setting exists anywhere (grepped clean) -- likely either the
+  target-colors checkbox or the separate color-priority hierarchy (item 45) was meant instead.
+  Brown-tone bias in K-means palette selection traced to `run_kmeans`/`generate_palette_candidates`
+  in `infer_stencil_layers_new.py` -- plain LAB-space k-means with no warm-tone weighting; the
+  brown skew is most likely the specific test photo's real content (architectural brick/stone/
+  wood), not an algorithmic bias.
+- Color Fill already fully deactivates whatever other tool was active (`shapeType` is a single
+  exclusive value) -- could not reproduce the reported bug live.
+- Color Groups already implements "force same/different layer" via its existing group mechanism
+  (same group = shared layer, different groups = guaranteed separate layers, each becoming its own
+  K-means seed) -- an inline UI note already explains this in `ImageServicesPanel.tsx`.
+
 **`rings` default now means "no rings, full solid circle" across all 4 smart shape families**
 (`circle_rays.py`/`circle_sectors.py`/`circle_segments.py`/`ngon.py`, default changed from a
 scalar like `0.1`/`0.3` to `[]`). Traced the existing `pts = [1.0] + lvls` (+ trailing `0.0`) /

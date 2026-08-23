@@ -338,7 +338,7 @@ export function RandomizerPicker({ value, onChange, randomizersData, parentParam
 // Fallback used while /api/load-interface/wiggle-params is still loading
 const WIGGLE_FALLBACK: ShapeParams = [
     { name: 'amplitude',          default: [0.05],       type: 'list', element_type: 'float'  },
-    { name: 'frequency',          default: [0.2],        type: 'list', element_type: 'float'  },
+    { name: 'wavelength',         default: [0.2],        type: 'list', element_type: 'float'  },
     { name: 'noise_style',        default: ['organic'],  type: 'list', element_type: 'str', element_options: ['organic', 'jagged'] },
     { name: 'smoothness',         default: [0.1],        type: 'list', element_type: 'float'  },
     { name: 'anchor_strictness',  default: [0.5],        type: 'list', element_type: 'float'  },
