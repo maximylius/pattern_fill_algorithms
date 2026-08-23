@@ -15,7 +15,7 @@ import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeEle
 import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
 import CreatePatternPanel, { type ShapeLayerOption, type ImageLayerOption } from './components/P_Shapes/LatticePattern/CreatePatternPanel';
-import ShapeToolbar from './components/P_Shapes/Toolbar/ShapeToolbar';
+import ShapeToolbar, { DUMB_SHAPE_KINDS } from './components/P_Shapes/Toolbar/ShapeToolbar';
 import TextToolPanel from './components/P_Shapes/VectorShape/TextToolPanel';
 import ShapeFooter from './components/P_Shapes/Toolbar/ShapeFooter';
 import ShapesList from './components/P_Shapes/VectorShape/ShapesList';
@@ -1495,9 +1495,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // panning itself is handled by drawingAreaRef's own listener on the wrapping div, not the SVG
     // root, so making the SVG non-interactive here doesn't block the pan gesture, only shape
     // clicks/hovers/drags underneath it, same as the existing manual shapesInteractable toggle).
+    // ROADMAP: "when using the drawing tool (outline, brush, vector, simple shapes) we want to
+    // disable the ability to select a shape" -- same isDrawToolActive classification ShapeToolbar.tsx
+    // uses to grey out its own Draw-only controls (Add/Substract/Erase, Auto-merge, ...), so a shape
+    // can't get accidentally selected (popping its bbox handle) mid-draw.
     useEffect(() => {
         if (svgIsReady && drawInstance.current) {
-            const interactable = shapesInteractable && shapeType !== 'pan';
+            const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
+            const outlineActive = shapeType === 'freehand' || shapeType === 'click-poly';
+            const brushActive = shapeType === 'draw-brush' || shapeType === 'click-brush';
+            const vectorPathActive = shapeType === 'vector-path' || shapeType === 'draw-vector-path';
+            const isDrawToolActive = outlineActive || brushActive || vectorPathActive || dumbActive;
+            const interactable = shapesInteractable && shapeType !== 'pan' && !isDrawToolActive;
             drawInstance.current.node.style.setProperty('pointer-events', interactable ? 'auto' : 'none');
         }
     }, [shapesInteractable, shapeType, svgIsReady]);

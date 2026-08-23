@@ -65,7 +65,7 @@ const SELECTION_MODE_ICONS: Record<SelectionMode, React.ReactNode> = {
     ),
 };
 
-const DUMB_SHAPE_KINDS = ['circle', 'ellipse', 'rectangle', 'square', 'triangle-eq', 'triangle-right', 'lozenge'] as const;
+export const DUMB_SHAPE_KINDS = ['circle', 'ellipse', 'rectangle', 'square', 'triangle-eq', 'triangle-right', 'lozenge'] as const;
 
 /** Shared inline styles for dropdown menu items */
 function menuItemStyle(active: boolean): React.CSSProperties {
