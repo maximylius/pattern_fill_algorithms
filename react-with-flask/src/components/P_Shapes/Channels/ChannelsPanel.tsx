@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, Form, Badge } from 'react-bootstrap';
 import { useEditorStore } from '../../../stores/editorStore';
+import { channelDependentShapeIds } from './channelDependents';
 import type { AnyChannel, RandomChannel, ReactiveChannel, ManualChannel, OptimizingChannel } from '../../../types';
 
 // ---------------------------------------------------------------------------
@@ -40,8 +41,22 @@ export default function ChannelsPanel() {
     const addChannel = useEditorStore(s => s.addChannel);
     const updateChannel = useEditorStore(s => s.updateChannel);
     const removeChannel = useEditorStore(s => s.removeChannel);
+    const setHoveredChannelId = useEditorStore(s => s.setHoveredChannelId);
+    const shapesPerLayer = useEditorStore(s => s.shapesPerLayer);
     const [renamingId, setRenamingId] = useState<string | null>(null);
     const [renameDraft, setRenameDraft] = useState('');
+
+    const handleDelete = (channel: AnyChannel) => {
+        const dependents = channelDependentShapeIds(shapesPerLayer, channel.id);
+        if (dependents.length > 0) {
+            const ok = window.confirm(
+                `"${channel.name}" is used by ${dependents.length} shape${dependents.length === 1 ? '' : 's'}. ` +
+                `Deleting it will leave those params without a source. Delete anyway?`
+            );
+            if (!ok) return;
+        }
+        removeChannel(channel.id);
+    };
 
     const list = Object.values(channels);
 
@@ -64,7 +79,10 @@ export default function ChannelsPanel() {
                 </div>
             )}
             {list.map(channel => (
-                <div key={channel.id} className="d-flex align-items-center gap-2 border rounded px-2 py-1 mb-1">
+                <div key={channel.id} className="d-flex align-items-center gap-2 border rounded px-2 py-1 mb-1"
+                    onMouseEnter={() => setHoveredChannelId(channel.id)}
+                    onMouseLeave={() => setHoveredChannelId(null)}
+                >
                     <Badge style={{ background: KIND_COLOR[channel.kind] }}>{channel.kind}</Badge>
                     {renamingId === channel.id ? (
                         <Form.Control
@@ -98,7 +116,7 @@ export default function ChannelsPanel() {
                     <button
                         className="btn btn-sm btn-outline-danger py-0 px-1"
                         title="Delete channel"
-                        onClick={() => removeChannel(channel.id)}
+                        onClick={() => handleDelete(channel)}
                     >
                         ×
                     </button>

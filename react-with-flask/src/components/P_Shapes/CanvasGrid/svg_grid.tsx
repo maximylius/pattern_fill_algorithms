@@ -157,6 +157,25 @@ function SvgGrid({
                     strokeWidth="calc(10px + 100px / var(--zoom, 1))"
                 />
                 </pattern>
+            {/* ROADMAP #41 dependency visualization -- a third hatch direction (rotate(90), a
+                straight vertical, distinct from the existing 45°/-45° pair) marking a shape that
+                depends on the currently-hovered channel (ChannelsPanel row hover). Same
+                pink/magenta (#be185d) as the "Chnl" pill elsewhere, so the color itself already
+                reads as "channel-related" before you even notice the hatch direction. */}
+            <pattern
+                id="hatch-pattern-channel-dep"
+                width="calc(10px + 100px / var(--zoom, 1))"
+                height="calc(10px + 100px / var(--zoom, 1))"
+                patternUnits="userSpaceOnUse"
+                patternTransform="rotate(90)"
+                >
+                <line
+                    x1="0" y1="0" x2="0" y2="calc(10px + 100px / var(--zoom, 1))"
+                    className='hatch-style'
+                    stroke="#be185d"
+                    strokeWidth="calc(10px + 100px / var(--zoom, 1))"
+                />
+                </pattern>
         </defs>
 
         <g id="background-elements">

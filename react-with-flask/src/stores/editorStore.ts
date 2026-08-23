@@ -141,6 +141,12 @@ interface ChannelsSlice {
     /** Bulk replace -- used by project load (P_Shapes.tsx's openProjectFromBackend) and reset
      *  (resetCanvasForNewOrOpenProject clears to {}) rather than one addChannel() call per entry. */
     setChannels: (channels: Record<ChannelId, AnyChannel>) => void;
+    /** ROADMAP #41 dependency visualization -- which channel (if any) is currently hovered in
+     *  ChannelsPanel, so P_Shapes.tsx's canvas-highlight effect knows which shapes to hatch.
+     *  Deliberately store-level (not local ChannelsPanel state) since the canvas that needs to
+     *  react to it lives in a completely different component tree. */
+    hoveredChannelId: ChannelId | null;
+    setHoveredChannelId: (id: ChannelId | null) => void;
 }
 
 export type EditorStore = ViewSlice & ToolSlice & ShapesSlice & SelectionSlice & ProjectSlice & ChannelsSlice;
@@ -225,4 +231,6 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
         return { channels: next };
     }),
     setChannels: (channels) => set({ channels }),
+    hoveredChannelId: null,
+    setHoveredChannelId: (hoveredChannelId) => set({ hoveredChannelId }),
 }));

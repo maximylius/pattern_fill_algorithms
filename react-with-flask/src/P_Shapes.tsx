@@ -44,6 +44,7 @@ import ImageLayerPanel from './components/P_Shapes/PixelImage/ImageLayerPanel';
 import ImageServicesPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageServicesPanel';
 import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPanel';
 import ChannelsPanel from './components/P_Shapes/Channels/ChannelsPanel';
+import { channelDependentShapeIds } from './components/P_Shapes/Channels/channelDependents';
 import { useUnifiedLayers, type ImageLayerEntry } from './components/P_Shapes/LayerList/useUnifiedLayers';
 import { computeImageSvgLayout, uid as imgUid } from './components/P_Shapes/PixelImage/useImageLayers';
 import { createSvgShape, backendPolygonsToRings, allExteriorPoints, cloneRings, applyShapeStyleOverride } from './components/P_Shapes/VectorShape/svg_shape';
@@ -250,6 +251,23 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const setRedoStack = useEditorStore(s => s.setRedoStack);
     const shapeType = useEditorStore(s => s.shapeType);
     const setShapeType = useEditorStore(s => s.setShapeType);
+
+    // ROADMAP #41 dependency visualization -- toggles `.channel-dependent-highlight` (a distinct
+    // hatch, see svg_grid.tsx/index.css) on every shape whose args reference whichever channel is
+    // currently hovered in ChannelsPanel. Scoped to only this specific relationship (channel ->
+    // shape) for now, not the broader chain-module leaf-shape dependency graph discussed alongside
+    // it -- that's a separate, larger traversal (following ChainNodeData references by label
+    // rather than a flat channelId scan) not yet built.
+    const hoveredChannelId = useEditorStore(s => s.hoveredChannelId);
+    useEffect(() => {
+        const dependentIds = hoveredChannelId ? new Set(channelDependentShapeIds(shapesPerLayer, hoveredChannelId)) : new Set<string>();
+        for (const dict of Object.values(shapesPerLayer)) {
+            for (const [id, record] of Object.entries(dict)) {
+                const node = record.shapeInstance.node as SVGElement;
+                node.classList.toggle('channel-dependent-highlight', dependentIds.has(id));
+            }
+        }
+    }, [hoveredChannelId, shapesPerLayer]);
     // Visible fetch-error surface for P_Shapes' own API calls (buffer/simplify/skeleton/union/
     // difference/re-roll/create-pattern/...), mirroring SmartShapeForm.tsx's `error` state pattern
     // instead of the previous console.error-and-silently-return behavior.
