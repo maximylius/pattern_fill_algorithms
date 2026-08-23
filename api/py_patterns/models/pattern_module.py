@@ -607,6 +607,17 @@ class PatternModule:
                 results[full_key] = react_input.optimize(full_key, self, context)
             return results
 
+        # ROADMAP item 41: an OptimizingChannel-backed ChannelBinding reaches here the same way a
+        # bare OptimizingInput always has (via SmartShape.exhibit_inputs()'s collected inputs) --
+        # ChannelBinding.resolve() already accepts pattern/full_key for exactly this case (see
+        # channels.py's resolve_optimizing_channel), so this is a straight passthrough, not new
+        # optimization logic.
+        from .channels import ChannelBinding
+        if isinstance(react_input, ChannelBinding) and react_input.channel.kind == 'optimizing':
+            for full_key in keys:
+                results[full_key] = react_input.resolve(context=context, pattern=self, full_key=full_key)
+            return results
+
         geom_cache: dict = {}
         for full_key in keys:
             n, fe_id, path, input_index = full_key

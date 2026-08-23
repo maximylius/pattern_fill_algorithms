@@ -22,7 +22,7 @@ from .randomizer import (
     Randomizer, RandomizerBool, RandomizerChoice, RandomizerUniform, RandomizerRandint,
     RandomizerIntStep, resolveRandomizer,
 )
-from .inputs import ReactiveInput, SAFE_FUNCTIONS, SeqCalc
+from .inputs import ReactiveInput, SAFE_FUNCTIONS, SeqCalc, Calculation
 from .shape_operations import (
     ext_intersection, ext_union, ext_difference, ext_symmetric_difference,
 )
@@ -30,7 +30,7 @@ from ..progress_easing import PROGRESS_EASING_FUNCTIONS, normalize_progress
 from ...func_interface import apply_param_type
 
 
-ChannelKind = Literal['random', 'reactive', 'optimizing', 'manual']
+ChannelKind = Literal['random', 'reactive', 'optimizing', 'manual', 'calc']
 
 
 class Channel:
@@ -54,6 +54,17 @@ class ReactiveChannel(Channel):
     def __init__(self, id: str, name: str, source: ReactiveInput):
         super().__init__(id, name, 'reactive')
         self.source = source
+
+
+class CalcChannel(Channel):
+    """A Calc expression (CalcPicker.tsx's CalculationValue) as a shareable channel -- the same
+    reasoning as ReactiveChannel: the expression/tokens live here, this channel's binding still
+    gets its own start_val/factor/easing on top. No natural bounds exist for an arbitrary
+    expression's output, so the default binding uses easing_fun='none' (plain passthrough), same
+    as Normal/Manual/Optimizing."""
+    def __init__(self, id: str, name: str, calculation: Calculation):
+        super().__init__(id, name, 'calc')
+        self.calculation = calculation
 
 
 class OptimizingChannel(Channel):
@@ -107,6 +118,10 @@ def channel_from_dict(d: dict) -> Channel:
         )
     if kind == 'manual':
         return ManualChannel(d['id'], d['name'], d['value'], d['min'], d['max'])
+    if kind == 'calc':
+        import api.api as _api  # same local-import pattern as the 'random' branch above
+        tokens = [_api.apply_classes(t) for t in d.get('calculation', {}).get('tokens', [])]
+        return CalcChannel(d['id'], d['name'], Calculation(tokens))
     raise ValueError(f"Unknown channel kind: {kind!r}")
 
 
@@ -278,6 +293,10 @@ class ChannelBinding:
         elif channel.kind == 'optimizing':
             raw = resolve_optimizing_channel(channel, pattern=pattern, full_key=full_key, context=context)
             value = self._apply_transform(raw, natural_bounds=channel.bounds)
+
+        elif channel.kind == 'calc':
+            raw = channel.calculation.evaluate(context if context is not None else {})
+            value = self._apply_transform(raw, natural_bounds=None)
 
         else:
             raise ValueError(f"Unknown channel kind: {channel.kind}")
