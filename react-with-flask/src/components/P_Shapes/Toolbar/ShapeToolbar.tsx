@@ -14,6 +14,25 @@ import type { LinePenOptions } from '../utils/line-polygon';
 import { normalizeShapePoints } from '../utils/line-polygon';
 import { JoystickSlider } from '../utils/JoystickSlider';
 
+/** Compact label+slider+value row (ROADMAP: "make the brush tool settings more compact") --
+ *  one line instead of label-above/value-below, reused across the brush menu's plain
+ *  `<input type=range>` rows (JoystickSlider has its own `inline` prop for the same layout). */
+function CompactSliderRow({ label, value, unit = '', displayValue, ...rangeProps }: {
+    label: string;
+    value: number;
+    unit?: string;
+    /** Override what's shown next to the slider (e.g. a % readout) when it differs from `value`. */
+    displayValue?: string | number;
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'value'>) {
+    return (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0, flexShrink: 0, minWidth: '4.2rem' }}>{label}</label>
+            <input type="range" value={value} style={{ flex: 1, width: 'auto' }} {...rangeProps} />
+            <span style={{ fontSize: '0.72rem', flexShrink: 0, minWidth: '2.6rem', textAlign: 'right' }}>{displayValue ?? value}{unit}</span>
+        </div>
+    );
+}
+
 const DUMB_SHAPES: { kind: DumbShapeKind; label: string; icon: React.ReactNode }[] = [
     { kind: 'circle',         label: 'Circle',             icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
     { kind: 'ellipse',        label: 'Ellipse',            icon: <svg viewBox="0 0 14 10" width="1.4em" height="1em" style={{ display: 'inline-block' }}><ellipse cx="7" cy="5" rx="6" ry="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
@@ -373,13 +392,12 @@ export default function ShapeToolbar({
                 </OverlayTrigger>
                 <button onClick={() => setBrushMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
                 {brushMenuOpen && (
-                    <div style={{ ...dropdownStyle, minWidth: '160px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
+                    <div style={{ ...dropdownStyle, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 8px' }}>
                         <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Brush</span>
-                        <div style={{ fontSize: '0.68rem', color: '#888' }}>Draw/Click mode is now set via the toggle at the bottom of the toolbar.</div>
-                        <hr style={{ margin: '2px 0', opacity: 0.2 }} />
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                                 <JoystickSlider
-                                    label="Width (px)"
+                                    inline
+                                    label="Size"
                                     unit="px"
                                     value={linePenOptions.penScaleX}
                                     min={0.1}
@@ -387,78 +405,71 @@ export default function ShapeToolbar({
                                     onChange={v => setLinePenOptions({ ...linePenOptions, penScaleX: v })}
                                 />
 
-                                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Tip Shape</label>
-                                <select
-                                    value={linePenOptions.tipShape !== 'custom' ? linePenOptions.tipShape : `shape:${Object.values(shapes).find(s => s.label === linePenOptions.tipShapeLabel)?.id ?? ''}`}
-                                    onChange={e => {
-                                        const val = e.target.value;
-                                        if (val === 'circle' || val === 'square' || val === 'star') {
-                                            setLinePenOptions({ ...linePenOptions, tipShape: val, tipShapePoints: undefined, tipShapeLabel: undefined });
-                                        } else if (val.startsWith('shape:')) {
-                                            const id = val.slice(6);
-                                            const s = shapes[id];
-                                            if (s) {
-                                                const pts = normalizeShapePoints(s.shapeInstance.rings[0].exterior);
-                                                setLinePenOptions({ ...linePenOptions, tipShape: 'custom', tipShapePoints: pts, tipShapeLabel: s.label });
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0, flexShrink: 0, minWidth: '4.2rem' }}>Tip Shape</label>
+                                    <select
+                                        value={linePenOptions.tipShape !== 'custom' ? linePenOptions.tipShape : `shape:${Object.values(shapes).find(s => s.label === linePenOptions.tipShapeLabel)?.id ?? ''}`}
+                                        onChange={e => {
+                                            const val = e.target.value;
+                                            if (val === 'circle' || val === 'square' || val === 'star') {
+                                                setLinePenOptions({ ...linePenOptions, tipShape: val, tipShapePoints: undefined, tipShapeLabel: undefined });
+                                            } else if (val.startsWith('shape:')) {
+                                                const id = val.slice(6);
+                                                const s = shapes[id];
+                                                if (s) {
+                                                    const pts = normalizeShapePoints(s.shapeInstance.rings[0].exterior);
+                                                    setLinePenOptions({ ...linePenOptions, tipShape: 'custom', tipShapePoints: pts, tipShapeLabel: s.label });
+                                                }
                                             }
+                                        }}
+                                        style={{ fontSize: '0.75rem', flex: 1, padding: '2px 4px', border: '1px solid #ced4da', borderRadius: '3px', minWidth: 0 }}
+                                    >
+                                        <option value="circle">● Circle</option>
+                                        <option value="square">■ Square</option>
+                                        <option value="star">★ Star</option>
+                                        {Object.values(shapes)
+                                            .filter(s => s.shapeClass === 'dumb-shape' && s.shapeInstance.rings[0]?.exterior.length >= 3)
+                                            .map(s => (
+                                                <option key={s.id} value={`shape:${s.id}`}>{s.label ?? 'Shape'}</option>
+                                            ))
                                         }
-                                    }}
-                                    style={{ fontSize: '0.75rem', width: '100%', padding: '2px 4px', border: '1px solid #ced4da', borderRadius: '3px' }}
-                                >
-                                    <option value="circle">● Circle</option>
-                                    <option value="square">■ Square</option>
-                                    <option value="star">★ Star</option>
-                                    {Object.values(shapes)
-                                        .filter(s => s.shapeClass === 'dumb-shape' && s.shapeInstance.rings[0]?.exterior.length >= 3)
-                                        .map(s => (
-                                            <option key={s.id} value={`shape:${s.id}`}>{s.label ?? 'Shape'}</option>
-                                        ))
-                                    }
-                                </select>
+                                    </select>
+                                </div>
 
-                                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Rotation</label>
-                                <input type="range" min="0" max="360" value={linePenOptions.tipRotation}
-                                    onChange={e => setLinePenOptions({ ...linePenOptions, tipRotation: Number(e.target.value) })}
-                                    style={{ width: '100%' }} />
-                                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{linePenOptions.tipRotation}°</div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0, flexShrink: 0, minWidth: '4.2rem' }}>Angle</label>
+                                    <input type="range" min="0" max="360" value={linePenOptions.tipRotation}
+                                        onChange={e => setLinePenOptions({ ...linePenOptions, tipRotation: Number(e.target.value) })}
+                                        style={{ flex: 1, width: 'auto' }} />
+                                    <input type="number" min={0} max={360} value={linePenOptions.tipRotation}
+                                        onChange={e => setLinePenOptions({ ...linePenOptions, tipRotation: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })}
+                                        style={{ fontSize: '0.72rem', width: '3rem', flexShrink: 0, padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }} />
+                                </div>
 
-                                <details style={{ fontSize: '0.72rem' }}>
-                                    <summary style={{ cursor: 'pointer', fontWeight: 'bold' }}>Advanced</summary>
-                                    <div style={{ 
-                                        marginTop: '6px', 
-                                        display: 'flex', 
-                                        flexDirection: 'column', 
-                                        gap: '6px',
-                                        // --- SCROLL LOGIK HINZUFÜGEN ---
-                                        maxHeight: '400px',    // Begrenzt die Höhe (Wert nach Bedarf anpassen)
-                                        overflowY: 'auto',     // Zeigt Scrollbalken nur wenn nötig
-                                        overflowX: 'hidden',   // Verhindert horizontales Scrollen
-                                        paddingRight: '4px'    // Platz für den Scrollbalken, damit nichts abgeschnitten wird
+                                <div style={{
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '5px',
+                                        maxHeight: '400px',
+                                        overflowY: 'auto',
+                                        overflowX: 'hidden',
+                                        paddingRight: '4px'
                                     }}>
-                                        
-                                        {/* --- ALTE OPTIONEN (Wiederhergestellt) --- */}
-                                        <label style={{ margin: 0 }}>
-                                            Y Scale: {Math.round(linePenOptions.penScaleYPercent)}% of width
-                                        </label>
-                                        <input type="range" min="10" max="300" step="1"
-                                            value={Math.round(linePenOptions.penScaleYPercent)}
-                                            onChange={e => setLinePenOptions({ ...linePenOptions, penScaleYPercent: Number(e.target.value) })}
-                                            style={{ width: '100%' }} />
+                                        <CompactSliderRow label="Height" unit="%" value={Math.round(linePenOptions.penScaleYPercent)}
+                                            min={10} max={300} step={1}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, penScaleYPercent: Number(e.target.value) })} />
 
-                                        <label style={{ margin: 0 }}>Pressure: {linePenOptions.pressureDynamics}</label>
-                                        <input type="range" min="0" max="2" step="0.1" value={linePenOptions.pressureDynamics}
-                                            onChange={e => setLinePenOptions({ ...linePenOptions, pressureDynamics: Number(e.target.value) })}
-                                            style={{ width: '100%' }} />
+                                        <CompactSliderRow label="Pressure" value={linePenOptions.pressureDynamics}
+                                            min={0} max={2} step={0.1}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, pressureDynamics: Number(e.target.value) })} />
 
-                                        <label style={{ margin: 0 }}>Taper Start: {linePenOptions.taperStart}s</label>
-                                        <input type="range" min="0" max="2" step="0.1" value={linePenOptions.taperStart}
-                                            onChange={e => setLinePenOptions({ ...linePenOptions, taperStart: Number(e.target.value) })}
-                                            style={{ width: '100%' }} />
+                                        <CompactSliderRow label="Taper Start" unit="s" value={linePenOptions.taperStart}
+                                            min={0} max={2} step={0.1}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, taperStart: Number(e.target.value) })} />
 
-                                        <label style={{ margin: 0 }}>Taper End: {linePenOptions.taperEnd}s</label>
-                                        <input type="range" min="0" max="2" step="0.1" value={linePenOptions.taperEnd}
-                                            onChange={e => setLinePenOptions({ ...linePenOptions, taperEnd: Number(e.target.value) })}
-                                            style={{ width: '100%' }} />
+                                        <CompactSliderRow label="Taper End" unit="s" value={linePenOptions.taperEnd}
+                                            min={0} max={2} step={0.1}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, taperEnd: Number(e.target.value) })} />
 
                                         <label style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', cursor: 'pointer' }}>
                                             <input type="checkbox" checked={linePenOptions.smoothOnCreate}
@@ -467,29 +478,26 @@ export default function ShapeToolbar({
                                         </label>
 
                                         {linePenOptions.smoothOnCreate && (
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingTop: '4px', paddingLeft: '8px', borderLeft: '1px solid #444' }}>
-                                                <label style={{ margin: 0, fontSize: '0.72rem' }}>Simplify: {linePenOptions.smoothSimplifyTolerance}%</label>
-                                                <input type="range" min="0" max="25" step="1" value={linePenOptions.smoothSimplifyTolerance}
-                                                    onChange={e => setLinePenOptions({ ...linePenOptions, smoothSimplifyTolerance: Number(e.target.value) })}
-                                                    style={{ width: '100%' }} />
-                                                <label style={{ margin: 0, fontSize: '0.72rem' }}>Buffer: {linePenOptions.smoothBufferDistance}%</label>
-                                                <input type="range" min="0" max="100" step="1" value={linePenOptions.smoothBufferDistance}
-                                                    onChange={e => setLinePenOptions({ ...linePenOptions, smoothBufferDistance: Number(e.target.value) })}
-                                                    style={{ width: '100%' }} />
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingLeft: '8px', borderLeft: '1px solid #444' }}>
+                                                <CompactSliderRow label="Simplify" unit="%" value={linePenOptions.smoothSimplifyTolerance}
+                                                    min={0} max={25} step={1}
+                                                    onChange={e => setLinePenOptions({ ...linePenOptions, smoothSimplifyTolerance: Number(e.target.value) })} />
+                                                <CompactSliderRow label="Buffer" unit="%" value={linePenOptions.smoothBufferDistance}
+                                                    min={0} max={100} step={1}
+                                                    onChange={e => setLinePenOptions({ ...linePenOptions, smoothBufferDistance: Number(e.target.value) })} />
                                             </div>
                                         )}
 
-                                        {/* --- NEUE LINE STYLE OPTIONEN --- */}
-                                        <hr style={{ margin: '8px 0', opacity: 0.2 }} />
-                                        <label style={{ margin: 0, fontWeight: 'bold' }}>Line Style</label>
-                                        
-                                        <select 
+                                        <hr style={{ margin: '4px 0', opacity: 0.2 }} />
+                                        <label style={{ margin: 0, fontWeight: 'bold', fontSize: '0.72rem' }}>Line Style</label>
+
+                                        <select
                                             value={linePenOptions.lineStyle?.type || 'solid'}
-                                            onChange={e => setLinePenOptions({ 
-                                                ...linePenOptions, 
-                                                lineStyle: { ...linePenOptions.lineStyle, type: e.target.value as any } 
+                                            onChange={e => setLinePenOptions({
+                                                ...linePenOptions,
+                                                lineStyle: { ...linePenOptions.lineStyle, type: e.target.value as any }
                                             })}
-                                            style={{ width: '100%' }}
+                                            style={{ width: '100%', fontSize: '0.75rem' }}
                                         >
                                             <option value="solid">Solid</option>
                                             <option value="dashed">Dashed</option>
@@ -498,15 +506,13 @@ export default function ShapeToolbar({
                                         </select>
 
                                         {linePenOptions.lineStyle?.type !== 'solid' && (
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                                <label style={{ margin: 0 }}>Pattern Scale: {linePenOptions.lineStyle?.totalPatternLength ?? 10}</label>
-                                                <input type="range" min="1" max="1000" step="1" 
-                                                    value={linePenOptions.lineStyle?.totalPatternLength ?? 10}
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                                                <CompactSliderRow label="Pattern" value={linePenOptions.lineStyle?.totalPatternLength ?? 10}
+                                                    min={1} max={1000} step={1}
                                                     onChange={e => setLinePenOptions({
                                                         ...linePenOptions,
                                                         lineStyle: { ...linePenOptions.lineStyle!, totalPatternLength: Number(e.target.value) }
                                                     })}
-                                                    style={{ width: '100%' }} 
                                                 />
 
                                                 {linePenOptions.lineStyle?.type === 'custom' && (
@@ -561,7 +567,6 @@ export default function ShapeToolbar({
                                             </div>
                                         )}
                                     </div>
-                                </details>
                             </div>
                     </div>
                 )}

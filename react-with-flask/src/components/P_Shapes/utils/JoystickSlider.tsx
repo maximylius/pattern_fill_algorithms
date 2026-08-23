@@ -15,12 +15,16 @@ interface JoystickSliderProps {
     maxDoublingsPerSec?: number;
     label?: string;
     unit?: string;
+    /** Single-line layout (label left, track center, value right) instead of the default
+     *  stacked label-above/value-below -- opt-in so the one other caller (ShapePropsPanel's
+     *  "Edit Line" section) keeps its existing stacked layout untouched. */
+    inline?: boolean;
 }
 
 const JOYSTICK_RANGE = 50;
 
 export const JoystickSlider = memo(function JoystickSlider({
-    value, onChange, onCommit, min, max, maxDoublingsPerSec = 2, label, unit = '',
+    value, onChange, onCommit, min, max, maxDoublingsPerSec = 2, label, unit = '', inline = false,
 }: JoystickSliderProps) {
     const [joystickValue, setJoystickValue] = useState(0);
     const joystickValueRef = useRef(0);
@@ -75,32 +79,46 @@ export const JoystickSlider = memo(function JoystickSlider({
         if (wasActive) onCommit?.();
     }, [stopLoop, onCommit]);
 
+    const track = (
+        <div className="zoom-slider-container">
+            <input
+                type="range"
+                min={-JOYSTICK_RANGE}
+                max={JOYSTICK_RANGE}
+                step="1"
+                value={joystickValue}
+                onChange={handleChange}
+                onMouseUp={handleRelease}
+                onTouchEnd={handleRelease}
+                onPointerUp={handleRelease}
+                onKeyUp={handleRelease}
+                className="zoom-slider zoom-joystick-slider"
+                title={`Drag away from center to adjust (rate scales with deflection), release to stop. Current: ${value.toFixed(2)}${unit}`}
+            />
+            <div className="zoom-slider-track" style={{
+                background: joystickValue === 0
+                    ? '#e9ecef'
+                    : joystickValue > 0
+                        ? `linear-gradient(to right, #e9ecef 0%, #e9ecef 50%, #6c757d 50%, #6c757d ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #e9ecef ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #e9ecef 100%)`
+                        : `linear-gradient(to right, #e9ecef 0%, #e9ecef ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #6c757d ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #6c757d 50%, #e9ecef 50%, #e9ecef 100%)`
+            }} />
+        </div>
+    );
+
+    if (inline) {
+        return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {label && <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0, flexShrink: 0 }}>{label}</label>}
+                <div style={{ flex: 1 }}>{track}</div>
+                <span style={{ fontSize: '0.72rem', flexShrink: 0, minWidth: '2.6rem', textAlign: 'right' }}>{value.toFixed(value < 10 ? 2 : 0)}{unit}</span>
+            </div>
+        );
+    }
+
     return (
         <div>
             {label && <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>{label}</label>}
-            <div className="zoom-slider-container">
-                <input
-                    type="range"
-                    min={-JOYSTICK_RANGE}
-                    max={JOYSTICK_RANGE}
-                    step="1"
-                    value={joystickValue}
-                    onChange={handleChange}
-                    onMouseUp={handleRelease}
-                    onTouchEnd={handleRelease}
-                    onPointerUp={handleRelease}
-                    onKeyUp={handleRelease}
-                    className="zoom-slider zoom-joystick-slider"
-                    title={`Drag away from center to adjust (rate scales with deflection), release to stop. Current: ${value.toFixed(2)}${unit}`}
-                />
-                <div className="zoom-slider-track" style={{
-                    background: joystickValue === 0
-                        ? '#e9ecef'
-                        : joystickValue > 0
-                            ? `linear-gradient(to right, #e9ecef 0%, #e9ecef 50%, #6c757d 50%, #6c757d ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #e9ecef ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #e9ecef 100%)`
-                            : `linear-gradient(to right, #e9ecef 0%, #e9ecef ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #6c757d ${50 + (joystickValue / JOYSTICK_RANGE) * 50}%, #6c757d 50%, #e9ecef 50%, #e9ecef 100%)`
-                }} />
-            </div>
+            {track}
             <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{value.toFixed(value < 10 ? 2 : 0)}{unit}</div>
         </div>
     );

@@ -1,5 +1,18 @@
 # Changelog
 
+**Brush tool settings menu made compact** (`ShapeToolbar.tsx`) -- every control now one line
+(label + slider/input + value) instead of stacked label-above/value-below: "Width (px)" renamed
+to "Size" (`JoystickSlider` gained an `inline` prop for this single-line layout, opt-in so
+`ShapePropsPanel`'s "Edit Line" section keeps its existing stacked layout), "Tip Shape" dropdown
+sits next to its label, "Rotation" renamed to "Angle" with a paired slider + typable number input
+(previously slider-only, read-only degree text underneath), a new `CompactSliderRow` helper
+applied to Height/Pressure/Taper Start/Taper End/Simplify/Buffer/Pattern (previously each its own
+label-above-slider-value-below block). Removed the stale "Draw/Click mode is now set via the
+toggle at the bottom of the toolbar" text and the `<details>/<summary>` "Advanced" collapse
+(everything now always visible, per request). Verified live via Playwright + screenshot: menu
+renders as one compact block, the Angle number input actually rotates the (today's) brush-tip
+preview, no console errors; `tsc` clean.
+
 **Layer color-priority modal, `cmap` rendering, and "apply to future shapes" (item 45) --
 all confirmed done now.** Right-clicking a shapes-layer's color swatch (`UnifiedLayersPanel.tsx`)
 opens a modal with face color, edge color, and a "which color wins" select (individual shape
