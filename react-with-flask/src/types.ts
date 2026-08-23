@@ -1,4 +1,5 @@
 import type { Polygon } from '@svgdotjs/svg.js';
+import type { RandomizerValue } from './parameterHelpers';
 
 export type Point = [number, number];
 export type ShapeId = string;
@@ -202,6 +203,78 @@ export type ShapeOriginData =
 
 export type DumbShapeKind = 'rectangle' | 'circle' | 'ellipse' | 'square' | 'triangle-eq' | 'triangle-right' | 'lozenge';
 export type SelectionMode = 'touched' | 'contained' | 'majority';
+
+// ---------------------------------------------------------------------------
+// Channels — ROADMAP.md item 41. Mirrors api/py_patterns/models/channels.py; see that file's
+// module docstring and ROADMAP.md's item #41 entry for the full design rationale (why a Channel
+// is a separate, shareable value SOURCE from a ChannelBinding's per-param consumption, the
+// Bool/Choice numeric encode-decode, the identity-reproducing default binding, etc).
+// ---------------------------------------------------------------------------
+
+export type ChannelId = string;
+export type ChannelKind = 'random' | 'reactive' | 'optimizing' | 'manual';
+
+export interface ChannelBase {
+  id: ChannelId;
+  name: string;
+  kind: ChannelKind;
+}
+
+export interface RandomChannel extends ChannelBase {
+  kind: 'random';
+  distribution: RandomizerValue;
+}
+
+export interface ReactiveChannel extends ChannelBase {
+  kind: 'reactive';
+  source: {
+    rel: string; subtype: string; geo_ref: string; layer_id?: string | number | null;
+    color?: unknown; progress?: number; geo_mod?: unknown[]; anchor?: [number, number];
+    kwargs?: Record<string, unknown>;
+  };
+}
+
+export type OptimizingObjectiveMode = 'minimize' | 'maximize' | 'min_abs_diff';
+
+export interface OptimizingChannel extends ChannelBase {
+  kind: 'optimizing';
+  bounds: [number, number];
+  max_iter: number;
+  mode: OptimizingObjectiveMode;
+  objectiveExpr: string;
+  target?: number;
+  /** Explicit reference shapes the objective expression can measure against (ROADMAP #41:
+   *  "you should be able to define the shapes you want to compare against"). Whether a given
+   *  reference resolves as fixed-exact or same-cell-realization is implied by ITS OWN shape kind
+   *  (dumb shape -> fixed, smart shape/face element -> same-cell realization) -- no separate
+   *  toggle needed/stored here. */
+  referenceShapeIds: string[];
+}
+
+export interface ManualChannel extends ChannelBase {
+  kind: 'manual';
+  value: number;
+  min: number;
+  max: number;
+}
+
+export type AnyChannel = RandomChannel | ReactiveChannel | OptimizingChannel | ManualChannel;
+
+/** What a single param actually stores -- a reference to a shared channel plus this param's OWN
+ *  per-consumption transform. Not every field applies to every channel kind (`default` is
+ *  Reactive-only; `res_order` applies to Random/Reactive/Optimizing but not Manual) -- see
+ *  ROADMAP #41 for the reasoning per field. */
+export interface ChannelBinding {
+  channelId: ChannelId;
+  start_val: number;
+  factor: number;
+  /** 'none' is a real first-class option, not a fallback -- skips only the bounds/remap step,
+   *  start_val/factor still apply as a plain affine transform. */
+  easing_fun: string;
+  easing_kwargs: { lowerbound: number; upperbound: number };
+  default?: number;
+  res_order: number;
+}
 
 export type OriginType = 'action' | 'undo' | 'redo';
 

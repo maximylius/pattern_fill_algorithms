@@ -44,7 +44,7 @@
 //    functional updates with a shallow top-level spread (`{ ...prev, [layerId]: ... }`), never a
 //    deep in-place mutation, so immer wasn't actually buying anything here anyway.
 import { create } from 'zustand';
-import type { ShapesDict, UndoableAction, ShapeId, SelectedShapeEntry, ShapeRings, SelectionMode } from '../types';
+import type { ShapesDict, UndoableAction, ShapeId, SelectedShapeEntry, ShapeRings, SelectionMode, AnyChannel, ChannelId } from '../types';
 
 export type OutlineTool = 'freehand' | 'click-poly';
 export type BrushTool = 'draw-brush' | 'click-brush';
@@ -126,7 +126,21 @@ interface ProjectSlice {
     setFileMenuHandlers: (h: ProjectSlice['fileMenuHandlers']) => void;
 }
 
-export type EditorStore = ViewSlice & ToolSlice & ShapesSlice & SelectionSlice & ProjectSlice;
+/** Project-level channel registry (ROADMAP.md item 41) -- channels are shareable across shapes
+ *  (decided explicitly, not per-shape-private), so they live at the project/store level, not
+ *  nested inside any one shape. `shape.channel_ids` (on ShapeRecord, still TODO) tracks which
+ *  channels a given shape created/"owns" for its own picker's "mine first" ordering, but any
+ *  shape's param bindings can reference any channel in this registry. State-only for now (this
+ *  is the "channel CRUD UI standalone, unwired" step from the phased plan) -- no UI reads/writes
+ *  this yet. */
+interface ChannelsSlice {
+    channels: Record<ChannelId, AnyChannel>;
+    addChannel: (channel: AnyChannel) => void;
+    updateChannel: (id: ChannelId, patch: Partial<AnyChannel>) => void;
+    removeChannel: (id: ChannelId) => void;
+}
+
+export type EditorStore = ViewSlice & ToolSlice & ShapesSlice & SelectionSlice & ProjectSlice & ChannelsSlice;
 
 export const useEditorStore = create<EditorStore>((set, get) => ({
     zoom: 4,
@@ -192,4 +206,19 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     setCurrentProject: (currentProjectId, currentProjectName) => set({ currentProjectId, currentProjectName }),
     fileMenuHandlers: null,
     setFileMenuHandlers: (fileMenuHandlers) => set({ fileMenuHandlers }),
+
+    channels: {},
+    addChannel: (channel) => set((state) => ({
+        channels: { ...state.channels, [channel.id]: channel },
+    })),
+    updateChannel: (id, patch) => set((state) => {
+        const existing = state.channels[id];
+        if (!existing) return state;
+        return { channels: { ...state.channels, [id]: { ...existing, ...patch } as AnyChannel } };
+    }),
+    removeChannel: (id) => set((state) => {
+        const next = { ...state.channels };
+        delete next[id];
+        return { channels: next };
+    }),
 }));
