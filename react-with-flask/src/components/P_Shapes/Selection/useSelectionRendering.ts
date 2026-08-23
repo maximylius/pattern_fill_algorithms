@@ -115,8 +115,17 @@ export function useSelectionRendering(
         for (const [id, slot] of [...slots.entries()]) {
             if (selectedIds.has(id)) continue;
             const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
-            if (node && node.parentNode) {
-                slot.parent.insertBefore(node, slot.nextSibling);
+            // `slot.nextSibling`/`slot.parent` were recorded when this shape was promoted -- if
+            // anything else reshuffled the DOM in between (e.g. a cut+paste moving shapes between
+            // layers/groups), the recorded sibling may no longer actually be a child of the
+            // recorded parent, and `insertBefore` throws NotFoundError for that ("Failed to
+            // execute 'insertBefore' ... not a child of this node"). Fall back to appending at the
+            // end of the recorded parent (still a valid, connected position) instead of crashing;
+            // skip entirely if the recorded parent itself is no longer in the document.
+            if (node && node.parentNode && document.contains(slot.parent)) {
+                const validNextSibling = slot.nextSibling && slot.nextSibling.parentNode === slot.parent
+                    ? slot.nextSibling : null;
+                slot.parent.insertBefore(node, validNextSibling);
             }
             slots.delete(id);
         }
