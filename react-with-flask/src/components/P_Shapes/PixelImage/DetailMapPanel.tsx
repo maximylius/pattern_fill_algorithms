@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import type { ImageLayer } from './useImageLayers';
 import { useEditorStore } from '../../../stores/editorStore';
+import { JoystickSlider } from '../utils/JoystickSlider';
 
 interface Props {
   selectedLayer: ImageLayer | null;
@@ -20,6 +22,16 @@ interface Props {
  *  three unrelated components need them: this panel, the canvas overlay, and the interaction code
  *  that disables panning/image-drag/resize while painting.
  *
+ *  `brush.size` is a RADIUS in real IMAGE-PIXEL units (not SVG world units, and not a diameter) --
+ *  min 1, max half the image's longer side, matching your ask. Root cause of "400px was still
+ *  very thin": `size` used to be treated as raw SVG-world units, then converted through
+ *  `naturalW/layer.svgW` in `DetailMapCanvasOverlay.tsx` -- since a layer's `svgW` (~9000 by
+ *  default) is usually far larger than its natural pixel width, that conversion shrank the
+ *  effective radius drastically. Defining `size` directly in image-pixel space (used as-is by the
+ *  overlay's paint math now) removes that scaling confusion entirely, and the same joystick-style
+ *  rate slider `ZoomInput.tsx` uses (via the shared `JoystickSlider` component) replaces the old
+ *  plain range input, per your ask for the same style.
+ *
  *  Not persisted to a named `{project}{imagelayer}_ds_map.jpg` file on disk (this app has no
  *  per-project file-storage convention yet to plug into -- everything else is DB/base64-based) --
  *  kept in React state / sent to the backend per-request instead. A natural "fine-tune afterwards"
@@ -29,6 +41,20 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
   const setIsPainting = useEditorStore(s => s.setIsPaintingDetailMap);
   const brush = useEditorStore(s => s.detailMapBrush);
   const setBrush = useEditorStore(s => s.setDetailMapBrush);
+
+  const naturalW = selectedLayer?.pixels?.width ?? 0;
+  const naturalH = selectedLayer?.pixels?.height ?? 0;
+  const maxRadius = Math.max(1, Math.max(naturalW, naturalH) / 2);
+
+  // Clamp into the current image's valid range whenever the selected layer (or its size) changes
+  // -- a brush radius sized for a big image would otherwise stay silently out-of-range (and get
+  // internally clamped to whatever the slider's own max is) after switching to a small one.
+  useEffect(() => {
+    if (!naturalW || !naturalH) return;
+    if (brush.size > maxRadius) setBrush({ size: maxRadius });
+    else if (brush.size < 1) setBrush({ size: 1 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-clamp on image identity/size change, not every brush.size edit
+  }, [naturalW, naturalH]);
 
   if (!selectedLayer || !selectedLayer.pixels) return null;
 
@@ -58,10 +84,16 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
           disabled until you stop.
         </div>
       )}
-      <div className="d-flex align-items-center gap-1 mt-1 mb-1">
-        <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Size</span>
-        <Form.Range min={4} max={400} step={1} value={brush.size} onChange={e => setBrush({ size: Number(e.target.value) })} style={{ flex: 1 }} />
-        <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>{brush.size}px</span>
+      <div className="mb-1">
+        <JoystickSlider
+          inline
+          label="Size"
+          unit="px"
+          value={brush.size}
+          min={1}
+          max={maxRadius}
+          onChange={v => setBrush({ size: v })}
+        />
       </div>
       <div className="d-flex align-items-center gap-1 mb-1">
         <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Fade</span>

@@ -364,13 +364,23 @@ def make_artistic_curve(
 
 def make_artistic_curve_param_variants(
         amplitude:Annotated[list[float], "List of max relative wiggle amplitudes"]=[0.05],
-        wavelength:Annotated[list[float], "List of Relative wave distances"]=[0.2],
+        wavelength:Annotated[list[float], "List of Relative wave distances"]=None,
         noise_style:Annotated[list[Literal["organic", "jagged"]], "List of noise style values"]=["organic"],
         smoothness:Annotated[list[float], "List of relative smoothing values"]=[0.1],
         anchor_strictness:Annotated[list[float], "List of anchor strictness values"]=[0.5],
         seed:Annotated[list[int | None], "List of seed values"]=[None],
         densify:Annotated[list[float], "List of point-density multipliers — raise above 1.0 to smooth out visible kinks"]=[1.0],
+        **_legacy,
         ):
+    # Backward compat for the frequency -> wavelength rename (CHANGELOG): a shape's edge_wiggle/
+    # ring_wiggle dict is user data that can outlive a rename -- already-saved args, in-session
+    # undo/redo history, a project loaded before the rename all still carry the old key. Without
+    # `**_legacy` swallowing it, an unrecognized 'frequency' keyword raised a bare TypeError here
+    # (a real gap in the original rename -- found live: "make_artistic_curve_param_variants() got
+    # an unexpected keyword argument 'frequency'"). Only used when `wavelength` itself wasn't also
+    # explicitly passed (which should never happen from real UI state, but explicit wins if it did).
+    if wavelength is None:
+        wavelength = _legacy.get('frequency', [0.2])
     # An explicitly-passed empty list (e.g. a frontend list-editor cleared down to zero
     # elements) used to reach cycle_list() as len(l)==0, dividing by zero. Fall back to this
     # param's own default instead of crashing, same as if it had never been passed at all.

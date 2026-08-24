@@ -104,11 +104,12 @@ export default function DetailMapCanvasOverlay({ svgRef, layer, onCommit }: Prop
         const frac = worldToImageFrac(worldX, worldY);
         if (!frac) return;
         const cx = frac.fx * naturalW, cy = frac.fy * naturalH;
-        // Brush size is a screen-px-equivalent world size (svg world units already, since worldX/Y
-        // are post-CTM SVG coords) converted into image-pixel units via the same svgW/naturalW
-        // ratio the position mapping above uses.
-        const rWorld = brush.size / 2;
-        const r = rWorld * (naturalW / layer.svgW);
+        // brush.size is defined directly as a radius in real image-pixel units (DetailMapPanel.tsx:
+        // min 1, max half the image's longer side) -- used as-is here, no world<->pixel conversion.
+        // Previously converted through a bogus svgW/naturalW ratio, which (since a layer's svgW is
+        // usually far larger than its natural pixel width) shrank the effective radius drastically
+        // -- the "400px is still very thin" bug.
+        const r = brush.size;
         const target = brush.direction === 'detail' ? 0 : 255;
         const minX = Math.max(0, Math.floor(cx - r)), maxX = Math.min(naturalW - 1, Math.ceil(cx + r));
         const minY = Math.max(0, Math.floor(cy - r)), maxY = Math.min(naturalH - 1, Math.ceil(cy + r));

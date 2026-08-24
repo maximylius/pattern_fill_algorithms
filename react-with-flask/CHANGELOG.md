@@ -1,5 +1,25 @@
 # Changelog
 
+**Fixed `make_artistic_curve_param_variants` crashing on a legacy `frequency` key** -- a real gap
+in the earlier `frequency` -> `wavelength` rename: the function only accepted the new key name, so
+any `edge_wiggle`/`ring_wiggle` dict still carrying the OLD key (already-saved shape args,
+in-session undo/redo history, a project loaded before the rename) crashed with `TypeError:
+unexpected keyword argument 'frequency'`. Added a `**_legacy` catch-all mapping a bare `frequency`
+key to `wavelength` when `wavelength` wasn't also explicitly given. Verified directly: both the
+legacy and current key names now build correctly; backend import clean.
+
+**Fixed Detail Map's brush "Size" not actually scaling to the real image** -- reported as "using
+400px is still very thin." Root cause: `brush.size` was treated as raw SVG-world units, then
+converted through a `naturalW/layer.svgW` ratio in `DetailMapCanvasOverlay.tsx` -- since a layer's
+`svgW` (~9000 by default) is usually far larger than its actual pixel width, that conversion
+shrank the effective radius drastically regardless of the slider value. `brush.size` is now
+defined directly as a radius in real image-pixel units (used as-is by the paint math, no
+conversion), with bounds `min 1, max half the image's longer side` (per request) computed fresh
+per selected image and re-clamped on layer switch. The plain range slider was also replaced with
+the same joystick-style rate slider `ZoomInput.tsx` uses (`JoystickSlider`, already built for the
+brush-menu's own Size control), per the "use the same style as zoom" ask. Verified live via
+Playwright; `tsc` clean.
+
 **Detail Map: now painted directly on the main canvas over the real image, and moved into
 Extract Stencil's own sub-tab.** Two follow-up corrections from you: (1) painting on a small side
 preview instead of the real picture wasn't what you wanted, (2) the feature only has one real
