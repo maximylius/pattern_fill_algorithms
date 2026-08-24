@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import type { ImageLayer } from './useImageLayers';
+import { SliderWithInput } from '../InputFields/SliderWithInput';
 
 /** "Image" tab of the image-layer editor (ROADMAP: image layer reorganized to mirror the shape
  * editor's task-bar-left/tabbed-panels-right layout). Holds the load-image + placement controls
@@ -120,36 +121,15 @@ export default function ImageLayerPanel({
       {selectedLayer && (
         <>
           {sec('Placement')}
-          <div className="d-flex align-items-center gap-1 mb-1">
-            <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Rotation</span>
-            <Form.Range min={-180} max={180} step={1}
-              value={selectedLayer.rotation ?? 0}
-              onChange={e => onUpdateLayerProps(selectedLayer.id, { rotation: parseFloat(e.target.value) })}
-              style={{ flex: 1 }} />
-            <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
-              {Math.round(selectedLayer.rotation ?? 0)}°
-            </span>
-          </div>
-          <div className="d-flex align-items-center gap-1 mb-1">
-            <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Skew X</span>
-            <Form.Range min={-80} max={80} step={1}
-              value={selectedLayer.skewX ?? 0}
-              onChange={e => onUpdateLayerProps(selectedLayer.id, { skewX: parseFloat(e.target.value) })}
-              style={{ flex: 1 }} />
-            <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
-              {Math.round(selectedLayer.skewX ?? 0)}°
-            </span>
-          </div>
-          <div className="d-flex align-items-center gap-1 mb-1">
-            <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Skew Y</span>
-            <Form.Range min={-80} max={80} step={1}
-              value={selectedLayer.skewY ?? 0}
-              onChange={e => onUpdateLayerProps(selectedLayer.id, { skewY: parseFloat(e.target.value) })}
-              style={{ flex: 1 }} />
-            <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
-              {Math.round(selectedLayer.skewY ?? 0)}°
-            </span>
-          </div>
+          <SliderWithInput label="Rotation" unit="°" min={-180} max={180} step={1}
+            value={selectedLayer.rotation ?? 0}
+            onChange={v => onUpdateLayerProps(selectedLayer.id, { rotation: v })} />
+          <SliderWithInput label="Skew X" unit="°" min={-80} max={80} step={1}
+            value={selectedLayer.skewX ?? 0}
+            onChange={v => onUpdateLayerProps(selectedLayer.id, { skewX: v })} />
+          <SliderWithInput label="Skew Y" unit="°" min={-80} max={80} step={1}
+            value={selectedLayer.skewY ?? 0}
+            onChange={v => onUpdateLayerProps(selectedLayer.id, { skewY: v })} />
           <div className="d-flex align-items-center gap-1 mb-1">
             <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>SVG W</span>
             <Form.Control size="sm" type="number"
@@ -173,14 +153,9 @@ export default function ImageLayerPanel({
           {onEdgeExtend && selectedLayer.pixels && (
             <>
               {sec('Edge Padding')}
-              <div className="d-flex align-items-center gap-1 mb-1">
-                <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Amount</span>
-                <Form.Range min={1} max={500} step={1}
-                  value={edgePad}
-                  onChange={e => setEdgePad(Number(e.target.value))}
-                  style={{ flex: 1 }} />
-                <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>{edgePad}px</span>
-              </div>
+              <SliderWithInput label="Amount" unit="px" min={1} max={500} step={1}
+                value={edgePad}
+                onChange={v => setEdgePad(v)} />
               <Form.Check type="checkbox" id="edge-shuffle" className="mb-1"
                 checked={edgeShuffle}
                 onChange={e => setEdgeShuffle(e.target.checked)}

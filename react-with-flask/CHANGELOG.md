@@ -1,5 +1,26 @@
 # Changelog
 
+**Image tab sliders now editable via a number input, not just drag** -- "in the image tab there
+are loads of sliders - their value shall also be able to be set via the input field." Rotation,
+Skew X, Skew Y, and Edge Padding's Amount slider (`ImageLayerPanel.tsx`) used to show the current
+value as a plain read-only `<span>`, no way to type an exact number. Added `SliderWithInput.tsx`,
+the first real member of the `InputFields` category folder (`src/CLAUDE.md` had it flagged as
+"create only if something truly context-free gets extracted later" -- this is that thing: a plain
+label+range-slider+editable-number-input row, no smart-shape-param coupling). Verified via
+`tsc --noEmit` (clean) and live via Playwright (typed a value into the Rotation number input,
+confirmed it took).
+
+**Detail Map brush now shows a cursor-following shape indicator, sized to its real paint radius**
+-- "the brush for the detail map shall appear as a circle of the size of its effect (or whatever
+shape it has)." `DetailMapCanvasOverlay.tsx` tracks the live mouse position (rAF-throttled, not a
+raw-mousemove state update) and renders a `<circle>` or `<rect>` (matching `brush.shape`) centered
+on the cursor, radius/half-size converted from `brush.size`'s image-pixel-radius units back into
+the on-canvas world units the overlay is drawn in (`brush.size * layer.svgW / naturalW`, the
+inverse of the ratio `stampAt` itself no longer uses since the earlier brush-size fix below). Lives
+in the same rotated `<g>` as the paint hit-target and tint overlay, so it stays aligned with the
+image if it's rotated. Verified via `tsc --noEmit` (clean) and live via Playwright (mouse move over
+the canvas while painting was active produced exactly one indicator element in the DOM).
+
 **Fixed `make_artistic_curve_param_variants` crashing on a legacy `frequency` key** -- a real gap
 in the earlier `frequency` -> `wavelength` rename: the function only accepted the new key name, so
 any `edge_wiggle`/`ring_wiggle` dict still carrying the OLD key (already-saved shape args,

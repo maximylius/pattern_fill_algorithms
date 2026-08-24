@@ -32,6 +32,14 @@ export default function DetailMapCanvasOverlay({ svgRef, layer, onCommit }: Prop
     const rafPendingRef = useRef(false);
     const [overlayHref, setOverlayHref] = useState<string | null>(null);
     const [isPointerDown, setIsPointerDown] = useState(false);
+    // ROADMAP: "the brush for the detail map shall appear as a circle of the size of its effect
+    // (or whatever shape it has)" -- cursor-following indicator, in the SAME pre-rotation local
+    // frame the paint overlay itself lives in (so it stays visually aligned if the image is
+    // rotated). Throttled via rAF (same pattern as scheduleRedraw below) rather than a React
+    // state update on every raw mousemove, to keep a fast mouse from over-rendering.
+    const [cursorLocal, setCursorLocal] = useState<{ x: number; y: number } | null>(null);
+    const cursorRafPendingRef = useRef(false);
+    const pendingCursorRef = useRef<{ x: number; y: number } | null>(null);
 
     const naturalW = layer?.pixels?.width ?? 0;
     const naturalH = layer?.pixels?.height ?? 0;
@@ -85,7 +93,12 @@ export default function DetailMapCanvasOverlay({ svgRef, layer, onCommit }: Prop
         requestAnimationFrame(() => { rafPendingRef.current = false; redrawOverlay(); });
     };
 
-    const worldToImageFrac = (worldX: number, worldY: number): { fx: number; fy: number } | null => {
+    /** World point -> the pre-rotation "local" frame the paint overlay's own `<g transform=rotate>`
+     *  lives in (i.e. undoes rotation only, matches layer.svgX/Y/W/H directly). Shared by
+     *  worldToImageFrac (which goes one step further into image-pixel fractions) and the cursor
+     *  indicator (which needs to stay in this frame so it rotates along with the image, same as
+     *  the tint overlay and hit-rect do). */
+    const worldToLocal = (worldX: number, worldY: number): { x: number; y: number } | null => {
         if (!layer) return null;
         const cx = layer.svgX + layer.svgW / 2, cy = layer.svgY + layer.svgH / 2;
         let x = worldX, y = worldY;
@@ -95,7 +108,14 @@ export default function DetailMapCanvasOverlay({ svgRef, layer, onCommit }: Prop
             x = cx + dx * Math.cos(rad) - dy * Math.sin(rad);
             y = cy + dx * Math.sin(rad) + dy * Math.cos(rad);
         }
-        return { fx: (x - layer.svgX) / layer.svgW, fy: (y - layer.svgY) / layer.svgH };
+        return { x, y };
+    };
+
+    const worldToImageFrac = (worldX: number, worldY: number): { fx: number; fy: number } | null => {
+        if (!layer) return null;
+        const local = worldToLocal(worldX, worldY);
+        if (!local) return null;
+        return { fx: (local.x - layer.svgX) / layer.svgW, fy: (local.y - layer.svgY) / layer.svgH };
     };
 
     const stampAt = (worldX: number, worldY: number) => {
@@ -167,10 +187,23 @@ export default function DetailMapCanvasOverlay({ svgRef, layer, onCommit }: Prop
         // eslint-disable-next-line react-hooks/exhaustive-deps -- brush/layer read fresh via refs/closures each mount of this effect (isPointerDown toggling remounts it)
     }, [isPointerDown]);
 
+    const scheduleCursorUpdate = (pos: { x: number; y: number } | null) => {
+        pendingCursorRef.current = pos;
+        if (cursorRafPendingRef.current) return;
+        cursorRafPendingRef.current = true;
+        requestAnimationFrame(() => {
+            cursorRafPendingRef.current = false;
+            setCursorLocal(pendingCursorRef.current);
+        });
+    };
+
     if (!layer || !naturalW || !naturalH) return null;
 
     const cx = layer.svgX + layer.svgW / 2, cy = layer.svgY + layer.svgH / 2;
     const rotateTransform = layer.rotation ? `rotate(${layer.rotation} ${cx} ${cy})` : undefined;
+    // brush.size is an image-pixel radius; layer.svgW spans naturalW image pixels, so this ratio
+    // converts it back into the local (pre-rotation) world units the cursor indicator is drawn in.
+    const cursorR = brush.size * (layer.svgW / naturalW);
 
     return createPortal(
         <g transform={rotateTransform} className="detail-map-paint-overlay">
@@ -187,7 +220,7 @@ export default function DetailMapCanvasOverlay({ svgRef, layer, onCommit }: Prop
             <rect
                 x={layer.svgX} y={layer.svgY} width={layer.svgW} height={layer.svgH}
                 fill="transparent"
-                style={{ pointerEvents: 'all', cursor: 'crosshair' }}
+                style={{ pointerEvents: 'all', cursor: 'none' }}
                 onMouseDown={e => {
                     e.preventDefault(); e.stopPropagation();
                     paintingRef.current = true;
@@ -195,7 +228,33 @@ export default function DetailMapCanvasOverlay({ svgRef, layer, onCommit }: Prop
                     const w = toWorld(e.clientX, e.clientY);
                     if (w) stampAt(w.x, w.y);
                 }}
+                onMouseMove={e => {
+                    const w = toWorld(e.clientX, e.clientY);
+                    const local = w ? worldToLocal(w.x, w.y) : null;
+                    scheduleCursorUpdate(local);
+                }}
+                onMouseLeave={() => scheduleCursorUpdate(null)}
             />
+            {/* ROADMAP: "the brush for the detail map shall appear as a circle of the size of its
+                effect (or whatever shape it has)" -- cursor-following preview, sized/shaped to
+                match what stampAt() will actually paint. Lives in the same rotated <g> as the hit
+                rect so a square brush's edges stay aligned to the image, not the screen. */}
+            {cursorLocal && (
+                brush.shape === 'circle' ? (
+                    <circle
+                        cx={cursorLocal.x} cy={cursorLocal.y} r={cursorR}
+                        fill="none" stroke="#fff" strokeWidth={Math.max(1, cursorR * 0.02)}
+                        style={{ pointerEvents: 'none', mixBlendMode: 'difference' }}
+                    />
+                ) : (
+                    <rect
+                        x={cursorLocal.x - cursorR} y={cursorLocal.y - cursorR}
+                        width={cursorR * 2} height={cursorR * 2}
+                        fill="none" stroke="#fff" strokeWidth={Math.max(1, cursorR * 0.02)}
+                        style={{ pointerEvents: 'none', mixBlendMode: 'difference' }}
+                    />
+                )
+            )}
         </g>,
         svgRef
     );
