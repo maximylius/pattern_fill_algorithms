@@ -70,6 +70,19 @@ export function useSelectionRendering(
         });
     }, [hiddenShapeIds, shapes]);
 
+    // Background Element visual indicator (ROADMAP: "the convert to Background element toggle
+    // does not seem to have any effect") -- the toggle's actual interaction gating (click/hover
+    // pass-through, P_Shapes.tsx's delegated SVG click/hover handlers) was already working and
+    // confirmed live, but `isBackground` was never reflected on the shape's own DOM node, so
+    // toggling it produced no visible change at all -- indistinguishable from "did nothing" even
+    // though the click-through logic was firing correctly underneath. Adds a `.background-shape`
+    // class (dimmed + desaturated, `index.css`) purely as feedback that the flag actually took.
+    useEffect(() => {
+        Object.values(shapes).forEach(shape => {
+            (shape.shapeInstance.node as SVGElement).classList.toggle('background-shape', !!shape.isBackground);
+        });
+    }, [shapes]);
+
     // Selected-shape z-order: promote each selected shape's own node to be the last child of the
     // SVG root, so it paints (and hit-tests) above the bbox overlay -- SVG has no z-index, paint
     // order is DOM order, and normally a shape lives inside its shapes-layer <g>, well before the

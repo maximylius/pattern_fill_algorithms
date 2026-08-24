@@ -84,6 +84,35 @@ started**: pulling state/handlers/JSX out of `P_Shapes.tsx` proper into the cate
 above (or new ones) is what will actually shrink it — the file-relocation work above just gave
 that phase a place to land things.
 
+## Best practice standards (ROADMAP: "continue refactoring per best practice standards")
+- **Shared/cross-component state goes in Zustand (`stores/editorStore.ts`), not prop-drilled
+  `useState`.** If a new piece of state needs to be read or written from more than ~2 components
+  that aren't in a direct parent-child relationship, or needs to survive a component remount, it
+  belongs in the store, not local `useState` threaded through props. Local `useState` stays fine
+  for state genuinely private to one component (a modal's own open/closed, a form draft before
+  commit). When in doubt, check how the equivalent existing state already lives — e.g. `shapeType`/
+  `zoom`/`shapesPerLayer` are all store-backed; `ImageLayer`'s `pixels`/`undoStack` intentionally
+  is NOT (see `useImageLayers.ts`/`useUnifiedLayers.ts` — a separate, older reducer-based store
+  that predates the Zustand migration and hasn't been folded in yet; don't assume everything is
+  Zustand-backed without checking which hook actually owns a given piece of state).
+- **Reuse existing input components instead of hand-rolling new ones**, especially for parameter/
+  input-field groups: `ParameterRenderer.tsx`'s `ParameterRenderer`/`NumericInput`/`TooltipLabel`,
+  `ParamValueEditors/`'s Randomizer/Reactive/Calc/Channel pickers, `utils/JoystickSlider.tsx` (now
+  with an `inline` layout option), and `ShapeToolbar.tsx`'s new `CompactSliderRow` helper (a
+  label+slider+value one-liner) are all meant to be pulled into new panels rather than
+  reimplemented per-panel — check these first before writing a new `<input type="range">` block
+  from scratch. When an existing component doesn't quite fit, prefer extending it (a new prop) over
+  a parallel one-off, unless the use case is genuinely unrelated (e.g. `DetailMapPanel.tsx`'s paint
+  canvas has no existing precedent to reuse).
+- **Keep components bounded — extract when a file gains multiple unrelated responsibilities or
+  crosses roughly 500-800 lines**, following the category-folder convention below rather than
+  ad-hoc placement. `P_Shapes.tsx` itself is the standing counter-example (~4,500+ lines) — see
+  "P_Shapes category-folder restructure" below for the current state of shrinking it; the
+  file-relocation phase is done, the "pull inline state/handlers out into the category folders"
+  phase is not — treat any self-contained chunk of `P_Shapes.tsx` (a `useEffect` + its handlers
+  that only touch one category's own state) as fair game to extract opportunistically whenever
+  you're already touching that area, rather than requiring a dedicated big-bang pass.
+
 ## Conventions
 - New page-specific logic goes in that page's own file/folder, not shared `components/`/`hooks/`, unless a second page will actually reuse it.
 - When extracting from `P_Shapes.tsx`, prefer the category-folder structure above over ad-hoc

@@ -1,5 +1,23 @@
 # Changelog
 
+**Fixed "Background Element" toggle having no visible effect** -- the toggle's actual interaction
+gating (click/hover pass-through in `P_Shapes.tsx`'s delegated SVG click/hover handlers) was
+already working correctly (confirmed live: toggling it on and clicking the shape again genuinely
+doesn't select it), but `ShapeRecord.isBackground` was never reflected on the shape's own DOM node
+-- toggling it produced zero visible change, indistinguishable from doing nothing even though the
+click-through logic fired underneath. Added a `.background-shape` CSS class (dimmed + desaturated,
+`useSelectionRendering.ts`'s new effect + `index.css`) purely as visual confirmation the flag took.
+Verified live via Playwright + screenshot.
+
+**Best-practice-standards refactor pass, first step**: new "Best practice standards" section in
+`react-with-flask/src/CLAUDE.md` (when to reach for Zustand vs. local state, which existing input
+components to reuse before writing new ones, when to split a file). One concrete extraction as a
+demonstration: `P_Shapes.tsx` had 6 near-identical "close this dropdown on outside click" effects
+(one per toolbar menu) -- pulled into a new shared `hooks/useCloseOnOutsideClick.ts`. Verified live
+that a menu still closes correctly on outside click; `tsc` clean. This is a real but small step,
+not a full pass -- see ROADMAP for what's still open (the broader P_Shapes state/handler extraction,
+and a dedicated Zustand-adoption audit).
+
 **Detail/smoothness map: a working first version** (ROADMAP, scoped down from the full spec to
 "a working version, fine-tune afterwards" per request):
 - **Backend**: `PipelineConfig` gained `detail_map: Optional[np.ndarray]` (grayscale, 0-255,

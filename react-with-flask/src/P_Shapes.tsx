@@ -6,6 +6,7 @@ import '@svgdotjs/svg.draw.js';
 import { Col } from 'react-bootstrap';
 import { CgSmartphoneChip } from 'react-icons/cg';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './components/P_Shapes/SmartShape/SmartShapeForm';
+import { useCloseOnOutsideClick } from './hooks/useCloseOnOutsideClick';
 import { prepareArgsForApi } from './parameterHelpers';
 import { collectChainNodeLeafIds, chainNodeToShapeModule } from './shapeModule';
 import CombinationPanel, { type CombinationOp } from './components/P_Shapes/VectorShape/CombinationPanel';
@@ -1831,65 +1832,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
             setZoomStr(zoom % 1 === 0 ? String(zoom) : parseFloat(zoom.toFixed(4)).toString());
     }, [zoom]);
 
-    // Close drawing-tool dropdown on outside click
-    useEffect(() => {
-        if (!drawingMenuOpen) return;
-        const handler = (e: MouseEvent) => {
-            if (!drawingMenuRef.current?.contains(e.target as Node)) setDrawingMenuOpen(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, [drawingMenuOpen]);
-
-    // Close line-tool dropdown on outside click
-    useEffect(() => {
-        if (!brushMenuOpen) return;
-        const handler = (e: MouseEvent) => {
-            if (!brushMenuRef.current?.contains(e.target as Node)) setBrushMenuOpen(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, [brushMenuOpen]);
-
-    // Close dumb-shape dropdown on outside click
-    useEffect(() => {
-        if (!dumbShapeMenuOpen) return;
-        const handler = (e: MouseEvent) => {
-            if (!dumbShapeMenuRef.current?.contains(e.target as Node)) setDumbShapeMenuOpen(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, [dumbShapeMenuOpen]);
-
-    // Close Color Fill dropdown on outside click
-    useEffect(() => {
-        if (!colorFillMenuOpen) return;
-        const handler = (e: MouseEvent) => {
-            if (!colorFillMenuRef.current?.contains(e.target as Node)) setColorFillMenuOpen(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, [colorFillMenuOpen]);
-
-    // Close selection dropdown on outside click
-    useEffect(() => {
-        if (!selectionMenuOpen) return;
-        const handler = (e: MouseEvent) => {
-            if (!selectionMenuRef.current?.contains(e.target as Node)) setSelectionMenuOpen(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, [selectionMenuOpen]);
-
-    // Close lattice-element dropdown on outside click
-    useEffect(() => {
-        if (!latticeMenuOpen) return;
-        const handler = (e: MouseEvent) => {
-            if (!latticeMenuRef.current?.contains(e.target as Node)) setLatticeMenuOpen(false);
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, [latticeMenuOpen]);
+    // Close-on-outside-click for the 6 toolbar dropdowns (drawing/brush/dumb-shape/color-fill/
+    // selection/lattice-element) -- was 6 copies of the same 6-line effect, extracted into
+    // useCloseOnOutsideClick (ROADMAP "best practice standards": reuse instead of reinventing).
+    useCloseOnOutsideClick(drawingMenuOpen, drawingMenuRef, () => setDrawingMenuOpen(false));
+    useCloseOnOutsideClick(brushMenuOpen, brushMenuRef, () => setBrushMenuOpen(false));
+    useCloseOnOutsideClick(dumbShapeMenuOpen, dumbShapeMenuRef, () => setDumbShapeMenuOpen(false));
+    useCloseOnOutsideClick(colorFillMenuOpen, colorFillMenuRef, () => setColorFillMenuOpen(false));
+    useCloseOnOutsideClick(selectionMenuOpen, selectionMenuRef, () => setSelectionMenuOpen(false));
+    useCloseOnOutsideClick(latticeMenuOpen, latticeMenuRef, () => setLatticeMenuOpen(false));
 
     // Fits to `explicitIds` if given (e.g. double-click-to-focus on one shape), else the current
     // selection if anything's selected, else falls back to every shape (postponed-roadmap ask,
