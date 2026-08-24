@@ -40,6 +40,16 @@ export default function SvgImageLayers({
   // handles must go inert while actively painting, or a stray drag mid-stroke would move/resize
   // the very image being painted on.
   const isPaintingDetailMap = useEditorStore(s => s.isPaintingDetailMap);
+  // ROADMAP: "the handles have not symbols and stay in place... try to reuse the logic from the
+  // shapes bbox" -- same `stickLen = 370 / zoom` convention BoundingBoxOverlay.tsx uses, a fixed
+  // SCREEN-pixel offset (scales inversely with zoom so it's constant on screen) rather than the
+  // old `layer.svgH * 0.12` (a fraction of the IMAGE's own size) -- for a large "fit to size"
+  // image that fraction could be enormous in SVG-world units, pushing the rotate/skew handles
+  // far outside the visible viewport entirely (confirmed live: rendered up in the browser's own
+  // navbar, nowhere near the canvas -- not actually "stuck", just permanently off-screen and
+  // never draggable).
+  const zoom = useEditorStore(s => s.zoom);
+  const stickLen = 370 / zoom;
   const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
   const resizeRef = useRef<{
     id: string; corner: Corner; rotation: number;
@@ -47,7 +57,7 @@ export default function SvgImageLayers({
     fixedWorld: { x: number; y: number };
   } | null>(null);
   const rotateRef = useRef<{ id: string; cx: number; cy: number; startAngle: number; startRotation: number } | null>(null);
-  const skewRef = useRef<{ id: string; startX: number; startSkewX: number } | null>(null);
+  const skewRef = useRef<{ id: string; cx: number; cy: number } | null>(null);
 
   const toSvgPt = (clientX: number, clientY: number) => {
     const pt = svgRef.createSVGPoint();
@@ -121,17 +131,22 @@ export default function SvgImageLayers({
   const handleSkewMouseDown = (e: React.MouseEvent, layer: ImageLayer) => {
     if (!onSkewLayer) return;
     e.preventDefault(); e.stopPropagation();
-    const startPt = toSvgPt(e.clientX, e.clientY);
-    skewRef.current = { id: layer.id, startX: startPt.x, startSkewX: layer.skewX ?? 0 };
+    const cx = layer.svgX + layer.svgW / 2, cy = layer.svgY + layer.svgH / 2;
+    skewRef.current = { id: layer.id, cx, cy };
 
     const onMove = (ev: MouseEvent) => {
       const s = skewRef.current;
       if (!s || !onSkewLayer) return;
       const pt = toSvgPt(ev.clientX, ev.clientY);
-      const dx = pt.x - s.startX;
-      // Same drag-distance-to-degrees factor as the shape editor's own skew handle
-      // (useTransformHandles.ts's 'skew' branch) -- both operate in the same SVG viewBox units.
-      const skewDeg = Math.max(-80, Math.min(80, s.startSkewX + dx * 0.15));
+      // ROADMAP: "the skewness is too sensitive. try to reuse the logic from the shapes bbox" --
+      // ported directly from useTransformHandles.ts's 'skew' branch: the angle tracks the mouse
+      // directly from the pivot (atan2, in SVG world coords), no arbitrary drag-distance-to-
+      // degrees sensitivity factor, and no dependency on zoom/scale at all -- an angle between
+      // two points in the same coordinate space is invariant to uniform scaling. The skew handle
+      // hangs straight down from the pivot (the image's own center here, same as rotate's pivot),
+      // so the angle is measured from that "straight down" direction (atan2(dx, dy), not the more
+      // usual atan2(dy, dx)) -- dx=0 (cursor directly below the pivot) is skewDeg=0.
+      const skewDeg = Math.max(-80, Math.min(80, (Math.atan2(pt.x - s.cx, pt.y - s.cy) * 180) / Math.PI));
       onSkewLayer(s.id, skewDeg);
     };
     const onUp = () => {
@@ -238,7 +253,7 @@ export default function SvgImageLayers({
                     className={'image-layer-handle image-layer-handle-' + corner}
                     cx={hx}
                     cy={hy}
-                    r={Math.max(layer.svgW, layer.svgH) * 0.012}
+                    r="calc(150px / var(--zoom, 1))"
                     onMouseDown={e => handleResizeMouseDown(e, layer, corner)}
                     style={{ pointerEvents: 'all', cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize' }}
                   />
@@ -249,24 +264,24 @@ export default function SvgImageLayers({
               <>
                 <line
                   x1={layer.svgX + layer.svgW / 2} y1={layer.svgY}
-                  x2={layer.svgX + layer.svgW / 2} y2={layer.svgY - layer.svgH * 0.12}
+                  x2={layer.svgX + layer.svgW / 2} y2={layer.svgY - stickLen}
                   className="image-layer-rotate-stick"
                   pointerEvents="none"
                 />
                 <circle
                   className="image-layer-handle image-layer-rotate-handle"
                   cx={layer.svgX + layer.svgW / 2}
-                  cy={layer.svgY - layer.svgH * 0.12}
-                  r={Math.max(layer.svgW, layer.svgH) * 0.014}
+                  cy={layer.svgY - stickLen}
+                  r="calc(150px / var(--zoom, 1))"
                   onMouseDown={e => handleRotateMouseDown(e, layer)}
                   style={{ pointerEvents: 'all', cursor: 'grab' }}
                 />
                 <text
                   x={layer.svgX + layer.svgW / 2}
-                  y={layer.svgY - layer.svgH * 0.12}
+                  y={layer.svgY - stickLen}
                   textAnchor="middle"
                   dominantBaseline="central"
-                  style={{ pointerEvents: 'none', fontSize: Math.max(layer.svgW, layer.svgH) * 0.018, userSelect: 'none' }}
+                  style={{ pointerEvents: 'none', fontSize: 'calc(210px / var(--zoom, 1))', userSelect: 'none', fill: '#0d6efd' }}
                 >
                   ↻
                 </text>
@@ -276,24 +291,24 @@ export default function SvgImageLayers({
               <>
                 <line
                   x1={layer.svgX + layer.svgW / 2} y1={layer.svgY + layer.svgH}
-                  x2={layer.svgX + layer.svgW / 2} y2={layer.svgY + layer.svgH * 1.12}
+                  x2={layer.svgX + layer.svgW / 2} y2={layer.svgY + layer.svgH + stickLen}
                   className="image-layer-skew-stick"
                   pointerEvents="none"
                 />
                 <circle
                   className="image-layer-handle image-layer-skew-handle"
                   cx={layer.svgX + layer.svgW / 2}
-                  cy={layer.svgY + layer.svgH * 1.12}
-                  r={Math.max(layer.svgW, layer.svgH) * 0.014}
+                  cy={layer.svgY + layer.svgH + stickLen}
+                  r="calc(150px / var(--zoom, 1))"
                   onMouseDown={e => handleSkewMouseDown(e, layer)}
                   style={{ pointerEvents: 'all', cursor: 'ew-resize' }}
                 />
                 <text
                   x={layer.svgX + layer.svgW / 2}
-                  y={layer.svgY + layer.svgH * 1.12}
+                  y={layer.svgY + layer.svgH + stickLen}
                   textAnchor="middle"
                   dominantBaseline="central"
-                  style={{ pointerEvents: 'none', fontSize: Math.max(layer.svgW, layer.svgH) * 0.018, userSelect: 'none' }}
+                  style={{ pointerEvents: 'none', fontSize: 'calc(210px / var(--zoom, 1))', userSelect: 'none', fill: '#0d6efd' }}
                 >
                   ◫
                 </text>

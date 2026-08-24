@@ -1,5 +1,23 @@
 # Changelog
 
+**Fixed image-layer rotate/skew handles: invisible symbols, unreachable handles, oversensitive
+skew** -- "try to reuse the logic from the shapes bbox". Three separate root causes:
+- **Invisible symbols**: the root `<svg>` has `fill="none"` as an inline attribute, inherited by
+  every unstyled descendant; shapes override this for their own handle symbols via a CSS class,
+  image layers had no equivalent and rendered the `↻`/`◫` glyphs fully transparent. Added an
+  explicit fill.
+- **Handles unreachable ("stays in place")**: the rotate/skew stick length was a fraction of the
+  image's OWN size (`layer.svgH * 0.12`), unlike shapes' fixed-screen-pixel `370 / zoom`. For a
+  large "fit to size" image this pushed the handles far outside the visible viewport -- confirmed
+  live: the rotate handle rendered up in the browser's own navbar. Replaced with the same
+  `370 / zoom` convention shapes use.
+- **Skew too sensitive**: replaced the flat `dx * 0.15 deg/px` drag factor with the same
+  `atan2`-from-pivot geometric approach already used for shapes' own skew handle -- angle tracks
+  the cursor directly from the pivot, no arbitrary factor, no zoom dependence.
+- Verified live via Playwright: rotate drag now hits the handle and updates continuously
+  (`rotate(17.9deg 0 0)` mid-drag, was unreachable before); skew drag now produces sane bounded
+  angles instead of extreme jumps.
+
 **Warns before deleting a shape that other shapes (ShapeModule chains) depend on** -- "deleting
 will corrupt X shapes". A chain shape references its source shapes by id, recursively
 (`collectChainNodeLeafIds` in `shapeModule.ts`), but its built geometry is a one-time snapshot --
