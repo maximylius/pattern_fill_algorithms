@@ -5,6 +5,52 @@ import type { Point, ShapesDict, ShapeObjItem, OriginType } from '../../../types
 import type { ImageLayerEntry } from '../LayerList/useUnifiedLayers';
 import type { DetectCandidate } from './ImageServicesPanel';
 
+export type StencilPipelineJson = {
+    metadata: { canvas_width: number; canvas_height: number };
+    layers: Array<{ stack_order: number; hex_color: string; polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }> }>;
+};
+
+/** Shared math between the real insert (`insertStencilLayers` below) and the pre-insert preview
+ *  overlay (`StencilPreviewOverlay.tsx`) -- converts the raw stencil-pipeline JSON into per-layer
+ *  ring lists in canvas SVG coordinates, so both paths draw exactly the same geometry with no
+ *  chance of the preview drifting from what actually gets inserted.
+ *  Holes: the pipeline emits `parent_id` on every `is_hole` polygon (the polygon_id of its
+ *  direct-parent contour, from OpenCV's RETR_TREE hierarchy) -- exteriors are turned into rings
+ *  first, then each hole polygon is nested under the ring whose polygon_id it references. A hole
+ *  whose parent_id doesn't match any exterior in this layer (e.g. the parent contour got filtered
+ *  out by the pipeline's min-area safeguard) is dropped rather than guessed at. */
+export function stencilDataToLayerRings(
+    imgLayer: { svgX: number; svgY: number; svgW: number; svgH: number },
+    stencilData: StencilPipelineJson,
+): Array<{ hex_color: string; rings: { exterior: Point[]; holes: Point[][] }[] }> {
+    const { canvas_width, canvas_height } = stencilData.metadata;
+    if (!canvas_width || !canvas_height) return [];
+    const scaleX = imgLayer.svgW / canvas_width;
+    const scaleY = imgLayer.svgH / canvas_height;
+    const sortedLayers = [...stencilData.layers].sort((a, b) => a.stack_order - b.stack_order);
+
+    return sortedLayers.map(sl => {
+        const toCanvasPoints = (points: [number, number][]) =>
+            points.map(([x, y]) => [imgLayer.svgX + x * scaleX, imgLayer.svgY + y * scaleY] as Point);
+
+        const exteriors = sl.polygons.filter(p => !p.is_hole && p.points.length >= 3);
+        const rings = exteriors.map(p => ({
+            id: p.polygon_id,
+            exterior: toCanvasPoints(p.points),
+            holes: [] as Point[][],
+        }));
+        const ringById = new Map(rings.map(r => [r.id, r]));
+
+        for (const hole of sl.polygons) {
+            if (!hole.is_hole || hole.points.length < 3) continue;
+            const parent = hole.parent_id ? ringById.get(hole.parent_id) : undefined;
+            if (!parent) continue; // parent contour was filtered out upstream -- drop rather than guess
+            parent.holes.push(toCanvasPoints(hole.points));
+        }
+        return { hex_color: sl.hex_color, rings: rings.map(({ exterior, holes }) => ({ exterior, holes })) };
+    });
+}
+
 export interface UseStencilDetectionArgs {
     // drawInstance/getActiveContainer/getOrCreateShapeLayerGroup hold untyped svg.js instances,
     // matching svg_shape.ts's own established convention.
@@ -37,13 +83,8 @@ export function useStencilDetection(args: UseStencilDetectionArgs) {
 
     /** Turns the JSON from /api/image/infer-stencil-layers into real shapes: one merged shape
      *  per color layer, filled with that layer's hex_color, positioned/scaled to match the source
-     *  image layer's current svgX/svgY/svgW/svgH placement on the canvas.
-     *  Holes: the pipeline emits `parent_id` on every `is_hole` polygon (the polygon_id of its
-     *  direct-parent contour, from OpenCV's RETR_TREE hierarchy) -- exteriors are turned into
-     *  rings first, then each hole polygon is nested under the ring whose polygon_id it
-     *  references. A hole whose parent_id doesn't match any exterior in this layer (e.g. the
-     *  parent contour got filtered out by the pipeline's min-area safeguard) is dropped rather
-     *  than guessed at.
+     *  image layer's current svgX/svgY/svgW/svgH placement on the canvas (via
+     *  `stencilDataToLayerRings` above).
      *
      *  Switches the active layer to `targetLayerId` once the shapes are created (see the
      *  `uniSetActive` call at the end): extraction is triggered from the Services tab while an
@@ -52,20 +93,19 @@ export function useStencilDetection(args: UseStencilDetectionArgs) {
      *  even rendered and canvas clicks resolve to image tools, not shape selection, so the new
      *  shapes are real and correctly wired but LOOK completely inert: visible in the SVG, absent
      *  from any list, unclickable. Matches the same "jump to what you just created" pattern
-     *  `addAnalysisImageLayer` already uses for Color Score/Cropped Tile results. */
-    const insertStencilLayers = (imgLayer: ImageLayerEntry, stencilData: {
-        metadata: { canvas_width: number; canvas_height: number };
-        layers: Array<{ stack_order: number; hex_color: string; polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }> }>;
-    }, targetLayerIdOverride?: string) => {
+     *  `addAnalysisImageLayer` already uses for Color Score/Cropped Tile results.
+     *
+     *  ROADMAP: preview-before-insert -- this now only runs when the user explicitly clicks
+     *  "Insert into Layer" (`ImageServicesPanel.tsx`), not immediately on generation; the
+     *  intervening preview is `StencilPreviewOverlay.tsx`, built from the exact same
+     *  `stencilDataToLayerRings` this function uses, so what you see previewed is exactly what
+     *  gets inserted. */
+    const insertStencilLayers = (imgLayer: ImageLayerEntry, stencilData: StencilPipelineJson, targetLayerIdOverride?: string) => {
         if (!drawInstance.current) return;
-        const { canvas_width, canvas_height } = stencilData.metadata;
-        if (!canvas_width || !canvas_height) return;
-        const scaleX = imgLayer.svgW / canvas_width;
-        const scaleY = imgLayer.svgH / canvas_height;
         const targetLayerId = targetLayerIdOverride ?? uniActiveIdRef.current;
         const container = targetLayerIdOverride ? getOrCreateShapeLayerGroup(targetLayerId) : getActiveContainer();
 
-        const sortedLayers = [...stencilData.layers].sort((a, b) => a.stack_order - b.stack_order);
+        const layerRings = stencilDataToLayerRings(imgLayer, stencilData);
         // Build every color layer's shape first, then insert them all via ONE createShapes call
         // below -- createShapes pushes a single CREATE_SHAPES undo entry per call covering every
         // item in its shapeObjArr, so batching here (instead of a per-color createShapes call in
@@ -73,24 +113,8 @@ export function useStencilDetection(args: UseStencilDetectionArgs) {
         // step rather than one step per color layer.
         const shapeObjArr: ShapeObjItem[] = [];
         const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-        for (const sl of sortedLayers) {
-            const toCanvasPoints = (points: [number, number][]) =>
-                points.map(([x, y]) => [imgLayer.svgX + x * scaleX, imgLayer.svgY + y * scaleY] as Point);
-
-            const exteriors = sl.polygons.filter(p => !p.is_hole && p.points.length >= 3);
-            const rings = exteriors.map(p => ({
-                id: p.polygon_id,
-                exterior: toCanvasPoints(p.points),
-                holes: [] as Point[][],
-            }));
-            const ringById = new Map(rings.map(r => [r.id, r]));
-
-            for (const hole of sl.polygons) {
-                if (!hole.is_hole || hole.points.length < 3) continue;
-                const parent = hole.parent_id ? ringById.get(hole.parent_id) : undefined;
-                if (!parent) continue; // parent contour was filtered out upstream -- drop rather than guess
-                parent.holes.push(toCanvasPoints(hole.points));
-            }
+        for (const sl of layerRings) {
+            const { rings } = sl;
             if (rings.length === 0) continue;
 
             const inst = rings.length > 1 ? createSvgShapeGroup(container, rings) : createSvgShape(container, rings);

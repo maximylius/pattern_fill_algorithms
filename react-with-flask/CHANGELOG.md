@@ -1,5 +1,19 @@
 # Changelog
 
+**Extract Stencil Layers: preview-before-insert, generalized to every generation.** Renamed
+"detail/smoothness map" to "Detail Map" throughout (user call: simpler, "smoothness" was never a
+separate axis from detail). Every Extract Stencil Layers run now shows a real-colored canvas
+preview first (new `StencilPreviewOverlay.tsx`, portaled into the SVG) instead of immediately
+creating shapes -- applies to every generation, not just ones shaped by a Detail Map. Refactored
+`useStencilDetection.ts`'s ring/hole-nesting math into a standalone `stencilDataToLayerRings`
+function shared by both the preview and the real insert, so the two paths can never draw different
+geometry. The "Insert into" dropdown moved below the results, next to new "Insert into
+Layer"/"Discard" buttons; the generate button relabels to "Regenerate Preview" once one is pending.
+Preview clears on insert, discard, switching image layers mid-preview, or unmounting the panel.
+Verified live via Playwright end-to-end: generate returns 200 and renders `.stencil-preview-overlay`
+on canvas with the shapes list still empty, then Insert removes the overlay and commits real shapes.
+`tsc` clean.
+
 **Fixed "Background Element" toggle having no visible effect** -- the toggle's actual interaction
 gating (click/hover pass-through in `P_Shapes.tsx`'s delegated SVG click/hover handlers) was
 already working correctly (confirmed live: toggling it on and clicking the shape again genuinely

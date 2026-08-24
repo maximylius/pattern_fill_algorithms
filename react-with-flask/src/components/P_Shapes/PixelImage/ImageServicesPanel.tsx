@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaTrash } from 'react-icons/fa';
 import { uid, type ImageLayer } from './useImageLayers';
@@ -68,8 +68,15 @@ interface Props {
   /** Turns the JSON returned by /api/image/infer-stencil-layers into real shapes on the canvas,
    * positioned/scaled to match this image layer's current svgX/svgY/svgW/svgH placement.
    * `targetLayerId` is either an existing shapes-layer id from `shapesLayers`, or
-   * `NEW_LAYER_SENTINEL` to create a fresh one first. */
+   * `NEW_LAYER_SENTINEL` to create a fresh one first. Only called from the explicit "Insert into
+   * Layer" button now (ROADMAP: preview-before-insert) -- generation itself only calls
+   * `onPreviewStencilLayers` below. */
   onCreateShapesFromStencilLayers?: (layer: ImageLayer, stencilData: StencilResult, targetLayerId: string) => void;
+  /** ROADMAP: preview-before-insert, generalized to every Extract Stencil Layers generation (not
+   * just when a Detail Map was used). Called with the fresh result right after a successful
+   * generation so the parent can render it on canvas (`StencilPreviewOverlay.tsx`); called with
+   * `null` to clear that preview (on insert, on discard, or replaced by a fresh generation). */
+  onPreviewStencilLayers?: (layer: ImageLayer, stencilData: StencilResult | null) => void;
   /** "Use this candidate" on a Detect Pattern result -- opens the existing lattice-insert flow
    * pre-filled from the candidate's detected geometry (see P_Shapes.tsx's
    * `handleUseDetectedCandidate`/`candidateToLatticeSelection` for exactly what's mapped).
@@ -102,12 +109,33 @@ type ConstraintGroup = { id: string; name: string; shapeIds: string[] };
 
 export default function ImageServicesPanel({
   selectedLayer, shapesLayers, onAddColorScoreLayer,
-  onCreateShapesFromStencilLayers, onUseDetectedCandidate, onAddCroppedTileLayer,
+  onCreateShapesFromStencilLayers, onPreviewStencilLayers, onUseDetectedCandidate, onAddCroppedTileLayer,
   shapeEntries, shapesFullData,
 }: Props) {
   // ROADMAP: each of the three services (Detect Pattern, Extract Stencil Layers, Pixel Color
   // Score) gets its own sub-tab instead of all three being stacked in one scrolling panel.
   const [activeService, setActiveService] = useState<'detect' | 'stencil' | 'colorscore'>('detect');
+  // ROADMAP: preview-before-insert -- the layer+result generation just produced, held here until
+  // the user explicitly clicks "Insert into Layer" (or discards/regenerates). The canvas-side
+  // preview itself is owned by the parent (via onPreviewStencilLayers), this is just this panel's
+  // own copy so its Insert/Discard buttons know what to commit.
+  const [pendingStencil, setPendingStencil] = useState<{ layer: ImageLayer; data: StencilResult } | null>(null);
+  // Clear a pending preview if the selected image layer changes (switching layers mid-preview
+  // would otherwise leave a stale canvas overlay pointing at the wrong layer's placement) or when
+  // this panel unmounts (navigating away without inserting/discarding).
+  const pendingStencilRef = useRef(pendingStencil);
+  pendingStencilRef.current = pendingStencil;
+  useEffect(() => {
+    return () => {
+      if (pendingStencilRef.current) {
+        onPreviewStencilLayers?.(pendingStencilRef.current.layer, null);
+        setPendingStencil(null);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedLayer?.id is the real
+    // dependency (re-run this cleanup-on-change when the layer identity changes); onPreviewStencilLayers
+    // is a stable prop-passed callback, re-running for its identity alone isn't needed.
+  }, [selectedLayer?.id]);
   const [detecting, setDetecting] = useState(false);
   const [detectError, setDetectError] = useState<string | null>(null);
   const [detectResults, setDetectResults] = useState<DetectCandidate[] | null>(null);
@@ -393,7 +421,12 @@ export default function ImageServicesPanel({
         const stencilData = data as StencilResult;
         const polyCount = stencilData.layers.reduce((n, l) => n + l.polygons.length, 0);
         setStencilInfo({ total_layers: stencilData.metadata.total_layers, polygons: polyCount });
-        onCreateShapesFromStencilLayers?.(selectedLayer, stencilData, targetLayerId);
+        // ROADMAP: preview-before-insert (generalized to every generation, not just Detail-Map-
+        // influenced ones) -- hold the result here + notify the parent to render it on canvas,
+        // instead of immediately creating real shapes. Insertion now only happens from the
+        // explicit "Insert into Layer" button below.
+        setPendingStencil({ layer: selectedLayer, data: stencilData });
+        onPreviewStencilLayers?.(selectedLayer, stencilData);
       }
     } catch (e) {
       setStencilError(String(e));
@@ -525,14 +558,6 @@ export default function ImageServicesPanel({
 
       {activeService === 'stencil' && (
         <>
-          <div className="d-flex align-items-center gap-1 mb-1">
-            <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Insert into</span>
-            <Form.Select size="sm" value={targetLayerId} onChange={e => setTargetLayerId(e.target.value)}
-              style={{ fontSize: '0.65rem' }}>
-              {shapesLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-              <option value={NEW_LAYER_SENTINEL}>+ New Layer</option>
-            </Form.Select>
-          </div>
           <div className="d-flex align-items-center gap-1 mb-1">
             <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Colors</span>
             <Form.Control size="sm" type="number" min={2} max={12}
@@ -829,14 +854,45 @@ export default function ImageServicesPanel({
           <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
             disabled={stenciling || !selectedLayer?.dataUrl}
             onClick={runInferStencilLayers}>
-            {stenciling ? 'Extracting…' : 'Extract Stencil Layers'}
+            {stenciling ? 'Extracting…' : pendingStencil ? 'Regenerate Preview' : 'Extract Stencil Layers'}
           </Button>
           {stencilError && !stenciling && (
             <div style={{ fontSize: '0.65rem', color: '#dc3545', marginBottom: '4px' }}>{stencilError}</div>
           )}
-          {stencilInfo && (
-            <div style={{ fontSize: '0.65rem', color: '#666', marginBottom: '4px' }}>
-              Created {stencilInfo.total_layers} layer(s), {stencilInfo.polygons} shape(s).
+          {/* ROADMAP: preview-before-insert -- generation only shows a real-colored preview on
+              canvas (StencilPreviewOverlay.tsx, via onPreviewStencilLayers) until this "Insert
+              into Layer" is clicked. Applies to every generation now, not just when a Detail Map
+              shaped it. */}
+          {stencilInfo && pendingStencil && (
+            <div style={{ border: '1px solid #cfe2ff', background: '#f0f6ff', borderRadius: '4px', padding: '6px', marginBottom: '4px' }}>
+              <div style={{ fontSize: '0.65rem', color: '#666', marginBottom: '4px' }}>
+                Preview: {stencilInfo.total_layers} layer(s), {stencilInfo.polygons} shape(s) — shown on
+                canvas, not yet inserted.
+              </div>
+              <div className="d-flex align-items-center gap-1 mb-1">
+                <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Insert into</span>
+                <Form.Select size="sm" value={targetLayerId} onChange={e => setTargetLayerId(e.target.value)}
+                  style={{ fontSize: '0.65rem' }}>
+                  {shapesLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  <option value={NEW_LAYER_SENTINEL}>+ New Layer</option>
+                </Form.Select>
+              </div>
+              <div className="d-flex gap-1">
+                <Button size="sm" variant="primary" className="flex-grow-1" style={{ fontSize: '0.68rem' }}
+                  onClick={() => {
+                    onCreateShapesFromStencilLayers?.(pendingStencil.layer, pendingStencil.data, targetLayerId);
+                    setPendingStencil(null);
+                  }}>
+                  Insert into Layer
+                </Button>
+                <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem' }}
+                  onClick={() => {
+                    setPendingStencil(null);
+                    if (selectedLayer) onPreviewStencilLayers?.(selectedLayer, null);
+                  }}>
+                  Discard
+                </Button>
+              </div>
             </div>
           )}
         </>

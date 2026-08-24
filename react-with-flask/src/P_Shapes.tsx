@@ -43,7 +43,8 @@ import RingHandleOverlay from './components/P_Shapes/SmartShape/RingHandleOverla
 import SvgImageLayers from './components/P_Shapes/PixelImage/SvgImageLayers';
 import ImageFiltersPanel from './components/P_Shapes/PixelImage/ImageFiltersPanel';
 import ImageLayerPanel from './components/P_Shapes/PixelImage/ImageLayerPanel';
-import ImageServicesPanel, { type DetectCandidate, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageServicesPanel';
+import ImageServicesPanel, { type DetectCandidate, type StencilResult, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageServicesPanel';
+import StencilPreviewOverlay from './components/P_Shapes/PixelImage/StencilPreviewOverlay';
 import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPanel';
 import ChannelsPanel from './components/P_Shapes/Channels/ChannelsPanel';
 import { channelDependentShapeIds } from './components/P_Shapes/Channels/channelDependents';
@@ -2637,6 +2638,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         uniSetActive,
     });
 
+    // ROADMAP: preview-before-insert for Extract Stencil Layers, generalized to every generation
+    // (not just when a Detail Map was used) -- holds the pending result between "Extract Stencil
+    // Layers" and the explicit "Insert into Layer" click, rendered on canvas via
+    // StencilPreviewOverlay. Cleared on insert, on discard, or when a fresh generation replaces it.
+    const [stencilPreview, setStencilPreview] = useState<{ layer: ImageLayerEntry; data: StencilResult } | null>(null);
+
     /** Per-cell seed reuse (ROADMAP 2.46): clone a face element's own origin recipe for one
      *  generated cell, folding in the actual seed the backend used for that cell so the geometry
      *  is reproducible if the ungrouped shape is later re-edited/rebuilt. 'smart' shapes carry
@@ -3614,6 +3621,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             linePenOptions={linePenOptions}
                         />
                     )}
+                    {/* Extract Stencil Layers preview-before-insert (ROADMAP) — real-colored
+                        preview of the pending result, shown on canvas until explicitly inserted */}
+                    {svgIsReady && drawInstance.current && (
+                        <StencilPreviewOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            imgLayer={stencilPreview?.layer ?? null}
+                            stencilData={stencilPreview?.data ?? null}
+                        />
+                    )}
                     {/* Ring-radius visualization for selected smart shapes with a `rings` arg —
                         first part of the interactive ring/cut editing feature (read-only for now).
                         ROADMAP fix: all four smart-shape overlays below now also require
@@ -3777,8 +3793,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 <ImageServicesPanel
                                     selectedLayer={activeImageLayer}
                                     shapesLayers={shapesLayerOptions}
-                                    onCreateShapesFromStencilLayers={(layer, data, targetLayerId) =>
-                                        insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
+                                    onPreviewStencilLayers={(layer, data) => setStencilPreview(data ? { layer: layer as ImageLayerEntry, data } : null)}
+                                    onCreateShapesFromStencilLayers={(layer, data, targetLayerId) => {
+                                        insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId);
+                                        setStencilPreview(null);
+                                    }}
                                     onUseDetectedCandidate={(candidate, targetLayerId) =>
                                         handleUseDetectedCandidate(candidate, activeImageLayer as ImageLayerEntry, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
                                     onAddColorScoreLayer={addColorScoreLayer}

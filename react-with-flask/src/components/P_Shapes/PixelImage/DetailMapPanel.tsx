@@ -9,8 +9,9 @@ interface Props {
 
 const PREVIEW_MAX_W = 260;
 
-/** ROADMAP: paintable per-pixel detail/smoothness map + its drawing tools, "a working version,
- *  fine-tune afterwards". A grayscale map at the source image's own pixel resolution (128 =
+/** ROADMAP: "Detail Map" -- paintable per-pixel detail/smoothness map + its drawing tools, "a
+ *  working version, fine-tune afterwards". A grayscale map at the source image's own pixel
+ *  resolution (128 =
  *  neutral, <128 = "more detail", >128 = "more smooth") that Extract Stencil Layers reads to
  *  locally vary its pre-blur strength and tiny-region filter threshold (see PipelineConfig.
  *  detail_map / _apply_detail_map_to_blur in infer_stencil_layers_new.py).
@@ -168,7 +169,7 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
   return (
     <div className="mt-1">
       <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#999', textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: '10px', marginBottom: '3px' }}>
-        Detail / Smoothness Map
+        Detail Map
       </div>
       <div className="d-flex align-items-center gap-2 mb-1">
         <Form.Check type="switch" id="detail-map-visible"
