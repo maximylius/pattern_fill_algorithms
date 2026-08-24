@@ -1,5 +1,16 @@
 # Changelog
 
+**Warns before deleting a shape that other shapes (ShapeModule chains) depend on** -- "deleting
+will corrupt X shapes". A chain shape references its source shapes by id, recursively
+(`collectChainNodeLeafIds` in `shapeModule.ts`), but its built geometry is a one-time snapshot --
+deleting a referenced source shape breaks the chain's ability to ever be rebuilt again (reroll, a
+transform-handle drag, or a project reload), since the id it looks up won't exist anymore.
+`deleteShapes` (`P_Shapes.tsx`, the single choke point every delete path routes through) now scans
+for dependent module-chain shapes and, for a real user-initiated delete only (never during
+undo/redo replay), confirms via `window.confirm` naming them before proceeding. First concrete
+piece of the "warning widgets + settings to disable them" idea -- the "modify" half of the ask and
+the general settings menu are still open, noted in ROADMAP.
+
 **Renamed the brush tip's "rotation" to "angle" everywhere, fixing a real UI inconsistency** --
 "Rotation" is reserved for whole-shape/whole-layer transforms elsewhere in this app (bbox rotate
 handle, `ImageLayer.rotation`, SmartShapeForm's `rotation` param); "Angle" is what other drawing

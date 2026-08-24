@@ -1952,7 +1952,30 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
 
 
     const deleteShapes = (ids: ShapeId[], originType: OriginType = 'action') => {
+        // ROADMAP: "warning when the user deletes... a shape on which other shapes depend --
+        // 'deleting will corrupt X shapes'". A ShapeModule chain shape references its source
+        // shapes by id (ChainNodeData.shapes, recursively -- see collectChainNodeLeafIds' own
+        // doc comment) but its BUILT geometry is a one-time snapshot, not live-linked -- deleting
+        // a referenced source shape doesn't touch that snapshot, but breaks the chain's ability
+        // to ever be rebuilt again (reroll, a bbox-handle transform, or a project reload that
+        // re-resolves leaf shapes -- see sendSvgToBackend's own leafShapes-resolution comment):
+        // the id it looks up just won't exist anymore. Only gated on 'action' (a real, new
+        // user-initiated delete) -- undo/redo replays of an already-confirmed delete must never
+        // re-prompt or be blockable.
         if (originType === 'action') {
+            const targetSet = new Set(ids);
+            const dependents = Object.values(shapesRef.current).filter(rec =>
+                rec.origin?.type === 'module' && !targetSet.has(rec.id) &&
+                collectChainNodeLeafIds(rec.origin.chainNode).some(leafId => targetSet.has(leafId))
+            );
+            if (dependents.length > 0) {
+                const names = dependents.map(d => d.label || d.id).join(', ');
+                const proceed = window.confirm(
+                    `Deleting will corrupt ${dependents.length} shape${dependents.length > 1 ? 's' : ''} that depend${dependents.length > 1 ? '' : 's'} on this: ${names}.\n\n` +
+                    `They'll no longer be reconstructable the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project). Delete anyway?`
+                );
+                if (!proceed) return;
+            }
             cleanRedoStack();
         }
         if (ids.includes(hoveredShapeId as ShapeId)) setHoveredShapeId(-1);
