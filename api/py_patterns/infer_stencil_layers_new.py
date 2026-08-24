@@ -184,31 +184,33 @@ class PipelineConfig:
     detail_maps: Optional[Dict[str, np.ndarray]] = None
 
     # ROADMAP: "a slider for each parameter... three locations: default = neutral color, min =
-    # smooth color, max = detail color" -- per-parameter user-tunable endpoints, replacing the
-    # fixed exponential multiplier every parameter used before this. Optional dict keyed 'blur' /
-    # 'min_area' / 'simplify'. 'min_area' takes a `{'detail': v, 'neutral': v, 'smooth': v}`
-    # triple of MULTIPLIERS on the global min-area threshold; 'blur' takes only `{'detail': v,
-    # 'smooth': v}` (diameter multipliers -- blur's own neutral case is already independently
-    # adjustable via `boundary_smoothing_fraction`, not duplicated here). 'simplify' takes a
-    # `{'detail': v, 'neutral': v, 'smooth': v}` triple of ABSOLUTE tolerance-fraction values
-    # (NOT multipliers like the other two -- its safe default is legitimately 0, and "N times
-    # zero" can never express a nonzero smooth-extreme). All linearly interpolated between for
-    # in-between map values. A key absent from the dict (or the whole dict None) uses this
-    # module's own built-in defaults (see DEFAULT_DETAIL_PARAM_RANGES below), same as today's
-    # fixed values.
+    # smooth color, max = detail color" + "the default shall apply regardless" -- per-parameter
+    # user-tunable endpoints. Optional dict keyed 'blur' / 'min_area' / 'simplify'. ALL THREE take
+    # ABSOLUTE values (not multipliers of some other separately-configured field) -- 'min_area'
+    # and 'blur' each take a `{'detail': v, 'neutral': v, 'smooth': v}` triple in the SAME units
+    # as `min_region_area_fraction` / `boundary_smoothing_fraction` respectively (the frontend's
+    # "Default" slider handle directly IS that plain top-level field -- one value, one place, not
+    # a plain field plus a separate multiplier elsewhere); 'simplify' likewise takes an absolute
+    # `{'detail': v, 'neutral': v, 'smooth': v}` tolerance-fraction triple (it never had a
+    # separate top-level field to shadow, since its safe default is legitimately 0). All linearly
+    # interpolated between for in-between map values. A key absent from the dict (or the whole
+    # dict None) uses this module's own built-in defaults (see DEFAULT_DETAIL_PARAM_RANGES
+    # below), same as today's fixed values.
     detail_param_ranges: Optional[Dict[str, Dict[str, float]]] = None
 
 
-# Built-in defaults for `PipelineConfig.detail_param_ranges` -- exactly the fixed values this
-# module used before per-parameter ranges became user-tunable, so a request that never sets
-# `detail_param_ranges` (or a per-parameter map with no user-tuned range) behaves identically to
-# before this feature existed.
+# Built-in defaults for `PipelineConfig.detail_param_ranges`. ALL THREE parameters use ABSOLUTE
+# values now (not multipliers of some separately-configured baseline) -- 'blur'/'min_area'
+# switched off the earlier multiplier scheme for the same reason 'simplify' always used absolute
+# values: the frontend's "Default" slider handle IS the plain value applied with no detail map at
+# all (`boundary_smoothing_fraction` / `min_region_area_fraction` directly), so there is exactly
+# ONE place per parameter, not a plain field plus a separate multiplier-of-that-field elsewhere.
+# These defaults are numerically equivalent to the old fixed factors (0.12/1/4.5 for blur,
+# 2^-4/1/2^4 for min_area) applied to each parameter's own pre-existing global default, so a
+# request that never sets `detail_param_ranges` still behaves identically to before.
 DEFAULT_DETAIL_PARAM_RANGES: Dict[str, Dict[str, float]] = {
-    'blur': {'detail': 0.12, 'smooth': 4.5},
-    'min_area': {'detail': 2.0 ** (-4.0), 'neutral': 1.0, 'smooth': 2.0 ** 4.0},
-    # Absolute tolerance-fraction values (of image diagonal), NOT multipliers like blur/min_area
-    # -- unlike those two, simplify's safe default is legitimately 0, and "N times zero" can't
-    # express a nonzero smooth-extreme, so this parameter uses direct values throughout.
+    'blur': {'detail': 0.0015 * 0.12, 'neutral': 0.0015, 'smooth': 0.0015 * 4.5},
+    'min_area': {'detail': 0.00002 * (2.0 ** -4.0), 'neutral': 0.00002, 'smooth': 0.00002 * (2.0 ** 4.0)},
     'simplify': {'detail': 0.0, 'neutral': 0.0, 'smooth': 0.0045},
 }
 
@@ -492,7 +494,7 @@ def preprocess_image(
     blur_map = config.detail_maps.get('blur') if config.detail_maps is not None else None
     if blur_map is not None:
         smoothed_lab = _apply_detail_map_to_blur(
-            lab, smoothed_lab, blur_map, diameter, sigma_color, sigma_space, config,
+            lab, smoothed_lab, blur_map, sigma_color, sigma_space, config,
         )
 
     smoothed_bgr = cv2.cvtColor(
@@ -523,7 +525,6 @@ def _apply_detail_map_to_blur(
     lab: np.ndarray,
     normal_smoothed_lab: np.ndarray,
     detail_map: np.ndarray,
-    base_diameter: int,
     sigma_color: float,
     sigma_space: float,
     config: PipelineConfig,
@@ -535,16 +536,23 @@ def _apply_detail_map_to_blur(
     midpoint, so an unpainted (or all-neutral) map reproduces today's single-blur output exactly
     everywhere the map doesn't actually deviate from 128 -- this is a piecewise-linear blend
     across 3 fixed blur levels (light/normal/heavy) approximating a truly per-pixel-variable
-    diameter, which cv2.bilateralFilter has no native support for."""
+    diameter, which cv2.bilateralFilter has no native support for.
+
+    `rng['neutral']` is NOT independently applied here -- `normal_smoothed_lab` was already
+    computed by the caller from `config.boundary_smoothing_fraction` directly, and the frontend
+    keeps those two values in sync (the same "Default" slider handle drives both), so recomputing
+    a second neutral pass from `rng['neutral']` here would be redundant work for the same result.
+    ROADMAP: "the default shall apply regardless" -- `detail`/`smooth` are ABSOLUTE smoothing-
+    fraction values now (not multipliers of the base diameter, which is what caused blur to be
+    the one parameter with no meaningful independent "Default" handle before this)."""
     h, w = lab.shape[:2]
     t = _resize_detail_map_unit(detail_map, h, w)  # 0..1, 0.5 = neutral
 
-    # ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color,
-    # max = detail color" -- user-tunable diameter multipliers (defaults 0.12/4.5, same values
-    # this used before the range became configurable).
     rng = _get_param_range(config, 'blur')
-    light_diameter = max(3, int(round(base_diameter * rng['detail'])) | 1)
-    heavy_diameter = max(3, int(round(base_diameter * rng['smooth'])) | 1)
+    light_radius = relative_to_pixels(rng['detail'], h, w, minimum=1)
+    heavy_radius = relative_to_pixels(rng['smooth'], h, w, minimum=1)
+    light_diameter = max(3, 2 * light_radius + 1)
+    heavy_diameter = max(3, 2 * heavy_radius + 1)
     light_lab = cv2.bilateralFilter(lab, d=light_diameter, sigmaColor=sigma_color, sigmaSpace=sigma_space)
     heavy_lab = cv2.bilateralFilter(lab, d=heavy_diameter, sigmaColor=sigma_color, sigmaSpace=max(sigma_space, float(heavy_diameter)))
 
@@ -1646,13 +1654,15 @@ def extract_regions(
                 # from pixel noise (neutral is exactly 128, see `_resize_detail_map_unit`), so
                 # there's no accidental-single-pixel case to guard against.
                 local_t = float(np.min(detail_map_unit[region_mask]))
-                # ROADMAP: "a slider for each parameter... default = neutral color, min = smooth
-                # color, max = detail color" -- min_area's range is a MULTIPLIER on the global
-                # min_area (defaults 1/16x at full detail, 1x at neutral, 16x at full smooth,
-                # matching the fixed exponential this used before the range became configurable).
-                local_min_area = min_area * float(_interpolate_param_range(
+                # ROADMAP: "the default shall apply regardless" -- min_area's range holds
+                # ABSOLUTE area-fraction values now (not multipliers of the global min_area,
+                # which is what made a real independent "Default" handle awkward before this:
+                # the frontend's Default handle IS `config.min_region_area_fraction` directly,
+                # single source of truth, not a separate value multiplied by another).
+                local_fraction = float(_interpolate_param_range(
                     np.array(local_t), _get_param_range(config, 'min_area'),
                 ))
+                local_min_area = area_fraction_to_pixels(local_fraction, h, w)
 
             confidence = calculate_region_confidence(
                 region_mask,

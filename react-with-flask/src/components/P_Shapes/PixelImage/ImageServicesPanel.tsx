@@ -160,7 +160,7 @@ function buildDetailParamRangesPayload(
   if (maps.blur) ranges.blur = { detail: layer.detailMapRanges.blur.detail, smooth: layer.detailMapRanges.blur.smooth };
   if (maps.min_area) {
     const r = layer.detailMapRanges.minArea;
-    ranges.min_area = { detail: r.detail, neutral: r.neutral ?? 1, smooth: r.smooth };
+    ranges.min_area = { detail: r.detail, neutral: r.neutral ?? 0.00002, smooth: r.smooth };
   }
   if (maps.simplify) {
     const r = layer.detailMapRanges.simplify;
@@ -205,11 +205,6 @@ export default function ImageServicesPanel({
   const [stencilError, setStencilError] = useState<string | null>(null);
   const [stencilInfo, setStencilInfo] = useState<{ total_layers: number; polygons: number } | null>(null);
   const [stencilNumColors, setStencilNumColors] = useState(4);
-  // Expressed as % of the image's total pixel count (postponed-roadmap ask, picked up) rather
-  // than a raw pixel count, which meant nothing without knowing the image's resolution -- 0.1%
-  // default, +/-0.05% step. Converted to the raw min_area_pixels the backend actually wants right
-  // before the request fires.
-  const [stencilMinAreaPercent, setStencilMinAreaPercent] = useState(0.1);
   const [stencilMode, setStencilMode] = useState<'overlap' | 'jigsaw'>('overlap');
   // Optional explicit target colors for stencil K-means (Priority 4 roadmap ask: "what about
   // defining not only the number of layers but the colors that each layer shall take"). Empty
@@ -227,16 +222,14 @@ export default function ImageServicesPanel({
   // real consumer.
   const [detailMapOpen, setDetailMapOpen] = useState(true);
   const [maxDimension, setMaxDimension] = useState<number | null>(null);
-  // Promoted out of "Advanced settings" (ROADMAP: "the sliders should not be hidden under detail
-  // map tabs but visible up top... i wonder why Min area looks different in the detail map than
-  // in the tab above") -- this IS the plain value used when this layer has no blur detail map at
-  // all, shown right next to its own min/default/max effect-range slider below, rather than
-  // living in a separate section in different units. Real number now (was nullable/omit-if-null)
-  // since it's a primary control, not a buried override -- always sent.
-  const [boundarySmoothingFraction, setBoundarySmoothingFraction] = useState(0.15);
-  const [smoothBoundaries, setSmoothBoundaries] = useState<boolean | null>(null);
-  const [tinyRegionAreaFraction, setTinyRegionAreaFraction] = useState<number | null>(null);
-  const [maxAutoRepairGapFraction, setMaxAutoRepairGapFraction] = useState<number | null>(null);
+  // ROADMAP: "Tiny region % and Max auto-repair % ... currently have zero observable effect ...
+  // Remove them from the UI" -- confirmed by tracing both: tiny_region_area_fraction only feeds
+  // classify_small_regions' `small_region_analysis` diagnostic, and max_auto_repair_gap_fraction
+  // only controls whether a repaired gap is ADDITIONALLY logged into a `remaining_large_gaps`
+  // diagnostic (repair itself is unconditional) -- neither diagnostic is read anywhere in this
+  // frontend. Removed the controls; the backend fields stay at their own defaults, unreachable.
+  // "Smooth boundaries" (the on/off toggle for the whole blur stage) removed too -- redundant now
+  // that Smoothing %'s Default handle can already be set arbitrarily low.
   const [finalCoverageToleranceFraction, setFinalCoverageToleranceFraction] = useState<number | null>(null);
   const [requireFullCoverage, setRequireFullCoverage] = useState<boolean | null>(null);
   // Segmentation constraints ("keep separate" / "group together") -- see ConstraintGroup's own
@@ -458,7 +451,11 @@ export default function ImageServicesPanel({
     setStencilError(null);
     try {
       const totalPixels = selectedLayer.pixels ? selectedLayer.pixels.width * selectedLayer.pixels.height : 0;
-      const minAreaPixels = totalPixels > 0 ? (stencilMinAreaPercent / 100) * totalPixels : 150;
+      // ROADMAP: "the default shall apply regardless" -- Min Area's plain/no-map value now comes
+      // directly from the same slider's Default handle, single source of truth (no more separate
+      // "Min area % (no map)" field).
+      const minAreaFraction = selectedLayer.detailMapRanges.minArea.neutral ?? 0.00002;
+      const minAreaPixels = totalPixels > 0 ? minAreaFraction * totalPixels : 150;
       const detailMaps = buildDetailMapsPayload(selectedLayer);
       const res = await fetch('/api/image/infer-stencil-layers', {
         method: 'POST',
@@ -485,10 +482,7 @@ export default function ImageServicesPanel({
           // server-side semantics.
           detail_param_ranges: buildDetailParamRangesPayload(selectedLayer, detailMaps),
           ...(maxDimension !== null ? { max_dimension: maxDimension } : {}),
-          boundary_smoothing_fraction: boundarySmoothingFraction / 100,
-          ...(smoothBoundaries !== null ? { smooth_boundaries: smoothBoundaries } : {}),
-          ...(tinyRegionAreaFraction !== null ? { tiny_region_area_fraction: tinyRegionAreaFraction } : {}),
-          ...(maxAutoRepairGapFraction !== null ? { max_auto_repair_gap_fraction: maxAutoRepairGapFraction } : {}),
+          boundary_smoothing_fraction: selectedLayer.detailMapRanges.blur.neutral ?? 0.0015,
           ...(finalCoverageToleranceFraction !== null ? { final_coverage_tolerance_fraction: finalCoverageToleranceFraction } : {}),
           ...(requireFullCoverage !== null ? { require_full_coverage: requireFullCoverage } : {}),
         }),
@@ -638,93 +632,80 @@ export default function ImageServicesPanel({
       {activeService === 'stencil' && (
         <>
           {/* ROADMAP: "the sliders should not be hidden under detail map tabs but visible up
-              top" -- Min Area / Blur / Simplify each get their plain "no map" value AND their
-              min/default/max effect-range slider right here, always visible, instead of split
-              between this tab (a single field) and Detail Map's own sub-tabs (a differently-
-              unitted range editor) -- that split is what made "Min area looks different in the
-              detail map than in the tab above" true in the first place. */}
+              top" + "the default shall apply regardless, and thus [the separate 'no map' field]
+              can be removed" -- one slider per parameter, always visible, and each slider's
+              Default handle IS the value used with no detail map at all (single source of truth,
+              no separate field anywhere else -- that split was what made "Min area looks
+              different in the detail map than in the tab above" true in the first place). */}
           {selectedLayer && (
             <div className="mb-2" style={{ borderBottom: '1px solid #eee', paddingBottom: '6px' }}>
               <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#666', marginBottom: 4 }}>
                 Detail Parameters
               </div>
 
-              <div className="d-flex align-items-center gap-1 mb-1">
-                <span style={{ fontSize: '0.62rem', color: '#666', width: '6.5rem', flexShrink: 0 }}>Min area % (no map)</span>
-                <Form.Control size="sm" type="number" min={0} max={100} step={0.05}
-                  value={stencilMinAreaPercent}
-                  onChange={e => setStencilMinAreaPercent(Math.max(0, Number(e.target.value) || 0))}
-                  style={{ fontSize: '0.62rem' }} />
-                {areaFractionToPxLabel(stencilMinAreaPercent / 100, selectedLayer) && (
-                  <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
-                    {areaFractionToPxLabel(stencilMinAreaPercent / 100, selectedLayer)}
-                  </span>
-                )}
-              </div>
-              <MinDefaultMaxSlider label="Min-Area Multiplier (applies once a Min Area map is painted)"
-                unit="×" min={0.01} max={50} step={0.01}
-                detail={selectedLayer.detailMapRanges.minArea.detail}
-                default={selectedLayer.detailMapRanges.minArea.neutral ?? 1}
-                smooth={selectedLayer.detailMapRanges.minArea.smooth}
+              <MinDefaultMaxSlider label="Min Area %"
+                unit="%" min={0} max={5} step={0.01}
+                detail={selectedLayer.detailMapRanges.minArea.detail * 100}
+                default={(selectedLayer.detailMapRanges.minArea.neutral ?? 0.00002) * 100}
+                smooth={selectedLayer.detailMapRanges.minArea.smooth * 100}
                 onChange={patch => onUpdateLayerProps(selectedLayer.id, {
                   detailMapRanges: {
                     ...selectedLayer.detailMapRanges,
                     minArea: {
                       ...selectedLayer.detailMapRanges.minArea,
-                      ...(patch.detail !== undefined ? { detail: patch.detail } : {}),
-                      ...(patch.default !== undefined ? { neutral: patch.default } : {}),
-                      ...(patch.smooth !== undefined ? { smooth: patch.smooth } : {}),
+                      ...(patch.detail !== undefined ? { detail: patch.detail / 100 } : {}),
+                      ...(patch.default !== undefined ? { neutral: patch.default / 100 } : {}),
+                      ...(patch.smooth !== undefined ? { smooth: patch.smooth / 100 } : {}),
                     },
                   },
                 })} />
+              {areaFractionToPxLabel((selectedLayer.detailMapRanges.minArea.neutral ?? 0.00002), selectedLayer) && (
+                <div style={{ fontSize: '0.58rem', color: '#999', marginTop: -6, marginBottom: 6 }}>
+                  Default ≈ {areaFractionToPxLabel(selectedLayer.detailMapRanges.minArea.neutral ?? 0.00002, selectedLayer)}
+                </div>
+              )}
 
-              <div className="d-flex align-items-center gap-1 mb-1 mt-2">
-                <span style={{ fontSize: '0.62rem', color: '#666', width: '6.5rem', flexShrink: 0 }}>Smoothing % (no map)</span>
-                <Form.Control size="sm" type="number" min={0} step={0.01}
-                  value={boundarySmoothingFraction}
-                  onChange={e => setBoundarySmoothingFraction(Math.max(0, Number(e.target.value) || 0))}
-                  style={{ fontSize: '0.62rem' }} />
-                {distanceFractionToPxLabel(boundarySmoothingFraction / 100, selectedLayer) && (
-                  <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
-                    {distanceFractionToPxLabel(boundarySmoothingFraction / 100, selectedLayer)}
-                  </span>
-                )}
-              </div>
-              <MinDefaultMaxSlider label="Blur Multiplier (applies once a Blur map is painted)"
-                unit="×" min={0.01} max={10} step={0.01}
-                detail={selectedLayer.detailMapRanges.blur.detail}
-                default={1}
-                smooth={selectedLayer.detailMapRanges.blur.smooth}
-                showDefaultHandle={false}
+              <MinDefaultMaxSlider label="Smoothing %"
+                unit="%" min={0} max={1} step={0.005}
+                detail={selectedLayer.detailMapRanges.blur.detail * 100}
+                default={(selectedLayer.detailMapRanges.blur.neutral ?? 0.0015) * 100}
+                smooth={selectedLayer.detailMapRanges.blur.smooth * 100}
                 onChange={patch => onUpdateLayerProps(selectedLayer.id, {
                   detailMapRanges: {
                     ...selectedLayer.detailMapRanges,
                     blur: {
                       ...selectedLayer.detailMapRanges.blur,
-                      ...(patch.detail !== undefined ? { detail: patch.detail } : {}),
-                      ...(patch.smooth !== undefined ? { smooth: patch.smooth } : {}),
+                      ...(patch.detail !== undefined ? { detail: patch.detail / 100 } : {}),
+                      ...(patch.default !== undefined ? { neutral: patch.default / 100 } : {}),
+                      ...(patch.smooth !== undefined ? { smooth: patch.smooth / 100 } : {}),
                     },
                   },
                 })} />
+              {distanceFractionToPxLabel((selectedLayer.detailMapRanges.blur.neutral ?? 0.0015), selectedLayer) && (
+                <div style={{ fontSize: '0.58rem', color: '#999', marginTop: -6, marginBottom: 6 }}>
+                  Default ≈ {distanceFractionToPxLabel(selectedLayer.detailMapRanges.blur.neutral ?? 0.0015, selectedLayer)}
+                </div>
+              )}
 
-              <div className="mt-2">
-                <MinDefaultMaxSlider label="Simplify Tolerance % (only active once a Simplify map is painted -- no always-on baseline)"
-                  unit="%" min={0} max={2} step={0.01}
-                  detail={selectedLayer.detailMapRanges.simplify.detail * 100}
-                  default={(selectedLayer.detailMapRanges.simplify.neutral ?? 0) * 100}
-                  smooth={selectedLayer.detailMapRanges.simplify.smooth * 100}
-                  onChange={patch => onUpdateLayerProps(selectedLayer.id, {
-                    detailMapRanges: {
-                      ...selectedLayer.detailMapRanges,
-                      simplify: {
-                        ...selectedLayer.detailMapRanges.simplify,
-                        ...(patch.detail !== undefined ? { detail: patch.detail / 100 } : {}),
-                        ...(patch.default !== undefined ? { neutral: patch.default / 100 } : {}),
-                        ...(patch.smooth !== undefined ? { smooth: patch.smooth / 100 } : {}),
-                      },
+              {/* Simplify has no plain "no map" baseline to unify with -- its Default is 0
+                  (matching the disabled-stage-equivalent safe non-op) either way, so it doesn't
+                  matter that it only takes effect once a Simplify map exists. */}
+              <MinDefaultMaxSlider label="Simplify Tolerance %"
+                unit="%" min={0} max={2} step={0.01}
+                detail={selectedLayer.detailMapRanges.simplify.detail * 100}
+                default={(selectedLayer.detailMapRanges.simplify.neutral ?? 0) * 100}
+                smooth={selectedLayer.detailMapRanges.simplify.smooth * 100}
+                onChange={patch => onUpdateLayerProps(selectedLayer.id, {
+                  detailMapRanges: {
+                    ...selectedLayer.detailMapRanges,
+                    simplify: {
+                      ...selectedLayer.detailMapRanges.simplify,
+                      ...(patch.detail !== undefined ? { detail: patch.detail / 100 } : {}),
+                      ...(patch.default !== undefined ? { neutral: patch.default / 100 } : {}),
+                      ...(patch.smooth !== undefined ? { smooth: patch.smooth / 100 } : {}),
                     },
-                  })} />
-              </div>
+                  },
+                })} />
             </div>
           )}
 
@@ -755,40 +736,10 @@ export default function ImageServicesPanel({
                     onChange={e => setMaxDimension(e.target.value === '' ? null : Number(e.target.value))}
                     style={{ fontSize: '0.62rem' }} />
                 </div>
-                <div className="d-flex align-items-center gap-1 mb-1">
-                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Tiny region %</span>
-                  <Form.Control size="sm" type="number" min={0} step={0.001}
-                    placeholder="0.005 (default)"
-                    value={tinyRegionAreaFraction !== null ? tinyRegionAreaFraction * 100 : ''}
-                    onChange={e => setTinyRegionAreaFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
-                    style={{ fontSize: '0.62rem' }} />
-                  {areaFractionToPxLabel((tinyRegionAreaFraction ?? 0.00005), selectedLayer) && (
-                    <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
-                      {areaFractionToPxLabel(tinyRegionAreaFraction ?? 0.00005, selectedLayer)}
-                    </span>
-                  )}
-                </div>
-                <Form.Check type="checkbox" id="stencil-smooth-boundaries" className="mb-1"
-                  label={<span style={{ fontSize: '0.62rem', color: '#666' }}>Smooth boundaries (Blur's Default % lives with its slider above, not here)</span>}
-                  checked={smoothBoundaries ?? true}
-                  onChange={e => setSmoothBoundaries(e.target.checked)} />
                 <Form.Check type="checkbox" id="stencil-require-full-coverage" className="mb-1"
                   label={<span style={{ fontSize: '0.62rem', color: '#666' }}>Require full coverage (error instead of silent gaps)</span>}
                   checked={requireFullCoverage ?? true}
                   onChange={e => setRequireFullCoverage(e.target.checked)} />
-                <div className="d-flex align-items-center gap-1 mb-1">
-                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Max auto-repair %</span>
-                  <Form.Control size="sm" type="number" min={0} step={0.01}
-                    placeholder="0.2 (default)"
-                    value={maxAutoRepairGapFraction !== null ? maxAutoRepairGapFraction * 100 : ''}
-                    onChange={e => setMaxAutoRepairGapFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
-                    style={{ fontSize: '0.62rem' }} />
-                  {areaFractionToPxLabel(maxAutoRepairGapFraction ?? 0.002, selectedLayer) && (
-                    <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
-                      {areaFractionToPxLabel(maxAutoRepairGapFraction ?? 0.002, selectedLayer)}
-                    </span>
-                  )}
-                </div>
                 <div className="d-flex align-items-center gap-1 mb-1">
                   <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Coverage tolerance %</span>
                   <Form.Control size="sm" type="number" min={0} step={0.1}

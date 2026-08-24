@@ -58,8 +58,11 @@ export interface ImageLayer {
 
 export interface DetailMapRange {
   detail: number;
-  /** Absent for blur -- its neutral case is already independently adjustable via the existing
-   *  global "Advanced settings" boundary_smoothing_fraction, not duplicated here. */
+  /** ROADMAP: "the default shall apply regardless" -- this IS the plain value sent to the
+   *  backend (`min_region_area_fraction`/`boundary_smoothing_fraction`/a tolerance fraction)
+   *  when this layer has no detail map at all for this parameter, single source of truth (no
+   *  separate "no map" field anywhere else). Optional only for backward compatibility with any
+   *  already-serialized layer state that predates this field. */
   neutral?: number;
   smooth: number;
 }
@@ -71,12 +74,15 @@ export interface DetailMapRanges {
 }
 
 /** Mirrors `DEFAULT_DETAIL_PARAM_RANGES` in infer_stencil_layers_new.py -- keep in sync if the
- *  backend defaults ever change. */
+ *  backend defaults ever change. ROADMAP: "the default shall apply regardless" -- these are all
+ *  ABSOLUTE values now (same units as `boundary_smoothing_fraction`/`min_region_area_fraction`/
+ *  a tolerance fraction respectively), not multipliers of some other separately-configured
+ *  field -- the `neutral` value IS what's sent as that field, single source of truth. */
 export function makeDefaultDetailMapRanges(): DetailMapRanges {
   return {
-    blur: { detail: 0.12, smooth: 4.5 },
-    minArea: { detail: 2 ** -4, neutral: 1, smooth: 2 ** 4 },
-    simplify: { detail: 0, neutral: 0, smooth: 3 },
+    blur: { detail: 0.0015 * 0.12, neutral: 0.0015, smooth: 0.0015 * 4.5 },
+    minArea: { detail: 0.00002 * (2 ** -4), neutral: 0.00002, smooth: 0.00002 * (2 ** 4) },
+    simplify: { detail: 0, neutral: 0, smooth: 0.0045 },
   };
 }
 

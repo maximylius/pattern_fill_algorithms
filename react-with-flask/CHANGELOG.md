@@ -1,5 +1,29 @@
 # Changelog
 
+**Unified each detail-map parameter's "Default" handle with its plain no-map value, and removed
+two Advanced-settings fields that turned out to do nothing observable** -- "the default shall
+apply regardless, and thus [the separate 'no map' field] can be removed... same for Smoothing %",
+plus tracing "what does Tiny region %/Max auto-repair %/Coverage tolerance % actually do?" through
+to their real effect.
+- Backend: `blur` and `min_area` in `PipelineConfig.detail_param_ranges` switched from
+  multipliers-of-a-separate-field to ABSOLUTE values in the same units as
+  `boundary_smoothing_fraction`/`min_region_area_fraction` (matching `simplify`, which always had
+  to use absolute values since its safe default is 0). `_apply_detail_map_to_blur` now computes
+  its light/heavy bilateral-filter diameters directly from their own absolute fraction; `min_area`
+  interpolates directly to a pixel threshold via `area_fraction_to_pixels`.
+- Frontend: the separate "Min area % (no map)" and "Smoothing % (no map)" fields are gone -- each
+  parameter's `MinDefaultMaxSlider` Default handle IS the value sent when no detail map exists for
+  that parameter, single source of truth. The "Smooth boundaries" on/off toggle was removed too
+  (redundant once Smoothing %'s Default can be set arbitrarily low).
+- Traced three Advanced-settings fields to their actual effect: "Tiny region %" only feeds a
+  `small_region_analysis` diagnostic the frontend never displays; "Max auto-repair %" only
+  controls whether an already-unconditionally-repaired gap gets additionally logged to a
+  `remaining_large_gaps` diagnostic, also never displayed -- both **removed from the UI** as dead
+  controls. "Coverage tolerance %" genuinely gates whether extraction raises an error and was kept.
+- Verified: `tsc --noEmit` clean; backend import clean; an all-neutral `detail_maps` still
+  reproduces baseline output exactly; live via Playwright confirming the redundant fields are
+  gone and the three unified sliders render correctly.
+
 **Reworked the per-parameter effect-range sliders to be always-visible 3-handle controls, not
 hidden in Detail Map tabs -- plus a broader Extract Stencil panel reorganization** -- your
 corrections after the initial tabbed version: "the sliders should not be hidden under detail map
