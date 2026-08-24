@@ -7,6 +7,7 @@ import { Col } from 'react-bootstrap';
 import { CgSmartphoneChip } from 'react-icons/cg';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from './components/P_Shapes/SmartShape/SmartShapeForm';
 import { useCloseOnOutsideClick } from './hooks/useCloseOnOutsideClick';
+import { useShapesDerivedData } from './hooks/useShapesDerivedData';
 import { prepareArgsForApi } from './parameterHelpers';
 import { collectChainNodeLeafIds, chainNodeToShapeModule } from './shapeModule';
 import CombinationPanel, { type CombinationOp } from './components/P_Shapes/VectorShape/CombinationPanel';
@@ -16,7 +17,7 @@ import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeEle
 import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
 import BrushTipPreviewOverlay from './components/P_Shapes/VectorShape/BrushTipPreviewOverlay';
-import CreatePatternPanel, { type ShapeLayerOption, type ImageLayerOption } from './components/P_Shapes/LatticePattern/CreatePatternPanel';
+import CreatePatternPanel from './components/P_Shapes/LatticePattern/CreatePatternPanel';
 import ShapeToolbar, { DUMB_SHAPE_KINDS } from './components/P_Shapes/Toolbar/ShapeToolbar';
 import TextToolPanel from './components/P_Shapes/VectorShape/TextToolPanel';
 import ShapeFooter from './components/P_Shapes/Toolbar/ShapeFooter';
@@ -2531,79 +2532,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     }, [skewPivot, selectedShapeIds, shapes]);
     useEffect(() => { resolvedSkewPivotRef.current = resolvedSkewPivot; }, [resolvedSkewPivot]);
 
-    /** All shapes across every shapes-layer, not just the currently-active one. CreatePatternPanel
-     *  (lattice/face-element pickers) and ChainModulesPanel reference shapes by id regardless of
-     *  which layer happens to be active for drawing — scoping shapeEntries/shapesDataForPattern to
-     *  just `shapes` (the active layer only) meant switching to ANY other layer (a fresh empty
-     *  shapes layer, an image layer, ...) made those panels silently look like the project had zero
-     *  shapes. Confirmed via Playwright: adding a new empty shapes layer collapsed the Lattice
-     *  dropdown to just "Background Lattice" and permanently disabled the Create Pattern button,
-     *  with zero indication why — this is almost certainly what "still can't create a pattern,
-     *  button stays disabled" was hitting. */
-    const allShapesAcrossLayers = useMemo(
-        () => Object.values(shapesPerLayer).flatMap(d => Object.values(d)),
-        [shapesPerLayer]
-    );
-
-    /** How many shapes each shapes layer holds -- shown in UnifiedLayersPanel next to inactive
-     *  shapes layers (roadmap ask: "when not active the shapes layer shall inform how many
-     *  shapes it has"). `shapesPerLayer` only has entries for layers with >=1 shape ever added,
-     *  so this is just its own per-layer object sizes, not derived from `uniLayers`. */
-    const shapeCountByLayerId = useMemo(
-        () => Object.fromEntries(Object.entries(shapesPerLayer).map(([id, dict]) => [id, Object.keys(dict).length])),
-        [shapesPerLayer]
-    );
-
-    /** {id, label} pairs for CreatePatternPanel dropdowns */
-    const shapeEntries = useMemo(
-        () => allShapesAcrossLayers.map(s => ({ id: s.id, label: s.label ?? s.id })),
-        [allShapesAcrossLayers]
-    );
-
-    /** Shapes layers for CreatePatternPanel output_layers dropdown */
-    const shapesLayerOptions = useMemo<ShapeLayerOption[]>(
-        () => uniLayers
-            .filter(l => l.kind === 'shapes')
-            .map(l => ({ id: l.id, name: l.name, color: (l as import('./components/P_Shapes/LayerList/useUnifiedLayers').ShapesLayerMeta).color })),
-        [uniLayers]
-    );
-
-    /** Image layers (with pixel data) for CreatePatternPanel fit_colors selector */
-    const imageLayerOptions = useMemo<ImageLayerOption[]>(
-        () => uniLayers
-            .filter((l): l is ImageLayerEntry => l.kind === 'image' && l.pixels != null)
-            .map(l => ({
-                id: l.id,
-                name: l.name,
-                svgX: l.svgX,
-                svgY: l.svgY,
-                svgW: l.svgW,
-                svgH: l.svgH,
-                imgW: l.pixels!.width,
-                imgH: l.pixels!.height,
-                dataUrl: l.dataUrl,
-            })),
-        [uniLayers]
-    );
-
-    /** Reduced shape data keyed by ID: origin params for smart/module, geom rings for simple */
-    const shapesDataForPattern = useMemo(
-        () => allShapesAcrossLayers.reduce((acc, s) => {
-            if (s.origin?.type === 'smart' || s.origin?.type === 'module') {
-                acc[s.id] = { id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass, origin: s.origin };
-            } else {
-                const geom = s.shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]) as unknown as number[][][];
-                acc[s.id] = { id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass, geom };
-            }
-            return acc;
-        }, {} as Record<string, import('./components/P_Shapes/LatticePattern/CreatePatternPanel').PatternShapeEntry>),
-        [allShapesAcrossLayers]
-    );
-
-    const loadedShapeEntries = useMemo(
-        () => allShapesAcrossLayers.map(s => ({ id: s.id, label: s.label ?? s.id, shapeClass: s.shapeClass })),
-        [allShapesAcrossLayers]
-    );
+    // ROADMAP: ongoing "P_Shapes can shrink again" -- these 7 derived-data selectors moved to
+    // useShapesDerivedData.ts (shared hooks/, since they're consumed by three different category
+    // folders: LatticePattern's CreatePatternPanel, ChainModule's ChainModulesPanel, and
+    // LayerList's UnifiedLayersPanel).
+    const {
+        allShapesAcrossLayers, shapeCountByLayerId, shapeEntries, shapesLayerOptions,
+        imageLayerOptions, shapesDataForPattern, loadedShapeEntries,
+    } = useShapesDerivedData(shapesPerLayer, uniLayers);
 
     // shapes is already scoped to the active layer — no filter needed
     const activeLayerShapes = shapes;
