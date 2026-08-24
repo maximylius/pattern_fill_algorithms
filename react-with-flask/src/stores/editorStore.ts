@@ -62,6 +62,17 @@ interface ViewSlice {
     setZoom: (zoom: number | ((prev: number) => number)) => void;
     setViewBoxCenter: (center: Point | ((prev: Point) => Point)) => void;
     setIsPanning: (panning: boolean) => void;
+    /** ROADMAP: Detail Map painted directly on the main canvas (over the real image), not a side
+     *  preview -- while true, panning (usePanZoom.ts) and image-layer drag/resize (SvgImageLayers.tsx)
+     *  are disabled so a paint stroke can't accidentally move/pan the canvas. Store-backed (not
+     *  local state) since it's read by 3 unrelated consumers (the panel, the paint overlay,
+     *  usePanZoom/SvgImageLayers), the textbook "reach for Zustand" case. */
+    isPaintingDetailMap: boolean;
+    setIsPaintingDetailMap: (v: boolean) => void;
+    /** Brush settings shared between DetailMapPanel.tsx's controls and DetailMapCanvasOverlay.tsx's
+     *  actual paint logic -- same cross-component-state reasoning as isPaintingDetailMap above. */
+    detailMapBrush: { size: number; shape: 'circle' | 'square'; fade: number; intensity: number; direction: 'detail' | 'smooth' };
+    setDetailMapBrush: (patch: Partial<ViewSlice['detailMapBrush']>) => void;
 }
 
 interface ToolSlice {
@@ -155,6 +166,10 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     zoom: 4,
     viewBoxCenter: { x: 0, y: 0 },
     isPanning: false,
+    isPaintingDetailMap: false,
+    setIsPaintingDetailMap: (v) => set({ isPaintingDetailMap: v }),
+    detailMapBrush: { size: 60, shape: 'circle', fade: 0.6, intensity: 0.5, direction: 'smooth' },
+    setDetailMapBrush: (patch) => set((state) => ({ detailMapBrush: { ...state.detailMapBrush, ...patch } })),
     setZoom: (zoom) => set((state) => ({
         zoom: typeof zoom === 'function' ? zoom(state.zoom) : zoom,
     })),

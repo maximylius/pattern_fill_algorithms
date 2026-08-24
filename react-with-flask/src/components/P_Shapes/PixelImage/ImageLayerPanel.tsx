@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import type { ImageLayer } from './useImageLayers';
-import DetailMapPanel from './DetailMapPanel';
 
 /** "Image" tab of the image-layer editor (ROADMAP: image layer reorganized to mirror the shape
  * editor's task-bar-left/tabbed-panels-right layout). Holds the load-image + placement controls
@@ -193,8 +192,6 @@ export default function ImageLayerPanel({
               </Button>
             </>
           )}
-
-          <DetailMapPanel selectedLayer={selectedLayer} onUpdateLayerProps={onUpdateLayerProps} />
 
           {/* ROADMAP 1.1 -- one combined Save-As control (name + type), at the bottom of this tab
               rather than split across the layers-panel row's quick PNG/JPG buttons (those stay,

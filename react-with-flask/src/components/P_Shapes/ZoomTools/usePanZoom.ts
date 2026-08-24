@@ -41,7 +41,10 @@ export function usePanZoom(drawingAreaRef: RefObject<HTMLDivElement | null>, dra
             if (e.target instanceof Element && e.target.tagName === 'circle' && e.target.parentElement?.classList.contains('shape-points')) return;
             const isMiddleButton = e.button === 1;
             const shouldPan = isMiddleButton || shapeType === 'pan';
-            if (!shouldPan) return;
+            // ROADMAP: Detail Map painted directly on the main canvas -- panning must stay off
+            // while actively painting, or a stray middle-click/Pan-tool drag mid-stroke would
+            // yank the canvas out from under the brush.
+            if (!shouldPan || useEditorStore.getState().isPaintingDetailMap) return;
             e.preventDefault();
             setIsPanning(true);
             panStartRef.current = { x: e.clientX, y: e.clientY };

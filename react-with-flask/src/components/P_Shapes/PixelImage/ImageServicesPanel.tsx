@@ -3,6 +3,7 @@ import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaTrash } from 'react-icons/fa';
 import { uid, type ImageLayer } from './useImageLayers';
 import DetectPatternAdjustModal from './DetectPatternAdjustModal';
+import DetailMapPanel from './DetailMapPanel';
 import type { FaceElementShapeEntry, FaceElementShapeData } from '../LatticePattern/LatticeElementForm';
 
 const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'gray', 'hot', 'cool', 'RdYlGn'];
@@ -60,6 +61,9 @@ export const NEW_LAYER_SENTINEL = '__new__';
 interface Props {
   selectedLayer: ImageLayer | null;
   onAddColorScoreLayer: (b64Image: string) => void;
+  /** Detail Map (ROADMAP) lives here, in Extract Stencil's own sub-tab, since it's the only
+   *  consumer -- not in the generic Image Layer panel it started in. */
+  onUpdateLayerProps: (id: string, props: Partial<ImageLayer>) => void;
   /** Existing SHAPES layers (not image layers) to offer in the "Insert into" target-layer picker,
    * shared by both Extract Stencil Layers and Detect Pattern's "Use this candidate" -- both land
    * their result as dumb shapes in whichever shapes layer is picked here (or a fresh one via
@@ -108,7 +112,7 @@ interface Props {
 type ConstraintGroup = { id: string; name: string; shapeIds: string[] };
 
 export default function ImageServicesPanel({
-  selectedLayer, shapesLayers, onAddColorScoreLayer,
+  selectedLayer, shapesLayers, onAddColorScoreLayer, onUpdateLayerProps,
   onCreateShapesFromStencilLayers, onPreviewStencilLayers, onUseDetectedCandidate, onAddCroppedTileLayer,
   shapeEntries, shapesFullData,
 }: Props) {
@@ -160,6 +164,10 @@ export default function ImageServicesPanel({
   // adjust them per-image). `null` in each field's state means "use the pipeline default" and
   // is omitted from the request entirely, matching api.py's own "field absent -> default" rule.
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // Detail Map (ROADMAP) -- collapsed by default, same convention as the other Extract Stencil
+  // sections. Lives here now (moved from the generic Image Layer panel) since this is its only
+  // real consumer.
+  const [detailMapOpen, setDetailMapOpen] = useState(false);
   const [maxDimension, setMaxDimension] = useState<number | null>(null);
   const [boundarySmoothingFraction, setBoundarySmoothingFraction] = useState<number | null>(null);
   const [smoothBoundaries, setSmoothBoundaries] = useState<boolean | null>(null);
@@ -582,6 +590,16 @@ export default function ImageServicesPanel({
               <option value="jigsaw">Jigsaw</option>
             </Form.Select>
           </div>
+          <div className="mb-2" style={{ borderTop: '1px solid #eee', paddingTop: '4px' }}>
+            <div onClick={() => setDetailMapOpen(o => !o)}
+              style={{ cursor: 'pointer', fontSize: '0.65rem', fontWeight: 600, color: '#666', userSelect: 'none' }}>
+              {detailMapOpen ? '▾' : '▸'} Detail Map
+            </div>
+            {detailMapOpen && (
+              <DetailMapPanel selectedLayer={selectedLayer} onUpdateLayerProps={onUpdateLayerProps} />
+            )}
+          </div>
+
           <Form.Check type="checkbox" id="stencil-use-target-colors" className="mb-1"
             label={<span style={{ fontSize: '0.65rem', color: '#666' }}>Force layer colors (instead of auto-picked)</span>}
             checked={useTargetColors}

@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { useRef } from 'react';
 import type { ImageLayer } from './useImageLayers';
 import type { ImageLayerEntry } from '../LayerList/useUnifiedLayers';
+import { useEditorStore } from '../../../stores/editorStore';
 
 interface Props {
   svgRef: SVGSVGElement;
@@ -35,6 +36,10 @@ export default function SvgImageLayers({
   svgRef, layers, selectedId, isImageMode, onSelectLayer, onMoveLayer, onResizeLayer, onRotateLayer,
   onSkewLayer,
 }: Props) {
+  // ROADMAP: Detail Map painted directly on the main canvas -- image drag/resize/rotate/skew
+  // handles must go inert while actively painting, or a stray drag mid-stroke would move/resize
+  // the very image being painted on.
+  const isPaintingDetailMap = useEditorStore(s => s.isPaintingDetailMap);
   const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
   const resizeRef = useRef<{
     id: string; corner: Corner; rotation: number;
@@ -203,10 +208,10 @@ export default function SvgImageLayers({
               y={layer.svgY}
               width={layer.svgW}
               height={layer.svgH}
-              opacity={layer.opacity}
+              opacity={isSelected && isPaintingDetailMap ? layer.opacity * 0.5 : layer.opacity}
               preserveAspectRatio="none"
               transform={skewTransform}
-              style={{ cursor: isImageMode ? 'move' : 'default', pointerEvents: isImageMode ? 'all' : 'none' }}
+              style={{ cursor: isImageMode && !isPaintingDetailMap ? 'move' : 'default', pointerEvents: isImageMode && !isPaintingDetailMap ? 'all' : 'none' }}
               onMouseDown={e => handleMouseDown(e, layer)}
             />
             {isSelected && (
@@ -220,7 +225,7 @@ export default function SvgImageLayers({
                 pointerEvents="none"
               />
             )}
-            {isSelected && onResizeLayer && (
+            {isSelected && onResizeLayer && !isPaintingDetailMap && (
               <>
                 {([
                   ['nw', layer.svgX, layer.svgY],
@@ -240,7 +245,7 @@ export default function SvgImageLayers({
                 ))}
               </>
             )}
-            {isSelected && onRotateLayer && (
+            {isSelected && onRotateLayer && !isPaintingDetailMap && (
               <>
                 <line
                   x1={layer.svgX + layer.svgW / 2} y1={layer.svgY}
@@ -267,7 +272,7 @@ export default function SvgImageLayers({
                 </text>
               </>
             )}
-            {isSelected && onSkewLayer && (
+            {isSelected && onSkewLayer && !isPaintingDetailMap && (
               <>
                 <line
                   x1={layer.svgX + layer.svgW / 2} y1={layer.svgY + layer.svgH}

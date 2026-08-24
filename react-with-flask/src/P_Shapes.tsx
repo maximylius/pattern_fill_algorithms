@@ -45,6 +45,7 @@ import ImageFiltersPanel from './components/P_Shapes/PixelImage/ImageFiltersPane
 import ImageLayerPanel from './components/P_Shapes/PixelImage/ImageLayerPanel';
 import ImageServicesPanel, { type DetectCandidate, type StencilResult, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageServicesPanel';
 import StencilPreviewOverlay from './components/P_Shapes/PixelImage/StencilPreviewOverlay';
+import DetailMapCanvasOverlay from './components/P_Shapes/PixelImage/DetailMapCanvasOverlay';
 import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPanel';
 import ChannelsPanel from './components/P_Shapes/Channels/ChannelsPanel';
 import { channelDependentShapeIds } from './components/P_Shapes/Channels/channelDependents';
@@ -488,6 +489,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const viewBoxCenter = useEditorStore(s => s.viewBoxCenter);
     const setViewBoxCenter = useEditorStore(s => s.setViewBoxCenter);
     const isPanning = useEditorStore(s => s.isPanning);
+    const isPaintingDetailMap = useEditorStore(s => s.isPaintingDetailMap);
     const [svgIsReady, setSvgIsReady] = useState<boolean>(false);
     const [showSmartShapeForm] = useState<boolean>(false);
     const [showShapeModule] = useState<boolean>(false);
@@ -3630,6 +3632,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             stencilData={stencilPreview?.data ?? null}
                         />
                     )}
+                    {/* Detail Map painted directly on the main canvas, over the real image
+                        (ROADMAP correction — not a small side preview) */}
+                    {svgIsReady && drawInstance.current && (
+                        <DetailMapCanvasOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            layer={isPaintingDetailMap && activeImageLayer?.pixels ? (activeImageLayer as ImageLayerEntry) : null}
+                            onCommit={(id, dataUrl) => uniUpdateLayerProps(id, { detailMap: dataUrl })}
+                        />
+                    )}
                     {/* Ring-radius visualization for selected smart shapes with a `rings` arg —
                         first part of the interactive ring/cut editing feature (read-only for now).
                         ROADMAP fix: all four smart-shape overlays below now also require
@@ -3793,6 +3804,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                                 <ImageServicesPanel
                                     selectedLayer={activeImageLayer}
                                     shapesLayers={shapesLayerOptions}
+                                    onUpdateLayerProps={uniUpdateLayerProps}
                                     onPreviewStencilLayers={(layer, data) => setStencilPreview(data ? { layer: layer as ImageLayerEntry, data } : null)}
                                     onCreateShapesFromStencilLayers={(layer, data, targetLayerId) => {
                                         insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId);

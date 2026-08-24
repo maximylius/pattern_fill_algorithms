@@ -1,5 +1,28 @@
 # Changelog
 
+**Detail Map: now painted directly on the main canvas over the real image, and moved into
+Extract Stencil's own sub-tab.** Two follow-up corrections from you: (1) painting on a small side
+preview instead of the real picture wasn't what you wanted, (2) the feature only has one real
+consumer (Extract Stencil Layers) so it doesn't belong in the generic Image Layer panel. New
+`DetailMapCanvasOverlay.tsx` -- a portaled overlay positioned/rotated exactly like the real
+`<image>` `SvgImageLayers.tsx` renders, with an invisible full-box hit-target for painting
+(brush stamps directly into a full-resolution buffer, tint redraw throttled via `requestAnimationFrame`,
+committed to `ImageLayer.detailMap` on mouseup). Brush settings (size/fade/intensity/shape/direction)
+and the paint-mode flag moved into `editorStore` (`detailMapBrush`/`isPaintingDetailMap`) since
+they're now read by 3+ unrelated components -- `usePanZoom.ts` and `SvgImageLayers.tsx` both check
+`isPaintingDetailMap` to disable panning and image drag/resize/rotate/skew while a stroke is in
+progress, and `SvgImageLayers.tsx` halves the real image's opacity while painting it (matching the
+original spec, previously only done in the now-removed side-preview canvas). `DetailMapPanel.tsx`
+is controls-only now (a "Paint on Canvas" toggle + the brush settings), moved from `ImageLayerPanel.tsx`
+(Image tab) into `ImageServicesPanel.tsx`'s Extract Stencil sub-tab as a new collapsible section,
+matching the existing Color Groups/Segmentation Constraints/Advanced settings convention there.
+Known limitation, flagged rather than silently wrong: the paint coordinate mapping (world SVG point
+-> image pixel) accounts for position/scale/rotation but not skew, so painting on a skewed image
+lands slightly offset near the edges -- not fixed this pass. Verified live via Playwright: paint
+mode renders the overlay and a real stroke shows up on it, panning is fully blocked (viewBox
+provably unchanged) while painting, and stopping removes the overlay cleanly. `tsc`/backend import
+both clean.
+
 **Extract Stencil Layers: preview-before-insert, generalized to every generation.** Renamed
 "detail/smoothness map" to "Detail Map" throughout (user call: simpler, "smoothness" was never a
 separate axis from detail). Every Extract Stencil Layers run now shows a real-colored canvas
