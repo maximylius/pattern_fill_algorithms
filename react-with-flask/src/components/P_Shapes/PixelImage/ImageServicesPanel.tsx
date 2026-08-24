@@ -112,11 +112,30 @@ interface Props {
  *  than freehand drawing. */
 type ConstraintGroup = { id: string; name: string; shapeIds: string[] };
 
+/** A 1x1 gray (128 = neutral) PNG data URL -- resizes to a uniformly-neutral map of any
+ *  resolution server-side. Used as a fallback so `simplify`'s Default value can apply globally
+ *  even when nothing's been painted (see `buildDetailMapsPayload`'s own doc comment for why this
+ *  needs a real map, unlike blur/min-area). */
+const BLANK_NEUTRAL_MAP =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVQIHWNoAAAAggCB8KrjIgAAAABJRU5ErkJggg==';
+
 /** ROADMAP "multi-parameter detail maps": resolves each pipeline parameter's effective map --
  *  its own diverged map if it has one, else the overall/default map (matching DetailMapPanel.tsx's
  *  "synced" concept) -- into the `detail_maps` dict shape `PipelineConfig.detail_maps` expects
  *  server-side. `undefined` (not an empty object) when nothing at all has been painted, so the
- *  request body omits the field entirely rather than sending a dict of nulls. */
+ *  request body omits the field entirely rather than sending a dict of nulls.
+ *
+ *  ROADMAP: "simplify tolerance... default value shall apply globally [even unpainted] -- it's
+ *  the user's fault/wish if they move the default to a larger value." Unlike blur/min-area (whose
+ *  Default is a separate top-level field always sent regardless of any map), `simplify`'s entire
+ *  pipeline stage is skipped server-side unless a `'simplify'` key is present in `detail_maps` at
+ *  all (see `adaptive_simplify_contour`'s own doc comment for why -- unconditionally applying one
+ *  tolerance to every contour is what caused the original verified regression this stage's opt-in
+ *  design exists to avoid). So `simplify` gets a synthetic all-neutral placeholder map whenever no
+ *  real one exists, purely so the Default value actually reaches the pipeline -- the user has
+ *  explicitly accepted that setting Default away from 0 with nothing painted now behaves like the
+ *  old disabled global-tolerance stage (uniform across every contour), same trade-off, opt-in by
+ *  their own choice of value rather than by a map. */
 function buildDetailMapsPayload(layer: ImageLayer | null): Record<string, string> | undefined {
   if (!layer) return undefined;
   const overall = layer.detailMapOverall ?? undefined;
@@ -127,7 +146,7 @@ function buildDetailMapsPayload(layer: ImageLayer | null): Record<string, string
   const simplify = resolve(layer.detailMapSimplify);
   if (blur) maps.blur = blur;
   if (minArea) maps.min_area = minArea;
-  if (simplify) maps.simplify = simplify;
+  maps.simplify = simplify ?? BLANK_NEUTRAL_MAP;
   return Object.keys(maps).length > 0 ? maps : undefined;
 }
 
@@ -665,7 +684,7 @@ export default function ImageServicesPanel({
                 </div>
               )}
 
-              <MinDefaultMaxSlider label="Smoothing %"
+              <MinDefaultMaxSlider label="Blur %"
                 unit="%" min={0} max={1} step={0.005}
                 detail={selectedLayer.detailMapRanges.blur.detail * 100}
                 default={(selectedLayer.detailMapRanges.blur.neutral ?? 0.0015) * 100}
@@ -687,9 +706,14 @@ export default function ImageServicesPanel({
                 </div>
               )}
 
-              {/* Simplify has no plain "no map" baseline to unify with -- its Default is 0
-                  (matching the disabled-stage-equivalent safe non-op) either way, so it doesn't
-                  matter that it only takes effect once a Simplify map exists. */}
+              {/* ROADMAP: "all defaults shall be applied globally... it's the user's fault/wish
+                  if they move the default to a larger value" -- Default applies even with no
+                  Simplify map painted (buildDetailMapsPayload sends a synthetic blank neutral
+                  map so the pipeline stage always runs). Unlike blur/min-area, this means moving
+                  Default away from 0 here re-enables a UNIFORM simplification tolerance across
+                  every contour with nothing painted -- explicitly the same faceting risk the
+                  opt-in-per-map design existed to avoid (see adaptive_simplify_contour's own doc
+                  comment), now opted into by the value itself rather than by painting. */}
               <MinDefaultMaxSlider label="Simplify Tolerance %"
                 unit="%" min={0} max={2} step={0.01}
                 detail={selectedLayer.detailMapRanges.simplify.detail * 100}

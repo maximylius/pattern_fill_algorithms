@@ -20,7 +20,7 @@ import numpy as np
 def create_ngon(
     n: Annotated[int, Ge(3), "Number of vertices"] = 4,
     scale: Annotated[float, Gt(0), "Global scaling factor"] = 1000.0,
-    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
+    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 twice to invert the outer ring (a single 1.0 is redundant with the implicit outer boundary and has no effect)"] = [],
     equiangular: Annotated[bool, "Force equal interior angles"] = False,
     angles: Annotated[List[float], "Custom interior angles"] = [],
     equilateral: Annotated[bool, "Force equal side lengths"] = False,
@@ -55,6 +55,12 @@ def create_ngon(
     cut_wiggle = cut_wiggle if isinstance(cut_wiggle, dict) else {}
     center = (anchor_x * scale, anchor_y * scale)
     levels = sorted(np.atleast_1d(rings).flatten().tolist(), reverse=True)
+    # ROADMAP: outer ring is included by default; only suppressed when the caller explicitly
+    # includes 1.0 in `rings` (an explicit check here, not the old accidental parity-drift from
+    # a duplicate leading 1.0 -- that produced a degenerate 1.0-to-1.0 ring AND silently shifted
+    # every other ring's solid/gap classification by one).
+    if levels and levels[0] == 1.0:
+        levels = levels[1:]
     r_points = [1.0] + levels + ([0.0] if not levels or levels[-1] > 0 else [])
     
     # 1. Resolve Angles and Side Lengths

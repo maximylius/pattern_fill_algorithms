@@ -1,5 +1,29 @@
 # Changelog
 
+**Fixed smart-shape ring display inconsistency, Blur/Simplify slider issues found via testing**
+- **Ring display bug** ("outside ring not displayed for rings=[0,0.5,1.0] but displayed for
+  [0,0.5,0.9]"): all four ring-based smart shapes (`circle_sectors.py`, `circle_rays.py`,
+  `circle_segments.py`, `ngon.py`) unconditionally prepended `1.0` to the sorted rings list --
+  if the caller's own `rings` also contained `1.0`, that created an accidental duplicate (not an
+  intentional toggle): the first "ring" became a degenerate 1.0-to-1.0 no-op, and every ring
+  after it silently shifted by one position in the solid/gap alternation, hiding the true outer
+  ring. Fixed by explicitly stripping one leading `1.0` before prepending the implicit outer
+  boundary -- a single explicit `1.0` is now a harmless no-op (outer ring displays normally),
+  while `1.0` appearing genuinely twice still produces the invert/hide-outer-ring behavior
+  (verified both cases directly). Updated all four `rings` docstrings (previously described the
+  bug as the intended feature). Empty degenerate ring geometry was already filtered by existing
+  `is_empty` checks in all four files -- no separate fix needed there.
+- **Blur/Smoothing naming inconsistency**: the Detail Map paint-tool tab said "Blur" while the
+  always-visible slider said "Smoothing %" for the same parameter -- renamed the slider to "Blur %".
+- **Simplify Default silently doing nothing**: unlike blur/min-area (Default always sent as a
+  top-level field), `simplify`'s pipeline stage was entirely skipped server-side unless a
+  `'simplify'` key existed in `detail_maps` at all, so Default was ignored with nothing painted.
+  Discussed the real tradeoff (making Default always-active reintroduces the original global-
+  uniform-tolerance regression risk) -- user explicitly accepted it. `buildDetailMapsPayload` now
+  sends a synthetic 1x1 all-neutral placeholder map for `simplify` whenever no real map exists, so
+  Default always takes effect. Verified directly and live (network payload always includes
+  `detail_maps.simplify`).
+
 **Unified each detail-map parameter's "Default" handle with its plain no-map value, and removed
 two Advanced-settings fields that turned out to do nothing observable** -- "the default shall
 apply regardless, and thus [the separate 'no map' field] can be removed... same for Smoothing %",

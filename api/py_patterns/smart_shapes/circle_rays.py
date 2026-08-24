@@ -22,7 +22,7 @@ from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts
 def create_circle_rays(
     n: Annotated[int, Ge(1), "Number of circular rays"] = 16,
     radius: Annotated[float, Gt(0), "Radius of the circle"] = 650,
-    rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1), "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
+    rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1), "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 twice to invert the outer ring (a single 1.0 is redundant with the implicit outer boundary and has no effect)"] = [],
     width: Annotated[List[float], Ge(0), "Width of the rays"] = [30.0],
     regularity: Annotated[List[float], Interval(ge=0, le=1), "Regularity of the rays"] = [1.0],
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
@@ -90,8 +90,14 @@ def create_circle_rays(
 
     # Determine ring levels beforehand to handle ring_wiggle indices properly
     lvls = sorted([rings] if isinstance(rings, (int, float)) else rings, reverse=True)
+    # ROADMAP: outer ring is included by default; only suppressed when the caller explicitly
+    # includes 1.0 in `rings` (an explicit check here, not the old accidental parity-drift from
+    # a duplicate leading 1.0 -- that produced a degenerate 1.0-to-1.0 ring AND silently shifted
+    # every other ring's solid/gap classification by one).
+    if lvls and lvls[0] == 1.0:
+        lvls = lvls[1:]
     pts = [1.0] + lvls
-    if pts[-1] > 0: 
+    if pts[-1] > 0:
         pts.append(0.0)
 
     # Outer boundary remains pristine (s = 1.0, index 0)

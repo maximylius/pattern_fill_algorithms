@@ -20,7 +20,7 @@ from annotated_types import Gt, Ge, Interval, Len
 @apply_geom_transforms
 def create_circle_segments(
     radius: Annotated[float, Gt(0), "Absolute external radius"] = 650.0,
-    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
+    rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 twice to invert the outer ring (a single 1.0 is redundant with the implicit outer boundary and has no effect)"] = [],
     cuts: Annotated[Union[float, List[float]], "Linear cut positions (0.0 to 1.0)"] = [],
     cut_angles: Annotated[Union[float, List[float]], "Rotation angle for each linear cut"] = [0.0],
     cut_axis: Annotated[float, "Global rotation around the calculated center"] = 0.0,
@@ -53,6 +53,12 @@ def create_circle_segments(
     # --- 1. RADIAL RINGS (Interpolation Logic with Seamless Wiggle) ---
     rings = [rings] if isinstance(rings, (int, float)) else rings
     levels = sorted(rings, reverse=True)
+    # ROADMAP: outer ring is included by default; only suppressed when the caller explicitly
+    # includes 1.0 in `rings` (an explicit check here, not the old accidental parity-drift from
+    # a duplicate leading 1.0 -- that produced a degenerate 1.0-to-1.0 ring AND silently shifted
+    # every other ring's solid/gap classification by one).
+    if levels and levels[0] == 1.0:
+        levels = levels[1:]
     r_points = [1.0] + levels + ([0.0] if not levels or levels[-1] > 0 else [])
     
     if len(ring_wiggle) > 0:

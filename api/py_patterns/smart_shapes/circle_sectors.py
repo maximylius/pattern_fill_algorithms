@@ -22,7 +22,7 @@ def create_circle_sectors(
     rings: Annotated[Union[
         Annotated[float, Interval(ge=0, le=1)],
         List[Annotated[float, Interval(ge=0, le=1)]]
-        ], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 to list to invert pattern"] = [],
+        ], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 twice to invert the outer ring (a single 1.0 is redundant with the implicit outer boundary and has no effect)"] = [],
     every_nth: Annotated[List[Annotated[int, Ge(1)]], "Step size for filtering sectors"] = [2],
     keep_nth: Annotated[bool, "Whether to keep or discard every nth sector"] = False,regularity: Annotated[List[Annotated[float, Interval(ge=0, le=1)]], "Relative segment size (cycling)"] = [1.0],
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,
@@ -65,6 +65,12 @@ def create_circle_sectors(
         
     # 2. Radial Levels Logic
     lvls = sorted([rings] if isinstance(rings, (int, float)) else rings, reverse=True)
+    # ROADMAP: outer ring is included by default; only suppressed when the caller explicitly
+    # includes 1.0 in `rings` (an explicit check here, not the old accidental parity-drift from
+    # a duplicate leading 1.0 -- that produced a degenerate 1.0-to-1.0 ring AND silently shifted
+    # every other ring's solid/gap classification by one).
+    if lvls and lvls[0] == 1.0:
+        lvls = lvls[1:]
     pts = [1.0] + lvls
     if pts[-1] > 0: pts.append(0.0)
     
