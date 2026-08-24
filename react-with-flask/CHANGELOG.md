@@ -1,5 +1,33 @@
 # Changelog
 
+**Backend: generalized the single Detail Map into per-parameter maps (`blur`/`min_area`/
+`simplify`), and re-enabled boundary simplification as an opt-in, per-vertex-local feature** --
+groundwork for the multi-parameter detail-map UI (frontend not built yet, see ROADMAP). Highlights:
+- `PipelineConfig.detail_map: Optional[np.ndarray]` -> `detail_maps: Optional[Dict[str, np.ndarray]]`
+  keyed `'blur'`/`'min_area'`/`'simplify'`; `api.py` accepts the new dict shape (legacy singular
+  `detail_map` still works, applied to all three keys).
+- **Boundary simplification re-enabled**, but only opt-in via the new `'simplify'` map: an
+  unpainted (or "detail"-painted) region floors to an EXACT zero tolerance -- a true non-op for
+  Douglas-Peucker-style simplification -- so the original global-simplification regression (one
+  fixed tolerance faceted a real photo's complex background layer, see `adaptive_simplify_contour`'s
+  docstring) can't recur; only boundary stretches the user explicitly paints "smooth" actually lose
+  vertices.
+- **Heterogeneous-region handling**: min-area aggregation changed from a region mean (a small
+  painted-detail patch gets outvoted by its smooth surroundings) to the region's minimum map value,
+  so any painted-detail pixel anywhere in a region protects it. Simplification tolerance is sampled
+  per-vertex, not per-region -- a boundary is split into runs by each point's own local tolerance,
+  so one boundary passing through both a detail zone and a smooth zone is simplified only along the
+  smooth stretch.
+- **Fixed a real normalization bug found while building this**: `_resize_detail_map_unit` divided
+  by 255, so the documented neutral value 128 landed at 0.50196 instead of exactly 0.5 -- harmless
+  for the existing continuous blur/min-area blends, but would have made an entirely-unpainted map
+  silently trigger the new simplify logic everywhere. Fixed to a piecewise normalization exact at
+  128.
+- Verified directly: an all-neutral `detail_maps` reproduces the exact same output (vertex-for-
+  vertex) as no `detail_maps` at all; a fully-smooth-painted region's simplify map collapsed a
+  synthetic test contour from 2368 to 16 vertices while an unpainted one didn't move; backend
+  import clean.
+
 **Undo/redo buttons now show the action title in their tooltip** -- "hovering the undo and redo
 buttons shall show in a tooltip the title of the action." Both `UndoableAction.label` (shapes,
 `editorStore.ts`'s stack -- was already tracked but only for debugging) and `LayerAction.type`

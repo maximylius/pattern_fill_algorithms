@@ -166,17 +166,22 @@ class PipelineConfig:
     verbose: bool = True
 
     # -------------------------------------------------------------------------
-    # Detail/smoothness map (ROADMAP: paintable per-pixel detail/smoothness map)
+    # Detail/smoothness maps (ROADMAP: paintable per-pixel detail/smoothness maps,
+    # one per pipeline parameter rather than a single combined map)
     # -------------------------------------------------------------------------
 
-    # Optional grayscale array (any size -- resized to match the working image
-    # at point of use), 0-255, 128 = neutral/unpainted. Values below 128 mean
-    # "more detail" in that region (less pre-blur, smaller min-area threshold
-    # so tiny regions survive); values above 128 mean "more smooth" (more
-    # pre-blur, bigger min-area threshold). None (default) reproduces today's
-    # behavior exactly -- both preprocess_image and extract_regions skip all
-    # of the extra work below when this is None, not just apply it at neutral.
-    detail_map: Optional[np.ndarray] = None
+    # Optional dict of grayscale arrays (any size -- resized to match the working image at
+    # point of use), keyed by which pipeline stage each map drives: 'blur' (pre-segmentation
+    # bilateral-blur radius), 'min_area' (tiny-region filter threshold), 'simplify' (boundary
+    # simplification tolerance -- see adaptive_simplify_contour()'s own doc comment for why this
+    # one is a real re-introduction of a previously-disabled stage, not new). 0-255 per map,
+    # 128 = neutral/unpainted. Values below 128 mean "more detail" (less pre-blur, smaller
+    # min-area threshold, less simplification); above 128 mean "more smooth" (more pre-blur,
+    # bigger min-area threshold, more simplification). A key absent from the dict (or the whole
+    # dict None) reproduces today's default behavior exactly for that stage -- preprocess_image/
+    # extract_regions/adaptive_simplify_contour all skip the extra work entirely when their own
+    # key isn't present, not just apply it at neutral.
+    detail_maps: Optional[Dict[str, np.ndarray]] = None
 
 
     # =============================================================================
@@ -434,9 +439,10 @@ def preprocess_image(
         sigmaSpace=sigma_space,
     )
 
-    if config.detail_map is not None:
+    blur_map = config.detail_maps.get('blur') if config.detail_maps is not None else None
+    if blur_map is not None:
         smoothed_lab = _apply_detail_map_to_blur(
-            lab, smoothed_lab, config.detail_map, diameter, sigma_color, sigma_space,
+            lab, smoothed_lab, blur_map, diameter, sigma_color, sigma_space,
         )
 
     smoothed_bgr = cv2.cvtColor(
@@ -449,9 +455,18 @@ def preprocess_image(
 
 def _resize_detail_map_unit(detail_map: np.ndarray, h: int, w: int) -> np.ndarray:
     """Resize a 0-255 grayscale detail/smoothness map to (h, w) and normalize to 0-1
-    (0 = full detail, 0.5 = neutral, 1 = full smooth)."""
+    (0 = full detail, 0.5 = neutral, 1 = full smooth).
+
+    Piecewise (not a plain /255.0) so that the documented neutral value, 128, maps to EXACTLY
+    0.5 -- a plain /255 division puts neutral at 0.50196, close enough to not matter for the
+    blur/min-area blends (which are continuous), but this exactness matters a lot for
+    `_apply_detail_map_to_simplification`'s any/all-above-threshold check: with the old /255
+    normalization, an entirely-unpainted (all-128) map would compute a tiny nonzero tolerance
+    EVERYWHERE instead of exactly zero, making the "should this even run" check see "yes" and
+    globally re-simplify a contour that was never painted on at all."""
     resized = cv2.resize(detail_map.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
-    return np.clip(resized / 255.0, 0.0, 1.0)
+    t = np.where(resized <= 128.0, resized / 256.0, 0.5 + (resized - 128.0) / 254.0)
+    return np.clip(t, 0.0, 1.0)
 
 
 def _apply_detail_map_to_blur(
@@ -1519,7 +1534,8 @@ def extract_regions(
     # details survive the tiny-region filter there, "smooth" areas (near 1) get a bigger one so
     # small noise/artifacts get filtered more aggressively. Exponential so the neutral midpoint
     # (0.5, matching an unpainted map) reproduces exactly today's single global min_area.
-    detail_map_unit = _resize_detail_map_unit(config.detail_map, h, w) if config.detail_map is not None else None
+    min_area_map = config.detail_maps.get('min_area') if config.detail_maps is not None else None
+    detail_map_unit = _resize_detail_map_unit(min_area_map, h, w) if min_area_map is not None else None
 
     regions = []
 
@@ -1562,7 +1578,19 @@ def extract_regions(
 
             local_min_area = min_area
             if detail_map_unit is not None:
-                local_t = float(np.mean(detail_map_unit[region_mask]))
+                # A plain mean over the region washes out a small painted-detail patch sitting
+                # inside an otherwise-smooth region (ROADMAP: "handle cases where a region is
+                # part of a heterogeneous area where some pixels require a higher/lower level of
+                # detail") -- surrounding "smooth" pixels would outvote the intentional detail
+                # spot and the whole region could still get discarded. A percentile has the same
+                # problem unless the painted fraction happens to exceed the percentile chosen (a
+                # 10%-painted patch is invisible to a 20th percentile). Using the MINIMUM instead
+                # means any painted-detail pixel anywhere in the region protects it, however small
+                # the painted area -- deliberately maximal, but justified here because a detail
+                # map's non-neutral values only ever come from an explicit user brush stroke, never
+                # from pixel noise (neutral is exactly 128, see `_resize_detail_map_unit`), so
+                # there's no accidental-single-pixel case to guard against.
+                local_t = float(np.min(detail_map_unit[region_mask]))
                 local_min_area = min_area * (2.0 ** ((local_t - 0.5) * 4.0))
 
             confidence = calculate_region_confidence(
@@ -1809,8 +1837,10 @@ def adaptive_simplify_contour(
     config: PipelineConfig,
 ) -> np.ndarray:
     """
-    Contour simplification is disabled: this function always returns the raw
-    contour untouched, no cap of any kind.
+    Global, uniform-tolerance contour simplification is disabled and stays disabled: this
+    function returns the raw contour untouched UNLESS the caller painted a 'simplify' detail map
+    (see `_apply_detail_map_to_simplification`'s own docstring for the opt-in, per-vertex-local
+    design that makes reintroducing this safe).
 
     Distance-error-budget simplification (Douglas-Peucker/approxPolyDP, with
     or without a curvature refinement pass -- both tried) fundamentally
@@ -1821,13 +1851,9 @@ def adaptive_simplify_contour(
     budget. That's backwards from what's wanted -- larger features should
     never end up with LESS detail than smaller ones -- and no tuning of the
     budget or of a secondary curvature constraint fixed it in practice, so
-    the simplification stage itself is removed rather than further patched.
-    Every polygon now keeps its full raw-pixel-boundary resolution instead.
-
-    `config.boundary_error_fraction` is kept (unused here) since
-    `repair_coverage()` still references disabling it explicitly for its own
-    unrelated reason (re-vectorizing thin repair patches); removing the field
-    entirely isn't necessary for this change.
+    the GLOBAL simplification stage itself was removed rather than further
+    patched. A contour with no 'simplify' map painted on it keeps its full
+    raw-pixel-boundary resolution, exactly as before.
 
     There USED to be a `max_vertices_per_polygon` "emergency cap" here (a
     uniform-stride decimation once a contour exceeded some fixed vertex
@@ -1844,12 +1870,106 @@ def adaptive_simplify_contour(
     with an even more convoluted large region -- there's no size that's
     simultaneously "small enough to bound SVG size" and "safely above what a
     real complex boundary needs," since the latter has no real upper bound.
-    If output size ever becomes a real problem, it needs a smarter approach
-    entirely (e.g. per-vertex curvature-aware decimation that never removes
-    points the coverage check would miss), not a blind count-based cutoff.
+    The per-vertex-local map-driven approach below is exactly the "per-vertex
+    curvature-aware decimation that never removes points the coverage check
+    would miss" this docstring used to say would be needed -- it's opt-in and
+    user-directed rather than a blind automatic cutoff, so the failure mode
+    above can't recur: a region only loses vertices where the user explicitly
+    painted "smooth" on it.
     """
 
-    return contour_to_points(contour)
+    points = contour_to_points(contour)
+
+    simplify_map = config.detail_maps.get('simplify') if config.detail_maps is not None else None
+    if simplify_map is None:
+        return points
+
+    return _apply_detail_map_to_simplification(points, h, w, config, simplify_map)
+
+
+def _apply_detail_map_to_simplification(
+    points: np.ndarray,
+    h: int,
+    w: int,
+    config: PipelineConfig,
+    simplify_map: np.ndarray,
+) -> np.ndarray:
+    """Locally-varying boundary simplification, painted per-pixel via the 'simplify' detail map.
+
+    Unlike a single global epsilon (the approach removed above -- forcing one tolerance across an
+    entire contour is unsafe for a complex real-photo boundary), this only ever simplifies where
+    the user explicitly painted "smooth": the neutral/unpainted value (0.5) maps to an EXACT zero
+    tolerance, which is a true non-op for Douglas-Peucker-style simplification (cv2.approxPolyDP
+    removes nothing at epsilon 0) -- so a contour that never touches a painted "smooth" pixel comes
+    out byte-identical to the disabled behavior. "Detail"-painted pixels (map value below neutral)
+    also clamp to zero tolerance -- there's no direction to push below "keep everything" -- so only
+    the "smooth" half of the map (0.5..1.0) ever does anything here.
+
+    Heterogeneity (ROADMAP: "handle cases where a region is part of a heterogeneous area where
+    some pixels require a higher/lower level of detail") is handled per-vertex, not per-contour:
+    each point on the boundary gets its own local tolerance sampled from the map at that pixel,
+    the contour is split into runs of consecutive points sharing a "should simplify" verdict, and
+    only the "smooth" runs get passed through approxPolyDP -- each with the MINIMUM (most
+    conservative) tolerance among its own points, so a run is never simplified more aggressively
+    than its strictest point would allow. A boundary that passes through both a painted "detail"
+    zone and a painted "smooth" zone is simplified only along the smooth stretch; the endpoints of
+    each run are always kept exactly so simplified stretches still meet exact ones with no gap.
+    """
+    if len(points) < 3:
+        return points
+
+    diagonal = image_diagonal(h, w)
+    t_unit = _resize_detail_map_unit(simplify_map, h, w)  # 0..1, 0.5 = neutral
+
+    xs = np.clip(points[:, 0].astype(np.int32), 0, w - 1)
+    ys = np.clip(points[:, 1].astype(np.int32), 0, h - 1)
+    t = t_unit[ys, xs]
+
+    # Same exponential shape as the blur/min-area maps (multiplier=1 at neutral), clamped at 0
+    # since a tolerance can't go negative -- "detail" and "neutral" both floor to an exact 0.
+    multiplier = 2.0 ** ((t - 0.5) * 4.0)
+    local_eps_px = np.maximum(0.0, multiplier - 1.0) * config.boundary_error_fraction * diagonal
+
+    THRESH = 1e-6
+    if not np.any(local_eps_px > THRESH):
+        return points  # nothing painted smooth enough to matter -- exact non-op
+
+    if np.all(local_eps_px > THRESH):
+        # Every point wants some simplification -- one run around the whole closed contour.
+        eps = float(np.min(local_eps_px))
+        simplified = cv2.approxPolyDP(points.reshape(-1, 1, 2).astype(np.float32), eps, True)
+        return contour_to_points(simplified)
+
+    # Rotate so index 0 needs no simplification -- keeps the run-scan below from having to
+    # handle a run that wraps across the array boundary.
+    start = int(np.argmax(local_eps_px <= THRESH))
+    pts = np.roll(points, -start, axis=0)
+    eps_arr = np.roll(local_eps_px, -start, axis=0)
+
+    n = len(pts)
+    out: List[np.ndarray] = []
+    i = 0
+    while i < n:
+        if eps_arr[i] <= THRESH:
+            out.append(pts[i])
+            i += 1
+            continue
+        j = i
+        while j < n and eps_arr[j] > THRESH:
+            j += 1
+        # The run [i, j) needs simplifying; flank it with the exact points immediately before
+        # and after (wrapping to index 0 if the run reaches the end) so it still meets the rest
+        # of the contour precisely.
+        leading = pts[i - 1:i]  # i > 0 always -- index 0 is guaranteed non-simplified above
+        trailing = pts[j:j + 1] if j < n else pts[0:1]
+        run = np.concatenate([leading, pts[i:j], trailing], axis=0)
+        run_eps = float(np.min(eps_arr[i:j]))
+        simplified_run = cv2.approxPolyDP(run.reshape(-1, 1, 2).astype(np.float32), run_eps, False)
+        simplified_run = contour_to_points(simplified_run)
+        out.extend(simplified_run[1:])  # drop the leading point -- already appended
+        i = j
+
+    return np.array(out, dtype=np.float32)
 
 def polygon_is_valid(
     points: np.ndarray,
