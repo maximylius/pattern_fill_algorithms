@@ -185,15 +185,17 @@ class PipelineConfig:
 
     # ROADMAP: "a slider for each parameter... three locations: default = neutral color, min =
     # smooth color, max = detail color" -- per-parameter user-tunable endpoints, replacing the
-    # fixed exponential multiplier every parameter used before this. Optional dict keyed 'min_area'
-    # / 'simplify' (both take a `{'detail': v, 'neutral': v, 'smooth': v}` triple: the actual
-    # min-area-multiplier / simplify-tolerance-fraction value used at full "detail" paint, at
-    # neutral/unpainted, and at full "smooth" paint respectively -- linearly interpolated between
-    # for in-between map values). 'blur' takes only `{'detail': v, 'smooth': v}` (diameter
-    # multipliers on the existing bilateral-filter diameter) -- blur's own neutral case is already
-    # independently adjustable via `boundary_smoothing_fraction`, not duplicated here. A key
-    # absent from the dict (or the whole dict None) uses this module's own built-in defaults
-    # (see DEFAULT_DETAIL_PARAM_RANGES below), same as today's fixed values.
+    # fixed exponential multiplier every parameter used before this. Optional dict keyed 'blur' /
+    # 'min_area' / 'simplify'. 'min_area' takes a `{'detail': v, 'neutral': v, 'smooth': v}`
+    # triple of MULTIPLIERS on the global min-area threshold; 'blur' takes only `{'detail': v,
+    # 'smooth': v}` (diameter multipliers -- blur's own neutral case is already independently
+    # adjustable via `boundary_smoothing_fraction`, not duplicated here). 'simplify' takes a
+    # `{'detail': v, 'neutral': v, 'smooth': v}` triple of ABSOLUTE tolerance-fraction values
+    # (NOT multipliers like the other two -- its safe default is legitimately 0, and "N times
+    # zero" can never express a nonzero smooth-extreme). All linearly interpolated between for
+    # in-between map values. A key absent from the dict (or the whole dict None) uses this
+    # module's own built-in defaults (see DEFAULT_DETAIL_PARAM_RANGES below), same as today's
+    # fixed values.
     detail_param_ranges: Optional[Dict[str, Dict[str, float]]] = None
 
 
@@ -204,7 +206,10 @@ class PipelineConfig:
 DEFAULT_DETAIL_PARAM_RANGES: Dict[str, Dict[str, float]] = {
     'blur': {'detail': 0.12, 'smooth': 4.5},
     'min_area': {'detail': 2.0 ** (-4.0), 'neutral': 1.0, 'smooth': 2.0 ** 4.0},
-    'simplify': {'detail': 0.0, 'neutral': 0.0, 'smooth': 3.0},
+    # Absolute tolerance-fraction values (of image diagonal), NOT multipliers like blur/min_area
+    # -- unlike those two, simplify's safe default is legitimately 0, and "N times zero" can't
+    # express a nonzero smooth-extreme, so this parameter uses direct values throughout.
+    'simplify': {'detail': 0.0, 'neutral': 0.0, 'smooth': 0.0045},
 }
 
 
@@ -1982,13 +1987,11 @@ def _apply_detail_map_to_simplification(
     t = t_unit[ys, xs]
 
     # ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color,
-    # max = detail color" -- simplify's range is an ABSOLUTE tolerance fraction (a multiplier
-    # doesn't work here since the safe default at neutral is exactly 0 -- anything times 0 stays
-    # 0). Defaults keep detail/neutral both at exactly 0 (the disabled-stage-equivalent non-op)
-    # and smooth at 3x `boundary_error_fraction`, matching this used before the range became
-    # configurable.
+    # max = detail color" -- simplify's range holds ABSOLUTE tolerance-fraction values directly
+    # (unlike blur/min_area's multiplier-of-a-base-value scheme) since the safe default at
+    # neutral is legitimately 0, and "N times zero" can never express a nonzero smooth-extreme.
     rng = _get_param_range(config, 'simplify')
-    local_eps_fraction = _interpolate_param_range(t, rng) * config.boundary_error_fraction
+    local_eps_fraction = _interpolate_param_range(t, rng)
     local_eps_px = np.maximum(0.0, local_eps_fraction) * diagonal
 
     THRESH = 1e-6

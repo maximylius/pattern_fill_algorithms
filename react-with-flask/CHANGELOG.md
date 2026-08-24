@@ -1,5 +1,37 @@
 # Changelog
 
+**Reworked the per-parameter effect-range sliders to be always-visible 3-handle controls, not
+hidden in Detail Map tabs -- plus a broader Extract Stencil panel reorganization** -- your
+corrections after the initial tabbed version: "the sliders should not be hidden under detail map
+tabs but visible up top", "why does Min area look different in the detail map than in the tab
+above", "the slider can work in a way that the smallest is automatically interpreted as the min,
+the middle as default, the max as max", "all 3 value should be input fields as well", plus
+"expose more setting parameters to the UI" and "some of its properties need to be pixel adjustable
+values as well".
+- New `MinDefaultMaxSlider` (`InputFields/`): one track, 3 draggable colored handles positioned by
+  raw numeric value (no forced ordering -- whichever value is smallest just ends up leftmost),
+  each with its own number input for exact entry.
+- Moved out of `DetailMapPanel.tsx` (which is now paint-tool-only: map tabs, brush, sync/re-sync)
+  into `ImageServicesPanel.tsx`'s always-visible Extract Stencil settings -- one slider per
+  parameter (Min-Area/Blur/Simplify), each sitting directly next to that parameter's own plain
+  "no map" value (Min area %, Smoothing %), so there's exactly one place per parameter instead of
+  the old split between this tab (a single field) and Detail Map's own sub-tabs (a differently-
+  unitted range editor).
+- Backend: `simplify`'s range switched from a multiplier-of-`boundary_error_fraction` scheme to
+  direct absolute tolerance-fraction values -- its safe default is legitimately 0, and "N times
+  zero" can never reach a nonzero smooth-extreme, so the multiplier design (still used by
+  blur/min-area, whose baselines are never structurally forced to 0) doesn't work for it.
+- Panel reorganization: Advanced settings moved up from the bottom (open by default, like every
+  other section now); its area/distance-fraction fields show a live pixel-equivalent ("≈ N px" /
+  "≈ N px²") for the loaded image; Colors (K-means count) moved into the renamed "Colors" section
+  alongside Color Groups; Mode moved to sit directly above the Extract Stencil Layers button.
+- Verified: `tsc --noEmit` clean; backend import clean; live via Playwright (sliders visible with
+  zero tab interaction, Advanced settings open with pixel hints, Colors nested correctly, Mode
+  repositioned).
+- Still open: `kmeans_attempts`/`kmeans_max_iterations`/`kmeans_epsilon`/`palette_candidates` and
+  the candidate-scoring-weight fields remain UI-inaccessible -- a real follow-up, not folded into
+  this already-large change.
+
 **Per-parameter min/default/max sliders for the Detail Map** -- "a slider for each parameter...
 three locations: default = neutral color, min = smooth color, max = detail color, so you could
 change what counts as maximum." Replaces the fixed exponential formula every parameter used

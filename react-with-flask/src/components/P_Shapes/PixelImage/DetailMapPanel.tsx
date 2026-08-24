@@ -1,10 +1,9 @@
 import { useEffect } from 'react';
 import { Button, Form } from 'react-bootstrap';
-import type { ImageLayer, DetailMapParamState, DetailMapRange } from './useImageLayers';
+import type { ImageLayer, DetailMapParamState } from './useImageLayers';
 import { makeDetailMapParamState } from './useImageLayers';
 import { useEditorStore } from '../../../stores/editorStore';
 import { JoystickSlider } from '../utils/JoystickSlider';
-import { SliderWithInput } from '../InputFields/SliderWithInput';
 
 interface Props {
   selectedLayer: ImageLayer | null;
@@ -16,21 +15,6 @@ const PARAM_FIELD = {
   minArea: 'detailMapMinArea',
   simplify: 'detailMapSimplify',
 } as const;
-
-const RANGE_FIELD = {
-  blur: 'blur',
-  minArea: 'minArea',
-  simplify: 'simplify',
-} as const;
-
-// Reasonable slider bounds per parameter -- values are multipliers (blur/minArea: on the normal
-// blur diameter / min-area threshold; simplify: on `boundary_error_fraction`), matching
-// PipelineConfig.detail_param_ranges's own units in infer_stencil_layers_new.py.
-const RANGE_BOUNDS: Record<'blur' | 'minArea' | 'simplify', { min: number; max: number; step: number }> = {
-  blur: { min: 0.02, max: 10, step: 0.02 },
-  minArea: { min: 0.01, max: 50, step: 0.01 },
-  simplify: { min: 0, max: 20, step: 0.1 },
-};
 
 const PARAM_TABS: { key: 'overall' | 'blur' | 'minArea' | 'simplify'; label: string }[] = [
   { key: 'overall', label: 'Overall' },
@@ -53,6 +37,12 @@ const PARAM_TABS: { key: 'overall' | 'blur' | 'minArea' | 'simplify'; label: str
  *  panel only needs an explicit "Re-sync" control to go the other way (discard the divergence and
  *  go back to tracking the overall map). `num_colors` deliberately has no map here -- it's a
  *  global K-means parameter, not something a per-pixel map can meaningfully drive.
+ *
+ *  Per-parameter min/default/max effect-range sliders do NOT live here (moved out per your
+ *  correction: "the sliders should not be hidden under detail map tabs but visible up top") --
+ *  they're in `ImageServicesPanel.tsx`'s always-visible Extract Stencil settings, right alongside
+ *  each parameter's own plain "no map" value, since Min Area used to have two separate,
+ *  differently-unitted controls in two different places and that was the actual problem.
  *
  *  Brush controls only -- the actual painting happens directly on the main drawing-area canvas,
  *  over the real image (`DetailMapCanvasOverlay.tsx`, toggled on via "Paint on Canvas" below),
@@ -130,41 +120,6 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
           )}
         </div>
       )}
-      {/* ROADMAP: "a slider for each parameter... three locations: default = neutral color,
-          min = smooth color, max = detail color. so you could change what counts as maximum" --
-          per-parameter tunable effect range, sent to the backend as detail_param_ranges
-          alongside the maps themselves. Values are multipliers (or, for simplify, a multiplier
-          on boundary_error_fraction) -- see PipelineConfig.detail_param_ranges's own doc comment
-          in infer_stencil_layers_new.py for the exact units/interpolation. */}
-      {activeParam !== 'overall' && (() => {
-        const rangeKey = RANGE_FIELD[activeParam];
-        const range = selectedLayer.detailMapRanges[rangeKey];
-        const bounds = RANGE_BOUNDS[rangeKey];
-        const setRange = (patch: Partial<DetailMapRange>) => onUpdateLayerProps(selectedLayer.id, {
-          detailMapRanges: { ...selectedLayer.detailMapRanges, [rangeKey]: { ...range, ...patch } },
-        });
-        return (
-          <div className="mb-2" style={{ border: '1px solid #e0e0e0', borderRadius: 4, padding: '4px 6px' }}>
-            <div style={{ fontSize: '0.62rem', color: '#999', fontWeight: 700, textTransform: 'uppercase', marginBottom: 2 }}>
-              Effect Range
-            </div>
-            <SliderWithInput label="Max (detail)" labelWidth="5.2rem"
-              min={bounds.min} max={bounds.max} step={bounds.step}
-              value={range.detail}
-              onChange={v => setRange({ detail: v })} />
-            {range.neutral !== undefined && (
-              <SliderWithInput label="Default (neutral)" labelWidth="5.2rem"
-                min={bounds.min} max={bounds.max} step={bounds.step}
-                value={range.neutral}
-                onChange={v => setRange({ neutral: v })} />
-            )}
-            <SliderWithInput label="Min (smooth)" labelWidth="5.2rem"
-              min={bounds.min} max={bounds.max} step={bounds.step}
-              value={range.smooth}
-              onChange={v => setRange({ smooth: v })} />
-          </div>
-        );
-      })()}
       <div className="d-flex align-items-center gap-2 mb-1">
         <Form.Check type="switch" id="detail-map-visible"
           checked={selectedLayer.detailMapVisible}

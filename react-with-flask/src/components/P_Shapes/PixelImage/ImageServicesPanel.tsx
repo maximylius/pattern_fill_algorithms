@@ -4,6 +4,7 @@ import { FaTrash } from 'react-icons/fa';
 import { uid, type ImageLayer, type DetailMapParamState } from './useImageLayers';
 import DetectPatternAdjustModal from './DetectPatternAdjustModal';
 import DetailMapPanel from './DetailMapPanel';
+import { MinDefaultMaxSlider } from '../InputFields/MinDefaultMaxSlider';
 import type { FaceElementShapeEntry, FaceElementShapeData } from '../LatticePattern/LatticeElementForm';
 
 const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'gray', 'hot', 'cool', 'RdYlGn'];
@@ -130,6 +131,23 @@ function buildDetailMapsPayload(layer: ImageLayer | null): Record<string, string
   return Object.keys(maps).length > 0 ? maps : undefined;
 }
 
+/** ROADMAP: "some of its properties need to be pixel adjustable values as well" -- these
+ *  fraction-based settings (min-area/tiny-region/repair/coverage are AREA fractions of the whole
+ *  image; smoothing/simplify are DISTANCE fractions of the image diagonal, matching each field's
+ *  own backend doc comment in infer_stencil_layers_new.py) are genuinely resolution-independent
+ *  by design, so the field itself stays a fraction -- but a raw percentage means nothing without
+ *  knowing the loaded image's actual size, so these compute the equivalent pixel count/length for
+ *  display next to each field, given the current image's real dimensions. */
+function areaFractionToPxLabel(fraction: number, layer: ImageLayer | null): string | null {
+  if (!layer?.pixels) return null;
+  return `≈ ${Math.round(fraction * layer.pixels.width * layer.pixels.height).toLocaleString()} px²`;
+}
+function distanceFractionToPxLabel(fraction: number, layer: ImageLayer | null): string | null {
+  if (!layer?.pixels) return null;
+  const diagonal = Math.hypot(layer.pixels.width, layer.pixels.height);
+  return `≈ ${(fraction * diagonal).toFixed(1)} px`;
+}
+
 /** ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color, max =
  *  detail color" -- sends each parameter's user-tunable range only when that parameter actually
  *  has a map in play (a range with no map to apply it to does nothing server-side), keyed to
@@ -203,13 +221,19 @@ export default function ImageServicesPanel({
   // UI -- these previously always used PipelineConfig's own dataclass defaults with no way to
   // adjust them per-image). `null` in each field's state means "use the pipeline default" and
   // is omitted from the request entirely, matching api.py's own "field absent -> default" rule.
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(true);
   // Detail Map (ROADMAP) -- collapsed by default, same convention as the other Extract Stencil
   // sections. Lives here now (moved from the generic Image Layer panel) since this is its only
   // real consumer.
-  const [detailMapOpen, setDetailMapOpen] = useState(false);
+  const [detailMapOpen, setDetailMapOpen] = useState(true);
   const [maxDimension, setMaxDimension] = useState<number | null>(null);
-  const [boundarySmoothingFraction, setBoundarySmoothingFraction] = useState<number | null>(null);
+  // Promoted out of "Advanced settings" (ROADMAP: "the sliders should not be hidden under detail
+  // map tabs but visible up top... i wonder why Min area looks different in the detail map than
+  // in the tab above") -- this IS the plain value used when this layer has no blur detail map at
+  // all, shown right next to its own min/default/max effect-range slider below, rather than
+  // living in a separate section in different units. Real number now (was nullable/omit-if-null)
+  // since it's a primary control, not a buried override -- always sent.
+  const [boundarySmoothingFraction, setBoundarySmoothingFraction] = useState(0.15);
   const [smoothBoundaries, setSmoothBoundaries] = useState<boolean | null>(null);
   const [tinyRegionAreaFraction, setTinyRegionAreaFraction] = useState<number | null>(null);
   const [maxAutoRepairGapFraction, setMaxAutoRepairGapFraction] = useState<number | null>(null);
@@ -217,7 +241,7 @@ export default function ImageServicesPanel({
   const [requireFullCoverage, setRequireFullCoverage] = useState<boolean | null>(null);
   // Segmentation constraints ("keep separate" / "group together") -- see ConstraintGroup's own
   // doc comment. `constraintsOpen` collapsed by default, same convention as Advanced settings.
-  const [constraintsOpen, setConstraintsOpen] = useState(false);
+  const [constraintsOpen, setConstraintsOpen] = useState(true);
   const [constraintGroups, setConstraintGroups] = useState<ConstraintGroup[]>([]);
   const usableShapeEntries = (shapeEntries ?? []).filter(e => (shapesFullData?.[e.id]?.geom?.length ?? 0) > 0);
   // Color Groups -- ROADMAP: "an option where you can put in additional colors and say I want
@@ -227,7 +251,7 @@ export default function ImageServicesPanel({
   // merged onto one shared output layer; colors in DIFFERENT groups are guaranteed to stay apart
   // (every entered color across every group becomes its own explicit K-means seed color, so two
   // different-group shades can't accidentally collapse into one cluster before this ever runs).
-  const [colorGroupsOpen, setColorGroupsOpen] = useState(false);
+  const [colorGroupsOpen, setColorGroupsOpen] = useState(true);
   const [colorGroups, setColorGroups] = useState<{ id: string; name: string; colors: string[] }[]>([]);
   // Palette-candidate preview (FRONTEND TODO on generate_palette_candidates() in
   // infer_stencil_layers_new.py): lets the user see the scored palette options and pick one
@@ -461,7 +485,7 @@ export default function ImageServicesPanel({
           // server-side semantics.
           detail_param_ranges: buildDetailParamRangesPayload(selectedLayer, detailMaps),
           ...(maxDimension !== null ? { max_dimension: maxDimension } : {}),
-          ...(boundarySmoothingFraction !== null ? { boundary_smoothing_fraction: boundarySmoothingFraction } : {}),
+          boundary_smoothing_fraction: boundarySmoothingFraction / 100,
           ...(smoothBoundaries !== null ? { smooth_boundaries: smoothBoundaries } : {}),
           ...(tinyRegionAreaFraction !== null ? { tiny_region_area_fraction: tinyRegionAreaFraction } : {}),
           ...(maxAutoRepairGapFraction !== null ? { max_auto_repair_gap_fraction: maxAutoRepairGapFraction } : {}),
@@ -613,34 +637,179 @@ export default function ImageServicesPanel({
 
       {activeService === 'stencil' && (
         <>
-          <div className="d-flex align-items-center gap-1 mb-1">
-            <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Colors</span>
-            <Form.Control size="sm" type="number" min={2} max={12}
-              value={stencilNumColors}
-              onChange={e => setStencilNumColors(Math.max(2, Math.min(12, Number(e.target.value) || 4)))}
-              style={{ fontSize: '0.65rem' }} />
-            <span style={{ fontSize: '0.65rem', color: '#666', width: '3.2rem', flexShrink: 0, marginLeft: '4px' }}>Min area</span>
-            <Form.Control size="sm" type="number" min={0} max={100} step={0.05}
-              value={stencilMinAreaPercent}
-              onChange={e => setStencilMinAreaPercent(Math.max(0, Number(e.target.value) || 0))}
-              style={{ fontSize: '0.65rem' }} />
-            <span style={{ fontSize: '0.65rem', color: '#666', flexShrink: 0 }}>%</span>
+          {/* ROADMAP: "the sliders should not be hidden under detail map tabs but visible up
+              top" -- Min Area / Blur / Simplify each get their plain "no map" value AND their
+              min/default/max effect-range slider right here, always visible, instead of split
+              between this tab (a single field) and Detail Map's own sub-tabs (a differently-
+              unitted range editor) -- that split is what made "Min area looks different in the
+              detail map than in the tab above" true in the first place. */}
+          {selectedLayer && (
+            <div className="mb-2" style={{ borderBottom: '1px solid #eee', paddingBottom: '6px' }}>
+              <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#666', marginBottom: 4 }}>
+                Detail Parameters
+              </div>
+
+              <div className="d-flex align-items-center gap-1 mb-1">
+                <span style={{ fontSize: '0.62rem', color: '#666', width: '6.5rem', flexShrink: 0 }}>Min area % (no map)</span>
+                <Form.Control size="sm" type="number" min={0} max={100} step={0.05}
+                  value={stencilMinAreaPercent}
+                  onChange={e => setStencilMinAreaPercent(Math.max(0, Number(e.target.value) || 0))}
+                  style={{ fontSize: '0.62rem' }} />
+                {areaFractionToPxLabel(stencilMinAreaPercent / 100, selectedLayer) && (
+                  <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
+                    {areaFractionToPxLabel(stencilMinAreaPercent / 100, selectedLayer)}
+                  </span>
+                )}
+              </div>
+              <MinDefaultMaxSlider label="Min-Area Multiplier (applies once a Min Area map is painted)"
+                unit="×" min={0.01} max={50} step={0.01}
+                detail={selectedLayer.detailMapRanges.minArea.detail}
+                default={selectedLayer.detailMapRanges.minArea.neutral ?? 1}
+                smooth={selectedLayer.detailMapRanges.minArea.smooth}
+                onChange={patch => onUpdateLayerProps(selectedLayer.id, {
+                  detailMapRanges: {
+                    ...selectedLayer.detailMapRanges,
+                    minArea: {
+                      ...selectedLayer.detailMapRanges.minArea,
+                      ...(patch.detail !== undefined ? { detail: patch.detail } : {}),
+                      ...(patch.default !== undefined ? { neutral: patch.default } : {}),
+                      ...(patch.smooth !== undefined ? { smooth: patch.smooth } : {}),
+                    },
+                  },
+                })} />
+
+              <div className="d-flex align-items-center gap-1 mb-1 mt-2">
+                <span style={{ fontSize: '0.62rem', color: '#666', width: '6.5rem', flexShrink: 0 }}>Smoothing % (no map)</span>
+                <Form.Control size="sm" type="number" min={0} step={0.01}
+                  value={boundarySmoothingFraction}
+                  onChange={e => setBoundarySmoothingFraction(Math.max(0, Number(e.target.value) || 0))}
+                  style={{ fontSize: '0.62rem' }} />
+                {distanceFractionToPxLabel(boundarySmoothingFraction / 100, selectedLayer) && (
+                  <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
+                    {distanceFractionToPxLabel(boundarySmoothingFraction / 100, selectedLayer)}
+                  </span>
+                )}
+              </div>
+              <MinDefaultMaxSlider label="Blur Multiplier (applies once a Blur map is painted)"
+                unit="×" min={0.01} max={10} step={0.01}
+                detail={selectedLayer.detailMapRanges.blur.detail}
+                default={1}
+                smooth={selectedLayer.detailMapRanges.blur.smooth}
+                showDefaultHandle={false}
+                onChange={patch => onUpdateLayerProps(selectedLayer.id, {
+                  detailMapRanges: {
+                    ...selectedLayer.detailMapRanges,
+                    blur: {
+                      ...selectedLayer.detailMapRanges.blur,
+                      ...(patch.detail !== undefined ? { detail: patch.detail } : {}),
+                      ...(patch.smooth !== undefined ? { smooth: patch.smooth } : {}),
+                    },
+                  },
+                })} />
+
+              <div className="mt-2">
+                <MinDefaultMaxSlider label="Simplify Tolerance % (only active once a Simplify map is painted -- no always-on baseline)"
+                  unit="%" min={0} max={2} step={0.01}
+                  detail={selectedLayer.detailMapRanges.simplify.detail * 100}
+                  default={(selectedLayer.detailMapRanges.simplify.neutral ?? 0) * 100}
+                  smooth={selectedLayer.detailMapRanges.simplify.smooth * 100}
+                  onChange={patch => onUpdateLayerProps(selectedLayer.id, {
+                    detailMapRanges: {
+                      ...selectedLayer.detailMapRanges,
+                      simplify: {
+                        ...selectedLayer.detailMapRanges.simplify,
+                        ...(patch.detail !== undefined ? { detail: patch.detail / 100 } : {}),
+                        ...(patch.default !== undefined ? { neutral: patch.default / 100 } : {}),
+                        ...(patch.smooth !== undefined ? { smooth: patch.smooth / 100 } : {}),
+                      },
+                    },
+                  })} />
+              </div>
+            </div>
+          )}
+
+          {/* ROADMAP: "the advanced settings group shall be moved up top as well... some of its
+              properties need to be pixel adjustable values as well" -- moved up from the bottom
+              of the panel (still collapsible, but open by default alongside every other section
+              now), and each fraction field shows its equivalent pixel size/count for the
+              currently loaded image right next to it, since a bare percentage means nothing
+              without knowing the real resolution. */}
+          <div className="mb-2" style={{ borderTop: '1px solid #eee', paddingTop: '4px' }}>
+            <div onClick={() => setAdvancedOpen(o => !o)}
+              style={{ cursor: 'pointer', fontSize: '0.65rem', fontWeight: 600, color: '#666', userSelect: 'none' }}>
+              {advancedOpen ? '▾' : '▸'} Advanced settings
+            </div>
+            {advancedOpen && (
+              <div className="mt-1">
+                <div className="d-flex align-items-center gap-1 mb-1">
+                  <OverlayTrigger placement="top" overlay={
+                    <Tooltip>Longer side, in pixels -- NOT width×height. The image is downscaled
+                      only if max(width, height) exceeds this; e.g. a 3000×2000 photo with this
+                      set to 1600 becomes 1600×1067, keeping its aspect ratio.</Tooltip>
+                  }>
+                    <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0, borderBottom: '1px dotted #999', cursor: 'help' }}>Max side (px)</span>
+                  </OverlayTrigger>
+                  <Form.Control size="sm" type="number" min={100} step={100}
+                    placeholder="1600 (default)"
+                    value={maxDimension ?? ''}
+                    onChange={e => setMaxDimension(e.target.value === '' ? null : Number(e.target.value))}
+                    style={{ fontSize: '0.62rem' }} />
+                </div>
+                <div className="d-flex align-items-center gap-1 mb-1">
+                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Tiny region %</span>
+                  <Form.Control size="sm" type="number" min={0} step={0.001}
+                    placeholder="0.005 (default)"
+                    value={tinyRegionAreaFraction !== null ? tinyRegionAreaFraction * 100 : ''}
+                    onChange={e => setTinyRegionAreaFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
+                    style={{ fontSize: '0.62rem' }} />
+                  {areaFractionToPxLabel((tinyRegionAreaFraction ?? 0.00005), selectedLayer) && (
+                    <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
+                      {areaFractionToPxLabel(tinyRegionAreaFraction ?? 0.00005, selectedLayer)}
+                    </span>
+                  )}
+                </div>
+                <Form.Check type="checkbox" id="stencil-smooth-boundaries" className="mb-1"
+                  label={<span style={{ fontSize: '0.62rem', color: '#666' }}>Smooth boundaries (Blur's Default % lives with its slider above, not here)</span>}
+                  checked={smoothBoundaries ?? true}
+                  onChange={e => setSmoothBoundaries(e.target.checked)} />
+                <Form.Check type="checkbox" id="stencil-require-full-coverage" className="mb-1"
+                  label={<span style={{ fontSize: '0.62rem', color: '#666' }}>Require full coverage (error instead of silent gaps)</span>}
+                  checked={requireFullCoverage ?? true}
+                  onChange={e => setRequireFullCoverage(e.target.checked)} />
+                <div className="d-flex align-items-center gap-1 mb-1">
+                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Max auto-repair %</span>
+                  <Form.Control size="sm" type="number" min={0} step={0.01}
+                    placeholder="0.2 (default)"
+                    value={maxAutoRepairGapFraction !== null ? maxAutoRepairGapFraction * 100 : ''}
+                    onChange={e => setMaxAutoRepairGapFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
+                    style={{ fontSize: '0.62rem' }} />
+                  {areaFractionToPxLabel(maxAutoRepairGapFraction ?? 0.002, selectedLayer) && (
+                    <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
+                      {areaFractionToPxLabel(maxAutoRepairGapFraction ?? 0.002, selectedLayer)}
+                    </span>
+                  )}
+                </div>
+                <div className="d-flex align-items-center gap-1 mb-1">
+                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Coverage tolerance %</span>
+                  <Form.Control size="sm" type="number" min={0} step={0.1}
+                    placeholder="2 (default)"
+                    value={finalCoverageToleranceFraction !== null ? finalCoverageToleranceFraction * 100 : ''}
+                    onChange={e => setFinalCoverageToleranceFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
+                    style={{ fontSize: '0.62rem' }} />
+                  {areaFractionToPxLabel(finalCoverageToleranceFraction ?? 0.02, selectedLayer) && (
+                    <span style={{ fontSize: '0.58rem', color: '#999', flexShrink: 0 }}>
+                      {areaFractionToPxLabel(finalCoverageToleranceFraction ?? 0.02, selectedLayer)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-          <div className="d-flex align-items-center gap-1 mb-1">
-            <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Mode</span>
-            <Form.Select size="sm" value={stencilMode}
-              onChange={e => setStencilMode(e.target.value as 'overlap' | 'jigsaw')}
-              style={{ fontSize: '0.65rem' }}>
-              <option value="overlap">Overlap</option>
-              {/* Re-enabled -- repair_coverage()'s two real coverage bugs are fixed (see
-                  infer_stencil_layers_new.py), verified against a real photo at 99.99% coverage. */}
-              <option value="jigsaw">Jigsaw</option>
-            </Form.Select>
-          </div>
+
           <div className="mb-2" style={{ borderTop: '1px solid #eee', paddingTop: '4px' }}>
             <div onClick={() => setDetailMapOpen(o => !o)}
               style={{ cursor: 'pointer', fontSize: '0.65rem', fontWeight: 600, color: '#666', userSelect: 'none' }}>
-              {detailMapOpen ? '▾' : '▸'} Detail Map
+              {detailMapOpen ? '▾' : '▸'} Detail Map (paint the maps these sliders drive)
             </div>
             {detailMapOpen && (
               <DetailMapPanel selectedLayer={selectedLayer} onUpdateLayerProps={onUpdateLayerProps} />
@@ -687,10 +856,20 @@ export default function ImageServicesPanel({
           <div className="mb-2" style={{ borderTop: '1px solid #eee', paddingTop: '4px' }}>
             <div onClick={() => setColorGroupsOpen(o => !o)}
               style={{ cursor: 'pointer', fontSize: '0.65rem', fontWeight: 600, color: '#666', userSelect: 'none' }}>
-              {colorGroupsOpen ? '▾' : '▸'} Color Groups
+              {colorGroupsOpen ? '▾' : '▸'} Colors
             </div>
             {colorGroupsOpen && (
               <div className="mt-1">
+                {/* ROADMAP: "colors shall be moved down into a colors section where color groups
+                    is also" -- the K-means color count now lives with Color Groups, since both
+                    control the same underlying palette. */}
+                <div className="d-flex align-items-center gap-1 mb-2">
+                  <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Colors</span>
+                  <Form.Control size="sm" type="number" min={2} max={12}
+                    value={stencilNumColors}
+                    onChange={e => setStencilNumColors(Math.max(2, Math.min(12, Number(e.target.value) || 4)))}
+                    style={{ fontSize: '0.65rem' }} />
+                </div>
                 {colorGroups.map((group, gi) => (
                   <div key={group.id} className="mb-2" style={{ border: '1px solid #eee', borderRadius: '4px', padding: '4px' }}>
                     <div className="d-flex align-items-center gap-1 mb-1">
@@ -807,76 +986,6 @@ export default function ImageServicesPanel({
             )}
           </div>
 
-          {/* ROADMAP: expose more of PipelineConfig to the UI -- collapsed by default since most
-              of the time the defaults are fine; api.py only applies a field when it's actually
-              present in the request, so leaving these untouched keeps the pipeline's own defaults. */}
-          <div className="mb-2" style={{ borderTop: '1px solid #eee', paddingTop: '4px' }}>
-            <div onClick={() => setAdvancedOpen(o => !o)}
-              style={{ cursor: 'pointer', fontSize: '0.65rem', fontWeight: 600, color: '#666', userSelect: 'none' }}>
-              {advancedOpen ? '▾' : '▸'} Advanced settings
-            </div>
-            {advancedOpen && (
-              <div className="mt-1">
-                <div className="d-flex align-items-center gap-1 mb-1">
-                  <OverlayTrigger placement="top" overlay={
-                    <Tooltip>Longer side, in pixels -- NOT width×height. The image is downscaled
-                      only if max(width, height) exceeds this; e.g. a 3000×2000 photo with this
-                      set to 1600 becomes 1600×1067, keeping its aspect ratio.</Tooltip>
-                  }>
-                    <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0, borderBottom: '1px dotted #999', cursor: 'help' }}>Max side (px)</span>
-                  </OverlayTrigger>
-                  <Form.Control size="sm" type="number" min={100} step={100}
-                    placeholder="1600 (default)"
-                    value={maxDimension ?? ''}
-                    onChange={e => setMaxDimension(e.target.value === '' ? null : Number(e.target.value))}
-                    style={{ fontSize: '0.62rem' }} />
-                </div>
-                <div className="d-flex align-items-center gap-1 mb-1">
-                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Tiny region %</span>
-                  <Form.Control size="sm" type="number" min={0} step={0.001}
-                    placeholder="0.005 (default)"
-                    value={tinyRegionAreaFraction !== null ? tinyRegionAreaFraction * 100 : ''}
-                    onChange={e => setTinyRegionAreaFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
-                    style={{ fontSize: '0.62rem' }} />
-                </div>
-                <Form.Check type="checkbox" id="stencil-smooth-boundaries" className="mb-1"
-                  label={<span style={{ fontSize: '0.62rem', color: '#666' }}>Smooth boundaries</span>}
-                  checked={smoothBoundaries ?? true}
-                  onChange={e => setSmoothBoundaries(e.target.checked)} />
-                {(smoothBoundaries ?? true) && (
-                  <div className="d-flex align-items-center gap-1 mb-1">
-                    <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Smoothing %</span>
-                    <Form.Control size="sm" type="number" min={0} step={0.01}
-                      placeholder="0.15 (default)"
-                      value={boundarySmoothingFraction !== null ? boundarySmoothingFraction * 100 : ''}
-                      onChange={e => setBoundarySmoothingFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
-                      style={{ fontSize: '0.62rem' }} />
-                  </div>
-                )}
-                <Form.Check type="checkbox" id="stencil-require-full-coverage" className="mb-1"
-                  label={<span style={{ fontSize: '0.62rem', color: '#666' }}>Require full coverage (error instead of silent gaps)</span>}
-                  checked={requireFullCoverage ?? true}
-                  onChange={e => setRequireFullCoverage(e.target.checked)} />
-                <div className="d-flex align-items-center gap-1 mb-1">
-                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Max auto-repair %</span>
-                  <Form.Control size="sm" type="number" min={0} step={0.01}
-                    placeholder="0.2 (default)"
-                    value={maxAutoRepairGapFraction !== null ? maxAutoRepairGapFraction * 100 : ''}
-                    onChange={e => setMaxAutoRepairGapFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
-                    style={{ fontSize: '0.62rem' }} />
-                </div>
-                <div className="d-flex align-items-center gap-1 mb-1">
-                  <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0 }}>Coverage tolerance %</span>
-                  <Form.Control size="sm" type="number" min={0} step={0.1}
-                    placeholder="2 (default)"
-                    value={finalCoverageToleranceFraction !== null ? finalCoverageToleranceFraction * 100 : ''}
-                    onChange={e => setFinalCoverageToleranceFraction(e.target.value === '' ? null : Number(e.target.value) / 100)}
-                    style={{ fontSize: '0.62rem' }} />
-                </div>
-              </div>
-            )}
-          </div>
-
           <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
             disabled={previewingPalettes || !selectedLayer?.dataUrl}
             onClick={runPreviewPalettes}>
@@ -916,6 +1025,18 @@ export default function ImageServicesPanel({
               </div>
             </div>
           )}
+          {/* ROADMAP: "mode shall be moved to above the button extract stencil layers" */}
+          <div className="d-flex align-items-center gap-1 mb-1">
+            <span style={{ fontSize: '0.65rem', color: '#666', width: '3.8rem', flexShrink: 0 }}>Mode</span>
+            <Form.Select size="sm" value={stencilMode}
+              onChange={e => setStencilMode(e.target.value as 'overlap' | 'jigsaw')}
+              style={{ fontSize: '0.65rem' }}>
+              <option value="overlap">Overlap</option>
+              {/* Re-enabled -- repair_coverage()'s two real coverage bugs are fixed (see
+                  infer_stencil_layers_new.py), verified against a real photo at 99.99% coverage. */}
+              <option value="jigsaw">Jigsaw</option>
+            </Form.Select>
+          </div>
           <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
             disabled={stenciling || !selectedLayer?.dataUrl}
             onClick={runInferStencilLayers}>
