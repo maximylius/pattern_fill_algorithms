@@ -652,6 +652,17 @@ def infer_stencil_layers_route():
         if decoded_maps:
             config_kwargs['detail_maps'] = decoded_maps
 
+        # ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color,
+        # max = detail color" -- per-parameter user-tunable range overrides. See
+        # PipelineConfig.detail_param_ranges's own doc comment for the shape/semantics.
+        detail_param_ranges_in = data.get('detail_param_ranges')
+        if isinstance(detail_param_ranges_in, dict) and detail_param_ranges_in:
+            config_kwargs['detail_param_ranges'] = {
+                key: {k: float(v) for k, v in rng.items()}
+                for key, rng in detail_param_ranges_in.items()
+                if isinstance(rng, dict)
+            }
+
         config = PipelineConfig(**config_kwargs)
 
         tmp_path = None

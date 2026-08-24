@@ -45,6 +45,39 @@ export interface ImageLayer {
    *  is a flat multiplier on top of that, same relationship `opacity` has to a normal layer's
    *  own rendering. */
   detailMapOpacity: number;
+  /** ROADMAP: "a slider for each parameter... three locations: default = neutral color, min =
+   *  smooth color, max = detail color. so you could change what counts as maximum" -- per-
+   *  parameter user-tunable endpoints, sent as `detail_param_ranges` alongside the maps
+   *  themselves (see `PipelineConfig.detail_param_ranges`'s own doc comment in
+   *  infer_stencil_layers_new.py for the exact backend semantics/interpolation). Values are
+   *  multipliers (blur/minArea) or a multiplier on `boundary_error_fraction` (simplify), not
+   *  absolute pixel/fraction values -- matches the backend's own units so this can be sent
+   *  through unmodified. */
+  detailMapRanges: DetailMapRanges;
+}
+
+export interface DetailMapRange {
+  detail: number;
+  /** Absent for blur -- its neutral case is already independently adjustable via the existing
+   *  global "Advanced settings" boundary_smoothing_fraction, not duplicated here. */
+  neutral?: number;
+  smooth: number;
+}
+
+export interface DetailMapRanges {
+  blur: DetailMapRange;
+  minArea: DetailMapRange;
+  simplify: DetailMapRange;
+}
+
+/** Mirrors `DEFAULT_DETAIL_PARAM_RANGES` in infer_stencil_layers_new.py -- keep in sync if the
+ *  backend defaults ever change. */
+export function makeDefaultDetailMapRanges(): DetailMapRanges {
+  return {
+    blur: { detail: 0.12, smooth: 4.5 },
+    minArea: { detail: 2 ** -4, neutral: 1, smooth: 2 ** 4 },
+    simplify: { detail: 0, neutral: 0, smooth: 3 },
+  };
 }
 
 /** One paintable parameter map -- see `ImageLayer.detailMapBlur`'s own doc comment for the
@@ -267,6 +300,7 @@ function makeLayer(name: string): ImageLayer {
     detailMapMinArea: makeDetailMapParamState(),
     detailMapSimplify: makeDetailMapParamState(),
     detailMapVisible: true, detailMapOpacity: 0.5,
+    detailMapRanges: makeDefaultDetailMapRanges(),
   };
 }
 

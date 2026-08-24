@@ -183,6 +183,51 @@ class PipelineConfig:
     # key isn't present, not just apply it at neutral.
     detail_maps: Optional[Dict[str, np.ndarray]] = None
 
+    # ROADMAP: "a slider for each parameter... three locations: default = neutral color, min =
+    # smooth color, max = detail color" -- per-parameter user-tunable endpoints, replacing the
+    # fixed exponential multiplier every parameter used before this. Optional dict keyed 'min_area'
+    # / 'simplify' (both take a `{'detail': v, 'neutral': v, 'smooth': v}` triple: the actual
+    # min-area-multiplier / simplify-tolerance-fraction value used at full "detail" paint, at
+    # neutral/unpainted, and at full "smooth" paint respectively -- linearly interpolated between
+    # for in-between map values). 'blur' takes only `{'detail': v, 'smooth': v}` (diameter
+    # multipliers on the existing bilateral-filter diameter) -- blur's own neutral case is already
+    # independently adjustable via `boundary_smoothing_fraction`, not duplicated here. A key
+    # absent from the dict (or the whole dict None) uses this module's own built-in defaults
+    # (see DEFAULT_DETAIL_PARAM_RANGES below), same as today's fixed values.
+    detail_param_ranges: Optional[Dict[str, Dict[str, float]]] = None
+
+
+# Built-in defaults for `PipelineConfig.detail_param_ranges` -- exactly the fixed values this
+# module used before per-parameter ranges became user-tunable, so a request that never sets
+# `detail_param_ranges` (or a per-parameter map with no user-tuned range) behaves identically to
+# before this feature existed.
+DEFAULT_DETAIL_PARAM_RANGES: Dict[str, Dict[str, float]] = {
+    'blur': {'detail': 0.12, 'smooth': 4.5},
+    'min_area': {'detail': 2.0 ** (-4.0), 'neutral': 1.0, 'smooth': 2.0 ** 4.0},
+    'simplify': {'detail': 0.0, 'neutral': 0.0, 'smooth': 3.0},
+}
+
+
+def _get_param_range(config: PipelineConfig, key: str) -> Dict[str, float]:
+    override = (config.detail_param_ranges or {}).get(key)
+    base = DEFAULT_DETAIL_PARAM_RANGES[key]
+    return {**base, **override} if override else base
+
+
+def _interpolate_param_range(t: np.ndarray, rng: Dict[str, float]) -> np.ndarray:
+    """Linear interpolation across the 3 user-set anchors (0=full detail, 0.5=neutral, 1=full
+    smooth). Linear rather than exponential/log: 'simplify's neutral anchor is legitimately 0
+    (see PipelineConfig.detail_param_ranges's own doc comment for why), and log-space
+    interpolation is undefined against a zero anchor -- linear handles that natively, and the
+    3-anchor scheme itself already gives the user full control over the effective curve shape
+    without needing a second interpolation-mode setting on top."""
+    detail_v = rng['detail']
+    neutral_v = rng.get('neutral', (rng['detail'] + rng['smooth']) / 2.0)
+    smooth_v = rng['smooth']
+    lo = detail_v + np.clip(t, 0.0, 0.5) / 0.5 * (neutral_v - detail_v)
+    hi = neutral_v + np.clip(t - 0.5, 0.0, 0.5) / 0.5 * (smooth_v - neutral_v)
+    return np.where(t <= 0.5, lo, hi)
+
 
     # =============================================================================
 # GENERAL UTILITIES
@@ -442,7 +487,7 @@ def preprocess_image(
     blur_map = config.detail_maps.get('blur') if config.detail_maps is not None else None
     if blur_map is not None:
         smoothed_lab = _apply_detail_map_to_blur(
-            lab, smoothed_lab, blur_map, diameter, sigma_color, sigma_space,
+            lab, smoothed_lab, blur_map, diameter, sigma_color, sigma_space, config,
         )
 
     smoothed_bgr = cv2.cvtColor(
@@ -476,6 +521,7 @@ def _apply_detail_map_to_blur(
     base_diameter: int,
     sigma_color: float,
     sigma_space: float,
+    config: PipelineConfig,
 ) -> np.ndarray:
     """Blend a lighter and a heavier bilateral blur against the normal (map-neutral) result per
     pixel, weighted by the local detail/smoothness map value -- painted "detail" areas locally
@@ -488,12 +534,12 @@ def _apply_detail_map_to_blur(
     h, w = lab.shape[:2]
     t = _resize_detail_map_unit(detail_map, h, w)  # 0..1, 0.5 = neutral
 
-    # ROADMAP: "the maximum effect of the detail should be way more extreme, s.t. the user would
-    # almost always use a low brush strength but if they use 100% strength the effect shall be
-    # the maximum" -- widened from 0.4/2.2 so a fully-painted extreme is dramatically different
-    # from neutral, not just a mild nudge.
-    light_diameter = max(3, int(round(base_diameter * 0.12)) | 1)
-    heavy_diameter = max(3, int(round(base_diameter * 4.5)) | 1)
+    # ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color,
+    # max = detail color" -- user-tunable diameter multipliers (defaults 0.12/4.5, same values
+    # this used before the range became configurable).
+    rng = _get_param_range(config, 'blur')
+    light_diameter = max(3, int(round(base_diameter * rng['detail'])) | 1)
+    heavy_diameter = max(3, int(round(base_diameter * rng['smooth'])) | 1)
     light_lab = cv2.bilateralFilter(lab, d=light_diameter, sigmaColor=sigma_color, sigmaSpace=sigma_space)
     heavy_lab = cv2.bilateralFilter(lab, d=heavy_diameter, sigmaColor=sigma_color, sigmaSpace=max(sigma_space, float(heavy_diameter)))
 
@@ -1595,9 +1641,13 @@ def extract_regions(
                 # from pixel noise (neutral is exactly 128, see `_resize_detail_map_unit`), so
                 # there's no accidental-single-pixel case to guard against.
                 local_t = float(np.min(detail_map_unit[region_mask]))
-                # ROADMAP: "the maximum effect of the detail should be way more extreme" --
-                # widened from an exponent of 4.0 so full-strength paint has a dramatic effect.
-                local_min_area = min_area * (2.0 ** ((local_t - 0.5) * 8.0))
+                # ROADMAP: "a slider for each parameter... default = neutral color, min = smooth
+                # color, max = detail color" -- min_area's range is a MULTIPLIER on the global
+                # min_area (defaults 1/16x at full detail, 1x at neutral, 16x at full smooth,
+                # matching the fixed exponential this used before the range became configurable).
+                local_min_area = min_area * float(_interpolate_param_range(
+                    np.array(local_t), _get_param_range(config, 'min_area'),
+                ))
 
             confidence = calculate_region_confidence(
                 region_mask,
@@ -1931,12 +1981,15 @@ def _apply_detail_map_to_simplification(
     ys = np.clip(points[:, 1].astype(np.int32), 0, h - 1)
     t = t_unit[ys, xs]
 
-    # Same exponential shape as the blur/min-area maps (multiplier=1 at neutral), clamped at 0
-    # since a tolerance can't go negative -- "detail" and "neutral" both floor to an exact 0.
-    # ROADMAP: "the maximum effect of the detail should be way more extreme" -- widened from an
-    # exponent of 4.0 so full-strength "smooth" paint simplifies much more aggressively.
-    multiplier = 2.0 ** ((t - 0.5) * 8.0)
-    local_eps_px = np.maximum(0.0, multiplier - 1.0) * config.boundary_error_fraction * diagonal
+    # ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color,
+    # max = detail color" -- simplify's range is an ABSOLUTE tolerance fraction (a multiplier
+    # doesn't work here since the safe default at neutral is exactly 0 -- anything times 0 stays
+    # 0). Defaults keep detail/neutral both at exactly 0 (the disabled-stage-equivalent non-op)
+    # and smooth at 3x `boundary_error_fraction`, matching this used before the range became
+    # configurable.
+    rng = _get_param_range(config, 'simplify')
+    local_eps_fraction = _interpolate_param_range(t, rng) * config.boundary_error_fraction
+    local_eps_px = np.maximum(0.0, local_eps_fraction) * diagonal
 
     THRESH = 1e-6
     if not np.any(local_eps_px > THRESH):

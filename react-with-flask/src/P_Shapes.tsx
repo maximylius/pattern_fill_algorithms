@@ -50,7 +50,7 @@ import UnifiedLayersPanel from './components/P_Shapes/LayerList/UnifiedLayersPan
 import ChannelsPanel from './components/P_Shapes/Channels/ChannelsPanel';
 import { channelDependentShapeIds } from './components/P_Shapes/Channels/channelDependents';
 import { useUnifiedLayers, type ImageLayerEntry } from './components/P_Shapes/LayerList/useUnifiedLayers';
-import { computeImageSvgLayout, uid as imgUid, makeDetailMapParamState } from './components/P_Shapes/PixelImage/useImageLayers';
+import { computeImageSvgLayout, uid as imgUid, makeDetailMapParamState, makeDefaultDetailMapRanges } from './components/P_Shapes/PixelImage/useImageLayers';
 import { createSvgShape, backendPolygonsToRings, allExteriorPoints, cloneRings, applyShapeStyleOverride } from './components/P_Shapes/VectorShape/svg_shape';
 import { useUngroupShape } from './components/P_Shapes/VectorShape/useUngroupShape';
 import { useRerollSmartShape } from './components/P_Shapes/SmartShape/useRerollSmartShape';
@@ -1404,6 +1404,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 detailMapMinArea: makeDetailMapParamState(),
                 detailMapSimplify: makeDetailMapParamState(),
                 detailMapVisible: true, detailMapOpacity: 0.5,
+                detailMapRanges: makeDefaultDetailMapRanges(),
             };
             setUniLayers(ls => [...ls, newLayer]);
             uniSetActive(newLayer.id);

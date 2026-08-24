@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import {
   type ImageLayer, uid, cloneImageData, pixelsToDataUrl,
-  computeImageSvgLayout, makeDetailMapParamState,
+  computeImageSvgLayout, makeDetailMapParamState, makeDefaultDetailMapRanges,
 } from '../PixelImage/useImageLayers';
 import { lowestUnusedLabel } from '../../../utils/labelUtils';
 
@@ -58,6 +58,7 @@ function makeImageLayer(name: string): ImageLayerEntry {
     detailMapMinArea: makeDetailMapParamState(),
     detailMapSimplify: makeDetailMapParamState(),
     detailMapVisible: true, detailMapOpacity: 0.5,
+    detailMapRanges: makeDefaultDetailMapRanges(),
   };
 }
 

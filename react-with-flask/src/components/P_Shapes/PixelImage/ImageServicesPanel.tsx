@@ -130,6 +130,27 @@ function buildDetailMapsPayload(layer: ImageLayer | null): Record<string, string
   return Object.keys(maps).length > 0 ? maps : undefined;
 }
 
+/** ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color, max =
+ *  detail color" -- sends each parameter's user-tunable range only when that parameter actually
+ *  has a map in play (a range with no map to apply it to does nothing server-side), keyed to
+ *  match `PipelineConfig.detail_param_ranges`'s own key names. */
+function buildDetailParamRangesPayload(
+  layer: ImageLayer | null, maps: Record<string, string> | undefined,
+): Record<string, Record<string, number>> | undefined {
+  if (!layer || !maps) return undefined;
+  const ranges: Record<string, Record<string, number>> = {};
+  if (maps.blur) ranges.blur = { detail: layer.detailMapRanges.blur.detail, smooth: layer.detailMapRanges.blur.smooth };
+  if (maps.min_area) {
+    const r = layer.detailMapRanges.minArea;
+    ranges.min_area = { detail: r.detail, neutral: r.neutral ?? 1, smooth: r.smooth };
+  }
+  if (maps.simplify) {
+    const r = layer.detailMapRanges.simplify;
+    ranges.simplify = { detail: r.detail, neutral: r.neutral ?? 0, smooth: r.smooth };
+  }
+  return Object.keys(ranges).length > 0 ? ranges : undefined;
+}
+
 export default function ImageServicesPanel({
   selectedLayer, shapesLayers, onAddColorScoreLayer, onUpdateLayerProps,
   onCreateShapesFromStencilLayers, onPreviewStencilLayers, onUseDetectedCandidate, onAddCroppedTileLayer,
@@ -414,6 +435,7 @@ export default function ImageServicesPanel({
     try {
       const totalPixels = selectedLayer.pixels ? selectedLayer.pixels.width * selectedLayer.pixels.height : 0;
       const minAreaPixels = totalPixels > 0 ? (stencilMinAreaPercent / 100) * totalPixels : 150;
+      const detailMaps = buildDetailMapsPayload(selectedLayer);
       const res = await fetch('/api/image/infer-stencil-layers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -433,7 +455,11 @@ export default function ImageServicesPanel({
           // diverged map if it has one, else falls back to the overall map (same "synced" concept
           // DetailMapPanel.tsx's UI shows) -- see PipelineConfig.detail_maps in
           // infer_stencil_layers_new.py for what each key drives server-side.
-          detail_maps: buildDetailMapsPayload(selectedLayer),
+          detail_maps: detailMaps,
+          // ROADMAP: "a slider for each parameter... default = neutral color, min = smooth
+          // color, max = detail color" -- see PipelineConfig.detail_param_ranges for the
+          // server-side semantics.
+          detail_param_ranges: buildDetailParamRangesPayload(selectedLayer, detailMaps),
           ...(maxDimension !== null ? { max_dimension: maxDimension } : {}),
           ...(boundarySmoothingFraction !== null ? { boundary_smoothing_fraction: boundarySmoothingFraction } : {}),
           ...(smoothBoundaries !== null ? { smooth_boundaries: smoothBoundaries } : {}),

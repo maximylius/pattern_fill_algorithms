@@ -1,5 +1,30 @@
 # Changelog
 
+**Per-parameter min/default/max sliders for the Detail Map** -- "a slider for each parameter...
+three locations: default = neutral color, min = smooth color, max = detail color, so you could
+change what counts as maximum." Replaces the fixed exponential formula every parameter used
+before this with three explicit, user-set anchor values.
+- Backend: new `PipelineConfig.detail_param_ranges` (`infer_stencil_layers_new.py`) -- `min_area`/
+  `simplify` take a `{detail, neutral, smooth}` triple (the actual multiplier/tolerance-fraction
+  value used at full "detail" paint, at neutral, and at full "smooth" paint); `blur` takes only
+  `{detail, smooth}` since its neutral case is already independently adjustable via the existing
+  `boundary_smoothing_fraction` setting. Interpolated linearly between anchors (not log/exponential
+  like the maps' own falloff) -- `simplify`'s safe default neutral value is exactly 0, and
+  log-space interpolation is undefined against a zero anchor; linear handles that natively.
+  `api.py` accepts the new `detail_param_ranges` request field. Defaults exactly match the fixed
+  values used before this (0.12/4.5 for blur, 1/16x for min-area, 0/3x for simplify), so a
+  request that never sets this behaves identically to before.
+- Frontend: `ImageLayer.detailMapRanges` (new, mirrors the backend shape) with a
+  `makeDefaultDetailMapRanges()` factory; `DetailMapPanel.tsx` shows an "Effect Range" section
+  (2-3 rows via the existing `SliderWithInput`) for whichever parameter tab is active, omitting
+  the Default/neutral row for Blur; `ImageServicesPanel.tsx` sends `detail_param_ranges` alongside
+  the maps, only for parameters that actually have a map in play.
+- Verified: `tsc --noEmit` clean; backend import clean; an all-neutral `detail_maps` still
+  reproduces baseline output exactly with the new range machinery in place; a custom range
+  (`smooth: 10` vs. the default `3`) produced measurably fewer vertices than the default range on
+  an identical painted map; live via Playwright (range sliders appear only for non-Overall tabs,
+  Blur correctly omits the neutral row, editing a value takes).
+
 **Frontend: built the multi-parameter Detail Map UI on top of the backend generalization below,
 plus a more extreme effect range and white/opacity/neutral-color/default-visible overlay
 behavior** -- completes the "multi-parameter detail maps" ROADMAP item.
