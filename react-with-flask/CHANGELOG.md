@@ -9,7 +9,9 @@ transform-handle drag, or a project reload), since the id it looks up won't exis
 for dependent module-chain shapes and, for a real user-initiated delete only (never during
 undo/redo replay), confirms via `window.confirm` naming them before proceeding. First concrete
 piece of the "warning widgets + settings to disable them" idea -- the "modify" half of the ask and
-the general settings menu are still open, noted in ROADMAP.
+the general settings menu are still open, noted in ROADMAP. Verified live end-to-end via
+Playwright: built a real chain-module shape depending on a source rectangle, deleted the source,
+confirmed the exact expected dialog text fired.
 
 **Renamed the brush tip's "rotation" to "angle" everywhere, fixing a real UI inconsistency** --
 "Rotation" is reserved for whole-shape/whole-layer transforms elsewhere in this app (bbox rotate
