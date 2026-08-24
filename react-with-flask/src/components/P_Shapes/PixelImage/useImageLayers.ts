@@ -21,6 +21,15 @@ export interface ImageLayer {
   skewY: number;     // degrees, -80 to 80
   visible: boolean;
   collapsed: boolean;
+  /** Paintable per-pixel detail/smoothness map (ROADMAP) -- a grayscale PNG data URL at the same
+   *  pixel resolution as `pixels`, 128 = neutral/unpainted, <128 = "more detail" (locally less
+   *  pre-blur + smaller min-area threshold when this layer feeds Extract Stencil Layers), >128 =
+   *  "more smooth" (more pre-blur + bigger min-area threshold). `null` until the user paints on
+   *  it at least once -- treated identically to "fully neutral" everywhere it's read. */
+  detailMap: string | null;
+  /** Show/hide the detail-map tint overlay in DetailMapPanel's own preview canvas. Session-only,
+   *  not undo-tracked (same convention as other pure-display toggles like layer `collapsed`). */
+  detailMapVisible: boolean;
 }
 
 export interface Category {
@@ -225,6 +234,7 @@ function makeLayer(name: string): ImageLayer {
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
     opacity: 1, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
+    detailMap: null, detailMapVisible: false,
   };
 }
 

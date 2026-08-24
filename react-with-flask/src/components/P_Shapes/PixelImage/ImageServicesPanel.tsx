@@ -374,6 +374,9 @@ export default function ImageServicesPanel({
             ? colorGroups.filter(g => g.colors.length > 0).map(g => ({ id: g.id, colors: g.colors.map(hexToRgb) }))
             : undefined,
           selected_candidate_id: selectedCandidateId ?? undefined,
+          // ROADMAP: paintable per-pixel detail/smoothness map -- see PipelineConfig.detail_map
+          // in infer_stencil_layers_new.py for what it does once it arrives server-side.
+          detail_map: selectedLayer.detailMap ?? undefined,
           ...(maxDimension !== null ? { max_dimension: maxDimension } : {}),
           ...(boundarySmoothingFraction !== null ? { boundary_smoothing_fraction: boundarySmoothingFraction } : {}),
           ...(smoothBoundaries !== null ? { smooth_boundaries: smoothBoundaries } : {}),

@@ -165,6 +165,19 @@ class PipelineConfig:
 
     verbose: bool = True
 
+    # -------------------------------------------------------------------------
+    # Detail/smoothness map (ROADMAP: paintable per-pixel detail/smoothness map)
+    # -------------------------------------------------------------------------
+
+    # Optional grayscale array (any size -- resized to match the working image
+    # at point of use), 0-255, 128 = neutral/unpainted. Values below 128 mean
+    # "more detail" in that region (less pre-blur, smaller min-area threshold
+    # so tiny regions survive); values above 128 mean "more smooth" (more
+    # pre-blur, bigger min-area threshold). None (default) reproduces today's
+    # behavior exactly -- both preprocess_image and extract_regions skip all
+    # of the extra work below when this is None, not just apply it at neutral.
+    detail_map: Optional[np.ndarray] = None
+
 
     # =============================================================================
 # GENERAL UTILITIES
@@ -421,12 +434,57 @@ def preprocess_image(
         sigmaSpace=sigma_space,
     )
 
+    if config.detail_map is not None:
+        smoothed_lab = _apply_detail_map_to_blur(
+            lab, smoothed_lab, config.detail_map, diameter, sigma_color, sigma_space,
+        )
+
     smoothed_bgr = cv2.cvtColor(
         smoothed_lab,
         cv2.COLOR_LAB2BGR,
     )
 
     return smoothed_bgr, smoothed_lab
+
+
+def _resize_detail_map_unit(detail_map: np.ndarray, h: int, w: int) -> np.ndarray:
+    """Resize a 0-255 grayscale detail/smoothness map to (h, w) and normalize to 0-1
+    (0 = full detail, 0.5 = neutral, 1 = full smooth)."""
+    resized = cv2.resize(detail_map.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+    return np.clip(resized / 255.0, 0.0, 1.0)
+
+
+def _apply_detail_map_to_blur(
+    lab: np.ndarray,
+    normal_smoothed_lab: np.ndarray,
+    detail_map: np.ndarray,
+    base_diameter: int,
+    sigma_color: float,
+    sigma_space: float,
+) -> np.ndarray:
+    """Blend a lighter and a heavier bilateral blur against the normal (map-neutral) result per
+    pixel, weighted by the local detail/smoothness map value -- painted "detail" areas locally
+    pull toward the lighter blur (crisper edges going into segmentation), painted "smooth" areas
+    pull toward the heavier one. `normal_smoothed_lab` is reused as the exact 0.5/neutral
+    midpoint, so an unpainted (or all-neutral) map reproduces today's single-blur output exactly
+    everywhere the map doesn't actually deviate from 128 -- this is a piecewise-linear blend
+    across 3 fixed blur levels (light/normal/heavy) approximating a truly per-pixel-variable
+    diameter, which cv2.bilateralFilter has no native support for."""
+    h, w = lab.shape[:2]
+    t = _resize_detail_map_unit(detail_map, h, w)  # 0..1, 0.5 = neutral
+
+    light_diameter = max(3, int(round(base_diameter * 0.4)) | 1)
+    heavy_diameter = max(3, int(round(base_diameter * 2.2)) | 1)
+    light_lab = cv2.bilateralFilter(lab, d=light_diameter, sigmaColor=sigma_color, sigmaSpace=sigma_space)
+    heavy_lab = cv2.bilateralFilter(lab, d=heavy_diameter, sigmaColor=sigma_color, sigmaSpace=max(sigma_space, float(heavy_diameter)))
+
+    t3 = t[..., None]  # broadcast over LAB channels
+    lower = t3 <= 0.5
+    # 0..0.5 -> blend light..normal ; 0.5..1 -> blend normal..heavy
+    blend_lo = light_lab.astype(np.float32) * (1 - 2 * t3) + normal_smoothed_lab.astype(np.float32) * (2 * t3)
+    blend_hi = normal_smoothed_lab.astype(np.float32) * (2 - 2 * t3) + heavy_lab.astype(np.float32) * (2 * t3 - 1)
+    blended = np.where(lower, blend_lo, blend_hi)
+    return np.clip(blended, 0, 255).astype(np.uint8)
 
 
 # =============================================================================
@@ -1456,6 +1514,13 @@ def extract_regions(
         w,
     )
 
+    # Detail/smoothness map: locally scale min_area per region instead of one global cutoff --
+    # "detail" areas (map value near 0) get a smaller effective min_area so tiny intentional
+    # details survive the tiny-region filter there, "smooth" areas (near 1) get a bigger one so
+    # small noise/artifacts get filtered more aggressively. Exponential so the neutral midpoint
+    # (0.5, matching an unpainted map) reproduces exactly today's single global min_area.
+    detail_map_unit = _resize_detail_map_unit(config.detail_map, h, w) if config.detail_map is not None else None
+
     regions = []
 
     log(
@@ -1495,11 +1560,16 @@ def extract_regions(
                 component_labels == component_id
             )
 
+            local_min_area = min_area
+            if detail_map_unit is not None:
+                local_t = float(np.mean(detail_map_unit[region_mask]))
+                local_min_area = min_area * (2.0 ** ((local_t - 0.5) * 4.0))
+
             confidence = calculate_region_confidence(
                 region_mask,
                 source_lab,
                 centers_lab[color_index],
-                min_area,
+                local_min_area,
             )
 
             x = int(

@@ -1,5 +1,37 @@
 # Changelog
 
+**Detail/smoothness map: a working first version** (ROADMAP, scoped down from the full spec to
+"a working version, fine-tune afterwards" per request):
+- **Backend**: `PipelineConfig` gained `detail_map: Optional[np.ndarray]` (grayscale, 0-255,
+  128=neutral) in `infer_stencil_layers_new.py`. `preprocess_image` now blends a lighter and a
+  heavier bilateral blur against the normal (map-neutral) result per pixel, weighted by the local
+  map value (`_apply_detail_map_to_blur` — a piecewise-linear 3-level blend since
+  `cv2.bilateralFilter` has no native per-pixel-variable diameter), and `extract_regions` locally
+  scales each connected region's own min-area threshold by the mean map value under that region's
+  mask (exponential scaling, neutral midpoint reproduces today's single global threshold exactly).
+  Both are complete no-ops when `detail_map` is None — verified byte-identical output on a random
+  test image. `/api/image/infer-stencil-layers` accepts an optional `detail_map` (base64 grayscale
+  image, any size, resized server-side) and threads it into `PipelineConfig`. Verified via a full
+  Flask test-client round-trip (200, correct layer count) and a direct pipeline smoke test with a
+  synthetic tiny-detail speck.
+- **Frontend**: new `DetailMapPanel.tsx` in the Image Layer panel — a paintable preview canvas
+  (circle/square brush, size/fade/intensity controls, detail/smooth direction toggle, visibility
+  toggle, Reset button) backed by a full-resolution grayscale buffer that gets encoded to a PNG
+  data URL and sent as `detail_map` on every Extract Stencil Layers request. `ImageLayer` gained
+  `detailMap`/`detailMapVisible` fields (all 3 construction sites — `useImageLayers.ts`,
+  `useUnifiedLayers.ts`, `P_Shapes.tsx`'s `addAnalysisImageLayer` — updated). Verified live via
+  Playwright: the canvas renders once an image layer is loaded/selected, painting runs with no
+  console errors.
+- **Deliberately deferred** (noted in ROADMAP, not silently dropped): painting happens on this
+  panel's own preview canvas, not live on the main drawing-area SVG canvas (that needs real
+  integration with the shape editor's zoom/pan/tool-mode system — a separate, larger follow-up);
+  the map is kept in React state / sent per-request rather than persisted to a named
+  `{project}{imagelayer}_ds_map.jpg` file (this app has no per-project file-storage convention to
+  plug into yet — everything else is DB/base64-based); the boundary-adherence knob (item (c) in
+  the original spec) and the post-hoc corner-rounding pass for "smooth" regions are not attempted
+  (see ROADMAP for why boundary_error_fraction specifically isn't a quick add); the
+  layer-assignment-nudging brush reuse is a separate, unstarted follow-up.
+
 **Brush menu now scrolls instead of overflowing past the viewport bottom** -- the "always visible"
 compacting above removed the `<details>` collapse that used to keep it short, so with the Brush
 button sitting low in the toolbar the menu could extend below the screen. Added `maxHeight: 80vh`

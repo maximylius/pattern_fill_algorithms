@@ -1386,6 +1386,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 kind: 'image', id: imgUid(), name, type: '1d',
                 pixels, dataUrl: b64Image, ...layout,
                 opacity: 0.8, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
+                detailMap: null, detailMapVisible: false,
             };
             setUniLayers(ls => [...ls, newLayer]);
             uniSetActive(newLayer.id);

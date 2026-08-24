@@ -624,6 +624,16 @@ def infer_stencil_layers_route():
             if data.get(field) is not None:
                 config_kwargs[field] = bool(data[field])
 
+        # ROADMAP: paintable per-pixel detail/smoothness map -- optional grayscale image (any
+        # size, resized server-side to whatever working resolution the pipeline actually uses),
+        # 128 = neutral. See PipelineConfig.detail_map's own doc comment for the value semantics.
+        detail_map_b64 = data.get('detail_map')
+        if detail_map_b64:
+            detail_map_raw = _b64.b64decode(detail_map_b64.split(',')[-1])
+            detail_map_arr = _cv2.imdecode(_np.frombuffer(detail_map_raw, dtype=_np.uint8), _cv2.IMREAD_GRAYSCALE)
+            if detail_map_arr is not None:
+                config_kwargs['detail_map'] = detail_map_arr
+
         config = PipelineConfig(**config_kwargs)
 
         tmp_path = None
