@@ -21,15 +21,43 @@ export interface ImageLayer {
   skewY: number;     // degrees, -80 to 80
   visible: boolean;
   collapsed: boolean;
-  /** Paintable per-pixel detail/smoothness map (ROADMAP) -- a grayscale PNG data URL at the same
-   *  pixel resolution as `pixels`, 128 = neutral/unpainted, <128 = "more detail" (locally less
-   *  pre-blur + smaller min-area threshold when this layer feeds Extract Stencil Layers), >128 =
-   *  "more smooth" (more pre-blur + bigger min-area threshold). `null` until the user paints on
-   *  it at least once -- treated identically to "fully neutral" everywhere it's read. */
-  detailMap: string | null;
-  /** Show/hide the detail-map tint overlay in DetailMapPanel's own preview canvas. Session-only,
-   *  not undo-tracked (same convention as other pure-display toggles like layer `collapsed`). */
+  /** Paintable per-pixel detail/smoothness maps (ROADMAP: "multi-parameter detail maps") -- the
+   *  overall/default map, plus one independently-paintable map per pipeline parameter
+   *  ('blur'/'minArea'/'simplify', matching `PipelineConfig.detail_maps`'s keys in
+   *  infer_stencil_layers_new.py). Each grayscale PNG data URL is at the same pixel resolution as
+   *  `pixels`, 128 = neutral/unpainted, <128 = "more detail", >128 = "more smooth". `null`
+   *  (overall) or `synced: true` (a per-parameter map) is treated identically to "fully neutral"
+   *  everywhere it's read -- painting on a still-synced parameter map clones the overall map's
+   *  current pixels into its own independent buffer on the first stroke (see
+   *  `DetailMapCanvasOverlay.tsx`), so an untouched parameter never stores a redundant duplicate
+   *  of the overall map's pixels. */
+  detailMapOverall: string | null;
+  detailMapBlur: DetailMapParamState;
+  detailMapMinArea: DetailMapParamState;
+  detailMapSimplify: DetailMapParamState;
+  /** Show/hide the detail-map tint overlay on the canvas. Session-only, not undo-tracked (same
+   *  convention as other pure-display toggles like layer `collapsed`). Defaults true (ROADMAP:
+   *  "toggling show overlay should toggle whether the detail map is visible, by default it
+   *  should be [visible]"). */
   detailMapVisible: boolean;
+  /** Overlay tint opacity, 0-1 (ROADMAP: "opacity of this layer shall be adjustable, default
+   *  50%"). Independent of the per-pixel alpha the tint gradient itself already computes -- this
+   *  is a flat multiplier on top of that, same relationship `opacity` has to a normal layer's
+   *  own rendering. */
+  detailMapOpacity: number;
+}
+
+/** One paintable parameter map -- see `ImageLayer.detailMapBlur`'s own doc comment for the
+ *  sync/divergence design. */
+export interface DetailMapParamState {
+  map: string | null;
+  /** True until the user's first stroke on THIS parameter's map specifically -- while true, this
+   *  parameter reads/paints through the overall map directly (`map` stays null). */
+  synced: boolean;
+}
+
+export function makeDetailMapParamState(): DetailMapParamState {
+  return { map: null, synced: true };
 }
 
 export interface Category {
@@ -234,7 +262,11 @@ function makeLayer(name: string): ImageLayer {
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
     opacity: 1, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
-    detailMap: null, detailMapVisible: false,
+    detailMapOverall: null,
+    detailMapBlur: makeDetailMapParamState(),
+    detailMapMinArea: makeDetailMapParamState(),
+    detailMapSimplify: makeDetailMapParamState(),
+    detailMapVisible: true, detailMapOpacity: 0.5,
   };
 }
 

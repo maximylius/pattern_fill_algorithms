@@ -488,8 +488,12 @@ def _apply_detail_map_to_blur(
     h, w = lab.shape[:2]
     t = _resize_detail_map_unit(detail_map, h, w)  # 0..1, 0.5 = neutral
 
-    light_diameter = max(3, int(round(base_diameter * 0.4)) | 1)
-    heavy_diameter = max(3, int(round(base_diameter * 2.2)) | 1)
+    # ROADMAP: "the maximum effect of the detail should be way more extreme, s.t. the user would
+    # almost always use a low brush strength but if they use 100% strength the effect shall be
+    # the maximum" -- widened from 0.4/2.2 so a fully-painted extreme is dramatically different
+    # from neutral, not just a mild nudge.
+    light_diameter = max(3, int(round(base_diameter * 0.12)) | 1)
+    heavy_diameter = max(3, int(round(base_diameter * 4.5)) | 1)
     light_lab = cv2.bilateralFilter(lab, d=light_diameter, sigmaColor=sigma_color, sigmaSpace=sigma_space)
     heavy_lab = cv2.bilateralFilter(lab, d=heavy_diameter, sigmaColor=sigma_color, sigmaSpace=max(sigma_space, float(heavy_diameter)))
 
@@ -1591,7 +1595,9 @@ def extract_regions(
                 # from pixel noise (neutral is exactly 128, see `_resize_detail_map_unit`), so
                 # there's no accidental-single-pixel case to guard against.
                 local_t = float(np.min(detail_map_unit[region_mask]))
-                local_min_area = min_area * (2.0 ** ((local_t - 0.5) * 4.0))
+                # ROADMAP: "the maximum effect of the detail should be way more extreme" --
+                # widened from an exponent of 4.0 so full-strength paint has a dramatic effect.
+                local_min_area = min_area * (2.0 ** ((local_t - 0.5) * 8.0))
 
             confidence = calculate_region_confidence(
                 region_mask,
@@ -1927,7 +1933,9 @@ def _apply_detail_map_to_simplification(
 
     # Same exponential shape as the blur/min-area maps (multiplier=1 at neutral), clamped at 0
     # since a tolerance can't go negative -- "detail" and "neutral" both floor to an exact 0.
-    multiplier = 2.0 ** ((t - 0.5) * 4.0)
+    # ROADMAP: "the maximum effect of the detail should be way more extreme" -- widened from an
+    # exponent of 4.0 so full-strength "smooth" paint simplifies much more aggressively.
+    multiplier = 2.0 ** ((t - 0.5) * 8.0)
     local_eps_px = np.maximum(0.0, multiplier - 1.0) * config.boundary_error_fraction * diagonal
 
     THRESH = 1e-6

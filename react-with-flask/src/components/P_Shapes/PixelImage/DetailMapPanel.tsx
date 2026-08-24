@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Button, Form } from 'react-bootstrap';
-import type { ImageLayer } from './useImageLayers';
+import type { ImageLayer, DetailMapParamState } from './useImageLayers';
+import { makeDetailMapParamState } from './useImageLayers';
 import { useEditorStore } from '../../../stores/editorStore';
 import { JoystickSlider } from '../utils/JoystickSlider';
 
@@ -9,28 +10,43 @@ interface Props {
   onUpdateLayerProps: (id: string, props: Partial<ImageLayer>) => void;
 }
 
-/** ROADMAP: "Detail Map" -- paintable per-pixel detail/smoothness map + its drawing tools. A
+const PARAM_FIELD = {
+  blur: 'detailMapBlur',
+  minArea: 'detailMapMinArea',
+  simplify: 'detailMapSimplify',
+} as const;
+
+const PARAM_TABS: { key: 'overall' | 'blur' | 'minArea' | 'simplify'; label: string }[] = [
+  { key: 'overall', label: 'Overall' },
+  { key: 'blur', label: 'Blur' },
+  { key: 'minArea', label: 'Min Area' },
+  { key: 'simplify', label: 'Simplify' },
+];
+
+/** ROADMAP: "Detail Map" -- paintable per-pixel detail/smoothness maps + their drawing tools. A
  *  grayscale map at the source image's own pixel resolution (128 = neutral, <128 = "more
- *  detail", >128 = "more smooth") that Extract Stencil Layers reads to locally vary its pre-blur
- *  strength and tiny-region filter threshold (see PipelineConfig.detail_map /
- *  _apply_detail_map_to_blur in infer_stencil_layers_new.py).
+ *  detail", >128 = "more smooth") that Extract Stencil Layers reads to locally vary its pipeline
+ *  parameters (see `PipelineConfig.detail_maps` / `_apply_detail_map_to_blur` /
+ *  `_apply_detail_map_to_simplification` in infer_stencil_layers_new.py).
+ *
+ *  ROADMAP "multi-parameter detail maps": one overall/default map plus one independently
+ *  paintable map per pipeline parameter (blur radius, min-area threshold, simplification
+ *  tolerance). A parameter map stays "synced" to the overall map (no independent pixel buffer,
+ *  see `ImageLayer.detailMapBlur`'s own doc comment) until the user's first stroke on it
+ *  specifically -- that divergence happens automatically in `DetailMapCanvasOverlay.tsx`, this
+ *  panel only needs an explicit "Re-sync" control to go the other way (discard the divergence and
+ *  go back to tracking the overall map). `num_colors` deliberately has no map here -- it's a
+ *  global K-means parameter, not something a per-pixel map can meaningfully drive.
  *
  *  Brush controls only -- the actual painting happens directly on the main drawing-area canvas,
  *  over the real image (`DetailMapCanvasOverlay.tsx`, toggled on via "Paint on Canvas" below),
  *  per your correction: painting on a small side-preview instead of the real picture wasn't what
- *  you wanted. Brush settings + the paint-mode flag live in `editorStore` (not local state) since
- *  three unrelated components need them: this panel, the canvas overlay, and the interaction code
- *  that disables panning/image-drag/resize while painting.
+ *  you wanted. Brush settings + the paint-mode flag + which map is being edited live in
+ *  `editorStore` (not local state) since three unrelated components need them: this panel, the
+ *  canvas overlay, and the interaction code that disables panning/image-drag/resize while painting.
  *
  *  `brush.size` is a RADIUS in real IMAGE-PIXEL units (not SVG world units, and not a diameter) --
- *  min 1, max half the image's longer side, matching your ask. Root cause of "400px was still
- *  very thin": `size` used to be treated as raw SVG-world units, then converted through
- *  `naturalW/layer.svgW` in `DetailMapCanvasOverlay.tsx` -- since a layer's `svgW` (~9000 by
- *  default) is usually far larger than its natural pixel width, that conversion shrank the
- *  effective radius drastically. Defining `size` directly in image-pixel space (used as-is by the
- *  overlay's paint math now) removes that scaling confusion entirely, and the same joystick-style
- *  rate slider `ZoomInput.tsx` uses (via the shared `JoystickSlider` component) replaces the old
- *  plain range input, per your ask for the same style.
+ *  min 1, max half the image's longer side.
  *
  *  Not persisted to a named `{project}{imagelayer}_ds_map.jpg` file on disk (this app has no
  *  per-project file-storage convention yet to plug into -- everything else is DB/base64-based) --
@@ -41,6 +57,8 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
   const setIsPainting = useEditorStore(s => s.setIsPaintingDetailMap);
   const brush = useEditorStore(s => s.detailMapBrush);
   const setBrush = useEditorStore(s => s.setDetailMapBrush);
+  const activeParam = useEditorStore(s => s.detailMapActiveParam);
+  const setActiveParam = useEditorStore(s => s.setDetailMapActiveParam);
 
   const naturalW = selectedLayer?.pixels?.width ?? 0;
   const naturalH = selectedLayer?.pixels?.height ?? 0;
@@ -58,17 +76,63 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
 
   if (!selectedLayer || !selectedLayer.pixels) return null;
 
+  const paramState: DetailMapParamState | null =
+    activeParam === 'overall' ? null : selectedLayer[PARAM_FIELD[activeParam]];
+  const isDiverged = !!paramState && !paramState.synced;
+
+  const resetActiveMap = () => {
+    if (activeParam === 'overall') {
+      onUpdateLayerProps(selectedLayer.id, { detailMapOverall: null });
+    } else {
+      onUpdateLayerProps(selectedLayer.id, { [PARAM_FIELD[activeParam]]: makeDetailMapParamState() });
+    }
+  };
+
   return (
     <div className="mt-1">
+      <div className="d-flex align-items-center gap-1 mb-1" style={{ flexWrap: 'wrap' }}>
+        {PARAM_TABS.map(t => (
+          <Button key={t.key} size="sm"
+            variant={activeParam === t.key ? 'primary' : 'outline-secondary'}
+            style={{ fontSize: '0.65rem', padding: '1px 8px' }}
+            onClick={() => setActiveParam(t.key)}>
+            {t.label}
+            {t.key !== 'overall' && !selectedLayer[PARAM_FIELD[t.key]].synced && ' *'}
+          </Button>
+        ))}
+      </div>
+      {activeParam !== 'overall' && (
+        <div className="mb-1" style={{ fontSize: '0.62rem', color: isDiverged ? '#b45309' : '#888' }}>
+          {isDiverged
+            ? 'Painted independently of the overall map.'
+            : 'Synced to the overall map -- painting here will diverge it.'}
+          {isDiverged && (
+            <Button size="sm" variant="link" style={{ fontSize: '0.62rem', padding: '0 0 0 6px' }}
+              onClick={() => onUpdateLayerProps(selectedLayer.id, { [PARAM_FIELD[activeParam]]: makeDetailMapParamState() })}>
+              Re-sync
+            </Button>
+          )}
+        </div>
+      )}
       <div className="d-flex align-items-center gap-2 mb-1">
         <Form.Check type="switch" id="detail-map-visible"
           checked={selectedLayer.detailMapVisible}
           onChange={e => onUpdateLayerProps(selectedLayer.id, { detailMapVisible: e.target.checked })}
           label={<span style={{ fontSize: '0.7rem' }}>Show overlay</span>} />
         <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem', padding: '1px 6px', marginLeft: 'auto' }}
-          onClick={() => onUpdateLayerProps(selectedLayer.id, { detailMap: null })}>
-          Reset
+          onClick={resetActiveMap}>
+          Reset {PARAM_TABS.find(t => t.key === activeParam)!.label}
         </Button>
+      </div>
+      <div className="d-flex align-items-center gap-1 mb-1">
+        <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Opacity</span>
+        <Form.Range min={0} max={1} step={0.05}
+          value={selectedLayer.detailMapOpacity ?? 0.5}
+          onChange={e => onUpdateLayerProps(selectedLayer.id, { detailMapOpacity: Number(e.target.value) })}
+          style={{ flex: 1 }} />
+        <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>
+          {Math.round((selectedLayer.detailMapOpacity ?? 0.5) * 100)}%
+        </span>
       </div>
       <Button
         size="sm"
@@ -116,17 +180,16 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
       </div>
       <div className="d-flex align-items-center gap-1 mb-1">
         <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Direction</span>
-        {(['detail', 'smooth'] as const).map(d => (
+        {(['detail', 'neutral', 'smooth'] as const).map(d => (
           <Button key={d} size="sm" variant={brush.direction === d ? 'primary' : 'outline-secondary'}
             style={{ fontSize: '0.65rem', padding: '1px 8px' }} onClick={() => setBrush({ direction: d })}>
-            {d === 'detail' ? 'More Detail' : 'More Smooth'}
+            {d === 'detail' ? 'More Detail' : d === 'smooth' ? 'More Smooth' : 'Neutral'}
           </Button>
         ))}
       </div>
       <div className="text-muted" style={{ fontSize: '0.62rem' }}>
-        Paint red = more detail (less pre-blur, keeps tiny regions), blue = more smooth (more
-        pre-blur, filters tiny regions more aggressively) when this layer feeds Extract Stencil
-        Layers.
+        Paint red = more detail, blue = more smooth, white = neutral, for whichever parameter's
+        map is selected above, when this layer feeds Extract Stencil Layers.
       </div>
     </div>
   );

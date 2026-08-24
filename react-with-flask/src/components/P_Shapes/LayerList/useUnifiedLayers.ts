@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import {
   type ImageLayer, uid, cloneImageData, pixelsToDataUrl,
-  computeImageSvgLayout,
+  computeImageSvgLayout, makeDetailMapParamState,
 } from '../PixelImage/useImageLayers';
 import { lowestUnusedLabel } from '../../../utils/labelUtils';
 
@@ -53,7 +53,11 @@ function makeImageLayer(name: string): ImageLayerEntry {
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
     opacity: 1, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
-    detailMap: null, detailMapVisible: false,
+    detailMapOverall: null,
+    detailMapBlur: makeDetailMapParamState(),
+    detailMapMinArea: makeDetailMapParamState(),
+    detailMapSimplify: makeDetailMapParamState(),
+    detailMapVisible: true, detailMapOpacity: 0.5,
   };
 }
 

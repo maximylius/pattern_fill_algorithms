@@ -70,9 +70,17 @@ interface ViewSlice {
     isPaintingDetailMap: boolean;
     setIsPaintingDetailMap: (v: boolean) => void;
     /** Brush settings shared between DetailMapPanel.tsx's controls and DetailMapCanvasOverlay.tsx's
-     *  actual paint logic -- same cross-component-state reasoning as isPaintingDetailMap above. */
-    detailMapBrush: { size: number; shape: 'circle' | 'square'; fade: number; intensity: number; direction: 'detail' | 'smooth' };
+     *  actual paint logic -- same cross-component-state reasoning as isPaintingDetailMap above.
+     *  'neutral' (ROADMAP: "a third neutral color to make an area more neutral") repaints back
+     *  toward the unpainted midpoint (128) instead of toward either extreme. */
+    detailMapBrush: { size: number; shape: 'circle' | 'square'; fade: number; intensity: number; direction: 'detail' | 'smooth' | 'neutral' };
     setDetailMapBrush: (patch: Partial<ViewSlice['detailMapBrush']>) => void;
+    /** Which map the paint overlay currently reads/writes -- the overall/default map, or one of
+     *  the per-parameter maps (ROADMAP: multi-parameter detail maps). Store-backed for the same
+     *  reason as isPaintingDetailMap: read by both DetailMapPanel.tsx (the selector UI) and
+     *  DetailMapCanvasOverlay.tsx (the actual paint target). */
+    detailMapActiveParam: 'overall' | 'blur' | 'minArea' | 'simplify';
+    setDetailMapActiveParam: (v: ViewSlice['detailMapActiveParam']) => void;
 }
 
 interface ToolSlice {
@@ -170,6 +178,8 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     setIsPaintingDetailMap: (v) => set({ isPaintingDetailMap: v }),
     detailMapBrush: { size: 60, shape: 'circle', fade: 0.6, intensity: 0.5, direction: 'smooth' },
     setDetailMapBrush: (patch) => set((state) => ({ detailMapBrush: { ...state.detailMapBrush, ...patch } })),
+    detailMapActiveParam: 'overall',
+    setDetailMapActiveParam: (v) => set({ detailMapActiveParam: v }),
     setZoom: (zoom) => set((state) => ({
         zoom: typeof zoom === 'function' ? zoom(state.zoom) : zoom,
     })),

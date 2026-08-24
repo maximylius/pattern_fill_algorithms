@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaTrash } from 'react-icons/fa';
-import { uid, type ImageLayer } from './useImageLayers';
+import { uid, type ImageLayer, type DetailMapParamState } from './useImageLayers';
 import DetectPatternAdjustModal from './DetectPatternAdjustModal';
 import DetailMapPanel from './DetailMapPanel';
 import type { FaceElementShapeEntry, FaceElementShapeData } from '../LatticePattern/LatticeElementForm';
@@ -110,6 +110,25 @@ interface Props {
  *  the same "polygons under one id" mechanism, just driven from existing on-canvas shapes rather
  *  than freehand drawing. */
 type ConstraintGroup = { id: string; name: string; shapeIds: string[] };
+
+/** ROADMAP "multi-parameter detail maps": resolves each pipeline parameter's effective map --
+ *  its own diverged map if it has one, else the overall/default map (matching DetailMapPanel.tsx's
+ *  "synced" concept) -- into the `detail_maps` dict shape `PipelineConfig.detail_maps` expects
+ *  server-side. `undefined` (not an empty object) when nothing at all has been painted, so the
+ *  request body omits the field entirely rather than sending a dict of nulls. */
+function buildDetailMapsPayload(layer: ImageLayer | null): Record<string, string> | undefined {
+  if (!layer) return undefined;
+  const overall = layer.detailMapOverall ?? undefined;
+  const resolve = (param: DetailMapParamState) => (param.synced ? overall : param.map ?? undefined);
+  const maps: Record<string, string> = {};
+  const blur = resolve(layer.detailMapBlur);
+  const minArea = resolve(layer.detailMapMinArea);
+  const simplify = resolve(layer.detailMapSimplify);
+  if (blur) maps.blur = blur;
+  if (minArea) maps.min_area = minArea;
+  if (simplify) maps.simplify = simplify;
+  return Object.keys(maps).length > 0 ? maps : undefined;
+}
 
 export default function ImageServicesPanel({
   selectedLayer, shapesLayers, onAddColorScoreLayer, onUpdateLayerProps,
@@ -410,9 +429,11 @@ export default function ImageServicesPanel({
             ? colorGroups.filter(g => g.colors.length > 0).map(g => ({ id: g.id, colors: g.colors.map(hexToRgb) }))
             : undefined,
           selected_candidate_id: selectedCandidateId ?? undefined,
-          // ROADMAP: paintable per-pixel detail/smoothness map -- see PipelineConfig.detail_map
-          // in infer_stencil_layers_new.py for what it does once it arrives server-side.
-          detail_map: selectedLayer.detailMap ?? undefined,
+          // ROADMAP "multi-parameter detail maps": each key resolves to that parameter's own
+          // diverged map if it has one, else falls back to the overall map (same "synced" concept
+          // DetailMapPanel.tsx's UI shows) -- see PipelineConfig.detail_maps in
+          // infer_stencil_layers_new.py for what each key drives server-side.
+          detail_maps: buildDetailMapsPayload(selectedLayer),
           ...(maxDimension !== null ? { max_dimension: maxDimension } : {}),
           ...(boundarySmoothingFraction !== null ? { boundary_smoothing_fraction: boundarySmoothingFraction } : {}),
           ...(smoothBoundaries !== null ? { smooth_boundaries: smoothBoundaries } : {}),

@@ -1,5 +1,36 @@
 # Changelog
 
+**Frontend: built the multi-parameter Detail Map UI on top of the backend generalization below,
+plus a more extreme effect range and white/opacity/neutral-color/default-visible overlay
+behavior** -- completes the "multi-parameter detail maps" ROADMAP item.
+- `ImageLayer.detailMap` (single data URL) -> `detailMapOverall` (the default map) plus
+  `detailMapBlur`/`detailMapMinArea`/`detailMapSimplify`, each `{ map: string | null; synced:
+  boolean }`. A parameter stays `synced` (no independent pixel buffer -- reads through the
+  overall map directly) until its own first paint stroke, which clones the overall map's current
+  pixels into an independent buffer for that parameter specifically.
+- `DetailMapPanel.tsx` gained an Overall/Blur/Min Area/Simplify tab strip -- a diverged parameter
+  shows a `*` marker and a "Re-sync" button that discards the divergence and goes back to
+  tracking the overall map.
+- `DetailMapCanvasOverlay.tsx` paints whichever tab is currently selected (`editorStore
+  .detailMapActiveParam`, new store field) and auto-diverges a still-synced parameter on its
+  first stroke.
+- `ImageServicesPanel.tsx` resolves each of the three parameters to its own diverged map, or the
+  overall map as a fallback, when building the Extract Stencil Layers request's `detail_maps` dict.
+- **Overlay visuals**: neutral now renders as a visible white tint (was fully transparent) instead
+  of showing nothing until painted, blending toward blue (detail)/red (smooth) as before. Added an
+  adjustable opacity slider (`detailMapOpacity`, default 50%) as a flat multiplier on top of that.
+  `detailMapVisible` now defaults `true` and directly drives the "Show overlay" switch.
+- **Third brush direction**: "Neutral" repaints back toward the unpainted midpoint (128) instead
+  of toward either extreme, alongside the existing "More Detail"/"More Smooth".
+- **More extreme max effect**: widened the exponential range driving all three backend
+  parameters (blur's light/heavy blur-diameter factors 0.4/2.2 -> 0.12/4.5; min-area and
+  simplify's shared exponent 4.0 -> 8.0), so a fully-painted extreme is now dramatically
+  different from neutral rather than a mild nudge -- re-verified the neutral-map-exact-no-op
+  property still holds after widening.
+- Verified: `tsc --noEmit` clean (same 4 pre-existing baseline errors only); backend import
+  clean; live via Playwright (all four tabs render; painting the Blur tab shows the `*`
+  divergence marker; Re-sync clears it).
+
 **Backend: generalized the single Detail Map into per-parameter maps (`blur`/`min_area`/
 `simplify`), and re-enabled boundary simplification as an opt-in, per-vertex-local feature** --
 groundwork for the multi-parameter detail-map UI (frontend not built yet, see ROADMAP). Highlights:
