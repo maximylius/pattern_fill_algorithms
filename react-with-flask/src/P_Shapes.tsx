@@ -117,6 +117,15 @@ const LATTICE_TYPE_TO_API_NAME: Record<string, string> = {
  *  scaling is applied here; only a centering translation. */
 const SHAPE_SCALE = 1//000; // must match SHAPE_SCALE in api.py
 
+/** ROADMAP: "hovering the undo and redo buttons shall show in a tooltip the title of the action"
+ *  -- `UndoableAction.label` (shapes) and `LayerAction.type` (image layers, `useUnifiedLayers.ts`)
+ *  are both dev-facing codes (`'UNION_SHAPES'`, `'APPLY_FILTER'`, ...); this turns one into a
+ *  human-readable title ("Union Shapes") for the tooltip. Returns undefined for an empty/undefined
+ *  code so the footer can fall back to the plain "Undo"/"Redo" label. */
+function formatActionLabel(code: string | undefined): string | undefined {
+    if (!code) return undefined;
+    return code.toLowerCase().split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+}
 
 // --- Geometry helpers for selection hit-testing ---
 
@@ -3328,8 +3337,10 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 PANEL's Image/Filters/Services tabs below, mirroring the shapes layout. */}
             {isImageMode ? (
                 <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" style={{ width: '2.75rem', flexShrink: 0 }}>
-                    <button className="btn btn-sm btn-outline-secondary mb-1" onClick={imgUndo} disabled={imgUndoStack.length === 0} title="Undo (Ctrl+Z)">↩</button>
-                    <button className="btn btn-sm btn-outline-secondary" onClick={imgRedo} disabled={imgRedoStack.length === 0} title="Redo (Ctrl+Y)">↪</button>
+                    <button className="btn btn-sm btn-outline-secondary mb-1" onClick={imgUndo} disabled={imgUndoStack.length === 0}
+                        title={imgUndoStack.length ? `Undo: ${formatActionLabel(imgUndoStack[imgUndoStack.length - 1]?.type)} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}>↩</button>
+                    <button className="btn btn-sm btn-outline-secondary" onClick={imgRedo} disabled={imgRedoStack.length === 0}
+                        title={imgRedoStack.length ? `Redo: ${formatActionLabel(imgRedoStack[0]?.type)} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}>↪</button>
                 </div>
             ) : (
             <ShapeToolbar
@@ -3699,6 +3710,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     canRedo={isImageMode ? imgRedoStack.length > 0 : redoStack.length > 0}
                     onUndo={isImageMode ? () => imgUndo() : undoLast}
                     onRedo={isImageMode ? () => imgRedo() : redoLast}
+                    undoLabel={formatActionLabel(isImageMode ? imgUndoStack[imgUndoStack.length - 1]?.type : undoStack[undoStack.length - 1]?.label)}
+                    redoLabel={formatActionLabel(isImageMode ? imgRedoStack[0]?.type : redoStack[0]?.label)}
                     onFitToShapes={fitToShapes}
                     showImageBackground={isImageMode ? undefined : showImageBackground}
                     setShowImageBackground={isImageMode ? undefined : setShowImageBackground}

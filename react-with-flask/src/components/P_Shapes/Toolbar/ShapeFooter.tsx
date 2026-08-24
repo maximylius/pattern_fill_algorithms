@@ -16,6 +16,11 @@ interface ShapeFooterProps {
     canRedo: boolean;
     onUndo: React.MouseEventHandler;
     onRedo: React.MouseEventHandler;
+    /** ROADMAP: "hovering the undo and redo buttons shall show in a tooltip the title of the
+     *  action" -- the human-readable title of the action that undo/redo would apply, e.g.
+     *  "Union Shapes". Undefined when the stack is empty or the top action has no label. */
+    undoLabel?: string;
+    redoLabel?: string;
     onFitToShapes: () => void;
     showImageBackground?: boolean;
     setShowImageBackground?: (v: boolean) => void;
@@ -28,6 +33,7 @@ export default function ShapeFooter({
     selectVertices, toggleSelectVertices,
     shapesInteractable, toggleShapesInteractable,
     canUndo, canRedo, onUndo, onRedo,
+    undoLabel, redoLabel,
     onFitToShapes,
     showImageBackground,
     setShowImageBackground,
@@ -40,10 +46,10 @@ export default function ShapeFooter({
             <div className="d-flex align-items-center justify-content-center gap-2 px-2 border-top bg-light"
                 style={{ flexShrink: 0, height: '2.5rem' }}>
 
-                <OverlayTrigger placement="top" overlay={<Tooltip>Undo</Tooltip>}>
+                <OverlayTrigger placement="top" overlay={<Tooltip>{canUndo && undoLabel ? `Undo: ${undoLabel}` : 'Undo'}</Tooltip>}>
                     <Button variant="outline-secondary" size="sm" onClick={onUndo} disabled={!canUndo}><FaUndo /></Button>
                 </OverlayTrigger>
-                <OverlayTrigger placement="top" overlay={<Tooltip>Redo</Tooltip>}>
+                <OverlayTrigger placement="top" overlay={<Tooltip>{canRedo && redoLabel ? `Redo: ${redoLabel}` : 'Redo'}</Tooltip>}>
                     <Button variant="outline-secondary" size="sm" onClick={onRedo} disabled={!canRedo}><FaRedo /></Button>
                 </OverlayTrigger>
 

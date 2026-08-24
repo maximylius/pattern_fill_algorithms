@@ -1,5 +1,16 @@
 # Changelog
 
+**Undo/redo buttons now show the action title in their tooltip** -- "hovering the undo and redo
+buttons shall show in a tooltip the title of the action." Both `UndoableAction.label` (shapes,
+`editorStore.ts`'s stack -- was already tracked but only for debugging) and `LayerAction.type`
+(image layers, `useUnifiedLayers.ts`'s separate reducer-based stack) are dev-facing codes
+(`'UNION_SHAPES'`, `'APPLY_FILTER'`) -- added `formatActionLabel` (`P_Shapes.tsx`) to turn one into
+a title ("Union Shapes") and pass it into `ShapeFooter.tsx`'s tooltip as `Undo: {title}` /
+`Redo: {title}`, falling back to the plain "Undo"/"Redo" when the stack is empty. Also applied to
+the separate, older undo/redo button pair in the image-layer toolbar (`P_Shapes.tsx`) for
+consistency. Verified via `tsc --noEmit` (clean) and live via Playwright: drew a rectangle, hovered
+the undo button, confirmed the tooltip read "Undo: Create Shapes".
+
 **Image tab sliders now editable via a number input, not just drag** -- "in the image tab there
 are loads of sliders - their value shall also be able to be set via the input field." Rotation,
 Skew X, Skew Y, and Edge Padding's Amount slider (`ImageLayerPanel.tsx`) used to show the current
