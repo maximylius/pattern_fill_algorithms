@@ -75,6 +75,22 @@ function lsGetLEF(): Record<string, unknown> {
     try { return JSON.parse(localStorage.getItem(LEF_KEY) ?? 'null') ?? {}; } catch { return {}; }
 }
 
+/** Builds the default-args object for a freshly-selected lattice type. ROADMAP: "we want to
+ *  force the lattice group to use a seed other than None default: 1" -- every lattice
+ *  generator's own Python default is `seed=None` (matches smart shapes), but an unseeded lattice
+ *  re-randomizes on every regenerate, which is more confusing for a grid/repeat structure than
+ *  for a single shape; forcing 1 here (frontend-only, not touching the Python default other
+ *  callers rely on) makes a freshly-picked lattice reproducible by default. Applied once here so
+ *  the three call sites that build fresh default args (initial load, lattice-type switch,
+ *  external selection) can't drift out of sync with each other. */
+function buildLatticeDefaultArgs(params: LatticeParams): Record<string, unknown> {
+    const defaultArgs: Record<string, unknown> = {};
+    params.forEach(p => {
+        defaultArgs[p.name] = p.name === 'seed' && p.default == null ? 1 : p.default;
+    });
+    return defaultArgs;
+}
+
 export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
     const [anchorPickPending, setAnchorPickPending] = useState(false);
     const [latticesData, setLatticesData] = useState<LatticesData>({});
@@ -120,8 +136,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
             skipNextAutoUpdate.current = true;
             setSelectedLattice(name);
             const params = data[name];
-            const defaultArgs: Record<string, unknown> = {};
-            params.forEach(p => { defaultArgs[p.name] = p.default; });
+            const defaultArgs = buildLatticeDefaultArgs(params);
             // Restore saved args if they're for the same lattice, otherwise use defaults
             const restoredArgs = (saved.selectedLattice === name && saved.args && typeof saved.args === 'object')
                 ? saved.args as Record<string, unknown>
@@ -179,8 +194,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
     const applySelection = (name: string) => {
         setSelectedLattice(name);
         const params = latticesData[name] ?? [];
-        const newArgs: Record<string, unknown> = {};
-        params.forEach(p => { newArgs[p.name] = p.default; });
+        const newArgs = buildLatticeDefaultArgs(params);
         setArgs(newArgs);
         const nrows = typeof newArgs['nrows'] === 'number' ? (newArgs['nrows'] as number) : 10;
         const ncols = typeof newArgs['ncols'] === 'number' ? (newArgs['ncols'] as number) : 10;
@@ -198,8 +212,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
         const { name, args: incomingArgs } = externalSelection;
         setSelectedLattice(name);
         const params = latticesData[name] ?? [];
-        const newArgs: Record<string, unknown> = {};
-        params.forEach(p => { newArgs[p.name] = p.default; });
+        const newArgs = buildLatticeDefaultArgs(params);
         // Merge in only args that are actually valid params of this lattice type, so a mapping
         // built for e.g. "Quadrilateral Lattice" can't accidentally leak stray keys onto some
         // other lattice type's arg set.
