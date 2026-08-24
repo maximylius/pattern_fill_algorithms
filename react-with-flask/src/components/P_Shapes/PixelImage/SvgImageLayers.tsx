@@ -288,7 +288,18 @@ export default function SvgImageLayers({
               </>
             )}
             {isSelected && onSkewLayer && !isPaintingDetailMap && (
-              <>
+              // ROADMAP: "still the skew handle stays in place" -- skew is deliberately applied
+              // to the <image> only, not this outer <g> (see its own doc comment above), so
+              // nothing here naturally moves as skewX changes, unlike rotate's handle which
+              // "orbits for free" as a side effect of the whole group's rigid rotation. Shapes'
+              // own skew handle has exactly the same problem structurally, solved by spinning the
+              // handle's own sub-group around the pivot to track the drag ("live turn-knob" --
+              // see useTransformHandles.ts's handleTurnDeg/.transform-handle-inner) -- ported
+              // here the same way, just computed straight from layer.skewX every render instead
+              // of via imperative DOM (images already fully re-render on every mousemove drag
+              // step, unlike shapes' deliberately-bypassed-React live-preview path, so there's no
+              // performance reason to avoid a plain declarative transform here).
+              <g transform={`rotate(${-(layer.skewX ?? 0)} ${cx} ${cy})`}>
                 <line
                   x1={layer.svgX + layer.svgW / 2} y1={layer.svgY + layer.svgH}
                   x2={layer.svgX + layer.svgW / 2} y2={layer.svgY + layer.svgH + stickLen}
@@ -312,7 +323,7 @@ export default function SvgImageLayers({
                 >
                   ◫
                 </text>
-              </>
+              </g>
             )}
           </g>
         );
