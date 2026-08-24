@@ -3403,7 +3403,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     </div>
                 )}
                 {/* Canvas */}
-                <div ref={drawingAreaRef} id="drawing-area" data-testid="shapes-canvas" className={get_discrete_zoom_class(zoom)} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom, cursor: isPanning ? 'grabbing' : (shapeType === 'pan' ? 'grab' : undefined) } as React.CSSProperties}>
+                {/* ROADMAP: "i want on canvas that the right click does prevent the default pop
+                    menu" -- blanket preventDefault at the container level so the browser's own
+                    context menu never appears anywhere on the canvas. Several tool-specific
+                    handlers already call preventDefault() themselves for their own right-click
+                    behavior (drawing-mode cancel, toolbar alt-menus) -- this doesn't change or
+                    interfere with those, it only catches every OTHER spot that had no handler at
+                    all and was silently falling through to the OS menu. */}
+                <div ref={drawingAreaRef} id="drawing-area" data-testid="shapes-canvas" className={get_discrete_zoom_class(zoom)} onContextMenu={e => e.preventDefault()} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', '--zoom': zoom, cursor: isPanning ? 'grabbing' : (shapeType === 'pan' ? 'grab' : undefined) } as React.CSSProperties}>
                     {svgIsReady && drawInstance.current && (
                         <>
                         <SvgGrid

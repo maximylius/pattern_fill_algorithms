@@ -243,7 +243,11 @@ export default function ShapeToolbar({
     const isDrawToolActive = outlineActive || brushActive || vectorPathActive || splitPathActive || dumbActive;
 
     return (
-        <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" style={{ width: '2.75rem', flexShrink: 0 }}>
+        // ROADMAP: "it should be prevented for any click in the toolbar" (right-click default
+        // context menu) -- blanket preventDefault at the toolbar root; several buttons below
+        // already call preventDefault() themselves for their own right-click alt-menu behavior,
+        // this only catches the rest so nothing in the toolbar falls through to the OS menu.
+        <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" onContextMenu={e => e.preventDefault()} style={{ width: '2.75rem', flexShrink: 0 }}>
 
             <ToolBtn tip="Pan" testId="tool-pan" active={shapeType === 'pan' || isPanning} onClick={() => setShapeType('pan')}>
                 <MdPanTool />

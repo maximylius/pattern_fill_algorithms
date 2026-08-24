@@ -1,5 +1,16 @@
 # Changelog
 
+**Right-click no longer opens the browser's default context menu anywhere on canvas or toolbar**
+-- blanket `onContextMenu={e => e.preventDefault()}` added at the canvas root (`#drawing-area`)
+and the toolbar root (`ShapeToolbar.tsx`). Doesn't interfere with the several tool-specific
+right-click handlers that already existed (drawing-mode cancel, toolbar alt-menus) -- those
+already called their own `preventDefault()`; this only catches the spots that had none at all.
+Verified live: dispatched a `contextmenu` event at both roots, confirmed `defaultPrevented` is
+`true` for each. The multi-candidate disambiguation dropdown (right-click near several clickable
+things -> a menu of what was meant) is a separate, genuinely large feature with no existing
+hit-testing infrastructure to build on -- scoped out into ROADMAP's "Large, but do anyway" rather
+than attempted here.
+
 **Lattice input-group visual consistency pass + seed default fix**
 - Lattice seed now defaults to `1` instead of the Python-level `None` (frontend-only override,
   via a new `buildLatticeDefaultArgs()` used consistently by all three places `LatticeElementForm.tsx`
