@@ -19,7 +19,13 @@ export type LinePenOptions = {
     // width alone never silently changes the tip's proportions; only touching this does.
     penScaleYPercent: number;
     tipShape: 'circle' | 'square' | 'star' | 'custom';
-    tipRotation: number;        
+    // ROADMAP: "rotation vs angle" naming -- renamed from tipRotation. "Rotation" is reserved
+    // for whole-shape/whole-layer transforms elsewhere in this app (bbox rotate handle,
+    // ImageLayer.rotation, SmartShapeForm's rotation param); "Angle" is the term other drawing
+    // tools (Photoshop, etc.) use for a brush tip's own orientation, and disambiguates this from
+    // those whole-object transforms. See normalizeLinePenOptions below for the backward-compat
+    // read of the old key name from already-saved shape origins/projects.
+    tipAngle: number;
     pressureDynamics: number;
     taperStart: number;         
     taperEnd: number;           
@@ -39,7 +45,7 @@ export const DEFAULT_PEN_OPTIONS: LinePenOptions = {
     penScaleX: 100,
     penScaleYPercent: 100,
     tipShape: 'circle',
-    tipRotation: 0,
+    tipAngle: 0,
     pressureDynamics: 0.5,
     taperStart: 0.5,
     taperEnd: 0.5,
@@ -52,6 +58,22 @@ export const DEFAULT_PEN_OPTIONS: LinePenOptions = {
         customElements: [{ length: 100, round_start: 0, round_end: 0, space_after: 50 }]
     },
 };
+
+/** ROADMAP "rotation vs angle" naming fix: `tipRotation` -> `tipAngle`. A line shape's pen
+ *  options get persisted verbatim as `ShapeOriginData.lineParams` (project files, undo/redo
+ *  history) -- a saved shape from before this rename would still carry the old key name, so
+ *  reading `lineParams` back into a real `LinePenOptions` needs to accept either, same
+ *  backward-compat pattern used for the earlier frequency -> wavelength rename. Apply this at
+ *  every point a stored/serialized record gets read back as `LinePenOptions` (currently just
+ *  ShapePropsPanel.tsx's line-shape reload). */
+export function normalizeLinePenOptions(raw: Record<string, unknown>): LinePenOptions {
+    const legacy = raw as { tipRotation?: number };
+    return {
+        ...DEFAULT_PEN_OPTIONS,
+        ...raw,
+        tipAngle: (raw.tipAngle as number | undefined) ?? legacy.tipRotation ?? DEFAULT_PEN_OPTIONS.tipAngle,
+    } as LinePenOptions;
+}
 
 /**
  * Normalize a polygon's points to be centered at the centroid with max radius = 1.
@@ -74,9 +96,9 @@ export function normalizeShapePoints(pts: Point[]): Point[] {
 
 
 export const getScaledAndRotatedTip = (opts: any): Point[] => {
-    const { tipShape, penScaleX, penScaleYPercent, tipRotation } = opts;
+    const { tipShape, penScaleX, penScaleYPercent, tipAngle } = opts;
     const penScaleY = penScaleX * (penScaleYPercent / 100);
-    const rad = (tipRotation * Math.PI) / 180;
+    const rad = (tipAngle * Math.PI) / 180;
     let basePoints: Point[] = [];
     if (tipShape === 'star') {
         for (let i = 0; i < 10; i++) {
@@ -110,7 +132,7 @@ export function getPreparedTip(opts: any, tipCacheRef: any): { tipPoints: Point[
         shape: opts.tipShape, 
         sx: opts.penScaleX,
         syPct: opts.penScaleYPercent,
-        rot: opts.tipRotation
+        rot: opts.tipAngle
     });
 
     // Cache-Check

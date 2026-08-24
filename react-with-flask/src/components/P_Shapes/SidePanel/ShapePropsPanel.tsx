@@ -3,7 +3,7 @@ import { Button, Form, InputGroup } from 'react-bootstrap';
 import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from '../SmartShape/SmartShapeForm';
-import type { LinePenOptions, LineStyleOptions } from '../utils/line-polygon';
+import { normalizeLinePenOptions, type LinePenOptions, type LineStyleOptions } from '../utils/line-polygon';
 import { JoystickSlider } from '../utils/JoystickSlider';
 import { COLORMAPS } from '../utils/colormaps';
 import type { Point, ShapeStyleOverride } from '../../../types';
@@ -206,7 +206,7 @@ function ShapePropsPanel({
   const [editLineExpanded, setEditLineExpanded] = useState(false);
   const [lineDraft, setLineDraft] = useState<LinePenOptions | null>(null);
   useEffect(() => {
-    setLineDraft(selectedLineOrigin ? (selectedLineOrigin.lineParams as unknown as LinePenOptions) : null);
+    setLineDraft(selectedLineOrigin ? normalizeLinePenOptions(selectedLineOrigin.lineParams) : null);
     // Auto-expand on selecting a draw-line shape (roadmap: "when selecting a draw-line it shall
     // open the props panel and by default have the line section expanded"). Keyed on
     // selectedLineOrigin?.skeleton, not the whole selectedLineOrigin object -- the parent builds
@@ -889,12 +889,12 @@ function ShapePropsPanel({
                 </select>
               </div>
               <div>
-                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Rotation</label>
-                <input type="range" min="0" max="360" value={lineDraft.tipRotation}
-                  onChange={e => preview({ tipRotation: Number(e.target.value) })}
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Angle</label>
+                <input type="range" min="0" max="360" value={lineDraft.tipAngle}
+                  onChange={e => preview({ tipAngle: Number(e.target.value) })}
                   onMouseUp={commit} onTouchEnd={commit}
                   style={{ width: '100%' }} />
-                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{lineDraft.tipRotation}°</div>
+                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{lineDraft.tipAngle}°</div>
               </div>
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Pressure Dynamics: {lineDraft.pressureDynamics.toFixed(2)}</label>

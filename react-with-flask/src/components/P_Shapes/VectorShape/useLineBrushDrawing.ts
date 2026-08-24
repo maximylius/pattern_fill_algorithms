@@ -142,7 +142,7 @@ export function useLineBrushDrawing(args: UseLineBrushDrawingArgs) {
                             smooth: linePenOptions.smoothOnCreate,
                             simplify_tolerance: (opts.smoothSimplifyTolerance / 100) * width,
                             buffer_distance: (opts.smoothBufferDistance / 100) * width,
-                            pen_scale_y: opts.penScaleX * (opts.penScaleYPercent / 100), tip_rotation: opts.tipRotation,
+                            pen_scale_y: opts.penScaleX * (opts.penScaleYPercent / 100), tip_angle: opts.tipAngle,
                         }),
                     });
                     if (res.ok) {

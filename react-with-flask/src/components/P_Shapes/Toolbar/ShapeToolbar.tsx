@@ -446,11 +446,11 @@ export default function ShapeToolbar({
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                     <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0, flexShrink: 0, minWidth: '4.2rem' }}>Angle</label>
-                                    <input type="range" min="0" max="360" value={linePenOptions.tipRotation}
-                                        onChange={e => setLinePenOptions({ ...linePenOptions, tipRotation: Number(e.target.value) })}
+                                    <input type="range" min="0" max="360" value={linePenOptions.tipAngle}
+                                        onChange={e => setLinePenOptions({ ...linePenOptions, tipAngle: Number(e.target.value) })}
                                         style={{ flex: 1, width: 'auto' }} />
-                                    <input type="number" min={0} max={360} value={linePenOptions.tipRotation}
-                                        onChange={e => setLinePenOptions({ ...linePenOptions, tipRotation: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })}
+                                    <input type="number" min={0} max={360} value={linePenOptions.tipAngle}
+                                        onChange={e => setLinePenOptions({ ...linePenOptions, tipAngle: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })}
                                         style={{ fontSize: '0.72rem', width: '3rem', flexShrink: 0, padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }} />
                                 </div>
 

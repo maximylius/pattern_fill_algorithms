@@ -58,7 +58,7 @@ export function useCommitLineParams(args: UseCommitLineParamsArgs) {
                         smooth: newParams.smoothOnCreate,
                         simplify_tolerance: (newParams.smoothSimplifyTolerance / 100) * width,
                         buffer_distance: (newParams.smoothBufferDistance / 100) * width,
-                        pen_scale_y: newParams.penScaleX * (newParams.penScaleYPercent / 100), tip_rotation: newParams.tipRotation,
+                        pen_scale_y: newParams.penScaleX * (newParams.penScaleYPercent / 100), tip_angle: newParams.tipAngle,
                     }),
                 });
                 if (res.ok) {

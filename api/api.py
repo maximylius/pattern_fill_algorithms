@@ -1311,7 +1311,11 @@ def line_post_process():
         simplify_tol     = float(data.get('simplify_tolerance', 0.5))
         buffer_dist      = float(data.get('buffer_distance', 1.0))
         pen_scale_y      = float(data.get('pen_scale_y', 1.0))
-        tip_rotation     = float(data.get('tip_rotation', 0.0))   # degrees
+        # ROADMAP "rotation vs angle" naming fix: tip_rotation -> tip_angle (a brush tip's own
+        # orientation, distinct from this app's "rotation" = whole-shape/whole-layer transform).
+        # Old key still accepted -- a request built from a saved shape's origin data (predating
+        # this rename) could still be sending it.
+        tip_angle        = float(data.get('tip_angle', data.get('tip_rotation', 0.0)))   # degrees
 
         polys = [rings_to_polygon(r) for r in raw_rings]
         polys = [p for p in polys if p is not None and not p.is_empty]
@@ -1326,7 +1330,7 @@ def line_post_process():
         # 3. Optional smooth: scale by y-scale×rotation, buffer, unscale
         if do_smooth:
             import math as _math
-            theta   = _math.radians(tip_rotation)
+            theta   = _math.radians(tip_angle)
             sy      = pen_scale_y
             cos_t   = _math.cos(theta)
             sin_t   = _math.sin(theta)

@@ -1,5 +1,18 @@
 # Changelog
 
+**Renamed the brush tip's "rotation" to "angle" everywhere, fixing a real UI inconsistency** --
+"Rotation" is reserved for whole-shape/whole-layer transforms elsewhere in this app (bbox rotate
+handle, `ImageLayer.rotation`, SmartShapeForm's `rotation` param); "Angle" is what other drawing
+tools call a brush tip's own orientation, and disambiguates it from those. Found the actual
+inconsistency: `ShapeToolbar.tsx`'s brush-tip menu already said "Angle" while
+`ShapePropsPanel.tsx`'s line-edit panel said "Rotation" for the exact same value -- both now say
+"Angle". Renamed the underlying `tipRotation`/`tip_rotation` variable throughout (`line-polygon.ts`'s
+`LinePenOptions` type and its consumers, `api.py`'s `/api/line/post-process` wire field) to
+`tipAngle`/`tip_angle`, backward-compatibly: a new `normalizeLinePenOptions()` handles reading a
+saved line shape's `origin.lineParams` (project/undo-history data predating this rename would
+still carry the old key), and `api.py` accepts either the new or legacy field name. Verified:
+`tsc --noEmit` clean; backend import clean; live via Playwright.
+
 **Right-click no longer opens the browser's default context menu anywhere on canvas or toolbar**
 -- blanket `onContextMenu={e => e.preventDefault()}` added at the canvas root (`#drawing-area`)
 and the toolbar root (`ShapeToolbar.tsx`). Doesn't interfere with the several tool-specific
