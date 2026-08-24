@@ -172,7 +172,12 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     // apparent amount on screen). world units = screen px / zoom, matching the same "180px /
     // var(--zoom, 1)" convention the handle circles below already use for their radius, just
     // computed here as a plain number since these values feed cy/y2 coordinates, not a CSS calc.
-    const stickLen = 220 / zoom;
+    // Must clear BOTH the bbox resize handle's own hit-radius (180px, `make_bbox_handle` below)
+    // AND the rotate/skew handle's own hit-radius (150px, `transform-handle-hit` below) — the two
+    // circles overlap whenever the stick is shorter than that sum, regardless of zoom or shape
+    // size (previously 220, well under 180+150=330 -- always overlapping in practice, not just at
+    // some zoom levels, which is why "there's enough space on screen" didn't help).
+    const stickLen = 370 / zoom;
     const handleTopY = topY - stickLen;
     const handleBottomY = bottomY + stickLen;
 

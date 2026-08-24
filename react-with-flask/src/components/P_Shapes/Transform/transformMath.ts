@@ -44,7 +44,7 @@ export function getOriginForPoints(points: Point[], origin: string | [number, nu
  * existing elements' attributes, it never adds/removes DOM nodes, so it's safe to call even if
  * some elements aren't present (e.g. no selection).
  */
-export function updateBboxOverlayDom(svgEl: SVGSVGElement, minX: number, maxX: number, minY: number, maxY: number) {
+export function updateBboxOverlayDom(svgEl: SVGSVGElement, minX: number, maxX: number, minY: number, maxY: number, zoom: number) {
     const group = svgEl.querySelector('.selected-shapes-bbox');
     if (!group) return;
     const rect = group.querySelector('.bbox-rect:not(.bbox-rect-old)');
@@ -66,8 +66,13 @@ export function updateBboxOverlayDom(svgEl: SVGSVGElement, minX: number, maxX: n
     const topY = minY;
     const bottomY = maxY;
     const bboxWidth = maxX - minX;
-    const bboxHeight = maxY - minY;
-    const stickLen = Math.max(bboxHeight * 0.25, bboxWidth * 0.1, 60) * 1.5;
+    // Must match BoundingBoxOverlay.tsx's own stickLen exactly (same fixed screen-space distance,
+    // clearing both the bbox resize handle's 180px hit-radius and the rotate/skew handle's own
+    // 150px hit-radius) -- this function only re-positions already-rendered elements during a live
+    // drag, so a mismatched formula here would make the stick jump the instant a drag starts
+    // (previously bbox-size-relative, not zoom-aware at all, which was the root cause of the
+    // handles overlapping/feeling "too tight" independent of actual on-screen space available).
+    const stickLen = 370 / zoom;
     const handleTopY = topY - stickLen;
     const handleBottomY = bottomY + stickLen;
     (['buffer', 'rotate', 'skew'] as const).forEach((kind) => {

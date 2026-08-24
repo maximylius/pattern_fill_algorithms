@@ -280,21 +280,19 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 handleTurnDeg = deltaDeg;
                 turnPivot = groupPivot ?? resolvedRotatePivotRef.current ?? [drag.centerX, drag.centerY];
             } else if (drag.kind === 'skew') {
-                // Horizontal drag distance -> skew angle (deg), clamped to a sane range. Shears
-                // around one shared pivot Y for the whole selection (resolvedSkewPivot — the
-                // draggable marker's position, defaulting to the selection's combined centroid),
-                // not each shape's own center, so multi-select skews as a single rigid group.
-                // ROADMAP "too sensitive": the old `dx` was measured in SVG world units (post-CTM-
-                // inverse), which scale with 1/zoom -- the same screen-space drag distance produced
-                // a bigger skew the further zoomed OUT you were, which is what actually made it
-                // feel wildly inconsistent/oversensitive depending on current zoom. Measuring in
-                // raw screen pixels instead keeps the feel identical at every zoom level; 0.05
-                // deg/px chosen so a full-width mouse drag on a typical viewport (~1000px) covers
-                // the whole +-50deg practical range without the old at-zoom=1 hair-trigger feel.
-                const dxScreenPx = e.clientX - drag.startX;
-                const skewDeg = Math.max(-80, Math.min(80, dxScreenPx * 0.05));
+                // ROADMAP: the angle should just track the mouse directly from the pivot, the same
+                // way rotate's handle already works (atan2 from the pivot to the cursor, in SVG
+                // world coords) -- no arbitrary sensitivity factor, and no dependency on zoom/scale
+                // at all, since an angle between two points in the same coordinate space is
+                // invariant to uniform scaling regardless of which consistent space you measure in.
+                // The skew handle nominally hangs straight down from its pivot, so the angle is
+                // measured from that "straight down" direction (atan2(dx, dy), not the more usual
+                // atan2(dy, dx)) — dx=0 (cursor directly below pivot) is skewDeg=0, matching the
+                // handle's rest position.
+                const [px, py] = resolvedSkewPivotRef.current ?? [drag.centerX, drag.centerY];
+                const skewDeg = Math.max(-80, Math.min(80, (Math.atan2(cur.x - px, cur.y - py) * 180) / Math.PI));
                 const tanX = Math.tan((skewDeg * Math.PI) / 180);
-                const cy = resolvedSkewPivotRef.current ? resolvedSkewPivotRef.current[1] : drag.centerY;
+                const cy = py;
                 for (const [shapeId] of selectedShapeIds) {
                     const original = transformOriginalRingsRef.current[shapeId];
                     const shape = shapesRef.current[shapeId];
@@ -330,7 +328,7 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                     pMinY = Math.min(pMinY, y); pMaxY = Math.max(pMaxY, y);
                 }
             }
-            if (pMinX !== Infinity) updateBboxOverlayDom(svgEl, pMinX, pMaxX, pMinY, pMaxY);
+            if (pMinX !== Infinity) updateBboxOverlayDom(svgEl, pMinX, pMaxX, pMinY, pMaxY, useEditorStore.getState().zoom);
 
             // Spin the handle itself around its pivot in step with the drag ("turn-knob" feedback,
             // requested on top of the shape already rotating/skewing live above). Applied to the
@@ -704,10 +702,11 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                                 }
                             } else if (kind === 'skew') {
                                 const skewOriginValue: 'centroid' | [number, number] = skewPivotRef.current ?? 'centroid';
-                                // Same zoom-independence fix as the live-preview skew branch above --
-                                // screen px, not SVG world units, so sensitivity doesn't swing with zoom.
-                                const dxScreenPx2 = lastMouse.clientX - transformDragRef.current!.startX;
-                                const skewDeg2 = Math.max(-80, Math.min(80, dxScreenPx2 * 0.05));
+                                // Same direct angle-from-pivot approach as the live-preview skew
+                                // branch above -- must use the identical pivot/formula or the
+                                // committed angle would jump relative to what was just previewed.
+                                const [px2, py2] = resolvedSkewPivotRef.current ?? [transformDragRef.current!.centerX, transformDragRef.current!.centerY];
+                                const skewDeg2 = Math.max(-80, Math.min(80, (Math.atan2(cur2.x - px2, cur2.y - py2) * 180) / Math.PI));
                                 if (Math.abs(skewDeg2) > 1e-6) {
                                     for (const id of ids) {
                                         const shape = shapesRef.current[id];
