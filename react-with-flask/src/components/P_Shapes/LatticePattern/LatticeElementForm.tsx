@@ -392,7 +392,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
 
             {/* Lattice Selection */}
             <Form.Group className="mb-3 position-relative" ref={containerRef}>
-                <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Lattice Type</Form.Label>
+                <div style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600, marginBottom: '0.35rem' }}>Lattice Type</div>
                 <div className="d-flex gap-2 align-items-center">
                     <div style={{ position: 'relative', flex: 1 }}>
                         <Form.Control size="sm"
@@ -463,7 +463,10 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
             {/* Lattice Parameters */}
             {selectedParams.length > 0 && (
                 <Form.Group className="mb-3">
-                    <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Parameters</Form.Label>
+                    {/* ROADMAP: same small gray section-header style SmartShapeForm's Transform/
+                        Rings/Cuts headers use, instead of a full bold Form.Label -- one more of
+                        the visual-density gaps the two-forms comparison found. */}
+                    <div style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600, marginBottom: '0.35rem' }}>Parameters</div>
                     {/* nrows/ncols share one row (ROADMAP: "ncols and nrows could fit into one
                         input row") -- filtered out of the main list below and rendered here first. */}
                     {selectedParams.some(p => p.name === 'nrows') && selectedParams.some(p => p.name === 'ncols') && (
@@ -544,9 +547,18 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                         const shadingNames = new Set(['shading_repeat_h', 'shading_repeat_v', 'shading_widths', 'shading_heights', 'shading_origin', 'shading_mode']);
                         const filtered = selectedParams.filter(p => p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'anchor_x' && p.name !== 'anchor_y' && p.name !== 'return_type' && p.name !== 'auto_curvature' && p.name !== 'nrows' && p.name !== 'ncols' && p.name !== 'vertex_permute_iters' && p.name !== 'vertex_weight_range' && !shadingNames.has(p.name) && !TRANSFORM_NAMES.has(p.name));
                         const hasAutoCurvature = selectedParams.some(p => p.name === 'auto_curvature');
-                        return filtered.map(param => {
+                        // ROADMAP: "consolidate the input groups as much as possible... why is the
+                        // lattice input group not re-using the design of the input groups of smart
+                        // shapes" -- SmartShapeForm's own param rows alternate a light zebra-stripe
+                        // background (renderParamRow in SmartShapeForm.tsx) that this list never
+                        // had; wrapping each row here the same way is the single biggest visible gap
+                        // an investigation into the two forms' structure found (both already share
+                        // the same label/tooltip/badge treatment via ParameterRenderer's own
+                        // TooltipLabel usage -- this list just wasn't given the row background).
+                        return filtered.map((param, i) => {
                             const isCurvature = param.name === 'curvature';
                             const isAutoDisabled = isCurvature && !!args['auto_curvature'];
+                            const rowBg = i % 2 === 0 ? '#f4f4f4' : 'transparent';
                             const renderer = (
                                 <ParameterRenderer
                                     key={param.name}
@@ -562,10 +574,12 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                                     }}
                                 />
                             );
-                            if (!isCurvature || !hasAutoCurvature) return renderer;
+                            if (!isCurvature || !hasAutoCurvature) {
+                                return <div key={param.name} className="px-1 py-1" style={{ background: rowBg, borderRadius: '3px' }}>{renderer}</div>;
+                            }
                             const autoOn = !!args['auto_curvature'];
                             return (
-                                <div key={param.name} className="d-flex align-items-center gap-2">
+                                <div key={param.name} className="d-flex align-items-center gap-2 px-1 py-1" style={{ background: rowBg, borderRadius: '3px' }}>
                                     <div className="flex-grow-1">{renderer}</div>
                                     <button
                                         type="button"
@@ -716,7 +730,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
 
             {/* Row/Col Selection */}
             <Form.Group className="mb-3">
-                <Form.Label style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Center Element</Form.Label>
+                <div style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600, marginBottom: '0.35rem' }}>Center Element</div>
                 <div className="d-flex gap-2 align-items-center">
                     <label style={{ fontSize: '0.75rem', fontWeight: 500, minWidth: '2rem' }}>Row</label>
                     <Form.Control size="sm" type="number" step={1}

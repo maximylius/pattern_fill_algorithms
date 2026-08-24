@@ -1,5 +1,19 @@
 # Changelog
 
+**Lattice input-group visual consistency pass + seed default fix**
+- Lattice seed now defaults to `1` instead of the Python-level `None` (frontend-only override,
+  via a new `buildLatticeDefaultArgs()` used consistently by all three places `LatticeElementForm.tsx`
+  builds fresh default args) -- an unseeded lattice re-randomizes on every regenerate, more
+  confusing for a grid/repeat structure than for a single shape.
+- Investigated why the Lattice and Smart Shape param forms don't look like the same design: they
+  already share the same leaf-level input component (`ParameterRenderer`/`TooltipLabel`) -- the
+  real gaps were the Lattice form's flat param list never getting SmartShapeForm's alternating
+  zebra-stripe row background, and its section labels being full bold `Form.Label`s instead of
+  SmartShapeForm's small gray `0.72rem` convention. Both fixed. Randomizer/reactive/calc mode
+  support (SmartShapeForm has it, Lattice params are always static) and the selector-dropdown's
+  category grouping/preset-UI placement remain visually distinct -- bigger, separate asks, not
+  folded into this pass.
+
 **Fixed smart-shape ring display inconsistency, Blur/Simplify slider issues found via testing**
 - **Ring display bug** ("outside ring not displayed for rings=[0,0.5,1.0] but displayed for
   [0,0.5,0.9]"): all four ring-based smart shapes (`circle_sectors.py`, `circle_rays.py`,
