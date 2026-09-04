@@ -33,3 +33,25 @@ export function channelDependentShapeIds(
     }
     return result;
 }
+
+/** The reverse direction of `channelDependentShapeIds` -- ROADMAP #41's "per-shape 'channels used
+ *  by this shape' collapsed section": every distinct channelId a single shape's own `origin.args`
+ *  references, collected once instead of checking one channel at a time against every shape. */
+function collectChannelRefs(v: unknown, out: Set<string>): void {
+    if (v && typeof v === 'object') {
+        if ((v as Record<string, unknown>).__channelBinding__ === true) {
+            const id = (v as Record<string, unknown>).channelId;
+            if (typeof id === 'string') out.add(id);
+            return;
+        }
+        if (Array.isArray(v)) { v.forEach(item => collectChannelRefs(item, out)); return; }
+        Object.values(v as Record<string, unknown>).forEach(item => collectChannelRefs(item, out));
+    }
+}
+
+export function channelIdsUsedByShape(origin: { args?: Record<string, unknown> } | undefined): string[] {
+    if (!origin?.args) return [];
+    const out = new Set<string>();
+    collectChannelRefs(origin.args, out);
+    return [...out];
+}

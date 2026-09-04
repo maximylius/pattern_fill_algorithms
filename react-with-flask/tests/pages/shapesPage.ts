@@ -27,13 +27,27 @@ export class ShapesPage {
     await this.page.getByTestId(`dumb-shape-${kind}`).click();
   }
 
-  /** Drag-draw a shape on the canvas from (x1,y1) to (x2,y2) in viewport pixels relative to the canvas. */
+  /**
+   * Drag-draw a shape on the canvas from (x1,y1) to (x2,y2) in viewport pixels relative to the canvas.
+   *
+   * BUG FIX (root cause of a long-chased "intermittent drawing failure" -- confirmed live via
+   * console logging inside useSimpleShapeDrawing.ts, not a P_Shapes.tsx/refactor regression at
+   * all): the dumb-shape draw handler deliberately discards the shape if the whole mousedown-to-
+   * mouseup gesture takes under 250ms (`Date.now() - timestamp.t0 < 250`, a real, intentional
+   * "quick click isn't a drag" heuristic for actual human users). Playwright's synthetic
+   * mouse.move/down/up sequence can complete in well under 250 real wall-clock ms, especially with
+   * a small `steps` count -- so this test was racing the app's own timing threshold, passing or
+   * failing depending on how fast the JS event loop happened to process the synthetic events that
+   * particular run. Not a real bug in the app; the fix belongs here, in the test's own gesture
+   * timing, not in the 250ms threshold (which is correct and intentional for real users).
+   */
   async dragDraw(x1: number, y1: number, x2: number, y2: number) {
     const box = await this.canvas.boundingBox();
     if (!box) throw new Error('shapes-canvas not visible');
     await this.page.mouse.move(box.x + x1, box.y + y1);
     await this.page.mouse.down();
     await this.page.mouse.move(box.x + x2, box.y + y2, { steps: 10 });
+    await this.page.waitForTimeout(300);
     await this.page.mouse.up();
   }
 

@@ -1,5 +1,5 @@
 import type { G, Path, Svg } from '@svgdotjs/svg.js';
-import type { Point, PolygonRings, ShapeOriginData, ShapeRings, ShapeStyleOverride, SvgShape } from '../../../types';
+import type { GroupColorRule, Point, PolygonRings, ShapeOriginData, ShapeRings, ShapeStyleOverride, SvgShape } from '../../../types';
 import { cmapUrl } from '../utils/colormaps';
 
 const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, string> = {
@@ -15,17 +15,29 @@ const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, 
  *  default, unchanged from today's behavior. `cmap`, when set, wins over `color` (a shared
  *  `<linearGradient>` def per colormap, `svg_grid.tsx` -- see `colormaps.ts`) -- ROADMAP 45:
  *  "cmap is stored but not yet rendered". */
-function _applyStyleToNode(style: CSSStyleDeclaration, override: ShapeStyleOverride | undefined): void {
-    if (override?.cmap) style.fill = cmapUrl(override.cmap);
-    else if (override?.color) style.fill = override.color; else style.removeProperty('fill');
+function _applyStyleToNode(style: CSSStyleDeclaration, override: ShapeStyleOverride | undefined, preserveFill: boolean): void {
+    if (!preserveFill) {
+        if (override?.cmap) style.fill = cmapUrl(override.cmap);
+        else if (override?.color) style.fill = override.color; else style.removeProperty('fill');
+    }
     if (override?.edgecolor) style.stroke = override.edgecolor; else style.removeProperty('stroke');
     if (override?.linewidth != null) style.strokeWidth = `${override.linewidth}px`; else style.removeProperty('stroke-width');
     if (override?.linestyle) style.strokeDasharray = LINESTYLE_DASHARRAY[override.linestyle]; else style.removeProperty('stroke-dasharray');
     if (override?.opacity != null) style.opacity = `${override.opacity}`; else style.removeProperty('opacity');
 }
 
-export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOverride | undefined): void {
-    _applyStyleToNode(node.style, override);
+/** `preserveFill` (default false): a `SvgColorGroupedShape`'s per-path `fill` is authoritatively
+ *  owned by the resolved `GroupColorRule` (see `useGroupColorRule.ts`'s `_buildPaths`, one flat
+ *  hex per distinct-color bucket), NOT by the shape's own `styleOverride.color` -- calling this
+ *  with the default (fill-clearing) behavior right after building those paths silently erased
+ *  every group color back to the CSS-variable default the moment the shape had no OTHER style
+ *  override set (the common case), since "no override" was treated identically to "explicitly
+ *  clear the fill." Caught by an actual browser click-through of the group-color-rule UI (a plain
+ *  HTTP call against the resolve endpoint alone never exercises this rendering step at all) --
+ *  `useGroupColorRule.ts` passes `preserveFill: true` so only stroke/width/style/opacity
+ *  overrides apply here, leaving each path's own group-resolved fill alone. */
+export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOverride | undefined, preserveFill = false): void {
+    _applyStyleToNode(node.style, override, preserveFill);
     // For group shapes (SvgGroupShape/SvgNestedGroupShape's outer <g>), index.css's per-shape-
     // class rules (e.g. "& > g.dumb-shape > path { fill: ... }") set fill/stroke/etc. directly on
     // the descendant <path> elements, not just inherited from the <g> -- a directly-matched rule
@@ -36,7 +48,7 @@ export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOv
     // every descendant <path> too -- an inline style on the element itself always beats a class
     // selector rule, regardless of that rule's specificity.
     if (node.tagName.toLowerCase() === 'g') {
-        node.querySelectorAll('path').forEach(p => _applyStyleToNode((p as unknown as SVGElement).style, override));
+        node.querySelectorAll('path').forEach(p => _applyStyleToNode((p as unknown as SVGElement).style, override, preserveFill));
     }
 }
 
@@ -240,6 +252,139 @@ export function createSvgShapeGroup(drawInst: Svg | any, rings: ShapeRings): Svg
     return new SvgGroupShape(group, rings);
 }
 
+// ---------------------------------------------------------------------------
+// Phase 5 (per-polygon color/optimization architecture) -- group-color rendering
+// ---------------------------------------------------------------------------
+
+/** One resolved-color bucket: every ring whose (projected) group key resolved to the same hex
+ *  color, merged into a single subpath-bearing <path> -- "same-colored polygons merge into one
+ *  path, differently-colored ones don't, DOM element count scales with color count not polygon
+ *  count" (Phase 5 design). */
+export type ColorRingGroup = { color: string; rings: ShapeRings };
+
+/** Bucket a shape's rings (index-aligned with `groupKeys`, same alignment `grouping` already
+ *  guarantees) by their resolved color, per `rule.groupBy` (a subset/order of the shape's own
+ *  `groupBy`, projecting each ring's full group key down to just the axes the rule colors by --
+ *  same projection convention `resolve_group_color_rule` uses backend-side) and `resolvedColors`
+ *  (keyed by `JSON.stringify(projectedKey)`, the shape's own last-resolved snapshot). A ring whose
+ *  projected key has no entry in `resolvedColors` (a dangling/never-resolved case) falls back to a
+ *  flat gray, matching the backend's own `_FALLBACK_COLOR`. */
+export function groupRingsByColor(
+    rings: ShapeRings, groupKeys: number[][], groupBy: string[],
+    rule: GroupColorRule, resolvedColors: Record<string, string>,
+): ColorRingGroup[] {
+    const axes = rule.groupBy && rule.groupBy.length ? rule.groupBy : groupBy;
+    const axisIdx = axes.map(a => groupBy.indexOf(a));
+    const order: string[] = [];
+    const buckets = new Map<string, ShapeRings>();
+    // A single group key total means this is the IMPLICIT single-group fallback (`types.ts`'s
+    // `IMPLICIT_SINGLE_GROUP` -- one slot covering the whole shape) or a genuinely one-part real
+    // grouping -- either way every ring belongs to that one key, not just whichever ring happens
+    // to sit at index 0. Only index-align `groupKeys[i]` <-> `rings[i]` when there's real
+    // per-ring structure (more than one key) to align against.
+    const singleKey = groupKeys.length === 1 ? groupKeys[0] : null;
+    rings.forEach((ring, i) => {
+        const gk = singleKey ?? groupKeys[i] ?? [];
+        const sub = axisIdx.map(idx => gk[idx]);
+        const jkey = JSON.stringify(sub);
+        const color = resolvedColors[jkey] ?? '#808080';
+        if (!buckets.has(color)) { buckets.set(color, []); order.push(color); }
+        buckets.get(color)!.push(ring);
+    });
+    return order.map(color => ({ color, rings: buckets.get(color)! }));
+}
+
+/**
+ * One <path fill-rule="evenodd"> per DISTINCT resolved color, all inside a <g> -- the rendering
+ * counterpart to `groupRingsByColor` above. Structurally identical to `SvgGroupShape` (one shape,
+ * multiple <path> children, whole <g> hover/click-addressable as a unit via the existing
+ * `elementToShapeIdRef` convention -- no changes needed in Selection/useShapeHoverAndClick.ts,
+ * which already resolves a click by walking UP from the event target to whichever ancestor is
+ * registered) -- the only difference is paths are grouped by resolved color instead of 1:1 with
+ * source rings, and each path's fill is set inline to its own color rather than inheriting the
+ * shape's single styleOverride.color.
+ */
+export class SvgColorGroupedShape {
+    rings: ShapeRings;
+    colorGroups: ColorRingGroup[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private _group: any;
+    private _paths: Path[] = [];
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    constructor(group: any, colorGroups: ColorRingGroup[]) {
+        this._group = group;
+        this.colorGroups = colorGroups;
+        this.rings = colorGroups.flatMap(cg => cg.rings);
+        this._buildPaths(colorGroups);
+    }
+
+    private _buildPaths(colorGroups: ColorRingGroup[]): void {
+        this._paths.forEach(p => (p as any).remove()); // eslint-disable-line @typescript-eslint/no-explicit-any
+        this._paths = [];
+        for (const { color, rings } of colorGroups) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const p = (this._group as any).path(ringsToPathD(rings)) as Path;
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (p as any).attr('fill-rule', 'evenodd');
+            (p.node as unknown as SVGElement).style.fill = color;
+            this._paths.push(p);
+        }
+    }
+
+    get node(): SVGGElement {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (this._group as any).node as SVGGElement;
+    }
+
+    /** Per-color-bucket child <path> nodes, same order as `colorGroups`. */
+    get pathNodes(): SVGPathElement[] {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return this._paths.map(p => (p as any).node as SVGPathElement);
+    }
+
+    plot(rings: ShapeRings): void {
+        // Plain SvgShape interface conformance (e.g. a generic caller expecting `.plot(rings)`) --
+        // repaints every ring as a single flat gray bucket, losing the per-color grouping. Real
+        // updates should go through `plotColored` instead; this exists only so this class safely
+        // satisfies the `SvgShape` structural interface everywhere a plain shape is expected.
+        this.plotColored([{ color: '#808080', rings }]);
+    }
+
+    plotColored(colorGroups: ColorRingGroup[]): void {
+        this.colorGroups = colorGroups;
+        this.rings = colorGroups.flatMap(cg => cg.rings);
+        this._buildPaths(colorGroups);
+    }
+
+    show(): void { (this._group as any).show(); }    // eslint-disable-line @typescript-eslint/no-explicit-any
+    hide(): void { (this._group as any).hide(); }    // eslint-disable-line @typescript-eslint/no-explicit-any
+    remove(): void { (this._group as any).remove(); } // eslint-disable-line @typescript-eslint/no-explicit-any
+
+    transform(): { rotate?: number } {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (this._group as any).transform() ?? {};
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    animate(duration: number): any { return (this._group as any).animate(duration); }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    opacity(o: number): any { return (this._group as any).opacity(o); }
+
+    on(event: string, handler: (e: Event) => void): void {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (this._group as any).on(event, handler);
+    }
+}
+
+/** Create a color-grouped shape: one <path> per distinct resolved color. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function createSvgColorGroupedShape(drawInst: Svg | any, colorGroups: ColorRingGroup[]): SvgColorGroupedShape {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const group = (drawInst as any).group() as G;
+    return new SvgColorGroupedShape(group, colorGroups);
+}
+
 // `origin`, when present, is the ready-to-use generation recipe for this specific cell (a clone
 // of its source face element's own ShapeOriginData with the actual per-cell seed folded in — see
 // ROADMAP 2.46) — set by the caller at pattern-insert time (P_Shapes.tsx), not derived here.
@@ -355,6 +500,31 @@ export function cloneRings(rings: ShapeRings): ShapeRings {
 /** Build ShapeRings from a flat exterior-only point array (single-part, no holes). */
 export function ringsFromExterior(pts: Point[]): ShapeRings {
     return [{ exterior: pts, holes: [] }];
+}
+
+/** Plain deep-equality check for two ShapeRings -- moved here from `P_Shapes.tsx` (used by
+ *  `useTransformHandles.ts`, `useEraserTool.ts`, and `Transform/useBboxDragHandlers.ts`, so it
+ *  needed a shared home rather than living in whichever consumer happened to declare it first). */
+export function ringsAreEqual(a: ShapeRings, b: ShapeRings): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Plain euclidean distance -- moved here from `P_Shapes.tsx` (a zero-closure pure helper,
+ *  used only by `removeVerticesNearPoint` below). */
+function distancePoint(p1: Point, p2: Point): number {
+    const [x1, y1] = p1;
+    const [x2, y2] = p2;
+    return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2);
+}
+
+/** Drops every vertex (exterior or hole) within `tolerance` of `point` -- the eraser tool's
+ *  "remove vertices" primitive. Moved here from `P_Shapes.tsx` alongside `ringsAreEqual`/
+ *  `distancePoint` (a zero-closure pure geometry helper). */
+export function removeVerticesNearPoint(rings: ShapeRings, point: Point, tolerance: number): ShapeRings {
+    return rings.map(ring => ({
+        exterior: ring.exterior.filter(pt => distancePoint(pt, point) > tolerance),
+        holes: ring.holes.map(hole => hole.filter(pt => distancePoint(pt, point) > tolerance))
+    }));
 }
 
 /**

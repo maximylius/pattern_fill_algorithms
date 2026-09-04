@@ -17,21 +17,25 @@ import type { ChainNodeData, ShapeModuleData, ShapeRings } from '../../../types'
 import { ConfigStoreContext } from '../../../configStoreHelpers';
 import { useEditorStore } from '../../../stores/editorStore';
 import { findLatticeCellAtPoint } from '../LatticePattern/latticeCellIndex';
+import { TooltipLabel } from '../SmartShape/ParameterRenderer';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-type OpParam =
-  | { name: string; label?: string; type: 'number'; default: number; step?: number | 'any'; width?: string }
-  | { name: string; label?: string; type: 'enum';   default: string; options: string[] }
-  | { name: string; label?: string; type: 'bool';   default: boolean };
+// OpParam/OpDef/OPERATIONS exported (font-creator style-fallback picker reuses this exact "shape
+// operations" vocabulary, per the explicit ask, rather than a duplicated/invented list).
+export type OpParam =
+  | { name: string; label?: string; type: 'number'; default: number; step?: number | 'any'; width?: string; description?: string }
+  | { name: string; label?: string; type: 'enum';   default: string; options: string[]; description?: string }
+  | { name: string; label?: string; type: 'bool';   default: boolean; description?: string }
+  | { name: string; label?: string; type: 'text';   default: string; width?: string; placeholder?: string; description?: string };
 
 import type { ReactiveValue } from '../../../reactiveHelpers';
 type RandomizerValue = { __type__: string; [key: string]: unknown };
 type OpParamValue = number | string | boolean | RandomizerValue | ReactiveValue;
 
-type OpDef = {
+export type OpDef = {
   value: string;
   label: string;
   group: 'combine' | 'edit';
@@ -59,7 +63,7 @@ type ChainNodeOp = {
 // Constants
 // ---------------------------------------------------------------------------
 
-const OPERATIONS: OpDef[] = [
+export const OPERATIONS: OpDef[] = [
   { value: 'intersection',         label: 'Intersection',         group: 'combine' },
   { value: 'difference_left',      label: 'Difference (left)',    group: 'combine' },
   { value: 'difference_right',     label: 'Difference (right)',   group: 'combine' },
@@ -68,6 +72,30 @@ const OPERATIONS: OpDef[] = [
   { value: 'union',                label: 'Union',                group: 'combine' },
   { value: 'group',                label: 'Group',                group: 'combine' },
   { value: 'bind_skeleton',        label: 'Bind Skeleton',        group: 'combine' },
+  {
+    // ROADMAP: expose the backend's select_group/resolve_group_selection (structural-grouping
+    // Phase 3/4, api/CLAUDE.md) in the methods dropdown -- only resolvable when this op's primary
+    // input is a bare (unbuilt) SmartShape (see api.py::_shape_module_data_to_py's groupSelection
+    // handling), same limitation Explode already has. `indices` is a compact text mini-syntax
+    // (not a dedicated list-of-objects widget) parsed by `parseSelectGroupIndices` (shapeModule.ts)
+    // right where op.params becomes the real request: "0,2" = literal parts 0 and 2, "5-10" = every
+    // part from 5 to 10, "5-10:2" = every 2nd part in that range ("every nth") -- comma-separated
+    // pieces OR together, matching the backend's own mixed literal/stride-range list format.
+    value: 'select_group', label: 'Select Polygon(s)', group: 'edit',
+    params: [
+      {
+        name: 'indices', type: 'text', default: '0', width: '9rem', label: 'indices', placeholder: 'e.g. 0,2,5-10:2',
+        description: 'Which parts to keep, by their flat position in the shape\'s part list (0-based). '
+          + 'Comma-separate multiple pieces; each piece is either a single index ("2") or a stride range '
+          + '"from-to:step" ("5-10:2" = every 2nd part from 5 up to but not including 10). Pieces are OR\'d '
+          + 'together, e.g. "0,2,5-10:2" keeps parts 0 and 2 plus every 2nd part from 5-10. An out-of-range '
+          + 'or negative index wraps around (modulo the actual part count), so this still works even when '
+          + 'the count is a Randomizer/Reactive value not known ahead of time -- ranges resolve against '
+          + 'whatever the real count turns out to be at build time.',
+      },
+      { name: 'invert', type: 'bool', default: false, label: 'invert' },
+    ],
+  },
   {
     value: 'buffer', label: 'Buffer', group: 'edit',
     params: [
@@ -620,6 +648,15 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
           style={{ fontSize: '0.73rem' }} />
       );
     }
+    if (p.type === 'text') {
+      return (
+        <Form.Control size="sm" type="text"
+          placeholder={p.placeholder}
+          style={{ width: p.width ?? '7rem', fontSize: '0.73rem', fontFamily: 'monospace' }}
+          value={(value as string) ?? p.default}
+          onChange={e => onChange(e.target.value)} />
+      );
+    }
     return (
       <Form.Control size="sm" type="number"
         step={p.step ?? 'any'}
@@ -644,7 +681,13 @@ function OpParamInput({ p, value, onChange, mode, onModeChange, randomizersData,
 
   return (
     <div className="d-flex flex-column align-items-start" style={{ flexShrink: 0 }}>
-      <span style={{ fontSize: '0.6rem', color: '#888', lineHeight: 1, marginBottom: '2px' }}>{label}</span>
+      {p.description ? (
+        <span style={{ fontSize: '0.6rem', color: '#888', lineHeight: 1, marginBottom: '2px' }}>
+          <TooltipLabel text={label} description={p.description} />
+        </span>
+      ) : (
+        <span style={{ fontSize: '0.6rem', color: '#888', lineHeight: 1, marginBottom: '2px' }}>{label}</span>
+      )}
 
       {isNonStatic ? (
         <>

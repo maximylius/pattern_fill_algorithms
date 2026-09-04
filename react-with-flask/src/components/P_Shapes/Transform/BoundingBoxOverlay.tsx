@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { ShapesDict, SelectedShapeEntry, ShapeId } from '../../../types';
 import { allExteriorPoints } from '../VectorShape/svg_shape';
 import { useEditorStore } from '../../../stores/editorStore';
+import SelectionTypeBadges from './SelectionTypeBadges';
 
 interface BoundingBox {
     minX: number;
@@ -11,7 +12,7 @@ interface BoundingBox {
     maxY: number;
 }
 
-interface BboxDragState {
+export interface BboxDragState {
     corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
     startX: number;
     startY: number;
@@ -138,12 +139,40 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     const handleMouseDown = (corner: BboxDragState['corner']) => (e: React.MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
+        // BUG FIX ("more such performance pitfalls... refactor them as well"): the "grey ghost
+        // outline + hide the rotate/skew/buffer handles" declutter-during-resize effect used to
+        // be driven by the `dragPreview` PROP (real P_Shapes.tsx state, updated via setState on
+        // every mousemove pixel of the drag -- the exact same whole-tree-re-render pitfall `zoom`
+        // had). Toggled directly via a DOM class instead, entirely self-contained in this
+        // component -- no React state involved, so it costs nothing regardless of drag length or
+        // frequency. `processBboxDrag` (useTransformHandles.ts) separately keeps the rect/handle
+        // POSITIONS live via the same direct-DOM `updateBboxOverlayDom` technique the rotate/skew
+        // handles already used; this only toggles visibility.
+        const g = groupRef.current;
+        g?.classList.add('bbox-corner-dragging');
+        const clearDraggingClass = () => {
+            g?.classList.remove('bbox-corner-dragging');
+            window.removeEventListener('mouseup', clearDraggingClass);
+        };
+        window.addEventListener('mouseup', clearDraggingClass);
         onDragStart({
             corner,
             startX: e.clientX,
             startY: e.clientY,
             startBbox: bbox,
         });
+    };
+
+    // ROADMAP: bbox handles should show a tooltip on hover (without dragging). Native SVG <title>
+    // is the simplest correct mechanic here -- it only appears on a genuine hover-and-hold (any
+    // mouse movement during a drag naturally suppresses/dismisses it), which is exactly the
+    // "hover, don't drag" condition asked for. The exact delay is the browser's own tooltip timing
+    // (not independently configurable via SVG/CSS), not a literally-enforced 1.5s -- flagged as an
+    // approximation of the ask rather than a custom-timed overlay, which would need a much heavier
+    // JS hover-timer + floating-tooltip implementation for the same practical result.
+    const HANDLE_TIP: Record<BboxDragState['corner'], string> = {
+        nw: 'Resize (corner)', ne: 'Resize (corner)', sw: 'Resize (corner)', se: 'Resize (corner)',
+        n: 'Resize (height)', s: 'Resize (height)', e: 'Resize (width)', w: 'Resize (width)',
     };
 
     const make_bbox_handle = (pos: BboxDragState['corner'], cx: number, cy: number) => (
@@ -155,7 +184,9 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
             r="calc(180px / var(--zoom, 1))"
             onMouseDown={handleMouseDown(pos)}
             style={{ pointerEvents: 'auto' }}
-        />
+        >
+            <title>{HANDLE_TIP[pos]}</title>
+        </circle>
     );
 
     const displayBbox = dragPreview || bbox;
@@ -181,6 +212,12 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
     const handleTopY = topY - stickLen;
     const handleBottomY = bottomY + stickLen;
 
+    const TRANSFORM_HANDLE_TIP: Record<TransformHandleKind, string> = {
+        rotate: 'Rotate (drag)',
+        skew: 'Skew (drag)',
+        buffer: 'Closing/Opening — drag up to close (positive buffer), down to open (negative buffer)',
+    };
+
     const make_transform_handle = (kind: TransformHandleKind, xFraction: number, symbol: string, pivot?: [number, number] | null) => {
         if (!onHandleDragStart) return null;
         const hx = displayBbox.minX + bboxWidth * xFraction;
@@ -203,7 +240,9 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
                         className="transform-handle-hit"
                         onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onHandleDragStart(kind, e); }}
                         style={{ pointerEvents: 'auto', cursor: kind === 'rotate' ? 'grab' : 'pointer' }}
-                    />
+                    >
+                        <title>{TRANSFORM_HANDLE_TIP[kind]}</title>
+                    </circle>
                     <text
                         x={hx}
                         y={hy}
@@ -242,18 +281,20 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
 
     return createPortal(
         <g className='selected-shapes-bbox' ref={groupRef}>
-            {/* Old bounding box (greyed out during drag) */}
-            {dragPreview && (
-                <rect
-                    className="bbox-rect bbox-rect-old"
-                    x={bbox.minX}
-                    y={bbox.minY}
-                    width={bbox.maxX - bbox.minX}
-                    height={bbox.maxY - bbox.minY}
-                    opacity={0.3}
-                    stroke="#999"
-                />
-            )}
+            {/* Old bounding box (greyed out during drag). Always mounted now (not conditionally,
+                per the `handleMouseDown`/`bbox-corner-dragging` comment above) -- visibility during
+                a CORNER/EDGE resize is a pure CSS rule keyed off that class (see index.css); the
+                `dragPreview &&` opacity here covers the buffer handle's own (much lower-frequency,
+                still React-state-driven) preview, which is a separate, untouched mechanism. */}
+            <rect
+                className="bbox-rect bbox-rect-old"
+                x={bbox.minX}
+                y={bbox.minY}
+                width={bbox.maxX - bbox.minX}
+                height={bbox.maxY - bbox.minY}
+                stroke="#999"
+                style={{ opacity: dragPreview ? 0.3 : undefined }}
+            />
 
             {/* Current/new bounding box rect */}
             <rect
@@ -274,13 +315,15 @@ export const BoundingBoxOverlay: React.FC<BoundingBoxOverlayProps> = ({
             {make_bbox_handle('s', (displayBbox.minX + displayBbox.maxX) / 2, displayBbox.maxY)}
             {make_bbox_handle('e', displayBbox.maxX, (displayBbox.minY + displayBbox.maxY) / 2)}
             {make_bbox_handle('w', displayBbox.minX, (displayBbox.minY + displayBbox.maxY) / 2)}
-            {/* Buffer (top edge, 25%), rotate (top edge, 50%), skew (bottom edge, 50%) — hidden
-                during a corner-resize drag (dragPreview set, activeHandle null) to declutter, but
-                NOT during buffer's own drag: buffer now sets dragPreview too (its periodic
-                preview), and activeHandle !== null there tells the two conditions apart. */}
-            {(!dragPreview || activeHandle !== null) && make_transform_handle('buffer', 0.25, '◎')}
-            {(!dragPreview || activeHandle !== null) && make_transform_handle('rotate', 0.5, '↻', rotatePivot)}
-            {(!dragPreview || activeHandle !== null) && make_transform_handle('skew', 0.5, '◫', skewPivot)}
+            {/* Buffer (top edge, 25%), rotate (top edge, 50%), skew (bottom edge, 50%) — always
+                mounted now; hidden during a corner-resize drag via the `.bbox-corner-dragging`
+                CSS rule (index.css), not a `dragPreview`-gated conditional render (see
+                `handleMouseDown`'s comment above). Never hidden during buffer's own drag — that
+                mechanism never touches the `bbox-corner-dragging` class at all. */}
+            {make_transform_handle('buffer', 0.25, '◎')}
+            {make_transform_handle('rotate', 0.5, '↻', rotatePivot)}
+            {make_transform_handle('skew', 0.5, '◫', skewPivot)}
+            <SelectionTypeBadges shapes={shapes} selectedShapeIds={selectedShapeIds} bbox={displayBbox} zoom={zoom} />
         </g>,
         svgRef
     );

@@ -2,7 +2,8 @@
 - i just had an idea for the layout: it could be a plain empty svg and it would have grid lines sepearating each glymph from the other. and there would be a 10% padding. and rectangular boxes with the correct lines inplace and a watermark with the default alphabet letter in the background. Then we would have keybinds to move to the next glyph horizontally or vertically. on the left directly next to the glyph we would have svg buttons to 1) use the glyph from the default font, 2) import import shapes from other layers here that would then be inserted centered in the letter field or even another letter from the same field. 3) add variant 4) input field for current variant odds (default is 1). 5) a checkbox default on whether the symbol adjusts to changes in lineheight or spacings. The shapes drawn in the field shall get an id based on {unicode code}-{variantId}-{strokeId} and the id shall be counting up from zero and we want a mechanisms that consolidates them down when saving the font: i.e. if stroke 0 got deleted strokes 1 and 2 will be renamed to stroke 0 and 1. their name shall be {glyph}-{variantId}-{strokeId}. and the combined shape module shall be called {glyph}-{variantId} and have an id of {unicode code}-{variantId}.
 - then we need a section to the left side of it that can be a bit smaller s.t. you have to zoom in where you see you the same grid layout as in the larger picture and now in each case you see the current letter in all its variants (or as many variants as you not unselect) and its appended by another glyph for each cell like if our letter is "d" then first cell would be "dA" and have three sliders: one slider to control the horizontal distance between the to letters. If you want you can also set a min-max range here. And on the left and on the right you have vertical sliders telling you which of the letter moves into which vertical direction. The type will have global defaults (and take over the default spacings from its parent font).
 - a glyph we be able to include any combination of dumb shapes, smart shapes, brush lines and modules. 
-- the layout of the grid shall be the following: first column All capital letters. Second column all lower case letters. And then the remaining symbols spread in this order across the next two columns  ÄÖÜäöüß0123456789!?.,:;"'()[]{}<>_&@#$€%*+-=/|\~^
+- the layout of the grid shall be the following: first column All capital letters. Second column all lower case letters. Then remaining symbols spread across the next columns in this order: 0123456789!?.,:;"'()[]{}<>_&@#$€%*+-=/|\~^ -- then ÄÖÜäöüß -- then the rest of the extended-Latin diacritics (Adobe Latin-1 coverage target, see "Character set coverage" below), grouped by base letter, uppercase immediately followed by its own lowercase, in alphabetical base-letter order (ÀÁÂÃÅ àáâãå, ÈÉÊË èéêë, ÌÍÎÏ ìíîï, ÒÓÔÕ òóôõ, ÙÚÛ ùúû, Ç ç, Ñ ñ, Ý ý, ...). This ordering is purely a UI display concern -- a static ordered list the grid component consults, not persisted per-font or per-glyph (glyphs are still looked up by `unicode`).
+- Go-To field: a text input (near the grid) where typing a character or unicode value jumps/scrolls the grid to that glyph's cell and selects it, using the same static ordering list.
 - when using the font we would need an optional version to compress down the svg size as much as possible (By building a pipeline with: Simplify-js / Paper.js -> SVGO -> Gzip/Brotli)
 
 ## Goal
@@ -915,6 +916,47 @@ The UI should eventually support filtering by:
 - other Unicode ranges
 
 A first implementation may expose only the characters present in the selected base font.
+
+---
+
+# 32b. Character set coverage
+
+The initial character list in the idea notes above (§1) is a floor, not a ceiling. Target
+**Adobe Latin-1** (~229 glyphs) as the minimum glyph-coverage set to design the default grid
+against -- it is a font-industry glyph-coverage standard (distinct from a transmission encoding
+like ISO-8859-1/Latin-1, which is smaller and lacks e.g. `€`), and it is a strict superset of the
+original character list, so nothing already planned needs to change, only extend.
+
+Glyphs added beyond the original list are still addressed by `unicode` per §32 -- this section
+only affects which glyph cells the grid ships with by default and their display order (see §1).
+
+---
+
+# 32c. Composite-glyph component sharing (accents/diacritics)
+
+Accented letters (`Ä`, `À`, `Á`, ...) should default to being *composed* from a base letter glyph
+plus a shared diacritic-mark glyph, rather than each being edited as an independent outline --
+this reuses the existing shape-module leaf-reference model (`shapeModule.ts`), no new persistence
+concept is needed:
+
+- A composite glyph variant is a `ShapeModuleData` whose leaves are (a) a live reference to the
+  base letter's own glyph variant, by id, and (b) a live reference to the shared accent-mark
+  glyph, combined via a positioning op. Because leaf references are live pointers, editing the
+  referenced base glyph or accent mark automatically propagates to every composite glyph still
+  referencing it -- this is exactly the same sharing semantics `shape_modules` rows already get
+  today when two modules reference the same shape, not new behavior.
+- The default composition graph (which base + which mark each accented glyph decomposes into) is
+  seeded from **Unicode NFD (Normalization Form D)** decomposition (`"Á".normalize('NFD')` in JS,
+  `unicodedata.normalize('NFD', ...)` in Python) -- an official standard already built into both
+  runtimes, not a hand-maintained table. If the imported base font ships its own composite-glyph
+  component data (common in TrueType fonts, sometimes with font-specific positioning offsets that
+  differ from generic NFD), prefer that instead; fall back to NFD when the font has none.
+- "Disconnect" a composite glyph from a shared component (toggleable, per-component, per-glyph --
+  "disconnect it from all or specific ones") means baking that one leaf reference into a frozen
+  geometry snapshot on that glyph only, mirroring the existing live-reference-vs-baked-leaf
+  distinction (`{origin: {...}}` vs `{geom: rings}`) already used for shape-module leaves
+  elsewhere in this app. Reconnecting is not required to be supported symmetrically in the first
+  version.
 
 ---
 

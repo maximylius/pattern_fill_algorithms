@@ -12,13 +12,14 @@ interface LatticeElementPanelProps {
     onInsertLattice?: (polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => void;
     onCurvatureHandleChange?: (handle: CurvatureHandle | null) => void;
     onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
+    onCancelAnchorPick?: () => void;
     /** External request to select a lattice type (+ optional args) -- see LatticeElementForm. */
     externalSelection?: { name: string; args?: Record<string, unknown> } | null;
     onExternalSelectionApplied?: () => void;
 }
 
 const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>(
-    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }, ref) => {
+    ({ preloadedLatticesData, onClose, collapsed = false, setCollapsed, onUpdate, onInsertCenterElement, onInsertLattice, onCurvatureHandleChange, onStartAnchorPick, onCancelAnchorPick, externalSelection, onExternalSelectionApplied }, ref) => {
 
         return (
             <div ref={ref} style={{ borderTop: '1px solid #dee2e6', paddingTop: '0.5rem', marginTop: '0.5rem' }}>
@@ -48,6 +49,7 @@ const LatticeElementPanel = forwardRef<HTMLDivElement, LatticeElementPanelProps>
                         onClose={onClose}
                         onCurvatureHandleChange={onCurvatureHandleChange}
                         onStartAnchorPick={onStartAnchorPick}
+                        onCancelAnchorPick={onCancelAnchorPick}
                         externalSelection={externalSelection}
                         onExternalSelectionApplied={onExternalSelectionApplied}
                     />

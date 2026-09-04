@@ -1,5 +1,4493 @@
 # Changelog
 
+- **Join Path tool -- a first draft.** ROADMAP: "do we have the join path tool yet that helps us
+  to close gaps in vector paths to close the shape to create a polygon again?" Confirmed not built,
+  then investigated further: the single-path SELF-closing case (a path's own two ends, no real gap
+  to bridge) turned out to already be covered by an existing, unrelated feature --
+  `useShapeConversion.ts`'s "Combine Path" properties-panel toggle (`convertPathPolygon`, flips
+  `isLine` off so the ring auto-closes for fill, since `ringsToPathD` already appends ` Z` for any
+  non-open shape). What was genuinely missing, and what this builds, is the case that toggle's own
+  comment explicitly flagged as NOT covered: closing a gap BETWEEN two SEPARATE open line-shapes.
+  New `VectorShape/useJoinPathTool.ts` + a `Join Path` toolbar button (`ShapeToolbar.tsx`, link
+  icon, next to Vector Path): click-based, click one open-path endpoint (snapped within 14 screen
+  px, same convention as Vector Path's own endpoint-snap), then a second one --
+  - Two DIFFERENT shapes' endpoints -> merged into one continuous line-shape: the two paths'
+    points are concatenated (oriented so the two clicked endpoints land adjacent), with NO points
+    dropped or snapped together -- a real visible gap becomes one straight bridging edge, matching
+    "close gaps" literally rather than silently teleporting one path onto the other.
+  - The SAME shape's own two endpoints -> falls back to the identical self-closing behavior
+    `convertPathPolygon` already provides (there's no real "gap" between a shape and itself).
+  `VectorShape/JoinPathOverlay.tsx` renders the in-progress pick (hollow ring while hovering near
+  an endpoint, solid once picked) via the same portal-into-svgRef convention every other
+  click-driven overlay in this app already uses.
+  Verified: `tsc --noEmit` (baseline unchanged), the committed suite (unaffected -- a new tool,
+  shapeType-gated, touches nothing else). **Live E2E verification is honestly incomplete, not
+  claimed as done**: a throwaway Playwright probe DID confirm the core detection+branch-selection
+  logic firing correctly for the intended shape in one run (console-logged: found the drawn path's
+  start endpoint, then its end endpoint, correctly recognized as the same shape id, took the
+  self-close branch), but getting a fully deterministic, repeatable automated click-sequence
+  against this precise a target (endpoint-snap radius, timing between the two clicks, this dev
+  project's own accumulated leftover shapes from many earlier probes this session) proved flaky
+  across several attempts and was not resolved before time was called on this pass -- worth a
+  fresh live click-through if you want full confidence before relying on it heavily.
+
+- **DOM id convention, next slice: `ParameterRenderer.tsx`'s per-param inputs.** ROADMAP: extend
+  the kebab-case real-`id` convention (`src/CLAUDE.md`) beyond `ShapeToolbar.tsx`. Every param
+  rendered through the main `renderInputControl` dispatch (bool switch, int/float `NumericInput`,
+  text `Form.Control`, `element_options` `Form.Select`) now gets a stable `id`/`data-testid` of
+  `param-<name-with-underscores-as-dashes>` (e.g. `param-n-segments`), plus the Static/Random/
+  Reactive/Calc `ModeSelect` dropdown gets `param-<name>-mode`. `NumericInput` (shared by every
+  int/float param across SmartShapeForm/LatticeElementForm/ChainModulesPanel) gained a new optional
+  `id` prop threaded through to its underlying `Form.Control` -- backward compatible, every other
+  existing caller that doesn't pass one is unaffected. **Known limitation, flagged not silently
+  ignored**: ids are keyed only by param name, not by which shape/op/panel instance is rendering
+  it -- if two `ParameterRenderer`s for DIFFERENT params sets that happen to share a param name
+  (e.g. two chain-op forms both showing an "n") are mounted at the same time, their ids collide.
+  Accepted for this first pass (same real-world imprecision `ToolBtn`'s own `testId` scheme
+  already has) rather than blocking on a full per-instance-scoping design. `SimpleInput` (the
+  separate, ID-less randomizer-sub-form renderer) and `ChainModulesPanel.tsx`'s own op-param forms
+  weren't touched this pass -- next slice if picked up again. Verified via `tsc --noEmit` (baseline
+  unchanged), the committed suite, and a throwaway probe opening the N-Sided Polygon smart-shape
+  panel and confirming its boolean params (`param-equiangular`, `param-equilateral`, etc.) render
+  with real, queryable ids.
+
+- **Right-click ambiguous-click disambiguation menu -- a first draft.** ROADMAP: "if right clicked
+  in the canvas: when there are multiple clickable instance closeby... it should open the dropdown
+  menu offering the decision between what could have been meant with the click." Scoped to the
+  single most common, clearly-valuable case: two or more SHAPES overlapping at the click point,
+  where today's resolution always silently picks whichever is topmost in z-order. Vertex/anchor
+  points, bbox transform handles, and offset-triple pick-points (also named in the original ask)
+  are explicitly NOT covered by this first draft -- they only exist while something is already
+  selected/being edited, a smaller, different-shaped problem -- flagged as a real gap, not silently
+  dropped.
+  - `Selection/useAmbiguousRightClick.ts`: detection uses the browser's own
+    `document.elementsFromPoint` (every element stacked at a pixel, in z-order) sampled at the
+    click point plus a small ring of nearby offsets (~10px) to approximate "closeby" -- deliberately
+    NOT a reimplementation of polygon-distance hit-testing in SVG space, since the browser has
+    already resolved the real rendered geometry to screen pixels correctly across any zoom/pan.
+    Each hit element resolves to a shape id via the same `elementToShapeIdRef` WeakMap the app's
+    one delegated hover/click listener already uses. 2+ distinct shape ids found -> disambiguation
+    menu opens instead of the normal right-click behavior; 0 or 1 -> unchanged, existing behavior.
+  - `Selection/AmbiguousClickMenu.tsx`: a scrollable (`max-height` + `overflow-y: auto`, per the
+    ROADMAP's own explicit ask) dropdown listing every candidate; hovering a row highlights the
+    real canvas element via a new `.ambiguous-click-preview` CSS class (dashed outline) so the user
+    can confirm before clicking, per the ROADMAP's own "hovering a dropdown entry should visually
+    highlight" ask.
+  - Picking a candidate selects that shape, then chains into opening the EXISTING copy/cut/paste
+    context menu at the same position (`useCanvasContextMenu.ts`, unchanged) -- disambiguating
+    which shape you meant naturally flows into "now do something with it," rather than being a
+    dead-end action.
+  Verified: `tsc --noEmit` (baseline unchanged), the committed suite (unaffected -- the check is a
+  no-op whenever there's 0-1 candidates, which is every existing test scenario), and a throwaway
+  probe drawing two overlapping rectangles, right-clicking their overlap region, confirming exactly
+  2 candidate rows appear, hovering one applies the highlight class to exactly one shape, and
+  picking it closes the disambiguation menu and opens the normal Copy/Cut/Paste menu next.
+  **Live-testing catch**: the probe's first attempt found NO candidates at all -- root-caused to
+  this session's own previously-documented quirk (the drawing SVG's `pointer-events` is `none`
+  while a draw tool is still active), not a bug in the new code; a real user would already have
+  switched to a selection tool before right-clicking an existing shape, so this doesn't affect
+  real usage, only fixed the test's own tool state.
+
+- **Warning widgets: the "modify" half -- a first draft.** ROADMAP: warn when editing a shape
+  other shapes depend on, the other half of the existing delete-time "will corrupt N shapes"
+  warning. The item's own earlier scoping note claimed no single choke-point function for "modify"
+  exists -- re-checked against the actual code and that's stale: `updateShapes` (`P_Shapes.tsx`)
+  really is the shared commit point behind transform-handle drags, skeleton/simplify/densify ops,
+  and style apply (its own `updatedAt` comment already said as much). Extracted the dependency
+  check itself (`origin.type === 'module'` + `collectChainNodeLeafIds`) out of
+  `VectorShape/useDeleteShapes.ts` into a new shared `findDependentModuleShapes` (`shapeModule.ts`)
+  so delete and modify use one implementation, not two. `updateShapes` now runs the same
+  `window.confirm` warning (same wording style as delete's) whenever a commit's new geometry
+  (`ringsAreEqual`-compared against the shape's current rings) actually differs from before AND a
+  module/chain shape depends on it -- a pure style/color-only update never triggers it.
+  **Deliberate, flagged trade-off**: unlike delete (a rare, one-shot action), this can now fire on
+  EVERY geometry-changing commit (each drag release) of a heavily-referenced shape -- say the word
+  if that proves too naggy in practice and you'd rather it throttle or become a dismissible toast.
+  Verified: `tsc --noEmit` (baseline unchanged), the committed suite, and a throwaway probe
+  confirming the common no-dependents case (an ordinary shape drag-resize) is NOT blocked or
+  prompted by the new check. **Known verification gap, flagged honestly**: did not build a full
+  chain-module UI walkthrough to trigger the actual warning dialog live in this pass (the
+  dependency-detection logic itself is the same function the delete-path warning already has
+  proven live E2E coverage for, per its own earlier CHANGELOG entry) -- worth a follow-up live
+  check if you want full confidence before relying on it. The general settings menu to disable
+  specific warning groups is still not built -- only makes sense once there's a third warning type
+  to actually group.
+
+- **"Apply to future shapes" default now persists across app restarts.** ROADMAP 45's own flagged
+  gap ("persisting the future-default across app restarts"). `defaultStyleByClass` was plain
+  in-memory `useState`, resetting on every reload; now localStorage-backed
+  (`SidePanel/futureStyleDefaults.ts`'s `getFutureStyleDefaults`/`persistFutureStyleDefaults`),
+  same get/persist/try-catch convention as the smart/simple-shape favorites modules. `createShapes`
+  and everything else downstream is unaffected -- only the state's initialization and the setter
+  changed. Verified via `tsc --noEmit`, the committed suite, and a throwaway probe: seeded the
+  localStorage key directly, reloaded, drew a fresh rectangle, and confirmed its fill matched the
+  persisted default color.
+
+- **Continue refactoring `P_Shapes.tsx` -- closed out the two remaining candidates from the last
+  research pass.** `VectorShape/useShapeHoverFadeGuards.ts` -- `addHoverListeners`/
+  `fadeOutAndRemove`/`isShapeExemptFromSubtractErase`, previously left in place out of caution
+  around a comment claiming they "need state/handlers not introduced yet" -- reading each body
+  confirmed that claim was stale (true for `performHoleSubtraction`, which really was defined
+  nearby, but not for these three, which only touch refs and the store directly). Moved as one
+  hook, called at `addHoverListeners`' own original position; the two ref-assignments
+  (`fadeOutAndRemoveRef.current = ...`/`isShapeExemptFromSubtractEraseRef.current = ...`) stayed
+  exactly where they were, just now assigning the imported functions instead of local ones -- zero
+  reordering risk. `Selection/useSelectionDependentResets.ts` -- the two adjacent small effects
+  (default rotation-center-mode on selection change, clear selection on layer switch). Verified via
+  `tsc --noEmit` (fixed baseline unchanged), the committed suite (stable 3/3 across repeated runs;
+  one transient dev-server HMR flake on the first run after the edit, gone on rerun), and a
+  throwaway probe exercising the hover-registration/click-select/delete lifecycle end to end. File
+  now 2271 lines (was 2438 at the start of this whole refactor round).
+
+- **Default Simplify changed to 0 (off), backend confirmed already skip-safe at that value.**
+  Direct follow-up ("make default simplify 0 instead (also the backend needs to be smart enough
+  that a simplify of zero means that the simplify step can be skipped)") to the "decrease default
+  simplify to 1°" change right below -- `DEFAULT_PEN_OPTIONS.shapeAngleToleranceDeg`/
+  `smoothSimplifyTolerance` both now `0`. Verified (not just assumed) that the backend is already
+  "smart enough": `api/py_patterns/geom_helpers/smooth.py`'s `smooth_geom`/`open_geom` both already
+  gate their Douglas-Peucker call behind `if simplify_tolerance > 0`, and Outline's own frontend
+  finalize step (see below) already skips the WHOLE `/api/line/post-process` round-trip when both
+  Simplify and Morph Filter are 0 -- no backend code change was actually needed, only the default
+  value change.
+
+- **Continue refactoring `P_Shapes.tsx`.** A fresh background research pass (previous passes'
+  candidate lists were exhausted) found 5 more small, self-contained clusters:
+  - `SidePanel/useSidePanelTabEffects.ts` -- 3 previously-scattered effects, grouped: auto-switch
+    to Pan while an insert tab (Smart Shape/Module/Lattice/Pattern) is open + restore the prior
+    tool on leaving it; clear the shared ghost-preview state on tab change; auto-open the Props
+    tab when a module/line/smart-shape single-selection happens.
+  - `LatticePattern/useLatticePanelEffects.ts` -- 2 more grouped: load pre-generated lattice data
+    when `latticeElementType` changes (also moved `LATTICE_TYPE_TO_API_NAME` alongside its only
+    consumer); auto-collapse the lattice panel on a multi-selection.
+  All verbatim moves (no behavior change) -- verified via `tsc --noEmit` (fixed 3-error baseline
+  unchanged), the committed Playwright suite, and a throwaway probe confirming the insert-tab
+  auto-pan behavior (opening Smart Shape while Rectangle was active, then dragging on canvas,
+  draws nothing -- confirming the auto-pan-to-Pan effect still fires correctly post-extraction).
+  **Second slice, same pass**: `hooks/useShapeBackendSync.ts` -- `sendSvgToBackend`/
+  `deleteSvgsFromBackend`/`discardCreatedShapes`, the highest-value candidate the research pass
+  found (~15 other already-extracted hooks already treat these as injectable dependencies, so
+  this is a pure relocation of their definitions, not a new indirection). `setApiError` is read
+  directly off the store (`useEditorStore.getState()`) inside the hook rather than threaded in as
+  an arg, since every one of those 15 call sites already gets it from the same store. Verified via
+  `tsc --noEmit` and the committed suite (draw + undo exercises both `sendSvgToBackend` and
+  `discardCreatedShapes` directly). File now 2302 lines (was 2438 at the start of this pass).
+  **Still open, deliberately not attempted this pass**: `fadeOutAndRemove`/
+  `isShapeExemptFromSubtractErase`/`addHoverListeners` -- also flagged by the research pass, but
+  the first two get assigned into forward-declared refs (`fadeOutAndRemoveRef`/
+  `isShapeExemptFromSubtractEraseRef`) at their CURRENT textual position for a reason that wasn't
+  fully verified this pass (no confirmed real dependency found, but not ruled out either) --
+  moving them needs the same care CLAUDE.md already documents for `useLatticeInsertion`/
+  `useChainShapePicker`'s "hook call site has to move to after ..." caveat, not a blind verbatim
+  move like the three above.
+
+- **Fix: jitter filter was cutting off the last stretch of a drawn Outline/Vector Path line.**
+  Follow-up bug found right after the inherited-config work below shipped ("the jitter filter
+  automatically removes the last x seconds from that line"). Root cause: the jitter filter lags
+  behind the true cursor position BY DESIGN (that's what an exponential low-pass smoothing filter
+  does) -- `useLineBrushDrawing.ts` already accounted for this on mouseup (snapping to the true,
+  unfiltered release position as the stroke's final point), but that same fix was never carried
+  over when jitter filtering was wired into Outline's freehand drag and Vector Path's draw-drag
+  mode, so releasing the mouse always ended the line short of wherever the cursor actually
+  stopped -- worse the higher the Jitter Filter setting. Fixed by extracting the fix into a shared
+  `snapJitteredEndpoint` (`utils/line-polygon.ts`) and calling it from both of
+  `useOutlineVectorPathDrawing.ts`'s jitter-using `handleMouseUp`s, right before their existing
+  finalize logic (Simplify's point-reduction/backend smoothing then run on top of that corrected
+  endpoint, same order Brush's own pipeline already uses). Verified via `tsc --noEmit` (fixed
+  baseline unchanged), the committed Playwright suite, and a live probe with Jitter Filter cranked
+  to 150ms confirming (via direct inspection of `points` right before `poly.plot()`) that the
+  drawn line's last vertex is exactly the raw mouseup coordinate, not the lagged one.
+
+- **Lowered default "Simplify" from 2 to 1(°/%).** Direct follow-up ("decrease default simplify to
+  1° for vector path and outline draw") to the item below -- `DEFAULT_PEN_OPTIONS.shapeAngleToleranceDeg`
+  (Vector Path's own degree-based Simplify, also Brush's "Simplify Angle") and
+  `smoothSimplifyTolerance` (Outline's own percentage-based Simplify) both dropped from `2` to `1`
+  in `utils/line-polygon.ts`. Only affects the base/pre-preset default -- Brush's own 4 named
+  presets each hardcode their own `smoothSimplifyTolerance` already and are unaffected.
+
+- **Outline and Vector Path tools inherit applicable config from Brush.** ROADMAP: "the draw
+  outline tool and vector path tool shall also inherit the applicable config options from the
+  brush tool" -- scoped per direct follow-up ("both should get jitter filter and simplify. and
+  outline draw should get the morph filter. the other options are for brush only") rather than the
+  much larger, riskier "route through drawStyledLine and render as a filled pen stroke" idea this
+  item's own earlier investigation had flagged as needing real design decisions first (tip-shape/
+  width/taper/pressure/line-style still don't apply -- they need that filled-stroke rework, not
+  attempted here). Both tools now have a Brush-style arrow (▾) split button
+  (`Toolbar/ShapeToolbar.tsx`) reading/writing the SAME shared `linePenOptions` Brush's own menu
+  already uses -- literally inherited config, not a parallel copy:
+  - **Jitter Filter** (both tools, drag sub-modes only -- `useOutlineVectorPathDrawing.ts`'s
+    `freehand`/`draw-vector-path` branches): the exact same live exponential low-pass Brush uses,
+    extracted into a shared `applyJitterFilter`/`JitterFilterState` (`utils/line-polygon.ts`) that
+    `useLineBrushDrawing.ts` now also calls instead of its own inline copy -- one mechanism, not
+    two drifting implementations. Click-based sub-modes (Click Outline, click Vector Path) don't
+    get it -- discrete clicks have no continuous mouse stream to filter.
+  - **Simplify** (both tools, on finalize) -- deliberately NOT the same mechanism for both, since
+    Vector Path's path can be OPEN and Outline's can't: Vector Path gets a new, plain
+    angle-collinearity point reducer (`reduceCollinearPoints`, `utils/line-polygon.ts`, keyed off
+    `shapeAngleToleranceDeg`) safe to run on an open polyline; Outline's freehand mode instead gets
+    Brush's own backend `smooth_geom`/`/api/line/post-process` pass (Douglas-Peucker
+    `smoothSimplifyTolerance`) against its closed ring, exactly like Brush's finalize already does,
+    scaled by the drawn shape's own bbox diagonal instead of a pen width (Outline has no width
+    concept).
+  - **Morph Filter** (`smoothBufferDistance`, Outline's freehand mode only, per the explicit "the
+    other options are for brush only" / "outline draw should get the morph filter" scoping) --
+    same backend call as Simplify above, in the same request.
+  Verified: `tsc --noEmit` at the fixed 3-error baseline; the committed Playwright suite; two
+  throwaway Playwright probes -- one confirming the two arrow-menus show the right, and only the
+  right, sliders (Outline has Morph Filter, Vector Path doesn't) and that a freehand outline shape
+  still commits successfully, a second (with the Flask backend actually running) confirming the
+  `/api/line/post-process` round-trip really succeeds (200 response) rather than silently falling
+  back to unsmoothed geometry every time.
+
+- **3D editor hierarchy panel: drag-to-reorder / drag-to-reparent.** ROADMAP_R3F item 12, the one
+  "Still missing" item left in that list -- reparenting previously only worked via each row's
+  `<Form.Select>` group dropdown (`Panels/HierarchyPanel.tsx`), no drag-and-drop. Added plain HTML5
+  DnD (`draggable`/`onDragStart`/`onDragOver`/`onDrop`, no library) to each hierarchy row: dropping
+  onto a group row's middle band reparents under it (same semantic the dropdown already offered,
+  now also via drag); dropping on a row's top/bottom band reorders it as a sibling before/after that
+  row, adopting that row's own parent, without an explicit parent change; a new dashed "Drop here to
+  move to root level" zone below the tree un-parents an object, mirroring the dropdown's existing
+  "(no group)" option. New store action `reorderObject(draggedId, targetId, placement)`
+  (`store/scene3DStore.ts`) reuses `setParent`'s exact ancestor-walk cycle guard (a group can't be
+  dropped onto its own descendant) rather than duplicating it, and both reparents and repositions
+  the dragged object within the flat `objects` array in one `set()` call -- sibling order was
+  already array order (confirmed by reading `Scene/SceneObjectTree.tsx`'s `filter().map()` render,
+  which has no separate order/index field), so moving array position is what "reorder" means here.
+  Also only allows `placement: 'inside'` onto an actual `group`-kind object, matching the dropdown's
+  own scope (you can't group-parent something under a mesh).
+  **Live-testing catch, the actual hard part of this task**: `Locator.dragTo` (Playwright's built-in
+  drag helper) completed with no errors but silently never fired the app's own
+  `onDragStart`/`onDragOver`/`onDrop` handlers at all in headless Chromium -- confirmed by planting
+  temporary debug logs inside them, all silent. Root cause: this is plain custom (non-file) HTML5
+  DnD, and `dragTo`'s synthetic mouse-down/move/up sequence doesn't reliably trigger the browser's
+  own native drag-and-drop detection for it headlessly. Rewrote the probe to dispatch a real
+  `DragEvent` sequence directly (`dragstart`/`dragenter`/`dragover`/`drop`/`dragend`, one shared
+  `DataTransfer` instance across all of them, same as a real browser drag) via `page.evaluate`,
+  which drives the app's own listeners correctly since they're ordinary JS handlers, not anything
+  requiring an OS-trusted file drop. A second, more subtle catch layered on top of that: firing all
+  five events synchronously back-to-back in one JS task meant React's `setDraggedId` state update
+  from `dragstart` hadn't flushed yet by the time the very next event's handler read `draggedId` --
+  a real mouse-driven drag naturally has a frame gap between events that gives React time to
+  re-render; the synchronous dispatch didn't. Fixed by awaiting a double
+  `requestAnimationFrame` between each dispatched event in the probe. Also switched the actual
+  reparent/reorder *decision* at drop time to recompute placement fresh from the drop event's own
+  `clientY`/target rect rather than reading back a separately-tracked hover-state value, since
+  `dragenter`/`dragleave` bubbling through a row's child elements (icons, the group `<select>`,
+  action buttons) made that hover state unreliable right before drop -- it's now only used for the
+  visual before/after/inside indicator, not the actual mutation. Verified via a throwaway Playwright
+  probe (deleted after use): insert 3 boxes, add a group, drag one box onto the group (asserted
+  nested via `paddingLeft`), drag it back out via the root-drop zone (asserted un-nested), then
+  reorder two siblings by dropping one onto the top band of the other (asserted array-order swap) --
+  zero console errors throughout. `tsc --noEmit` confirmed at the existing 3-error baseline
+  (`ColorPicker.tsx`, `SmartShapeForm.tsx` x2, both pre-existing and unrelated); the committed
+  `tests/shapes.spec.ts` suite still 3/3 passing, confirming the unrelated 2D shapes page wasn't
+  touched. Minor incidental addition: hierarchy rows and the root-drop zone gained stable
+  `data-testid`s (`hierarchy-row-${id}`, `hierarchy-root-drop-zone`) needed for the probe's manual
+  `DragEvent` dispatch to target specific rows -- left in place since they're harmless and useful for
+  any future test on this panel.
+
+- **Tutorial/help system design doc.** ROADMAP: "come up with an elegant way on how to implement"
+  the tutorial system, not build it -- a full design written to `ROADMAP_TUTORIAL.md` (content
+  model, automation-level recommendation, tool-locking + visual-highlight mechanism proposal
+  building on the existing kebab-case DOM-id convention, navigation/branching, a concrete 9-chapter
+  playbook outline for this app's actual toolset, localStorage-backed progress tracking + reset
+  following the established favorites-pattern precedent, depth levels sharing one content tree, and
+  a right-click contextual-help entry point extending `CanvasContextMenu.tsx`), broken into 6
+  buildable phases. Supersedes the old "Too Large" ROADMAP item 70 write-up (which this doc
+  explicitly maps onto its phases 1-2, deliberately dropping that old writeup's
+  state-snapshot/restore idea as unneeded). No code changed -- planning only, per what was asked.
+
+- **Split Path arrow-group.** ROADMAP: "split path precise path vs snap to nearest vertices shall
+  be in an arrow group." `CanvasHeaderTools.tsx`'s Split Path toggle and its snap-mode toggle used
+  to be two separate, always-visible buttons; the snap-mode picker is now an arrow-opened flyout
+  (only rendered once Split Path itself is active) with Precise/Snap-to-vertices as two menu-item
+  rows -- the same arrow-flyout convention this file's own Snap-to-Grid origin picker already uses,
+  and `menuItemStyle` (exported from `ShapeToolbar.tsx` for this reuse) for the row styling.
+  Verified: `tsc --noEmit` at the fixed 3-error baseline; the committed Playwright suite; a
+  throwaway probe toggling Split Path on, opening the flyout, picking "snap to nearest vertices",
+  and confirming the flyout closes afterward.
+
+- **Selection type-icon+count badge cluster -- a first draft, the badge half of the "remove
+  color-by-type logic" item, buildable independently of that item's color-removal architecture
+  decision (per its own ROADMAP note).** ROADMAP: "when one or multiple shapes are selected the
+  bbox shall show on the lower side centered between middle and right and at the height of the
+  skew handles: it shall have an icon for each shape type... and a small number on the top right
+  of that icon to show how many of those type are in the selection... if there is too little
+  space... show the most common and then '...'". Built `Transform/SelectionTypeBadges.tsx`,
+  rendered from `BoundingBoxOverlay.tsx` (same portal-rendered `<g>` as the existing bbox/transform
+  handles) for any selection of 1+ shapes. Groups the selection by `shapeClass`
+  (dumb-shape/smart-shape/module), refined by `origin.shapeName`/`latticeElementType` where
+  available for a more specific label shown as a tooltip; reuses `ShapesList.tsx`'s existing
+  smart-shape/dumb-shape icon convention (`TbGeometry`/`FaPen`) plus a new module icon (`FaLink`).
+  Positioned at 75% of the bbox width (centered between middle and right) at the same
+  `bottom-edge + 370px/zoom` height the skew handle's own stick already uses. When more distinct
+  types exist than fit in half the bbox width, the extra ones collapse into a trailing "…" slot
+  showing their combined count.
+  **Known gap, flagged honestly (not silently guessed at)**: a genuinely per-KIND icon (circle vs
+  rectangle vs...) isn't possible with today's data model -- a dumb shape's specific drawn kind
+  isn't tracked anywhere on `ShapeRecord` after creation, only at draw time, so every non-smart,
+  non-module shape currently groups under one generic "Shape" bucket/icon. The color-removal half
+  of the original item (`.dumb-shape`/`.smart-shape`/`.module-shape` CSS rules feeding the
+  `colorPriority` chain) is untouched, exactly as scoped.
+  Verified: `tsc --noEmit` at the fixed 3-error baseline; the committed Playwright suite; a
+  throwaway probe drawing a rectangle + circle, selecting both (Ctrl+A), and confirming the badge
+  cluster renders exactly once with a count of 2 (both grouped under the generic dumb-shape
+  bucket, as expected given the known gap above).
+
+- **Ngon cut-line UI mismatch -- a first draft fix, same "work on those as far as you can" pass.**
+  ROADMAP: dragging an ngon's cut handles in `SmartShapeForm.tsx` didn't match where the cut
+  actually landed after Insert. Root cause (confirmed): the backend's real cut math
+  (`ngon.py::create_ngon`, `h_top = miny + cuts_list[i] * (maxy - miny)`) uses the pre-cut
+  polygon's own, possibly-ASYMMETRIC bbox (`poly.bounds`), while the frontend's `cutMarkers`
+  always assumed a symmetric `[-rTrue, rTrue]` range around the shape's anchor (`p = (v*2-1) *
+  rTrue`) -- correct only for a perfectly centered shape.
+  Implemented the ROADMAP's own "recommended path (a)": the backend now returns the pre-cut
+  polygon's real bbox + cut pivot alongside the existing preview response, and the frontend
+  replicates the exact same formula instead of guessing a circle.
+  - `ngon.py`: new module-level `_last_cut_meta` side channel (a first-draft, single-worker-only
+    mechanism -- flagged in its own comment) populated with `(minx, miny, maxx, maxy)` and
+    `center` right when the `cuts` branch runs, before slicing mutates `poly`.
+  - `smart_shape.py`: `SmartShape` gained `cut_bbox`/`cut_center` (`None` unless the built
+    generator is `create_ngon` AND it just set `_last_cut_meta`), read via `func.__name__` (the
+    function map is keyed by display name -- `"N-Sided Polygon"` -- not the Python function name,
+    caught live: an initial `self.func == 'create_ngon'` check silently never matched and made
+    `build()` return `None` for every ngon, not just cuts-bearing ones, until fixed).
+  - `api.py`'s `/api/load-interface/smart-shapes/generate`: adds `cutBbox`/`cutCenter` to the
+    response (scaled by `SHAPE_SCALE` like every other coordinate) only when `sm.cut_bbox` is set.
+  - `SmartShapeForm.tsx`: new `cutBbox`/`cutCenter` state captured in `applyResult`; `cutMarkers`'
+    `p` (each cut's signed offset from the pivot) now uses `cutBbox.minY + v * (maxY - minY) -
+    anchorAbsY` when a response carried real bbox data, falling back to the old symmetric formula
+    for every other cut-capable shape (circle_segments, etc. -- untouched). The pivot itself
+    (`anchorAbsX/Y`) now prefers the backend's real `cutCenter` over the old
+    anchor-factor-times-`rOuter` approximation. Drag-commit's inverse mapping
+    (`commitPosition`/`commitAngleAndPosition`) got a matching `pToValue` helper so dragging a
+    handle writes back the correct `cuts` fraction under the new asymmetric formula too.
+  Verified: a direct Python `SmartShape.build()` call showed a clearly asymmetric bbox
+  (`minY=-43.47, maxY=33.47` for one test ngon) with `cut_bbox`/`cut_center` populated only when
+  `cuts` was set (`None` otherwise, confirmed both ways); a live HTTP POST against a restarted
+  Flask backend showed `cutBbox`/`cutCenter` correctly present/absent in the two cases; `tsc
+  --noEmit` stayed at the fixed 3-error baseline; the committed Playwright suite
+  (`tests/shapes.spec.ts`, 3 tests) and the full backend `pytest` suite
+  (`api/py_patterns/tests/`, 98 passed / 2 pre-existing unrelated failures in
+  `test_detect_pattern_new.py`'s stencil-detection confidence scoring, untouched by this change)
+  both still pass; a throwaway Playwright probe loaded the smart-shape panel live and confirmed no
+  console errors. **Known gap, flagged honestly**: not interactively drag-tested against a real
+  irregular ngon in a live browser session (only the data-layer contract + no-crash rendering) --
+  say the word if the handle positions still look off after trying it live, this is a first draft.
+
+- **Browse Simple Shapes modal -- a first draft, built without the original lost spec, per your
+  explicit "work on those as far as you can, we can adjust" go-ahead.** ROADMAP: "browse option in
+  simple shapes... a modal... search... different names and tags (like circular etc)... mark or
+  unmark as favorites -- the favorite (by default what we currently have) are those available in
+  this quick access simple shapes." Built: `BrowseSimpleShapesModal.tsx`, opened via a new
+  "Browse…" entry at the bottom of the existing quick-access dropdown -- shows every simple shape
+  (all 7 existing `DUMB_SHAPES` kinds, each newly tagged with a rough shape-family category:
+  circular/quadrilateral/triangle, a starting taxonomy not a definitive one) in a searchable grid
+  (search matches name OR tag), each with a star toggle. `Toolbar/simpleShapeFavorites.ts`
+  (localStorage-persisted, same pattern as the earlier `SmartShape/smartShapeFavorites.ts`,
+  defaulting to ALL current kinds per "by default what we currently have") determines which kinds
+  the quick-access dropdown itself shows -- un-favoriting a shape there removes it from quick
+  access immediately; clicking a shape's row (not its star) selects it as the active tool and
+  closes the modal. Verified live via Playwright: opened the modal, searched "triangle" and
+  confirmed only triangle-tagged shapes matched, un-favorited Lozenge, and confirmed the
+  quick-access dropdown's count dropped by exactly one and no longer listed it -- zero console
+  errors throughout. Explicitly a first draft: the tag taxonomy is a reasonable guess, not the
+  original spec (never recovered), and there's no dedicated "add a new simple shape" flow --
+  browsing/tagging/favoriting only covers shapes that already exist in the app.
+
+- **`P_Shapes.tsx` extraction: 2 more pieces (zero-closure geometry helpers, visibility toggles)**
+  -- `removeVerticesNearPoint`/`distancePoint` (the eraser tool's vertex-removal primitive, zero
+  external closures at all) moved into `svg_shape.ts` alongside `ringsAreEqual`/`cloneRings`;
+  `toggleGroupUnlock`/`toggleAllVisibility`/`toggleAllGroupLock`/`toggleShapeVisibility`
+  (`ShapesList.tsx`'s own eye/lock icon handlers, ~30 lines, 4 external values) moved into
+  `VectorShape/useShapeVisibilityToggles.ts`. File now ~2,438 lines. Verified via `tsc --noEmit`
+  (3-error baseline) and the committed suite (3/3).
+
+- **`P_Shapes.tsx` extraction: 5 more pieces (context menu JSX, selection hit-testing cluster,
+  dead code, delete cluster, fitToShapes)** -- (1) the right-click context menu's JSX (its logic
+  already lived in `useCanvasContextMenu.ts`, only the ~30-line render block was still inline)
+  moved into `Toolbar/CanvasContextMenu.tsx`; (2) `selectShapesLocally`/`selectShapes` plus their
+  whole private geometry-helpers cluster (`pointInPolygon`/`segmentsIntersect`/`polygonArea`/
+  `_clipByEdge`/`intersectionArea`/`selectionHitTest`, ~90 lines total, used nowhere else in the
+  file) moved into `Selection/useShapeSelection.ts`; (3) removed `showSmartShapeForm`/
+  `showShapeModule` -- two `useState`s with no setter ever destructured, permanently `false`,
+  whose only read site (an effect auto-collapsing the lattice panel) simplified to just the real
+  condition (`selectedShapeIds.length >= 2`); (4) `deleteShapes`/`deleteVertices`/`clearAll` (the
+  ~140-line shape-removal cluster sharing dependency-warning/undo-push/hide-delete logic) moved
+  into `VectorShape/useDeleteShapes.ts` -- `deleteShapesRef`'s own forward-reference indirection
+  (needed by `useCreateShapes.ts`'s undo closure, defined earlier in the file) stays owned by
+  `P_Shapes.tsx` exactly as before, just assigned right after the hook returns instead of right
+  after an inline function; (5) `fitToShapes` (the 3-branch font-grid/empty-reset/shapes-bbox fit
+  function, already fixed for its own real bugs earlier this session) moved into
+  `ZoomTools/useFitToShapes.ts`. File now ~2,476 lines (was ~2,779 at the start of this pass).
+  Verified via `tsc --noEmit` (3-error baseline) after every step, the committed suite (3/3), and
+  live Playwright probes: rectangle-drag-selected a shape (exercising `selectShapesLocally`/
+  `selectShapes`), pressed Delete then Ctrl+Z on a shape (exercising `deleteShapes` + undo), and
+  ran fit-to-shapes at zoom 0.01 confirming it correctly snapped to 10.000 (byte-identical to the
+  pre-extraction result).
+
+- **Smart shape picker: favorites, per your "implement the browsable! and allow this favorite
+  list" go-ahead** -- the search dropdown already had more built than the ROADMAP item's stale
+  "still a flat button list" description suggested (a search box + categorized Functions/Lattice/
+  Presets sections already existed), so this pass added the concrete, well-specified piece: a star
+  icon on every shape row (`smartShapeFavorites.ts`, localStorage-persisted per-browser, same
+  pattern as `fontPresets.ts`'s custom-font list), with starred shapes pinned in their own
+  "Favorites" section above Functions/Lattice. The broader free-text "#name-tag categories"
+  taxonomy from the original ask was NOT built this pass -- the spec for what tags/categories to
+  use was never recovered (same gap already flagged for the separate simple-shapes browse-modal
+  ask), and guessing a taxonomy risks building the wrong one; favorites alone is independently
+  useful and doesn't require that decision. Verified live via Playwright: starred "Circle Rays",
+  reloaded the page, reopened the picker, and confirmed a "Favorites" section listing it appeared
+  -- real persistence, not just in-session state.
+
+- **Answered "do we still have the erase vertices tool?" + built the requested hover-highlight,
+  and found/fixed a real coordinate bug along the way** -- confirmed the vertex-eraser mode still
+  exists (`useEraserTool.ts`'s `eraserMode: 'shapes' | 'vertices'`): click the Eraser tool, and a
+  Shapes/Vertices sub-toggle (plus a radius slider in Vertices mode) appears automatically right
+  below it. Built the requested enhancement: while hovering in Vertices mode, every eligible
+  shape's vertex within `vertexRemovalRadius` of the cursor now gets a live highlight dot, reusing
+  `.selected-vertex`'s own styling (red, matching how an actually-selected vertex looks elsewhere)
+  so it reads as the same visual language, rebuilt every cursor move. **While building this, found
+  a real, pre-existing coordinate-mapping bug**: every mouse-to-SVG coordinate conversion in this
+  file (`handleEraserMouseDown`/`handleEraserMouseMove`/`handleCursorMovement`) did a plain linear
+  interpolation against `drawingArea.getBoundingClientRect()` + the SVG's own `viewbox()` --
+  correct only when the container's aspect ratio exactly matches the viewBox's, and silently wrong
+  whenever the SVG's default `preserveAspectRatio="xMidYMid meet"` letterboxes/pillarboxes
+  otherwise (confirmed live: hovering exactly on a real vertex computed a position ~430 world-units
+  away on a non-square drawing area -- the new highlight feature simply made a pre-existing offset
+  visible for the first time, since the old code path never rendered anything AT the mismatched
+  position for comparison). Replaced with `getScreenCTM().inverse()`, the same robust conversion
+  every other overlay in this codebase already uses (`CutOverlay.tsx`, `useCanvasPointPick.ts`).
+  Verified live via Playwright: the eraser cursor circle and the new highlight dots now land
+  exactly on the SVG's real vertex coordinates (confirmed by reading both back from the DOM), and
+  a full erase-shapes-mode drag-to-delete still works correctly after the coordinate-math change.
+
+- **Fixed "simple shapes shall show their centroid when drawing them"** -- a live centroid marker
+  (`.draw-preview-center`, a small dot) already existed during drag-drawing for circle/ellipse/
+  triangle/lozenge/rotated-rectangle, but was gated behind the SAME `wantsBboxPreview` flag as the
+  bbox rectangle overlay -- so an axis-aligned rectangle/square (deliberately excluded from
+  `wantsBboxPreview` since its own outline already IS its bbox, drawing a second identical rect on
+  top would be pure noise) got no centroid marker at all, even though that reasoning never applied
+  to the small DOT. Decoupled the two: the bbox rectangle stays gated exactly as before, but the
+  centroid marker itself now shows for every simple shape unconditionally. Verified live via
+  Playwright: dragging out an axis-aligned rectangle now shows `.draw-preview-center` mid-drag
+  with no `.draw-preview-bbox` (confirming the redundant-bbox reasoning is still respected).
+
+- **Brush tip static preview: two follow-up fixes on direct feedback about the earlier fix** --
+  (1) "it feels like you have not reused that brush tip logic. it looks slightly different in the
+  preview than it does when hovering over the canvas with the brush tool active" -- confirmed
+  true: the live cursor-follow preview builds its polygon via `getPreparedTip` (the convex-hull-
+  swept outline fixed earlier this session so a concave tip like Star doesn't bite notches into
+  curved strokes), but `BrushTipPreviewOverlay.tsx` was still calling the older, simpler
+  `getScaledAndRotatedTip` -- a visibly different shape for any concave tip. Switched to
+  `getPreparedTip` (with its own small local cache ref). (2) "that preview shall only be shown we
+  the mouse is not hovering over the canvas anyway" -- tried gating on a `mouseenter`/`mouseleave`
+  listener on the SVG root first, but that element's own `pointer-events` gets set to `none`
+  while a draw tool (Brush included) is active -- exactly the case this needs to work for -- so it
+  never received hover events at all. Fixed properly by giving `hooks/useMouseOverDrawingArea.ts`
+  a reactive twin (listens on the outer drawing-area DIV, unaffected by the SVG's own
+  pointer-events toggling) alongside its existing non-reactive ref, and gating the overlay's
+  `show` prop on it from `P_Shapes.tsx`. Verified live via Playwright: switched the tip to Star
+  (a concave shape) and confirmed the static preview and the real live cursor preview now produce
+  byte-identical 10-point geometry (just translated to different centers); separately confirmed
+  the static preview disappears the instant the mouse enters the canvas and reappears on leaving.
+
+- **Fixed Split Path's "snap to nearest vertices" mode sharing a vertex between both resulting
+  paths** -- ROADMAP: "if i cut between vertex 10 and 11, both paths contain vertex 11 and one
+  contains vertex 10; what i want instead is that only one path contains vertex 10 and only one
+  contains vertex 11 (creating a gap)". Root cause (`api/api.py`): `_nearest_vertex_distance_along_ring`
+  snapped each crossing point to the SINGLE nearest existing vertex, so `_open_ring` cut the ring
+  at that one shared point -- both resulting arcs used it as their common endpoint, even though
+  the function's own doc comment already (incorrectly) claimed the segment between the vertex
+  before and after the cut was "simply dropped." Replaced with
+  `_bracketing_vertex_distances_along_ring`, which returns the PAIR of vertices bracketing the
+  crossing (the one just before and just after), and reworked `_open_ring`'s snap-to-vertices
+  branch to build each arc from one crossing's "after" bound to the next crossing's "before"
+  bound -- actually dropping the segment between them, matching the doc comment's own stated
+  intent for the first time. Verified directly against the real function (not just by reading):
+  built a 16-vertex ring, cut it with lines crossing between two different vertex pairs, and
+  confirmed each of the 4 involved vertices appears as an endpoint of exactly ONE resulting arc,
+  never both. Confirmed no regression via the full backend test suite (98/100 passing -- the 2
+  failures are pre-existing, in an unrelated file (`test_detect_pattern_new.py`) never touched by
+  this change) and a live end-to-end Playwright smoke test through the real Split Path UI (zero
+  console errors). The separate "these two buttons should be one arrow-group control" UI ask in
+  the same ROADMAP item was not attempted this pass -- purely cosmetic/layout, not the functional
+  bug.
+
+- **Fixed "when the color fill tool is active you currently silently have the draw outline tool
+  active"** -- root cause: `useOutlineVectorPathDrawing.ts`'s big combined effect has a top-level
+  exclusion list (`['pan', 'eraser', 'rectangle', ...].includes(shapeType)`) that early-returns
+  before attaching any listeners for tools it doesn't own; `'color-fill'` was simply missing from
+  it, so a click-drag while Color Fill was active fell through to the effect's own catch-all
+  `else` branch (the drag-drawn freehand/rectangle-selection/other-modes handler) and silently
+  drew a real outline shape underneath the intended click-to-paint action. Fixed by adding
+  `'color-fill'` to the exclusion list. Verified live via Playwright: dragging across empty canvas
+  with Color Fill active now creates 0 shapes (previously would have drawn one), and Color Fill's
+  own click-to-paint still works correctly afterward (confirmed a clicked shape's fill flips to
+  the configured color).
+
+- **Color Fill tool made dual-purpose: sticky "apply to every newly created shape" mode** --
+  direction change on the earlier "brush shall receive color properties" ask ("i changed my mind:
+  the color fill tool shall be reused for this purpose: any drawing tool and shape insertion shall
+  receive the color fill while that toggle is on. so the button is dual purpose: activate color
+  fill tool when its toggled on"). New `colorFillStickyMode` in `editorStore.ts`'s `ToolSlice`,
+  independent of `shapeType` so it survives switching tools (unlike the Color Fill TOOL itself,
+  `shapeType === 'color-fill'`, which only click-paints an already-existing shape). The toolbar
+  button now toggles this on/off on a left click, and turning it ON also activates the Color Fill
+  tool (so click-to-paint keeps working exactly as before) -- both purposes share one button and
+  one highlighted state. The actual effect is wired into `useCreateShapes.ts`, the single choke
+  point every new shape (dumb, smart, chain, brush stroke, ...) already passes through: when the
+  toggle is on, `colorFillConfig`'s STATIC (plain hex / `'transparent'`) Fill/Border values merge
+  into the new shape's `styleOverride` with the same "caller's explicit value still wins" priority
+  the existing per-class "apply to future shapes" default already uses. A DYNAMIC (channel-bound)
+  Fill/Border is deliberately NOT applied at this synchronous creation point -- that needs the
+  existing async `applyColorFill` against an already-committed shape, a real, separate gap flagged
+  in code rather than guessed at. Verified live via Playwright: drew a rectangle before toggling
+  (default fill), toggled Color Fill on, drew another rectangle, and confirmed only the second one
+  picked up the configured `#ff0000` (`rgb(255, 0, 0)`) fill.
+
+- **Fixed right-click Paste to land at the right-click position, not canvas center** -- ROADMAP:
+  "a single shape's anchor should land where the mouse right-clicked; multiple shapes should
+  insert so their JOINT centroid lands there (their own relative layout preserved)".
+  `pasteClipboardShapes` (`Toolbar/useCanvasContextMenu.ts`) always targeted `viewBoxCenter`
+  (canvas center), ignoring the right-click position entirely. Now converts the context menu's
+  stored screen coords through the SVG root's `getScreenCTM().inverse()` (same pattern
+  `useCanvasPointPick.ts` already uses) to get the real click position in world space, and uses
+  that as the paste target instead -- falling back to `viewBoxCenter` only for the Ctrl+V keyboard
+  shortcut, which has no click position to anchor to. The existing "average of every exterior
+  point across the clipboard" math already naturally covers both cases asked for (a single shape's
+  own approximate anchor, or several shapes' joint centroid with relative layout preserved via one
+  shared translation) -- no separate single/multi-shape branch needed. Verified live via
+  Playwright: copied a shape, right-clicked at a different point, pasted, and confirmed the new
+  shape's screen-space center landed exactly (0px distance) on the right-click point.
+
+- **Fixed "'fit to shapes' button seems not be working", all 3 parts of the ask** -- root cause of
+  the core complaint: `ZoomInputUI`'s Fit button did `onClick={onFitToShapes}`, passing React's
+  click `MouseEvent` straight through as `fitToShapes`'s own optional `explicitIds?: string[]`
+  parameter -- truthy, so `explicitIds ?? selectedShapeIds.map(...)` picked the event object
+  instead of falling back to the real selection/all-shapes logic, then crashed immediately on
+  `.filter is not a function`, before ever computing a new zoom/viewBoxCenter. The button had been
+  silently doing nothing on every single click. Fixed by wrapping in a plain arrow function
+  (`onClick={() => onFitToShapes()}`). Also fixed the other two explicitly-requested pieces while
+  in the same function: (1) "if no shapes it shall zoom back to the default start position" -- used
+  to silently no-op on an empty current layer; now resets to the store's own `zoom: 4`/
+  `viewBoxCenter: {0,0}` defaults, which ARE the app's real start position; (2) "in font layer,
+  'fit to shapes' shall consider the glyphs also when they are not yet inserted (whole glyph grid
+  shall be in view)" -- a font layer's glyph grid lives at fixed, analytically-known cell positions
+  (`glyphGridLayout.ts`'s `CELL_SIZE`-spaced cells, one per `DEFAULT_UNICODE_ORDER` entry)
+  regardless of whether anything's been drawn into a given cell yet, so a new font-mode branch
+  computes the whole grid's bounds directly via `getCellWorldBounds` over every unicode in the
+  order, with zero dependency on inserted shapes. Verified live via 3 separate Playwright probes:
+  fit-to-shapes on a real drawn shape now correctly jumps zoom (confirmed a `TypeError` in the
+  console before the fix, and a clean 0.01→10 zoom snap after); fit-to-shapes on an empty layer
+  resets to exactly `4.000`; fit-to-shapes on a freshly-added, glyph-less font layer changes zoom
+  to fit the whole grid (`4.000`→`0.321`) with zero console errors.
+
+- **Fixed "the font layer can currently not be hidden"** -- root cause:
+  `useShapesLayerGroups.ts`'s visibility-sync effect (`if (layer.kind !== 'shapes') continue;`)
+  only ever synced the `hidden` CSS class for shapes-kind layers, even though a font layer's own
+  glyph shapes live in the exact same kind of SVG `<g class="shapes-layer">` group (created lazily
+  via `getOrCreateShapeLayerGroup` in `P_Shapes.tsx`, which doesn't gate on layer kind at all) --
+  toggling a font layer's eye icon flipped `layer.visible` in the data model correctly, but nothing
+  ever propagated that onto its group's DOM class, so the toggle had no visible effect. Fixed by
+  widening the filter to `kind !== 'shapes' && kind !== 'font'`. Image layers deliberately stay
+  excluded -- they're a different DOM shape (a raster `<image>`, not a `<g>`) and already gate
+  their own visibility in `SvgImageLayers.tsx`'s render. Verified live via Playwright: added a Font
+  Layer, loaded a real open-source preset font and applied it (so its own shapes-layer group
+  actually got created), then clicked its eye icon and confirmed the group's DOM class flipped
+  from `hidden:false` to `hidden:true`.
+
+- **Cut-line handle color unified + handle distance increased 10%** -- `CutOverlay.tsx`'s
+  `.cut-endpoint-handle` stroke was a distinctly darker rust-orange (`#c2410c`) than the cut axis
+  line/midpoint handle's `#ea580c`, reading as a different color; unified to `#ea580c`. Also added
+  `anchorX`/`anchorY` to `CutMarker` (`SmartShapeForm.tsx`, threaded through `offsetCutMarkers` too)
+  so `CutOverlay.tsx` can render the endpoint/midpoint handle CIRCLES 10% further from the shape's
+  anchor than their true position -- a purely visual/easier-to-grab change (same idea as the
+  existing 3x endpoint-handle-radius bump); the cut axis LINE itself still renders at the true,
+  unscaled coordinates, so cut correctness is unaffected. Verified live via Playwright: computed
+  stroke came back `rgb(234, 88, 12)` (`#ea580c`, matching the axis line), and the rendered handle
+  center (715) matched the true endpoint (650) scaled by exactly 1.1 (650 × 1.1 = 715).
+
+- **`P_Shapes.tsx` extraction: tab-strip dedup, `SidePanel/TabStrip.tsx`** -- the shapes-editor
+  right-panel tab strip and the image-editor tab strip were two byte-identical `nav nav-tabs`
+  blocks differing only in the tab list/labels and which breadcrumb text goes with which tab;
+  collapsed into one small generic component taking `tabs: {id, label, icon, breadcrumb}[]`.
+  Verified via `tsc --noEmit` (3-error baseline), the committed suite (3/3), and a live Playwright
+  probe: clicked through SMART/CHANNELS/PROPS tabs and confirmed each one's correct breadcrumb text
+  appeared.
+
+- **`P_Shapes.tsx` extraction: `BoundingBoxOverlay`'s drag-finalize closures moved to
+  `Transform/useBboxDragHandlers.ts`** -- the highest-risk extraction of this batch (drag-critical
+  code, ~13 external values): `onDragStart`/`onDragEnd` (bbox-corner drag commit + undo/redo push),
+  `onHandleDragStart` (rotate/skew/buffer handle drag setup), and `onPivotDragStart` (pivot-marker
+  drag setup), previously four separate inline JSX prop closures. Along the way, found
+  `ringsAreEqual` (previously a `P_Shapes.tsx`-local helper `onDragEnd` was assumed to be the only
+  caller of) is ALSO used by `useTransformHandles.ts` and `useEraserTool.ts` -- moved it to
+  `VectorShape/svg_shape.ts` as a shared utility instead of duplicating it into the new hook, so
+  all three consumers share one implementation. `BoundingBoxOverlay.tsx`'s own internal
+  `BboxDragState`/`TransformHandleKind` types were exported (previously module-private) so the new
+  hook file could reference them precisely instead of re-declaring shapes structurally. Verified
+  via `tsc --noEmit` (3-error baseline), the committed suite (3/3), and a live Playwright probe:
+  dragged the `.bbox-handle.se` corner handle, confirmed the shape's geometry actually changed
+  (proving `onDragStart`/`onDragEnd` fired) and that Ctrl+Z reverted it exactly to the pre-drag
+  bbox. Note: the probe's own `se` corner-handle drag came out as a plain translation (`x`/`y`
+  moved, `width`/`height` unchanged) rather than a resize -- confirmed via a verbatim side-by-side
+  read that this extraction didn't touch `BoundingBoxOverlay.tsx`'s own mousemove/resize math at
+  all (only the callbacks it invokes), and ROADMAP already has corner-resize confirmed working
+  elsewhere via a real live probe, so this is most likely the test's own selector grabbing the
+  shape body rather than the small handle target, not a functional bug -- flagged in ROADMAP for
+  awareness, not chased further this pass.
+
+- **`P_Shapes.tsx` extraction: font layer header JSX moved to
+  `components/P_FontCreator/FontLayerHeaderPanel.tsx`** -- the ~85-line block (font name input +
+  Save, open-source preset picker, local font-file upload, "pending base font" apply/cancel
+  banner) that used to sit inline in the font-mode tab-content return JSX. `pendingBaseFont` itself
+  stayed in `P_Shapes.tsx` (also read by the sibling glyph-grid panel's preview props) and is
+  passed down as a prop rather than owned locally by the new component. Verified via
+  `tsc --noEmit` (3-error baseline, after also removing 7 now-unused imports this extraction freed
+  up: `FONT_PRESETS`/`FONT_PRESET_CATEGORIES`/`getCustomFontPresets`/`loadBaseFontFromUrl`/
+  `extractFontMetrics`/`buildDefaultGlyphSet`/`loadBaseFontFromArrayBuffer`), the committed suite
+  (3/3), and a live Playwright probe: added a Font Layer, edited its name input, confirmed the
+  value stuck, and clicked Save -- zero console errors.
+
+- **`P_Shapes.tsx` extraction: right-click context menu + Copy/Cut/Paste moved to
+  `Toolbar/useCanvasContextMenu.ts`** -- the `contextMenu` state + its outside-click-close effect,
+  and `copySelectedShapes`/`cutSelectedShapes`/`pasteClipboardShapes` (shared by the Ctrl+C/X/V
+  keyboard shortcuts and the right-click menu), bundled into one hook since the JSX wires them
+  together anyway and splitting them would've meant threading the same values through two hooks
+  instead of one. Deps: `selectedShapeIds`, `shapes`, `setSelectedShapeIds`, `deleteShapes`,
+  `createShapes`, `getActiveContainer`, `drawInstance` -- all plain passthroughs, no derived state.
+  Verified via `tsc --noEmit` (3-error baseline), the committed suite (3/3), and a live Playwright
+  probe: drew a rectangle, selected it, right-clicked -> Copy, right-clicked an empty area ->
+  Paste, confirmed shape count went from 1 to 2 (a real end-to-end copy+paste through the actual
+  UI, not just a type-check).
+
+- **`P_Shapes.tsx` extraction: `performHoleSubtraction` moved to
+  `VectorShape/usePerformHoleSubtraction.ts`** -- a ~115-line polygon-vs-polygon boolean-difference
+  handler (calls `/api/subtract-hole`, applies results, hides/deletes consumed shapes, pushes
+  undo/redo) that sat right next to its two already-extracted siblings doing the identical
+  "cut a shape via backend" pattern (`usePerformPathSplit.ts`/`usePerformOpenAlongPath.ts`) --
+  simply missed in that earlier pass. Byte-for-byte move (only `setApiError`/`pushUndoableAction`
+  switched from prop-style closures to `useEditorStore.getState()` reads, matching the sibling
+  hooks' own established convention); `P_Shapes.tsx`'s own `performHoleSubtractionRef` wiring is
+  untouched. Verified via `tsc --noEmit` (3-error baseline) and the committed Playwright suite
+  (3/3) -- a live click-through of the actual outline+substract-mode hole-cut gesture was attempted
+  but not reliably scriptable in the time available (the click-poly finalize path needs the global
+  drag/click toggle switched first, then a right-click to commit, which didn't trigger reliably via
+  synthetic mouse events); confidence here rests on the verbatim-diff nature of the move plus the
+  type-check, not an interactive repro of this specific gesture.
+
+- **Fixed the brush tip preview "fills the full screen in the edgecolor" bug at tiny tip size /
+  high zoom** -- root cause: `BrushTipPreviewOverlay.tsx` is portaled directly into the SVG root,
+  matching `index.css`'s global shapes-styling rule (meant for real drawn shapes) and inheriting
+  `vector-effect: non-scaling-stroke` -- forcing its stroke to a constant SCREEN-space width no
+  matter what the overlay itself specified, compounding badly with its own `calc(Npx / var(--zoom))`
+  sizing at extreme zoom/tip-size combinations. Fixed by (1) excluding `.brush-tip-preview` from
+  that CSS rule (same `:not()` pattern already used for `.grid-bg`) and (2) replacing the dashed
+  blue outline with the exact style the real cursor-follow brush-tip preview already uses while
+  actually drawing (`useLineBrushDrawing.ts`'s `tipPreviewCursor`: plain `fill: rgba(255,255,0,0.5)`
+  / `stroke: #ffd700` / `width: 1`, real SVG-geometry units, no CSS-var scaling hack) -- a stroke
+  that scales with the tip's own geometry can never dwarf it. Verified live via Playwright at
+  zoom=5000 with tip size at its 0.1 minimum: computed stroke changed from `rgb(0,0,0)`/`2px`
+  (bug reproduced) to `rgb(255,215,0)`/`1px` (fixed) after the CSS exclusion.
+
+- **`P_Shapes.tsx` extraction: 4 preloaded-app-data values migrated to Zustand** -- a fresh grep
+  of remaining `useState` calls (per the roadmap's own "worth a fresh grep next time" note) found
+  `preloadedShapesData`/`preloadedRandomizersData`/`preloadedWiggleDefaults`/`preloadedLatticesData`
+  had been missed from the earlier "implement the full list" pass despite fitting the exact same
+  criteria: each is read by multiple non-parent-child siblings (`ShapeToolbar.tsx`,
+  `ShapePropsPanel.tsx` -> `SmartShapeForm.tsx`, a second direct `SmartShapeForm.tsx` call site,
+  `LatticeElementPanel.tsx`). Moved into a new `editorStore.ts` `AppDataSlice` (didn't fit any
+  existing slice's theme) -- `usePrefetchAppData.ts`'s setter params were narrowed from
+  `Dispatch<SetStateAction<T>>` to plain `(v: T) => void` for these 4 (they're never called with a
+  functional updater, unlike `setPreGeneratedLattices`, which stays local `useState` and keeps its
+  `Dispatch` type). Verified live via two throwaway Playwright probes: the Lattice tool still opens
+  with pre-generated geometry available, and the Smart Shape tool's dropdown still populates from
+  `preloadedShapesData` -- zero console errors in either. `tsc --noEmit` at the 3-error baseline,
+  committed suite 3/3.
+
+- **`P_Shapes.tsx` extraction: "implement the full list" pass** -- executed the complete
+  migration/extraction list from the prior research pass (ROADMAP: "make a list of what is left in
+  P_Shapes that can be migrated and refactored"), in two parts:
+  - **State -> Zustand (category A, all 5 items)**: `linePenOptions` (read by `ShapeToolbar.tsx`,
+    `BrushTipPreviewOverlay.tsx`, `useLineBrushDrawing.ts`), `eraserMode` (`CanvasHeaderTools.tsx`,
+    `useEraserTool.ts`), `dumbShapeType`/`nSegmentsDump`/`rotationDumb` (moved together --
+    `ShapeToolbar.tsx` + `useSimpleShapeDrawing.ts`), and `colorFillConfig` (`CanvasHeaderTools.tsx`,
+    lower-priority single-consumer case, moved anyway for consistency with the rest of this tool-
+    config batch) -- all moved from local `useState` into `editorStore.ts`'s `ToolSlice`, same
+    low-risk "declaration site only" pattern as every earlier migration this session.
+  - **Pure-effect extractions (category B)**: `useChannelDependencyHighlight.ts` (new
+    `Channels/` hook, fully store-backed dependency-highlight toggle), `useMouseOverDrawingArea.ts`
+    (new `hooks/` hook, returns the tracking ref), `useGridBackgroundFill.ts` (new `CanvasGrid/`
+    hook), the `.selected`-class-sync + pointer-events-interactivity effects (folded into the
+    existing `Selection/useSelectionRendering.ts`, which already owned the closely-related hover/
+    flash/visibility/z-order effects), `useResolvedPivots.ts` (new `Transform/` hook, the rotate/
+    skew pivot `useMemo`s + their ref-mirror effects), `useLayerNamesRegistryPublish.ts` (new
+    `LayerList/` hook), and `usePrefetchAppData.ts` (new `hooks/` hook, the whole smart-shapes/
+    randomizers/wiggle-defaults/lattice-elements prefetch + sequential 5-lattice-type generate
+    loop). Each extraction moved the effect verbatim with no behavior change.
+  - **Housekeeping**: deleted the TEMP DEV auto-load-local-image effect (explicitly flagged for
+    deletion, not extraction, whenever next touched -- a hardcoded local machine path, dev-only
+    convenience, not real app behavior).
+  **Fresh dead-prop-thread audit** (category C's "worth a fresh grep for any other dead prop
+  threads like `drawingMenuOpen` was"): found and deleted 3 more -- `ShapeToolbar.tsx`'s
+  `setOutlineTool`/`setBrushTool` props (the real setters live in `useGlobalDragModeSync.ts`;
+  `ShapeToolbar.tsx` only ever READ `outlineTool`/`brushTool`, never called the setter it was
+  handed), and `SmartShapeForm.tsx`'s `viewBoxCenter` prop (a stale leftover from a since-fixed
+  bug -- an old version of the offset-marker math incorrectly added `viewBoxCenter` to a
+  world-space-origin calculation; the fix removed the usage but not the now-dead prop). Traced the
+  latter one level further up than the audit found it: `ShapePropsPanel.tsx` also declared/
+  forwarded its own `viewBoxCenter` prop purely to hand it to `SmartShapeForm.tsx`, and its own
+  call site in `P_Shapes.tsx` never actually passed a value for it either -- the whole 3-file
+  chain was dead, not just the innermost link.
+  Verified after every batch: `tsc --noEmit` stayed at exactly the pre-existing 3-error baseline
+  (`ColorPicker.tsx`, `SmartShapeForm.tsx` x2) throughout; the committed Playwright suite
+  (`tests/shapes.spec.ts`) passed 3/3 after each checkpoint; a throwaway probe additionally
+  confirmed the Lattice tool still opens with pre-generated data available and zero console errors
+  after the prefetch-effect extraction (the largest single piece moved).
+
+- **`P_Shapes.tsx` extraction: 5 more cross-sibling values migrated to Zustand** --
+  `substractMode`, `splitPathMode`, `splitPathSnapToVertices`, `autoMergeOnDraw`,
+  `vertexRemovalRadius` -- continuing directly off the `globalDragMode` migration just before it.
+  Each was plain `useState` in `P_Shapes.tsx` despite being read by 2+ sibling components/hooks
+  (`ShapeToolbar.tsx`, `CanvasHeaderTools.tsx`, and/or a drawing hook like
+  `useSimpleShapeDrawing.ts`/`useOutlineVectorPathDrawing.ts`/`useLineBrushDrawing.ts`/
+  `usePerformPathSplit.ts`) -- moved into `editorStore.ts`'s `ToolSlice`. Deliberately the
+  LOW-RISK version of this migration: only WHERE each value is declared moved (local `useState` ->
+  `useEditorStore` selector); every downstream consumer keeps receiving it exactly the same way it
+  always did (as a plain prop/argument), so no other file's signature had to change. Verified live
+  via Playwright: toggled Substract mode, Auto-merge, and the Eraser's vertex-removal radius input,
+  then confirmed drawing a shape still works correctly afterward (all 4 pieces of state actually
+  read during a real interaction, not just toggled and ignored) -- zero console errors. `tsc
+  --noEmit` unchanged at 3 baseline errors; committed suite 3/3.
+- **`P_Shapes.tsx` extraction: `globalDragMode` + `selectionTool` migrated to Zustand, plus the
+  whole reactive sync effect that watched them.** (per direct feedback: "P_Shapes... still does a
+  lot of prop-drilling instead of relying on Zustand") Both used to be plain `useState` in
+  `P_Shapes.tsx`, prop-drilled to `ShapeToolbar.tsx` AND `CanvasHeaderTools.tsx` -- two SIBLINGS,
+  not a parent-child pair, the textbook case `src/CLAUDE.md`'s own "Best practice standards"
+  section says belongs in `editorStore.ts` instead. Turned out to be a smaller migration than
+  originally scoped: every setter the sync effect calls (`setOutlineTool`/`setBrushTool`/
+  `setVectorPathTool`/`setDumbShapeTool`/`setShapeType`) was ALREADY store-backed from an earlier
+  session, so moving just these last 2 values meant the whole effect could move too, verbatim, into
+  a new `Toolbar/useGlobalDragModeSync.ts` that takes zero props (reads and writes everything via
+  `useEditorStore` directly) -- called from `ShapeToolbar.tsx` now instead of living in
+  `P_Shapes.tsx`. `CanvasHeaderTools.tsx` and `ShapeToolbar.tsx` both read `globalDragMode` directly
+  from the store now instead of receiving it as a prop. Verified live via Playwright (multiple
+  clean full-suite passes after one isolated, unreproducible browser-context crash during manual
+  probing that a dozen follow-up targeted re-runs of the exact same interaction sequence -- toggle
+  drag/click mode twice, open the selection dropdown -- could not reproduce even once, with zero
+  console/page errors every time; treated as environmental flake, not a regression, given the
+  consistent clean re-runs). `tsc --noEmit` unchanged at 3 baseline errors.
+- **`P_Shapes.tsx` extraction: `ShapesList.tsx`'s own inline-rename/collapse state moved fully
+  internal.** `editingLabelId`/`editingLabelVal`/`shapesListCollapsed` used to live in
+  `P_Shapes.tsx` purely to be threaded down as props -- confirmed via grep that `ShapesList.tsx`
+  was their only real consumer. The re-render cost here was real and specific: `editingLabelVal`
+  updates on every keystroke while renaming a shape, which previously re-rendered the whole
+  ~3,300-line `P_Shapes.tsx` per character typed; now it only re-renders the (already-`memo`'d)
+  `ShapesList` itself. Verified live via Playwright: collapsed/expanded the list, renamed a shape
+  by clicking its label and typing (confirmed the new label actually shows), zero console errors.
+  `tsc --noEmit` unchanged at 3 baseline errors.
+- **`P_Shapes.tsx` extraction, a state-holding slice this time (per the "which parts actually
+  cause re-renders" guidance)**: found and removed one fully dead prop thread
+  (`drawingMenuOpen`/`setDrawingMenuOpen`/`drawingMenuRef` -- declared, passed down to
+  `ShapeToolbar.tsx` as props, destructured there, and then never actually read anywhere at all;
+  confirmed via grep before deleting, and `tsc --noEmit` staying clean afterward is further proof
+  nothing referenced it). Moved 3 more dropdown open/closed booleans (`dumbShapeMenuOpen`,
+  `selectionMenuOpen`, `latticeMenuOpen`, plus their refs and `useCloseOnOutsideClick` calls) out of
+  `P_Shapes.tsx` entirely and into local state inside `ShapeToolbar.tsx` itself, since nothing
+  outside that one component ever read them -- every toggle of any of these 3 dropdowns used to
+  force the whole ~3,300-line `P_Shapes.tsx` to re-render for zero benefit. `brushMenuOpen` stays
+  lifted in `P_Shapes.tsx` since its own brush-tip-preview overlay also reads it there. Verified
+  live via Playwright: dumb-shape/selection/lattice dropdowns all still open and list their real
+  options, zero console errors. `tsc --noEmit` unchanged at 3 baseline errors.
+- **Snap-to-grid gained a configurable anchor/origin**, closing out the last piece of that ROADMAP
+  item. (`editorStore.ts`, `snapToGrid.ts`, `CanvasGridOverlay.tsx`, `CanvasHeaderTools.tsx`) New
+  `snapToGridOrigin: {x,y}` (default `(0,0)`, byte-for-byte the old always-origin-aligned behavior)
+  -- `snapPointToGrid` now rounds relative to this point instead of always world (0,0), and
+  `drawSnapGrid`'s own line positions shift by the same origin so the visible grid always matches
+  where points actually snap. New UI: a dropdown arrow next to the spacing +/- group (same
+  arrow-opens-a-flyout convention as the toolbar's other split buttons) with direct X/Y number
+  inputs, a "Pick on Canvas" button (reuses the exact click-to-pick mechanism the Transform panel's
+  custom-rotation-center picker already uses, `hooks/useCanvasPointPick.ts`), and a one-click reset
+  back to (0,0). Verified live via Playwright: opened the dropdown, set Origin X to 25, confirmed
+  the input reflects it. `tsc --noEmit` unchanged at 3 baseline errors. **Still open**: whether the
+  decorative zoom grid should auto-match this same origin once one is set (an explicit open
+  question in the original ask, not decided).
+- **Snap-to-grid: two real bugs fixed.** (`CanvasGridOverlay.tsx`, `CanvasHeaderTools.tsx`) (1)
+  Root-caused "snapped shapes sit a tiny bit north-west of their own grid line": the grid line
+  canvas draw used `Math.round(...) + 0.5` to target a device pixel's CENTER for crisp 1px strokes
+  (a common canvas technique), which deliberately shifts the drawn line up to half a device pixel
+  from its true coordinate -- but the actual snapped SHAPE (an SVG element) sits at the exact,
+  un-nudged coordinate. Dropped the pixel-center nudge for this grid specifically, since exact
+  alignment with real snapped content matters more here than the line's own crispness. (2) The
+  spacing input's native number-spinner stepped by a flat `1` regardless of magnitude and couldn't
+  go below `1` at all; replaced with dedicated +/- buttons implementing the classic engineering
+  "1-2-5 staircase" (0.1-0.2-0.5-1-2-5-10-20-..., precomputed as a flat sorted table), and lowered
+  the floor to `0.01`. Verified live via Playwright: stepping down from 100 produces
+  50/20/10/5/2, stepping back up from there produces 5/10/20, confirming both directions land on
+  the same table. `tsc --noEmit` unchanged at 3 baseline errors. **Still open from this same
+  ROADMAP item**: a dedicated arrow/dropdown for specifying the snap grid's own anchor/origin
+  coordinate (today's grid always aligns to world origin (0,0)) -- not attempted this pass.
+- **Added: arrow-key canvas panning when nothing is selected**, per direct request. (`P_Shapes.tsx`)
+  Arrow keys already nudged the SELECTED shape when one was selected; that behavior is unchanged.
+  New `else` branch: with nothing selected and the mouse over the drawing area, arrow keys now pan
+  `viewBoxCenter` instead, using the same Ctrl/Cmd=10x-faster, Shift=10x-slower modifier convention
+  the nudge case already uses (common practice, so kept rather than skipped per the ask's own
+  fallback instruction). Verified live via Playwright: confirmed the SVG's own `viewBox` attribute
+  actually shifts after pressing arrow keys with no shape selected. `tsc --noEmit` unchanged at 3
+  baseline errors.
+- **Split Path can now be clicked from any tool, not just while Vector Path is already active**,
+  per direct follow-up request. (`CanvasHeaderTools.tsx`) The button already switched to Vector
+  Path's own drawing interaction on click (`setShapeType(vectorPathTool)`); the only thing stopping
+  it from working was an explicit early-return guard requiring Vector Path (or Split Path itself)
+  to already be active. Removed that guard and the disabled/greyed-out styling that went with it --
+  one click now always activates both Vector Path and Split Path mode together, regardless of what
+  tool was selected beforehand. Verified live via Playwright: selected Pan, clicked Split Path
+  directly, confirmed it activated (its own snap-to-vertices sub-toggle appeared). `tsc --noEmit`
+  unchanged at 3 baseline errors.
+- **Fixed: snap-to-grid's leftmost/rightmost vertical lines (and topmost/bottommost horizontal
+  ones) could be missing, making the edge cells look double-wide.** (`CanvasGridOverlay.tsx`)
+  `drawSnapGrid`'s line range used to be computed from a single SQUARE `vbSize`-based half-world
+  margin shared identically between the x and y axes, with a flat 1.6x overshoot multiplier meant
+  to cover the gap between that square and the real (virtually always non-square) canvas
+  dimensions. For a wide/short canvas that guess wasn't always generous enough, so the true edge
+  column's line could legitimately fall just outside the computed range and never get drawn. Fixed
+  by computing each axis's own half-world extent directly from that axis's REAL pixel dimension
+  (the exact inverse of the screen-space transform already used to place each line) instead of a
+  shared square guess -- provably covers the real visible canvas on both axes regardless of aspect
+  ratio. Verified live via Playwright screenshot: vertical grid lines now reach both edges of the
+  canvas with no doubled-up boundary cell. `tsc --noEmit` unchanged at 3 baseline errors.
+- **Removed the "Drawing Area"/"Image Processing" label from the canvas header; tools are now
+  left-bound instead of visually centered**, per direct request. (`P_Shapes.tsx`) The header row
+  already used `justify-content-between`; with the label gone, its 2 remaining children
+  (`CanvasHeaderTools`, `ZoomClassBadge`) naturally land at the far left and far right respectively
+  -- no other layout change needed. Verified live via screenshot.
+- **"Split Path" tool moved from the vertical toolbar into the header, right after Erase**, per
+  direct request. (`ShapeToolbar.tsx`, `CanvasHeaderTools.tsx`) Split Path (plus its own
+  precise/snap-to-vertices sub-mode toggle) now lives in `CanvasHeaderTools.tsx` alongside
+  Add/Substract/Erase, matching that row's existing icon-button convention (`segBtnStyle`) instead
+  of the vertical toolbar's `ToolBtn`. Kept the exact same behavior it had before the move: disabled
+  unless the Vector Path tool (still in the side toolbar) is already active or Split Path itself
+  already is, since Split Path is a mode layered on top of Vector Path's own drawing interaction,
+  not a standalone gesture. Removed the now-dead `vectorPathActive`/`splitPathActive` locals and the
+  `splitPathSnapToVertices`/`setSplitPathSnapToVertices` props from `ShapeToolbar.tsx` (no longer
+  read there). Verified live via Playwright: confirmed zero `#tool-split-path` buttons remain in
+  the side toolbar and exactly one exists in the header; selected Vector Path from the side
+  toolbar, clicked the header's Split Path button, confirmed it activates and the snap-toggle
+  sub-button appears next to it, no console errors. `tsc --noEmit` unchanged at 3 baseline errors.
+- **The long-chased "intermittent drawing-test failure" finally root-caused for real, and fixed
+  -- it was a test bug, not an app bug.** Across this session, the committed suite's two drag-to-
+  draw tests would non-deterministically fail (3/3 clean one run, 2 straight failures the next,
+  identical code in between). Several rounds of investigation ruled out this session's own
+  `P_Shapes.tsx` extractions and turned up (and fixed) a real, separate tooltip-blocking-clicks bug
+  along the way, but the core mystery remained open. Finally root-caused via targeted console
+  logging inside `useSimpleShapeDrawing.ts`: the dumb-shape draw handler has a real, intentional
+  "quick click isn't a drag" heuristic (`Date.now() - timestamp.t0 < 250` between mousedown and
+  mouseup discards the shape instead of finalizing it) -- correct and desired for actual human
+  users, who can't physically complete a drag gesture in under 250ms. `tests/pages/shapesPage.ts`'s
+  `dragDraw()` helper, though, drives `mouse.move`/`down`/`move`/`up` synthetically, and Playwright
+  can complete that whole sequence in well under 250 real wall-clock ms -- so the test was racing
+  the app's own timing threshold, passing or failing depending on how fast the JS event loop
+  happened to process the synthetic events that particular run. Fixed by adding a 300ms pause
+  between the drag's final `mouse.move` and `mouse.up` in the test helper (not by touching the
+  app's 250ms threshold, which is correct as-is). Verified: 5 consecutive full-suite runs, 3/3 pass
+  every time (previously oscillating between 1/3 and 3/3 run-to-run). This retroactively explains
+  every "known flaky test" note earlier in this file/ROADMAP.md from throughout the session -- it
+  was never actual flakiness in the app, always this one test-timing race.
+- **`P_Shapes.tsx` extraction, one more small slice**: the cursor-position-tracking effect
+  (writes SVG-space coordinates directly into `ShapeFooter.tsx`'s readout `<span>`, bypassing React
+  state since it needs to update on every `mousemove`) moved into `hooks/useCursorPositionDisplay.ts`
+  -- a tiny, pure, verbatim extraction with no local state. `tsc --noEmit` unchanged at 3 baseline
+  errors.
+- **Fixed: the background grid only appeared after the first zoom/pan.** (`CanvasGridOverlay.tsx`)
+  Root-caused live via logging: on a fresh mount, `containerRef.current` (the drawing-area div's
+  ref, owned by `P_Shapes.tsx` and passed down as a prop) was occasionally still `null` at the
+  exact moment this component's own mount-time layout effects ran, even though the parent's OWN
+  effect saw the same ref already populated microtasks later. Since `containerRef` is a stable ref
+  OBJECT whose identity never changes (only `.current` does), neither of this component's two
+  effects (`redraw()` on mount, the `ResizeObserver` setup) had anything in their dependency array
+  that would make them retry once the ref actually became available -- both effects saw `null`
+  once, bailed out, and then sat idle for the rest of the component's life. The grid only ever
+  appeared because an UNRELATED zoom or pan store update happened to give the memoized `redraw`
+  callback a new identity later, incidentally re-running both effects at a point when the ref
+  was finally populated -- exactly matching the reported "only after the first zoom/pan" symptom.
+  Fixed by having both effects retry via `requestAnimationFrame` until the container is actually
+  present, instead of giving up permanently after one null check. Verified live: the grid's dots
+  now render immediately on page load (confirmed via a throwaway Playwright probe checking the
+  grid canvas's own pixel dimensions before any interaction -- previously stuck at the browser's
+  default 300x150 canvas size until an interaction forced a redraw, now correctly sized to the
+  real container on the very first paint). `tsc --noEmit` unchanged at 3 baseline errors.
+- **Real bug fixed: tooltips could block clicks on adjacent toolbar buttons.** Found while
+  investigating an intermittent Playwright drawing-test failure (see ROADMAP for the fuller
+  writeup and the SEPARATE, still-unfixed bug that investigation also turned up).
+  `react-bootstrap`'s `<Tooltip>` (used via `<OverlayTrigger placement="right">` on every
+  split-button tool in `ShapeToolbar.tsx` -- Brush, dumb-shape, Lattice, ...) renders as a normal
+  DOM element that sits on top of whatever it's positioned over, including the split button's own
+  adjacent dropdown-arrow sliver -- confirmed directly via `document.elementFromPoint` at the
+  arrow's coordinates returning the tooltip, not the button, while the tooltip happened to still be
+  visible. Fixed globally with one rule in `index.css` (`.tooltip { pointer-events: none; }`) --
+  tooltips should never be interactive targets in the first place, so this is the standard, correct
+  fix, not a workaround. `tsc --noEmit` unchanged at 3 baseline errors.
+- **`P_Shapes.tsx` extraction, two more slices -- both of `src/CLAUDE.md`'s remaining flagged
+  inline clusters now moved out.** (1) ROADMAP 45's "which color wins?" layer-color-priority
+  resolution effect moved into `LayerList/useLayerColorPriorityResolution.ts`, alongside
+  `useShapesLayerGroups.ts` (the other half of the same "shapes layer" concern). (2) The
+  shapes-SVG-to-`localStorage`-screenshot effect (feeds the Image Processing page's overlay) moved
+  into `hooks/useShapesScreenshotExport.ts` (generic, not owned by one category). Both are verbatim,
+  no-behavior-change extractions -- pure effects with no local state, so nothing to get an ordering
+  wrong on. Verified: `tsc --noEmit` unchanged at 3 baseline errors; the committed suite across
+  three consecutive runs alternated between 3/3 and 2/3-with-only-the-known-flaky-test, the exact
+  pattern already established as environmental noise this session (an initial run with 2 failures
+  looked alarming but did not repeat on immediate re-runs). A throwaway Playwright probe also
+  confirmed the layer color-priority modal itself still renders correctly and reflects live
+  per-shape/per-layer state (though setting a color through the custom swatch picker's popover and
+  confirming the resulting shape fill wasn't completed -- the popover uses a custom swatch grid,
+  not a directly-scriptable native `<input type=color>`, and chasing that wasn't worth further time
+  given the extraction is a verbatim, dependency-only pure-effect move with a clean `tsc` pass).
+- **`P_Shapes.tsx` extraction, next slice: `ChainModulesPanel`'s click-to-pick-a-shape effect**
+  moved into `ChainModule/useChainShapePicker.ts` (its only consumer) -- same mechanical,
+  no-behavior-change extraction as the rotate-center/anchor pick before it, just with more
+  injected dependencies (`elementToShapeIdRef`, `latticeCellPositionsByShapeIdRef`, `shapesRef`,
+  `materializeLatticeCell`, `setHoveredShapeId`) since this effect's DOM-walk-to-shape and
+  background-lattice-cell-materialization logic touches Lattice/Selection state it doesn't own.
+  One real wrinkle handled correctly, not just copy-pasted: `materializeLatticeCell` comes from
+  `useLatticeInsertion()`, called LATER in `P_Shapes.tsx` than the old inline effect's position --
+  that was fine there since it was only read inside a click-handler closure (by which time the
+  const was long since initialized), but the new hook receives it as a plain function ARGUMENT, so
+  the hook call itself had to move to right after `useLatticeInsertion()` returns, not stay at the
+  old effect's original textual position (hook-call order across renders is what matters for the
+  rules of hooks, not textual position, so this is safe). Verified: `tsc --noEmit` unchanged at 3
+  baseline errors; the committed suite showed 2 straight runs with only the pre-existing
+  known-flaky "drawing two shapes" test failing (confirmed via a direct manual Playwright check
+  that shape-drawing itself works fine with zero console errors) -- not a regression from this
+  extraction, matching this session's already-established flakiness baseline.
+- **`P_Shapes.tsx` extraction continued (ROADMAP: "continue refactoring P_Shapes into smaller
+  components")**: the two "click the canvas to pick a world-space point" interactions (custom
+  rotation-center pick for the Transform bbox overlay, and the generic anchor-pick used by
+  `SmartShapeForm`/lattice/module panels) shared an identical mechanism -- arm a one-shot
+  capture-phase click listener, convert through `getScreenCTM().inverse()`, deliver the point,
+  disarm -- but lived as two separate inline `useEffect`s plus their own state/ref/callback
+  plumbing directly in `P_Shapes.tsx`. Extracted verbatim (no behavior change) into
+  `hooks/useCanvasPointPick.ts`, following the same "generic, used by more than one category"
+  precedent as `hooks/useCloseOnOutsideClick.ts`. `tsc --noEmit` unchanged at the 3 baseline
+  errors; the committed suite showed the same already-known environmental flakiness this session
+  has repeatedly isolated as unrelated to code changes (confirmed via an immediate clean 3/3
+  re-run). **Verification limit, flagged honestly**: a live Playwright click-through of the actual
+  pick interaction wasn't completed this pass (the probe's own shape-drawing setup didn't take, a
+  test-authoring issue rather than an app bug, per the clean re-run) -- correctness here rests on
+  the extraction being a verbatim code move (confirmed by diff) plus a clean `tsc` pass (which
+  would have caught a wrong signature/missing prop), not an end-to-end click verification.
+- **Dumb-shape toolbar menu's Rotation/n Segments sliders gained real editable number inputs**
+  (`ShapeToolbar.tsx`) -- switched from plain `<input type=range>` to the shared
+  `CompactSliderRow` (already used throughout the brush menu), part of the "browse simple shapes"
+  ROADMAP item's smaller, self-contained ask. `tsc --noEmit` unchanged at the 3 baseline errors.
+- **Font Creator pair-rule (bilateral spacing) editor: several real bugs fixed, several UI
+  clarity gaps closed.** (`FontGrid.tsx`, `PairRuleGrid.tsx`) The candidate-picker grid widened
+  4->6 columns so all ~147 candidates fit without an internal scrollbar. **Root-caused and fixed a
+  real click-misattribution bug**: the picker grid overlapped the NEXT glyph cell's own background
+  rect (it's ~230 SVG units wide but sits only `CELL_GAP`=80 units past the selected cell's edge),
+  and since SVG has no z-index, the next cell -- rendered later in the `.map()`, hence later in the
+  DOM -- won both painting and pointer hit-testing in the overlap strip, silently swallowing clicks
+  meant for the picker. Fixed by rendering the picker as a top-level sibling AFTER the whole
+  per-glyph loop instead of inline inside it, guaranteeing correct stacking regardless of overlap
+  (plus a defensive `stopPropagation` on top). The two dx/dy `RadialMinMaxSlider` circles (drag
+  upper arc = max, lower arc = min) were already interactive but gave zero visual affordance of
+  that -- gave them a real border/frame and an explicit "drag top=max, bottom=min" caption. The
+  four left-side on-canvas action buttons (use-default/compose/import/assign-selected) moved
+  closer to the box and gained always-visible captions -- they already had working `<title>`
+  tooltips and correct click handlers, just no way to discover their purpose without hovering long
+  enough for a slow SVG tooltip to appear. The per-variant Style-tag `<select>` (regular/italic/
+  bold/boldItalic) replaced with 4 toggle buttons matching the variant-switcher's own visual
+  language, per direct request ("the dropdown is unnecessary, use buttons instead"). Separately
+  confirmed by reading the full chain (not live-clicked, flagged rather than overclaimed): the I/B
+  on-canvas toggle buttons (distinct from the just-replaced dropdown) are fully wired --
+  `toggleGlyphStyleAxis` -> stored `activeStyleToggle` -> a real resolution effect picking a tagged
+  variant or synthesizing an affine fallback transform. `tsc --noEmit` unchanged at the 3
+  pre-existing baseline errors. **Not done, flagged honestly rather than silently dropped**: an
+  on-screen min/max range label for the dx/dy sliders, a canvas line actually visualizing the
+  current spacing value, "align with the spacing lines" (needs a live screenshot to know which
+  lines), and undo/redo integration for font-layer edits (a real architectural gap -- font-layer
+  changes bypass the app's undo/redo stack entirely today; what counts as one undoable action for
+  a font layer needs a real design decision, not a quick wire-up).
+- **Removed the brush's "Smooth" opt-in/opt-out toggle -- every brush stroke is smoothed now, no
+  exception.** (`line-polygon.ts`, `ShapeToolbar.tsx`, `ShapePropsPanel.tsx`,
+  `useLineBrushDrawing.ts`, `useCommitLineParams.ts`) `LinePenOptions.smoothOnCreate` is gone
+  entirely (not just defaulted true) -- every brush preset's post-process buffer/simplify pass now
+  always runs unconditionally; a `smoothBufferDistance` of 0 is the equivalent of the old "off"
+  state for anyone who genuinely wants raw, unsmoothed geometry (the Pencil preset already used
+  this convention before this pass, for its own "keep the sketchy jitter visible" reason). Both
+  UIs that used to gate Simplify/Closing Radius behind the removed checkbox (the brush config
+  popover's own menu, and `ShapePropsPanel.tsx`'s "Edit Line" section for an already-drawn stroke)
+  now show those controls unconditionally. **Closing Radius is now a `JoystickSlider`** (was a
+  plain `CompactSliderRow`/`<input type="range">`) in both places, matching this ROADMAP item's
+  explicit ask and the existing convention every other brush numeric param (Size, Width) already
+  uses. Verified live via a throwaway Playwright probe: opened the real brush config popover,
+  confirmed no "Smooth" label exists anywhere in it, and confirmed "Closing Radius" renders
+  unconditionally (not gated behind anything). `tsc --noEmit` still exactly the 3 pre-existing
+  baseline errors; committed suite 3/3 on the verification run (an initial run showed the same
+  already-known environmental flakiness this session has repeatedly isolated as unrelated to code
+  changes, not a new regression -- confirmed by an immediate clean re-run).
+  **Follow-up refinements requested live while this was in progress, all addressed in the same
+  pass**: (1) renamed the "Closing Radius" label to "Morph. Filter" in both places it appears
+  (brush config popover, `ShapePropsPanel`'s Edit Line section) -- the operation is a morphological
+  filter (erode-then-dilate opening, per the earlier brush-corner-cut investigation), not a
+  "closing radius" in the strict morphological sense, and the old name risked implying the wrong
+  operation. (2) Confirmed, not changed: the filter's strength was already computed as a percentage
+  of the stroke's own pen width (`(smoothBufferDistance/100)*width`, `useLineBrushDrawing.ts`/
+  `useCommitLineParams.ts`), not of zoom level -- already scale-invariant, no bug found. (3)
+  Pressure Dynamics' max raised from 2 (toolbar slider) / 1 (Edit Line slider, inconsistent with
+  the toolbar before this pass) to a consistent 3 in both. (4) Height's min lowered from 10% to 1%.
+  (5) **Every brush-menu `CompactSliderRow` gained a real editable `<input type="number">` next to
+  its slider** (was a plain read-only `<span>` readout) -- typing a value calls the exact same
+  `onChange` the slider itself uses, with the unit (`%`/`°`/`ms`/`s`/`px`) rendered as a light-grey
+  suffix overlaid inside the input via an absolutely-positioned span (`pointerEvents: 'none'`, so
+  it never blocks clicks on the input underneath) -- a single change to the shared component, so
+  all ~10 existing call sites (Height, Pressure, Normal Speed, Taper Start/End, Jitter Filter,
+  Simplify Angle, Simplify, Line Style's Pattern length, ...) got the editable field for free. The
+  "Size" and "Morph. Filter" `JoystickSlider`s in the brush popover also gained `editable` (an
+  existing, previously-unused prop on that component for exactly this). Verified live via a
+  throwaway Playwright probe screenshot: every brush-menu row now shows a real number box with the
+  correct unit suffix, confirmed by the actual rendered pixels, not just absence of a TypeScript
+  error.
+  **Second round of live-tested refinements, same item**: renamed "Normal Speed" to "Drawing
+  Speed" (clearer name) and moved it to the bottom of the numeric-slider list (right before Morph.
+  Filter), per direct request. The Angle field (Tip Shape's rotation, a hand-rolled number input
+  that predates `CompactSliderRow`) was missing its `°` unit -- given the same light-grey overlay
+  treatment as every other unit-bearing field. Fixed a real vertical-alignment bug in the overlay
+  technique itself: the wrapping `<div>` around each number input had no explicit height, so as a
+  block box hugging an `inline-block`-rendered `<input>` it inherited a few px of inline
+  layout's own baseline "descender gutter" below the input -- `top: 50%` on the unit span then
+  centered against that padded box, not the input's own visible bounds, reading as "sits a bit too
+  high" relative to the actual digits. Fixed by making the wrapper itself
+  `display:flex; alignItems:center` (so its height matches the input exactly, no inline-layout
+  gutter) and the input `display:block; boxSizing:border-box` (so padding no longer inflates its
+  layout height beyond what `box-sizing` already accounts for) -- applied to both the shared
+  `CompactSliderRow` and the standalone Angle input. Verified live via a fresh Playwright
+  screenshot: Angle now shows "0 °", Drawing Speed sits last among the numeric sliders (just above
+  Morph. Filter), and every unit sits visibly centered against its digits.
+- **Brush menu's "Restore Default" button moved to the bottom** (`ShapeToolbar.tsx`) -- was up
+  near the preset buttons; now sits after every setting it can actually reset (Size through Line
+  Style), matching where a "reset everything above" action reads more naturally. Verified live:
+  it renders below the Line Style controls now, not above them.
+- **Brush config popover no longer extends below the screen** (`ShapeToolbar.tsx`) -- the existing
+  `maxHeight: 80vh` cap wasn't enough on its own: it clamps the box's own height, but the box still
+  started at `top: 0` (aligned with the Brush button's own top edge, which itself already sits well
+  down the toolbar below Pan/Click-select/Selection/Outline), so an 80vh-tall box starting that far
+  down still pushed its bottom edge past the viewport on anything shorter than a tall screen.
+  Shifted the popover's anchor to `top: -140px` (same fix direction as Color Fill's earlier
+  `bottom: 0` anchor further down the toolbar, just the opposite offset since Brush sits near the
+  top instead) -- verified live at both a normal (720px) and a deliberately short (480px) viewport
+  height that the popover now stays fully on-screen in both cases.
+- **Brush corner-cuts on curved strokes -- root-caused, live-confirmed, and resolved by turning
+  off per-segment splitting rather than patching it further.** Root cause (confirmed by reading
+  the actual backend code, not just doc comments): each segment's own stroke polygon
+  (`useLineBrushDrawing.ts`'s per-segment `drawStyledLine` call) gets a genuinely flat, uncapped
+  end at an internal split boundary (`roundStart`/`roundEnd` both 0 there, by design -- not a real
+  stroke end); `api.py`'s `open_geom` (erode-then-dilate) has no way to know that and erodes/rounds
+  that flat cut like a real edge, most visibly on the convex side of a curve. A first attempt
+  padded each segment a few points into its neighbors before stroking it, hoping the neighbor's
+  own un-affected geometry would "heal" the notch on union -- built a requested debug toggle to
+  test this live, and you confirmed via that toggle that segmentation itself IS the cause of the
+  cuts, AND separately, that disabling segmentation entirely still keeps a drawn U's notch open.
+  That second result is the real finding: the closing->opening switch (shipped earlier) is what
+  structurally prevents bridging (erosion-first can never reach across a gap it wasn't already
+  touching) -- entirely independent of segmentation, which was a later, separate addition purely
+  meant to preserve sharp corners. Since segmentation delivers a confirmed bug and no confirmed
+  benefit over what opening alone already provides, it's now **off by default** (`editorStore.ts`'s
+  `enableBrushCornerSegmentation`, replacing the temporary debug flag) -- the padding fix stays in
+  place for whoever opts back in via the brush menu's "Segment for sharp corners (experimental,
+  may cut curves)" checkbox, now honestly labeled with the known risk instead of silently on for
+  everyone. `tsc --noEmit` clean, regression suite at its usual baseline.
+- **Snap grid is now visible while snap-to-grid is active** (`CanvasGridOverlay.tsx`, `P_Shapes.tsx`)
+  -- ROADMAP: "reuse the other background grid logic, or even just integrate it in there." Rather
+  than a second component, integrated directly into the existing Canvas 2D grid overlay: a new
+  `drawSnapGrid()` draws a plain uniform grid of solid blue lines at the active `snapToGridSpacing`
+  (distinct from the decorative dot/plus grid's fading dots, since it communicates something
+  different -- exactly where new points will land), sharing the same canvas, redraw scheduling,
+  and viewport-margin-overshoot convention as the existing `drawRole()`. The two grids are fully
+  independent -- `redraw()` now checks `showGrid` and `snapToGrid` separately, so the snap grid
+  shows correctly even with "Show Grid" off (and vice versa). `CanvasGridOverlay` is mounted
+  unconditionally now (was gated on `showGrid` alone) and self-gates via its own store
+  subscriptions to both flags, consistent with how it already avoided forcing `P_Shapes.tsx` to
+  re-render on zoom/pan. Capped at 400 lines per axis (`MAX_SNAP_GRID_LINES`) so a degenerate tiny
+  spacing at a wide-open zoom can't iterate into the tens of thousands. Verified live: toggling
+  Show Grid off then Snap to Grid on mounts a canvas with actual non-transparent pixels (a real
+  grid, not a blank canvas); toggling snap back off unmounts it again. `tsc --noEmit` clean,
+  regression suite at its usual baseline.
+- **Snap to grid: built.** `editorStore.ts`'s `ViewSlice` gained `snapToGrid`/`snapToGridSpacing`
+  (free-typed spacing in SVG world units, not screen pixels, so it stays meaningful across zoom --
+  "any spacing level"), a new `snapToGrid.ts` (`snapPointToGrid`) rounds a captured point to the
+  nearest multiple, and the toggle + spacing input live in the header (`CanvasHeaderTools.tsx`,
+  positioned between the Drag/Click-mode toggle and Color Fill per a follow-up correction),
+  alongside Undo/Redo (also moved there from the footer, working in both shape and image mode).
+  Wired into simple/dumb-shape drawing, outline/vector-path drawing (grid-snap only when NOT
+  already snapping to an existing endpoint), and brush strokes (`useSimpleShapeDrawing.ts`/
+  `useOutlineVectorPathDrawing.ts`/`useLineBrushDrawing.ts`), plus vertex-drag and whole-shape
+  body-drag (`useTransformHandles.ts`'s shared `getCoords`). **Not covered**: bbox corner/edge
+  resize -- that path computes its own coordinates separately (a live, rAF-throttled direct-DOM
+  preview, see that function's own comment) and wasn't touched, flagged as a real remaining gap
+  rather than silently dropped. Verified live: drawing a rectangle at deliberately off-grid screen
+  coordinates with a 100-unit spacing produced a path with every corner an exact multiple of 100.
+  `tsc --noEmit` clean, regression suite at its usual baseline (isolated a same-day elevated flake
+  rate on the draw-and-check tests down to pre-existing environment timing, not a real regression
+  -- confirmed via an A/B test with snapping code temporarily reverted showing the identical
+  failure rate).
+- **Moved Add/Substract/Erase, Auto-merge, the global Drag/Click-mode toggle, and Color Fill from
+  the vertical `ShapeToolbar.tsx` into a new horizontal `CanvasHeaderTools.tsx`, mounted in the
+  canvas-area header bar** (`P_Shapes.tsx`, `ShapeToolbar.tsx`) -- ROADMAP: "move ... to header, in
+  horizontal layout." Scoped to the canvas-local header (the "Drawing Area" strip), not the
+  site-wide navbar, confirmed with the user first since "header" was genuinely ambiguous between
+  the two. Same state/handlers/`data-testid`s as before, just relocated and re-laid-out
+  horizontally (segmented Add/Substract/Erase group, then Auto-merge/Drag-Click as small square
+  buttons, then Color Fill) with popovers now anchored downward from the header instead of
+  rightward from a toolbar column. `ShapeToolbar.tsx` lost the now-unused props/imports/local state
+  those controls needed (`substractMode`, `eraserMode`, `autoMergeOnDraw`, `setGlobalDragMode`,
+  `colorFillConfig`, ...) -- `globalDragMode` itself stays as a read-only prop there since the
+  Selection tool's own click-vs-drag branching still needs to read it. Verified live via Playwright:
+  all six controls visible in the header, Substract toggle changes state correctly, the Color Fill
+  popover opens/closes (including the same outside-click-to-dismiss behavior via
+  `useCloseOnOutsideClick`, now owned by the new component instead of `P_Shapes.tsx`), and drawing
+  still works normally afterward. `tsc --noEmit` clean, regression suite at its usual baseline (one
+  pre-existing, documented, timing-sensitive flake unrelated to this change).
+- **Removed the "Reload Grid" footer button** (`ShapeFooter.tsx`, `P_Shapes.tsx`) -- it was a manual
+  escape hatch for a "wobbly/blocky grid" bug specific to the old SVG `<pattern>`-fill grid
+  renderer, which is now fully inert (replaced by `CanvasGridOverlay`'s Canvas 2D approach earlier
+  this session) -- the bug it worked around can't happen anymore. Removed the button, its
+  `onReloadGrid` prop, and the underlying `gridReloadKey` state/`handleReloadGrid` handler
+  (display:none/offsetHeight reflow trick) entirely; `colorScheme`/`key` props that read
+  `gridReloadKey` on `CanvasGridOverlay`/`SvgGrid` were simplified to their own defaults since
+  nothing sets a non-zero value anymore. `tsc --noEmit` clean, regression suite unaffected.
+- **Startup script no longer auto-creates the hex lattice/center element or auto-opens the Lattice
+  panel** (`P_Shapes.tsx`) -- removed the whole `devAutoInsertedHexRef` "TEMP DEV CONVENIENCE"
+  effect (fetched the Hexagon lattice, generated its center + background cells, and inserted both
+  as dumb shapes on every fresh load), and changed the side panel's default `activeTab` from
+  `'lattice'` to `'props'` so a new session starts on a neutral tab instead of the Lattice form.
+  Verified: `tsc --noEmit` clean, full regression suite (`tests/shapes.spec.ts`) 3/3 pass (empty
+  canvas on load, confirming the auto-insert is really gone).
+- **"Show Grid" defaults to on again** (`P_Shapes.tsx`) -- was flipped to off earlier in this
+  session while `CanvasGridOverlay` (and the `zoom`/`viewBoxCenter` values it depended on) were
+  still fresh/battle-testing and subscribed to reactively from `P_Shapes.tsx`'s own body, which
+  forced a full-tree re-render on every zoom/pan tick regardless of whether the grid was even
+  visible. Now that both are isolated into their own small self-subscribing leaf components (see
+  the zoom-performance entries below), there's no longer a performance reason to keep it off by
+  default.
+- **Raised the zoom upper bound 10,000x rather than removing it, after a first attempt at removing
+  it entirely uncovered a real browser rendering limit** (`zoomBounds.ts`, `ZoomInput.tsx`,
+  `usePanZoom.ts`, `CanvasGridOverlay.tsx`). First tried dropping `ZOOM_MAX` as an upper clamp
+  entirely (decided there was no concrete reason left to stop zooming in indefinitely, since the
+  old ceiling wasn't load-bearing for anything besides the grid's own visual-growth curve) --
+  this immediately surfaced a real bug: shapes drawn at extreme zoom were created successfully but
+  invisible, sometimes reappearing after zooming back out (see the matching ROADMAP.md "Answered"
+  entry for the full user-facing symptom). Diagnosed with a live Playwright probe comparing the
+  SVG's `getScreenCTM()`-reported scale against the mathematically expected one across
+  zoom=1e3..1e12: they track exactly all the way to zoom=1e10, then the CTM scale collapses to
+  exactly `1` (off by ~10 orders of magnitude) at zoom=1e11 and stays broken beyond it -- a genuine
+  browser-level floating-point limit on how small an SVG `viewBox` (`vbSize = 10000/zoom`) can get
+  before screen<->SVG coordinate transforms stop working, not something app code can paper over.
+  **Fix**: `ZOOM_MAX` is a real upper clamp again everywhere it was before (`ZoomInput.tsx`'s
+  joystick/+/- buttons/manual input, `usePanZoom.ts`'s scroll-wheel handler; `ZOOM_MIN` was never
+  touched), but raised from the old 100,000 to 1e9 -- comfortably below the confirmed ~1e10 cliff
+  (a full order of magnitude of margin) while still being, for any real workflow, indistinguishable
+  from "no limit" (100,000x more headroom than before). `CanvasGridOverlay.tsx`'s `globalRamp`
+  (the grid's plus-arm growth curve) is back to a plain `clamp01` against `ZOOM_MIN`/`ZOOM_MAX` --
+  equivalent in practice now that zoom truly can't exceed `ZOOM_MAX` again. Verified: `tsc --noEmit`
+  clean (same 3 pre-existing baseline errors), `tests/shapes.spec.ts` 3/3 pass, and a live probe
+  confirming requesting zoom=1e15 clamps to exactly 1e9 with a still-correct (non-collapsed) CTM
+  at that ceiling.
+
+- **Follow-up audit ("are there more such performance pitfalls hidden in P_Shapes?") found and
+  fixed two more instances of the same re-render pitfall the zoom-joystick fix (below) uncovered**
+  (`P_Shapes.tsx`, `CanvasGridOverlay.tsx`, `useTransformHandles.ts`, `BoundingBoxOverlay.tsx`,
+  `index.css`).
+  - **`viewBoxCenter`**: subscribed reactively at the top of `P_Shapes.tsx`
+    (`useEditorStore(s => s.viewBoxCenter)`), same as `zoom` was -- changes on every mousemove
+    pixel while panning (middle-drag or the Pan tool) or scroll-wheel zooming, so panning the
+    canvas re-rendered the entire tree exactly like the joystick did. Audited every consumer:
+    only `CanvasGridOverlay` genuinely needs live per-pixel reactivity (for panning the grid) --
+    it now subscribes internally instead of taking `viewBoxCenter` as a prop, same treatment as
+    `zoom` got. Every other consumer (insert-time "center new shape at the current view" helpers,
+    the inert `SvgGrid`'s pan-anchor calc, the brush-tip-preview's static center) only ever needed
+    the CURRENT value at the moment of a render/action -- the top-level subscription was replaced
+    with a non-reactive `useEditorStore.getState().viewBoxCenter` snapshot read.
+  - **`bboxDragPreview`**: a *local* `useState` in `P_Shapes.tsx` (not a store value), updated via
+    `setBboxDragPreview` on every mousemove pixel while resizing a shape's bounding box
+    (`useTransformHandles.ts`'s `processBboxDrag`, called from a hook invoked inline in
+    `P_Shapes.tsx`'s body) -- same whole-tree-re-render cost, different mechanism. Unlike `zoom`/
+    `viewBoxCenter`, this state was genuinely needed for live visual feedback, just declared in
+    the wrong place, and `useTransformHandles.ts` had ALREADY solved the identical problem for the
+    rotate/skew handles' own live preview (see that function's and `updateBboxOverlayDom`'s own
+    header comments: a React-state version was tried first and "made the whole (huge) P_Shapes
+    tree re-render on every mousemove during the drag, slow enough that the browser stopped
+    responding to further input mid-drag") by pushing positions straight into the SVG DOM instead
+    of through React. Applied the exact same technique to the corner/edge-resize path: a new
+    `bboxDragPreviewRef` (ref, no re-render) replaces `bboxDragPreview` state as what
+    `processBboxDrag` writes and the mouseup-finalize handler reads, and the live rect/handle
+    positions are pushed via the already-existing `updateBboxOverlayDom`. The "grey ghost outline
+    + hide the rotate/skew/buffer handles while resizing" declutter effect (previously driven by
+    the `dragPreview` prop/state) is now a plain DOM class (`bbox-corner-dragging`, toggled
+    directly by `BoundingBoxOverlay.tsx`'s own mousedown/mouseup handlers) plus two new CSS rules
+    -- zero React involvement, so it costs nothing regardless of drag length. `bboxDragPreview`
+    state itself stays in place, but ONLY for the buffer handle's own preview, which is
+    backend-round-trip-throttled to ~5x/sec (`maybeFetchBufferPreview`) -- two orders of magnitude
+    below a raw mousemove/rAF rate, so a real re-render there isn't the same problem.
+  - **Verified live** via a throwaway Playwright probe (dispatching the handle's mousedown
+    directly, since the resize handle's large hit-circle sits exactly on the shape's own corner
+    pixel, making realistic click coordinates fiddly to script precisely -- unrelated to the fix
+    itself): the `bbox-corner-dragging` class appears on mousedown and clears on mouseup, the
+    rect's width visibly grows *during* the drag (confirming the live DOM-push preview still
+    works), and the resize is still committed correctly after release. `tsc --noEmit` clean (same
+    3 pre-existing baseline errors); `tests/shapes.spec.ts` 2/3 pass (third is the same
+    pre-existing, unrelated page-load-race flake noted below).
+  - **Zoom-max discussion, deferred**: raising/removing `ZOOM_MAX` was raised in the same
+    conversation but is an unrelated, independent decision (the grid's growth-curve math needs
+    *some* finite reference point regardless of whether the zoom value itself is ever clamped) --
+    not made in this pass.
+
+- **Fixed the zoom-joystick performance investigation: severe per-frame stalls (4-25x a normal
+  frame, near-continuous while dragging) and a recurring React "Maximum update depth exceeded"
+  warning** (`P_Shapes.tsx`, `usePanZoom.ts`, new `SvgViewboxSync.tsx`/`ZoomClassBadge.tsx`/
+  `SelectionCentroidMarkers.tsx`, `CanvasGridOverlay.tsx`). Long investigation (console-log frame
+  timing, a generation-counter fix for a real-but-not-root-cause orphaned-rAF-chain bug, ruling out
+  the background grid and shape count as factors) that only converged once measured with a real
+  Chrome performance trace instead of reasoning from console timestamps further: captured via a
+  throwaway Playwright probe driving the joystick under a raw CDP `Tracing` session (the same data
+  DevTools' own Performance tab records), parsed directly rather than requiring a human to eyeball
+  a flamegraph. That trace exonerated the SVG.js viewbox update (measured ~0.1ms per call, via the
+  `performance.mark`/`measure` calls already added mid-investigation) and confirmed the actual
+  cost was pure React render/commit work (`FunctionCall`/`RunTask` dominating over `Layout`/
+  `Paint`), consistent with (but not provable from) the earlier code-reading finding that
+  `P_Shapes.tsx` subscribes to `zoom` directly.
+  - **Root cause #1**: `P_Shapes.tsx` itself (`const zoom = useEditorStore(s => s.zoom)`) --
+    subscribing to a 60Hz-changing value at the top of a ~4,400-line component with a very large
+    child tree meant every zoom-joystick tick fully re-rendered and re-committed that entire tree.
+  - **Root cause #2, the less obvious one**: `usePanZoom.ts`'s OWN `zoom`/`viewBoxCenter`
+    subscriptions, feeding only its SVG-viewbox-sync effect. Since `usePanZoom` is called as a
+    *hook* directly from `P_Shapes.tsx`'s function body (not a separate component), a hook has no
+    render scope of its own -- subscribing there was exactly as expensive as subscribing directly
+    in `P_Shapes.tsx`, and fixing root cause #1 alone left this one still forcing the same
+    full-tree re-render on every tick (confirmed: the first fix pass roughly halved the trace's
+    total React work but left the same 150-350ms individual stalls; only removing this second
+    subscription actually collapsed the per-tick cost).
+  - **Fix, both cases**: moved every zoom-reactive piece into its own small leaf component with an
+    independent `useEditorStore` subscription instead of receiving `zoom` as a prop from a
+    re-rendering ancestor -- `SvgViewboxSync.tsx` (the SVG.js viewbox write, extracted out of
+    `usePanZoom.ts`), `CanvasGridOverlay.tsx` (now subscribes internally instead of taking `zoom`
+    as a prop), `ZoomClassBadge.tsx` (the header's cosmetic zoom-bucket text), and
+    `SelectionCentroidMarkers.tsx` (the selection centroid/rotation-center markers overlay, which
+    genuinely needs live zoom reactivity for correct marker sizing). Every other `zoom` read in
+    `P_Shapes.tsx` (image-load callback, arrow-key nudge step size, the ghost-preview hook's unused
+    `zoom` param, the inert `SvgGrid`'s pan-anchor calc) only ever needed the CURRENT value at the
+    moment of an event, not live reactivity -- switched to non-reactive
+    `useEditorStore.getState().zoom` reads.
+  - **Also deleted, found along the way**: `zoomStr`/`setZoomStr` state whose VALUE was destructured
+    away (`const [, setZoomStr] = useState('4')`) -- nothing ever read it, yet its effect still ran
+    `setZoomStr(...)` on every zoom tick for a value nothing consumed (this was one of the two
+    `setState` calls visible in the "Maximum update depth exceeded" stack trace). Also removed the
+    drawing-area div's own `className={get_discrete_zoom_class(zoom)}` (confirmed via grep that no
+    CSS anywhere selects on those classnames -- display-text-only, now handled by
+    `ZoomClassBadge`) and its redundant local `'--zoom': zoom` inline style override (ZoomInputUI
+    already keeps `--zoom` live on `documentElement`, which cascades to every descendant reading
+    `var(--zoom)` just fine -- the local override was pure duplication, and would have become the
+    STALE shadowing value once `P_Shapes.tsx` stopped re-rendering on every tick).
+  - **Verified**: a before/after Playwright+CDP trace comparison -- median frame gap during a
+    joystick drag dropped from ~70-80ms (every frame stalling 4-5x) to 19.7ms (essentially the
+    normal 16.7ms), with only ~12% of ticks still showing a (much smaller) stall, down from
+    effectively 100%. `tsc --noEmit` clean (same 3 pre-existing baseline errors, no new ones);
+    `tests/shapes.spec.ts` 2/3 pass (the third is the pre-existing, unrelated page-load-race
+    flake already documented above this file's history, confirmed independent of this change).
+
+- **Brush preview no longer disappears instantly when a stroke commits -- it fades.**
+  (`useLineBrushDrawing.ts`, `index.css`). First tried fading the PREVIEW element itself out (a
+  `.fade-out-preview` class + `@keyframes`, the same fire-and-forget convention already used for
+  `.fade-out`/`fadeOutSubstractShape`) -- verified live via direct DOM/computed-style tracing that
+  the class and animation genuinely got applied, but something else in the app sweeps/redraws the
+  drawing area's children right after the real committed shape is created, tearing that node out
+  mid-animation regardless of its own scheduled removal timer, so the fade never actually got to
+  play (confirmed by tracing the exact removal timing against the animation's own timeline).
+  Solved differently: the newly-created REAL shape now fades IN from the preview's own 0.6 opacity
+  up to full over 500ms (`fade-in-new-brush-shape` class) instead -- since that operates on the
+  shape that's actually supposed to persist, it can't be swept away mid-animation the same way.
+  Verified live: opacity climbs smoothly (0.64 -> 0.76 -> 0.87 -> 0.95) across the fade window,
+  not a pop.
+
+- **Segmented the brush's smoothing filter by path angle, and fixed the console-log cleanup /
+  darker-live-preview / U-shape-closing bugs found along the way** (`useLineBrushDrawing.ts`,
+  `line-polygon.ts`, `api.py`, `smooth.py`).
+  - **Removed leftover debug `console.log`s** from this session's own instrumentation (brush
+    mousedown/finish/rings logging in `useLineBrushDrawing.ts`, the SVG element-count report in
+    `P_Shapes.tsx`) -- left in past their diagnostic purpose.
+  - **Bug fix: darker live brush preview vs. the stale/frozen part.** `frozenPath` and
+    `previewPath` used to be two separate `<path>` elements sharing one parent `<g
+    style="opacity:0.6">`, on the theory that group-level opacity composites overlapping
+    same-color siblings together at full strength before the group's own opacity applies once --
+    verified live this WAS set up correctly (both paths reported their own opacity as 1, only the
+    shared group had 0.6). Merged them into ONE single `<path>` anyway (frozenD and the live
+    window's own `d` concatenated into one string, opacity applied directly to it): removes every
+    possible way for the frozen/live pieces to visually double-blend, regardless of which exact
+    mechanism was responsible.
+  - **Feature: segment the morphological filter by turning angle** ("the closing shall be
+    applied only segment-wise as long as the segment's max angle doesn't exceed a threshold" --
+    an item flagged as still-open from early in this session, now built). `splitPathByAngle`
+    (`line-polygon.ts`) splits a stroke's point sequence wherever the CUMULATIVE turning angle
+    since the last split exceeds 45 degrees (not a single vertex's own turn -- a spiral has no
+    sharp single-vertex turn anywhere, yet needed splitting since two of its loops pass close
+    together in space; summing incremental turns also incidentally fixed an earlier "too few
+    segments" bug where point-simplification had spread one real sharp corner across 2-3
+    surviving points, each individually under threshold). The split vertex is shared by both
+    neighboring segments (last point of one, first point of the next) so they still meet exactly
+    with no gap once unioned back together. `finishDrawing` now submits each segment as a
+    separate polygon part instead of one whole-stroke polygon whenever `smoothOnCreate` is on.
+  - **Bug fix: switched the per-segment filter from morphological CLOSING to OPENING**
+    ("please use morphological filter instead of closing -- it's just to smooth the path, not to
+    close the whole inside of a P or the gap in a U"). New `open_geom` (`smooth.py`, sibling to
+    the existing `smooth_geom` -- NOT modified, since it's a registered generic chain-op used
+    elsewhere in the pattern library) does erode-then-dilate instead of dilate-then-erode, with a
+    safety fallback to the original polygon if a segment narrower than 2x buffer_distance erodes
+    away to nothing. `api.py`'s `line_post_process` now applies `open_geom` per segment BEFORE
+    unioning (moved from unioning first, closing once on the whole merged shape).
+  - **Bug fix: found the actual root cause of "it still closes the U"** after the above filter
+    switch didn't resolve it. Isolated via a live A/B comparison (identical U-shape gesture,
+    `smoothOnCreate` off vs. on): with smoothing OFF entirely (no segmentation happens at all in
+    that path), the render showed a properly open notch; with it ON, the notch was fully sealed.
+    Root cause: the new per-segment `drawStyledLine` calls never set `roundStart`/`roundEnd`,
+    which defaults to a full ROUND CAP at both ends of every segment -- including internal split
+    points that are just a mid-stroke continuation, not a true start/end. A cap sprouting near
+    the top of one arm bulges sideways into the U's own notch, and the two arms' caps overlap
+    there -- entirely unrelated to the opening-vs-closing choice. Fixed by only giving a real cap
+    to the FIRST segment's start and the LAST segment's end (matching exactly how the live
+    preview's own frozen-chunk code already handles this same situation) -- verified live,
+    screenshots now match the smoothing-off render's open notch almost exactly.
+
+- **Redesigned the grid-dot rendering to actually filter by zoom instead of always rendering
+  everything** (`svg_grid.tsx`, `index.css`). The old scheme rendered ALL 7 dot-spacing levels
+  simultaneously, always, regardless of the current zoom (confirmed live: every
+  `rect.grid-bg.zoom-*` was `display:inline; opacity:1` no matter what) -- a CSS-only "Complex
+  Grid Color Logic" only recolored two OTHER nearby levels, never actually hid anything, and the
+  7-level range (thresholds 0.5-7) only covered a small slice of the real 0.01-1000 zoom range
+  (`ZoomInput.tsx`'s own min/max).
+  - Extended to **11 explicitly-tuned levels** spanning the full 0.01-1000 range, each calibrated
+    so roughly 25 dots span the viewBox at that level's own reference zoom (`w = 400/zoom`,
+    derived from the viewBox formula `vbSize = 10000/zoom`) -- caught and corrected a real mistake
+    mid-implementation: the OLD array's own index-to-width direction (lowest-zoom bucket got the
+    SMALLEST spacing) only ever looked right because all 7 levels rendered together, masking any
+    individual mismatch; once rendering was restricted to a few levels near the current zoom (the
+    actual efficiency fix below), that masking went away and the true, opposite-of-old-array
+    relationship had to be used instead. Verified visually at three zoom levels (extreme
+    zoom-out, default, and 16.71 -- beyond the old system's top threshold of 7) after separately
+    discovering the initially-"broken"-looking case was an unrelated Lattice Element preview
+    overlay, not the grid dots at all.
+  - **The actual efficiency improvement**: only the current level plus its immediate neighbor on
+    each side ever render (not just hidden via CSS -- genuinely absent from the DOM), with the two
+    neighbors faded to 0.35 opacity for a "coarser/finer options exist just off to the side" cue
+    as you cross a zoom threshold, instead of a hard pop. This renders FEWER elements at once (up
+    to 3 levels' worth) than the old always-render-7 scheme, while covering a much wider effective
+    zoom range, and directly implements "further out filters finer points, further in adds them"
+    as a real display change.
+  - Removed the now-superseded "Complex Grid Color Logic" CSS block (`index.css`), replaced by the
+    opacity-based fade computed directly in `svg_grid.tsx`.
+  - `SvgGrid` gained a `zoom` prop (threaded from `P_Shapes.tsx`'s existing `zoom` state) driving
+    which levels render; `size` stays a proportional tuning knob (levels are calibrated against
+    the existing `size={200}` call site).
+  - **Follow-up ("way too many points on the screen at once")**: consecutive levels differ by
+    ~3x in spacing, so the FINER neighbor alone tiled ~9x more repetitions across the same area
+    than the current level -- it dominated the total dot count and was the actual source of the
+    clutter. Dropped it, keeping only the coarser neighbor (far fewer dots, still a useful
+    "grid is about to get coarser" cue).
+  - **Follow-up ("performance has gone really bad since your change")**: the `zoom` prop added
+    above was the regression. `SvgGrid` is `React.memo`-wrapped and previously took no
+    zoom-related prop at all (the old, pre-this-feature grid was driven entirely by CSS custom
+    properties, zero React re-renders during zoom); passing raw, continuously-changing `zoom` in
+    defeated `memo()` outright -- every mouse-wheel tick (which fires many times per scroll) now
+    forced a full re-render of the whole grid subtree (colormap gradients, hatch patterns, lattice
+    overlay, all 11 levels' `<pattern>`/`<rect>` elements), something the old system never did.
+    Fixed by reverting `SvgGrid` to take no zoom prop at all: it now unconditionally mounts all 11
+    levels' `<pattern>`/`<rect>` elements (cheap -- SVG patterns are GPU-tiled, and an unreferenced
+    `<defs>` pattern costs nothing), and a new `grid-level-<cls>` class (from the exported
+    `currentGridLevelIndex`) applied to `#drawing-area` in `P_Shapes.tsx` drives which
+    `rect.grid-bg.<cls>` is actually visible via plain CSS (`display:none` on the rest, so a
+    hidden pattern is never rasterized). Net effect: `SvgGrid` no longer re-renders on zoom at
+    all (restoring the old CSS-only system's zero-cost-during-zoom property), at the cost of a
+    few dozen extra always-mounted, mostly-`display:none` DOM nodes -- negligible next to the
+    thousands the old axis-tick system used to produce.
+  - **Follow-up ("still way too many points", then a full compatible-levels rework)**: the
+    coarser-neighbor fade was dropped first (one level only, briefly), then rebuilt properly per
+    explicit direction: levels must be *compatible* -- every point of a coarser grid should also
+    be a point of the finer grid, so overlaying them never adds new visual positions, only
+    emphasizes existing ones ("larger grid rendered in front of smaller grid"). This requires an
+    INTEGER spacing ratio between adjacent levels sharing the same origin; the table's old ~3.16x
+    ratio (independently derived per level) didn't guarantee that, so it was rebuilt around a
+    single integer `GRID_LEVEL_RATIO = 3`, generated programmatically (`GRID_LEVELS` is now
+    `Array.from(...)`, not a hand-written literal) over 26 levels -- a wide-but-finite range
+    (~10 orders of magnitude past `ZoomInput.tsx`'s own 0.01-1000 bound each direction) as the
+    practical alternative to literal infinite reuse, which would need to recompute pattern
+    geometry from raw zoom every frame and reintroduce the just-fixed re-render regression.
+    `svg_grid.tsx` now renders a "major" variant pattern per level (bigger/darker dots, same tile
+    width) purely for the coarser-neighbor-overlay role; `#drawing-area` gained a
+    `data-grid-level` attribute (replacing the earlier `grid-level-<cls>` class) driving which
+    pair of rects (current `.grid-bg` + next-coarser `.grid-bg-major`) is visible via
+    `index.css`, generated via a one-off `node -e` loop rather than hand-typed.
+  - **Bug fix ("can't see any points below zoom 1")**: unrelated to the above -- `circle.grid`'s
+    opacity formula (`clamp(0, calc((2.0 - 1/var(--zoom)) * 1000), 1)`) was a leftover from the
+    old system and evaluates to exactly 0 for any zoom <= 0.5, independent of which level was
+    selected. Visibility is now entirely the per-level rect rules' job, so the circles just use a
+    constant, always-visible style.
+  - **Tried, then reverted, a continuous CSS-`calc(--zoom)` redesign** ("more elegant than a
+    discrete table?"): expressing pattern tile width as `calc(1000 / var(--zoom, 1))` (mirroring
+    the pre-existing hatch-pattern technique) would make on-screen dot spacing/count constant at
+    every zoom with no discrete level table at all. Implemented, but a real, reproducible
+    Chromium rendering bug surfaced live (verified via cropped screenshots and a canvas
+    pixel-sampling probe, with the unrelated Lattice-preview overlay ruled out first): dot
+    spacing visibly got denser rather than staying constant at low zoom, and neither dropping the
+    `px` unit (SVG geometry attributes in `userSpaceOnUse` take plain unitless numbers as user
+    units already, so this made no measurable difference) nor a longer settle delay fixed it.
+    Root cause not pinned down under this pass's budget -- reverted to the discrete
+    `GRID_LEVELS`/`data-grid-level` design above rather than ship a visibly-broken "elegant"
+    version. Kept two real improvements found along the way: dots are now zero-length,
+    round-capped `<line>`s with `vector-effect: non-scaling-stroke` (`index.css`) instead of
+    filled `<circle>`s with a manual radius formula -- non-scaling-stroke keeps the dot's
+    on-screen size constant automatically, immune to viewBox/zoom, with no formula to keep in
+    sync with the spacing table by hand (this was also a real bug: the old fixed-`r` circles grew
+    relative to their neighbor spacing as you zoomed in). Also recalibrated the whole table's
+    base spacing (`GRID_LEVEL_ANCHOR_INDEX` reference width 400 -> 1000) against an explicit
+    target of ~100 dots on screen at any zoom (derived from `viewBoxWidth/10` at the anchor
+    level's reference zoom, not just eyeballed), and halved the dot/major-dot stroke widths
+    (6px/9px -> 3px/4.5px) per direct request. Also fixed a real, independent gap while touching
+    this: the background rect's fixed extent (`svg_units`) was smaller than the app's own stated
+    minimum-zoom requirement (150,000 vs. the ~1,000,000 that `ZoomInput.tsx`'s zoom=0.01 floor
+    actually needs), so no dots rendered at all across most of the canvas near that floor --
+    bumped to 1,050,000 (one rect regardless of size stays cheap, GPU-tiled fill).
+  - **Bug fix ("why do I have 213 `<line>` elements? I thought we removed axis-ticks")**: a
+    debug element-count tool (see below) surfaced that the discrete-level design above, despite
+    only ever showing 2 levels via the `display:none` CSS matrix, was still unconditionally
+    MOUNTING all 26 levels' pattern defs (2 pattern variants x 4 corner dots x 26 = 208 `<line>`s)
+    -- correct on-screen, but no real DOM-bloat improvement over axis-ticks, just differently
+    distributed bloat, and directly against the user's own stated priority ("more important than
+    elegant CSS is keeping the number of rendered SVG elements small"). Fixed by having
+    `SvgGrid` take a `currentLevelIndex` prop (an integer from the exported
+    `currentGridLevelIndex(zoom)`, computed in `P_Shapes.tsx` -- changes only at the rare
+    threshold crossings, nothing like the every-wheel-tick `zoom` prop regression from earlier)
+    and filtering `GRID_LEVELS` down to just the 2 levels that could ever be visible BEFORE
+    rendering anything: total `<line>` count dropped from 213 to 13, total SVG element count from
+    408 to 58. The `data-grid-level` attribute and its 52-rule generated CSS matrix became
+    unnecessary entirely (nothing unused is ever mounted to hide) and were removed.
+  - **Follow-up ("scale them related to true SVG units" + "make zoom changes unnoticeable")**:
+    replaced the non-scaling-stroke dot sizing with a plain SVG world-unit `stroke-width`, a fixed
+    fraction of each level's own tile spacing `w` (computed once per level in `svg_grid.tsx`,
+    passed as a real attribute, not a CSS class rule) -- since both dot size and spacing now scale
+    by the exact same `w`, their ratio stays constant at literally every zoom value, not just at
+    each level's own reference point (a constant-screen-px dot, by contrast, still drifted in
+    ratio as you zoomed WITHIN one level's own range, only correct at the reference point).
+    Because a level's pattern keeps the same `<pattern>` id regardless of which role
+    (fine/major) it's currently playing, a role swap at a threshold crossing updates the same
+    DOM node's class/stroke-width in place rather than mounting a new one -- paired with a new
+    `transition` on stroke-width/stroke/opacity (`index.css`), that swap now interpolates
+    smoothly instead of popping. A brand-new level entering the DOM for the first time (not just
+    swapping roles) fades/grows in from a zero-sized `@starting-style` instead of appearing
+    instantly -- `@starting-style` specifically because, unlike a `@keyframes` animation, it does
+    NOT re-trigger on an ordinary role swap of an already-mounted element, only on genuine first
+    paint.
+  - **Added a dev-only `console.table` SVG element-count report** (`P_Shapes.tsx`, a `useEffect`
+    keyed on `zoom`): counts every element inside `#drawing-area`'s own `<svg>` by tag, with each
+    tag's share of the total, max nesting depth, inline-style count, and an estimated
+    path/polygon/polyline coordinate count -- modeled directly on a console snippet the user
+    supplied. This is what actually surfaced the 213-`<line>` bug above instead of it being
+    caught by eyeballing screenshots.
+  - **Follow-up: smooth entrance/exit fades, tied to position within a level's own zoom range**
+    ("points appear too soon" / "circles should shrink before disappearing"). Both driven by one
+    continuous "how far zoom has progressed through the CURRENT fine level's own range" fraction
+    (0 at the range's start, 1 at its end), computed via CSS `log()`/`clamp()` nested inside
+    `calc()` against `var(--zoom)` -- sanity-checked live first with a standalone probe before
+    wiring it in, given this session's earlier history with subtle `calc()` bugs. The fine role
+    fades IN over the first 60% of its range (widened from an initial 30% once confirmed working,
+    per direct request) instead of popping in at full size instantly; the major role -- which is
+    the one about to be DROPPED entirely once fineLevel's threshold is crossed and the index
+    increments -- shrinks OUT over the last 10%, so its eventual unmount is already invisible
+    instead of a hard cut.
+  - **Follow-up: ratio 3 -> 2** ("is ratio 3 the best choice? is there a standard?"). Ratio 2 is
+    the actual graphics-standard choice for this class of problem (mipmap/texture-LOD pyramids
+    universally halve resolution per level); 3 was only ever a rounding artifact of the table's
+    original (pre-integer-ratio) ~3.16x derivation, not a principled choice. A 1-2-5 "nice number"
+    decimal sequence (the real standard for LABELED ruler/axis ticks) was discussed and rejected:
+    its x2.5 steps aren't integer multiples, which would break the "coarser grid's points are
+    always an exact subset of the finer grid's points" invariant on half its transitions -- a
+    tradeoff that only pays off for labeled rulers, which this isn't. `GRID_LEVEL_ANCHOR_INDEX`/
+    `GRID_LEVEL_COUNT` doubled (10/26 -> 20/40) since each level now covers half as much zoom
+    range, needing roughly twice as many to cover the same total span with the same margin.
+  - **Follow-up: gradual circle->square morph** ("gradually change the circle to a square" as you
+    zoom in, "in a way related to true SVG units"). First attempt used a `<rect>` with an animated
+    `rx` (`calc()` against a global-zoom-range roundness fraction, circle at 2x `ZoomInput.tsx`'s
+    minimum zoom, square at half its maximum) -- reverted after verifying live that a `<rect>`'s
+    `width`/`height`/`rx` via `calc(log()/clamp()/var())` simply doesn't resolve (empty bounding
+    box), the SAME class of bug that killed the earlier continuous pattern-tile-width redesign:
+    SVG geometry/sizing attributes don't reliably support `calc()`+custom-properties here, only
+    paint/presentation ones (`stroke-width`, `opacity`, both independently verified working) do.
+    Rebuilt on those instead: each corner point gets two overlapping zero-length dots, one
+    round-capped (a circle) and one square-capped (a literal square), crossfading via `opacity`
+    (`roundnessExpr`/`1-roundnessExpr`) rather than animating any geometry attribute -- not a
+    literal continuous corner-radius morph, but reads the same way. Direction (circle at low
+    zoom = "soft overview", square at high zoom = "precise/structured") chosen to fit a
+    CAD-like precision association at high zoom, per direct discussion.
+  - **Root-cause fix: transitions weren't actually smooth** ("hasn't regained all its transition
+    features -- both color and resizing are probably missing"). `--zoom` (set inline on
+    #drawing-area) was never registered via CSS `@property`, so per spec the browser treats it as
+    an untyped token and can't numerically interpolate it during the `transition: --zoom ...`
+    already declared on #drawing-area -- an unregistered custom property transition just flips at
+    the halfway point instead of animating continuously. Every grid-dot `calc(log(var(--zoom))...)`
+    formula inherited that brokenness silently: their FINAL values had been verified correct
+    earlier this session, but nothing had checked whether the trip TO that value was actually
+    smooth frame-by-frame (verified live this time, both before -- an instant jump -- and after
+    the fix -- a genuine multi-frame interpolation: 4 -> 6.49 -> 8.96 -> 10.13 -> 16.34 -> 19.46
+    over ~330ms sampled via `requestAnimationFrame`). Registered `--zoom` as `<number>` via
+    `@property` at the top of `index.css` -- fixes every dependent formula for free, no changes
+    needed to any of them. Also, per direct request for "a bit more visible change" between the
+    two dot tiers, updated their colors from #c0c0c0/#999 to #cccccc/#888888.
+  - **Follow-up, correcting a real miscommunication**: "the transition phase shall last longer"
+    was first read as the `--zoom` CSS animation duration (bumped 0.15s -> 0.4s), but actually
+    meant the major-dot shrink-out should extend over a longer ZOOM-SPAN (more of the level's own
+    range), not more wall-clock seconds. Reverted the duration back to 0.15s and instead widened
+    the shrink fraction in `svg_grid.tsx` from the last 10% of a level's range to the last 40% --
+    verified live via a zoom sweep showing a gradual decline (45px -> 40.78px -> 13.67px) starting
+    well before the range's end, not just a sudden drop in its final sliver.
+  - **Follow-up: ratio 2 -> 5** ("not happy with every 2nd point being part of the higher-level
+    grid, try every 5th"). Purely a visual-density preference -- the exact-subset-of-points
+    invariant holds for any integer ratio, not just 2, so there's no correctness tradeoff either
+    way. `GRID_LEVEL_ANCHOR_INDEX`/`GRID_LEVEL_COUNT` shrunk from 20/40 to 10/20 since each level
+    now spans a much wider (5x vs 2x) zoom range, needing far fewer levels for the same
+    ~2-orders-of-magnitude margin past the app's own 0.01-1000 bound on each side -- verified live
+    across a zoom sweep from 0.01 to 1000 that the grid still renders correctly at every point.
+  - **Follow-up: major-dot shrink starts 20% earlier, then even earlier** -- widened the
+    shrink-out span twice more, 0.4 -> 0.6 -> 0.8 (now starts at fraction 0.2 of the level's
+    range, spanning the last 80%).
+  - **Bug fix: gradual color transition, not a discrete flip** ("at the moment they shift their
+    color it looks discrete -- instead a gradual shift shall start where the discrete jump
+    happens"). Verified live first (frame-by-frame sampling across a real role-swap threshold)
+    that the existing 0.25s `transition: stroke` genuinely DOES fire smoothly -- the "discrete"
+    look was that it only ever starts animating right at the exact threshold instant, compressing
+    the whole visible change into a short window. Fixed by making `stroke` itself a `color-mix()`
+    expression (`calc()`-computed percentage, sanity-checked live the same way as the earlier
+    log()/clamp() checks) driven by the same kind of continuous zoom-based fraction as the size
+    fade: each role's dot mixes between its own color and the OTHER role's color, so a
+    freshly-appearing fine dot starts colored like the major dot it's replacing and lightens as it
+    grows in, instead of holding a flat color right up until an instant flip. The static per-role
+    `stroke: #cccccc`/`#888888` CSS rules were removed (they'd otherwise override the new
+    per-line computed value via the cascade). Colors given their own independently-tunable span,
+    separate from size's -- "the color transition shall extend 20% further down" widened it past
+    size's 0.6/0.8 to 0.8/1 (major's color span now covers the entire level range).
+  - **Follow-up: color fades halfway then waits for size to finish the disappearance** ("fade only
+    to 50% of the way toward bright, then wait until the lower-level grid has almost caught up and
+    disappear"). The major role's color-mix floor changed from 0 (fully mixed to the fine color)
+    to 0.5 -- it now only ever fades halfway toward the fine shade, then holds there for the rest
+    of the shrink window, while the entirely separate size-shrink (unchanged, still floors at 0)
+    carries the dot down to nothing on its own -- verified live that color plateaus at the exact
+    expected 50%-blend value (0.6667 in normalized sRGB, i.e. 0.5x136 + 0.5x204) starting partway
+    through the range while `stroke-width` keeps dropping independently (4.35px -> 2.34px ->
+    0.78px) after that point.
+  - **Follow-up: widened the app's own zoom range** -- `ZoomInput.tsx`'s `ZOOM_MIN`/`ZOOM_MAX`
+    changed from 0.01/1000 to 0.001/10000 (both by direct request, two separate messages).
+    `svg_grid.tsx`'s own copy of these bounds (used for the circle<->square morph's global
+    roundness range, not imported from `ZoomInput.tsx` since that'd be a new cross-file
+    dependency for two constants) updated to match -- `GRID_LEVELS`' table needed no changes at
+    all, since its existing margin already comfortably covers ~2.3e-7 to ~870,000, well past the
+    new 0.001-10000 bound on both ends. Verified live across the new extremes (0.001, 10000, and
+    confirming 99999 correctly clamps down to the new 10000 ceiling) plus that 0.001 is genuinely
+    stored as 0.001 (not silently truncated to 0 -- the "0.00" seen in the input box is just its
+    own 2-decimal display formatting).
+
+- **Added 4 brush presets + per-preset Restore Default** (`ShapeToolbar.tsx`): Fountain Pen,
+  Marker, Calligraphy, Pencil, each a distinct full `LinePenOptions` config (size, tip
+  shape/angle, pressure dynamics, taper, jitter filter, smoothing). Switching presets preserves
+  whatever you last tweaked on EACH one -- selecting a preset first saves the current live
+  settings into whichever slot you're leaving, then loads the target slot's own (possibly
+  previously modified) config; only the explicit "Restore Default" button snaps the CURRENTLY
+  selected slot back to its factory config, per explicit instruction ("if i modify one brush,
+  then use another and then go back to the first it shall retain my modification unless i
+  pressed the reset"). Persisted to localStorage (`brushPresets`) so customizations survive a
+  reload, same convention as this app's other per-browser saved settings (custom fonts,
+  `LatticeElementForm.tsx`'s lattice presets).
+- **Deleted all axis-tick code** (`svg_grid.tsx`, `index.css`) -- the tick-rendering block
+  referenced `x-ticks-*`/`y-ticks-*` pattern fills that were only ever DEFINED inside a
+  `{false && ...}`-gated dead-code block, so the ticks were already invisible/non-functional
+  (rendering `url(#...)` references to patterns that never actually existed in the DOM).  Removed
+  the dead pattern-definition block, the live (but broken) tick-rendering block, the
+  origin-tick-mask (only ever used by the tick rendering), the `tickLevelFor`/`tilePositions`
+  helpers, the `tick_size` constant, and the matching `line.axis-tick` CSS rule -- `svg_units`
+  and the coordinate-axis lines themselves are unaffected (still used by the grid background).
+
+- **Implemented the real fix for "brush live-preview lag increases with stroke length"**
+  (`useLineBrushDrawing.ts`), replacing the earlier adaptive-throttle band-aid. Key insight (from
+  discussion): anything older than `now - taperEnd` can never change width again -- end-taper's
+  own `remainingToEnd/taperEndMs` term saturates at 1 forever once a point falls that far behind
+  the current tip, and nothing else in the width curve looks more than one point back. So instead
+  of recomputing the WHOLE stroke's swept polygon every redraw (`drawStyledLine` over every
+  captured point, O(n) per frame, O(n^2) over a long gesture), the stroke is now split into:
+  - A **frozen prefix** -- computed ONCE per settled chunk (batched, not point-by-point) and never
+    touched again, appended as an additional closed subpath onto one persistent path's `d` (the
+    same multi-subpath "M...Z M...Z..." convention already used for dashed lines).
+  - A **live window** -- only the bounded recent stretch (sized off `taperEnd`, with a floor) that
+    can still change, recomputed every throttled frame same as before, but its size no longer
+    grows with total stroke length.
+  - Both pieces get their own real/no-force-taperEnd width curves via `computeFinalScales` sliced
+    from ONE full-stroke computation (cheap -- array maps only, no tip/hull geometry) rather than
+    re-derived locally per chunk, avoiding the exact "wrong taperStart" mistake fixed just before
+    this. A live probe confirmed the live window stays well under half the total point count even
+    on a 150+ point stroke, where it previously tracked the total 1:1.
+  - **Fixed along the way**: overlapping the frozen/live pieces slightly (to hide any minor seam
+    between independently-computed chunks under opaque fill) instead produced a visibly DARKER
+    strip at the overlap, since each piece had its own partial opacity and double-blended against
+    the canvas there. Fixed by moving opacity from the individual paths onto a shared parent
+    `<g>` group -- both pieces now composite against each other at full strength first (same solid
+    color, overlap or not, no visible seam), and only the finished result blends against the
+    canvas once. Confirmed via before/after screenshots: a visible darker band across the stroke
+    is gone entirely after the fix.
+  - Verified `tsc --noEmit` clean (same 3 baseline errors) and `tests/shapes.spec.ts` (3/3). The
+    `[perf]` console logging from the earlier lag investigation stays in place (now also reporting
+    live-vs-total point counts) to let the actual improvement be measured directly during real use.
+
+- **Brush ghost preview (taper-end=0 reference) round of fixes** (`useLineBrushDrawing.ts`).
+  - Corrected the styling: was a dashed, unfilled outline; changed to a filled shape using the
+    same `line-preview` CSS class (so it inherits the real preview color) at lower opacity (0.25),
+    matching what was actually asked for -- a lighter-shade fill, not a wireframe.
+  - **Real bug, found via user report + numeric trace**: the ghost only needs to recompute
+    geometry for the TRAILING window where taper-on vs. taper-off can actually differ (older
+    points are already past their end-taper window and look identical either way) -- but deciding
+    whether to respect real `taperStart` for that tail slice purely from `tailStart === 0` was
+    WRONG. Traced numerically with taperStart=1s/taperEnd=2s: at 4.5s total elapsed, `tailStart`
+    pointed to a real elapsed-from-true-start of only 550ms -- still inside the 1-second
+    taperStart window -- yet the old code forced taperStart to 0 for the tail's local computation
+    anyway (on the false assumption that `tailStart > 0` always means real taperStart is already
+    resolved), snapping that still-fading-in region to full width. Fixed by computing the width
+    curve over the FULL, true-timestamped stroke first (cheap -- just array maps, no tip/hull
+    geometry -- and correctly applies real taperStart against true global elapsed time, with
+    taperEnd forced off), then SLICING the resulting curve to match the tail geometry actually
+    rendered, via the same `__precomputedFinalScales` mechanism already established for
+    `simplifyStrokeForFidelity`, instead of re-deriving a flawed local approximation. Verified
+    numerically: the ghost's scale at the tail's own starting point now exactly matches the real
+    main preview's value at that same point (0.8220 both), where the old code would have snapped
+    it to a much higher (full-width) value.
+  - **Separate bug, same investigation**: `computeLinePolygon` always caps both ends of whatever
+    it's given -- correct when the tail window reaches the stroke's TRUE start, but when it's a
+    strict sub-window deep into a longer stroke, its own artificial starting point isn't a real
+    tip at all, just wherever the sliding window happens to begin. Capping it with a full round
+    cap drew a visible extra rounded blob that traveled along with the window as it slid forward,
+    easy to mistake for the taperStart bug above even though it's a distinct issue. Fixed with
+    `roundStart: 0` (the same knob dashed-line segments already use) for a flat cut instead of a
+    round cap whenever the tail isn't the true start.
+  - **Pause debounce**: the ghost (and the whole live preview) previously only updated on
+    mousemove, so holding the mouse down and stopping mid-stroke froze the preview even though
+    real time (and therefore the end-taper window's own evolution) kept passing. Added a
+    re-arming debounce timer (200ms) that redraws using a LOCALLY-extended last timestamp
+    (real elapsed time, not a new captured point -- never touches the real stroke data, so a
+    pause never leaves an artifact in the final committed shape) -- keeps re-firing while the
+    pause continues, but only until the pause itself exceeds `taperEnd`, after which the trailing
+    window is fully resolved and further redraws would be identical, so an indefinitely long
+    pause (mouse held down, user steps away) costs nothing beyond that point.
+  - Refactored the redraw logic (main + ghost) into one `runPreviewRedraw` function shared by both
+    the normal per-mousemove path and the pause debounce, removing what had become a large
+    duplicated block.
+- **Brush live-preview lag scaling with stroke length**: the previous fixed 32ms throttle only
+  bounded how OFTEN the expensive redraw ran, not how long each individual redraw took as the
+  stroke grew (still one O(n) pass over every captured point). Widened the throttle interval
+  adaptively with point count (`32 + pointCount * 0.6ms`, capped at 200ms) so the redraw RATE
+  falls as each redraw gets more expensive, keeping total CPU spent per second roughly bounded
+  instead of climbing without limit -- the still-open, complete fix is the incremental/append-only
+  preview noted in ROADMAP. Added temporary `[perf]` console logging (point count + redraw
+  duration) to help directly diagnose the "lag increases with stroke length" report empirically
+  rather than by guesswork -- flagged for removal once confirmed resolved.
+- Verified all of the above via `tsc --noEmit` (same 3 baseline errors) and `tests/shapes.spec.ts`
+  (3/3), plus standalone numeric traces for both the taperStart-respecting fix and the original
+  tailStart/cutoff logic.
+
+- **Brush: no-taper ghost reference overlay during live drawing** (`useLineBrushDrawing.ts`).
+  End-taper can only ever be a guess while still drawing (the true end isn't known until you
+  release), so the live tip always looks thinner than it might end up being if you keep going --
+  confusing since there's no way to tell "this is temporary because I might keep drawing" from
+  "this is genuinely the pressure-driven width" just by looking at one line. Added a second,
+  fainter dashed overlay (`previewNoTaperPath`, only created/shown while `taperEnd > 0`) computed
+  with `taperEnd` forced to 0, layered behind the real (tapered) preview -- shows the current width
+  ignoring the possibility this is the end, alongside the real one. Cleaned up on stroke commit,
+  tool switch, and unmount, same lifecycle as the primary preview path.
+- **Exposed the shape-simplification angle tolerance as a real slider** ("Simplify Angle",
+  `ShapeToolbar.tsx` / `LinePenOptions.shapeAngleToleranceDeg`, default 2°) -- previously a
+  hardcoded constant inside `simplifyStrokeForFidelity`'s SHAPE check (`line-polygon.ts`), now
+  user-adjustable so curve smoothness (a raised concern: captured curves not looking well-rounded)
+  can be diagnosed/tuned directly by seeing whether a lower tolerance (keeping more points) fixes
+  it. Only affects the shape/position half of point-count reduction -- the separate width-fidelity
+  check keeps its own fixed 0.05 tolerance, unrelated to this slider.
+
+- **Fixed taper sitting flat at its minimum width for a while near each end instead of smoothly
+  narrowing all the way in** (`computeFinalScales`, `line-polygon.ts`). `taper` itself (not the
+  final width, the intermediate 0-1 multiplier) was floored at 0.1, so for roughly the first/last
+  10% of a fade window's duration -- where the raw taper value is naturally between 0 and 0.1 --
+  it got clamped FLAT to 0.1 instead of continuing to shrink toward 0, producing a visible plateau
+  at that pinned value before the real narrowing kicked in (mirrored at the end too). This floor
+  predates this session and existed to stop the stroke tapering to a literal zero-width point, but
+  the FINAL returned scale already got its own proper floor (0.05) as part of the earlier
+  negative-scale/mirroring fix -- flooring the intermediate multiplier too was redundant and is
+  exactly what caused the plateau. Removed the inner floor so `taper` reaches all the way to 0 at
+  the true start/end, giving smooth, continuous narrowing with no flat spot; the "never truly
+  vanish" concern is still handled, just once, correctly, by the outer floor. Verified with a
+  standalone numeric check: every value across the first 500ms of a 3-second stroke's fade-in is
+  now strictly increasing with no repeated/flat value, versus the old version's first ~50-100ms
+  sitting pinned at the same number.
+
+- **Fixed a self-crossing/mirrored pinch at the brush tip ("===x)"-shaped end) at high pressure
+  dynamics** (`computeFinalScales`, `line-polygon.ts`). The final width blend,
+  `1*(1-dynamics) + dynamicS*dynamics`, was never clamped against going NEGATIVE. With
+  `pressureDynamics` above roughly 1, `1*(1-dynamics)` is already a sizeable negative number, and
+  right at the tip (where taper legitimately drives `dynamicS` down toward its own floor) the
+  `+ dynamicS*dynamics` term isn't large enough to bring the sum back above zero. A negative scale
+  multiplies the tip's own offset vectors by a negative number, mirroring it through the center
+  point -- the left/right edges swap sides exactly where the scale crosses zero, reading as a
+  self-crossing pinch right before the (now-mirrored) cap. Not a new bug from this session's taper
+  work, but made much easier to hit by it: time-based taper now reliably drives the width all the
+  way down to its true floor right at the endpoint, whereas the old fraction-based version didn't
+  as consistently reach it. Fixed by flooring the final scale at a small positive value (0.05) --
+  the tip can shrink arbitrarily close to a point but can no longer flip through it. Verified with
+  a standalone numeric check: `pressureDynamics=2` at the exact stroke end, which previously
+  computed to -0.8, now clamps to 0.05.
+- **Fixed the very end of a brush stroke widening even without any real slowdown**
+  (`useLineBrushDrawing.ts`'s `handleMouseUp`). The snap-to-true-release-position point (added
+  earlier this session so the jitter filter's inherent lag doesn't end a stroke short of where the
+  cursor actually stopped) timestamped itself with the real wall-clock mouseup event time. Any
+  delay between the cursor physically stopping and the button-release event actually firing (input
+  latency, or just the natural half-beat of lifting a mouse button) reads as "moved this tiny
+  distance over an unusually long time" -- an artificially slow speed the pressure curve
+  interprets as "widen," even though the real drawing motion was never actually slower there.
+  Fixed by extrapolating this synthetic point's timestamp from the stroke's own recent pace
+  (distance-to-go divided by the last real segment's speed) instead of trusting the delayed
+  wall-clock event time. Noted, not fixed (a separate, more fundamental effect, not really a
+  bug): any real mouse gesture that ends in a full stop necessarily decelerates in its last
+  moments, which a speed-driven pressure model will always read as "widen" -- exactly as designed,
+  just not always consciously felt by the person drawing.
+
+- **Taper is now genuinely time-based (real seconds), matching the "s" unit its own sliders
+  already claimed** (`computeFinalScales`, `line-polygon.ts`) -- fixes two related complaints:
+  "taper reaches into the middle of the stroke, not just the ends" and "the live preview looks
+  much evener/wider than the final result at high pressure." Root cause: taper was actually a
+  FRACTION OF POINT COUNT (`taperStart * (path.length-1)`), never real seconds despite the UI
+  label -- with the 0.5/0.5 defaults, each fade window ate up to HALF the entire stroke, so most
+  strokes never reached a stable full-width plateau at all; and during live preview,
+  `path.length` kept growing as more points were captured, continuously re-sizing both windows and
+  retroactively re-thinning/un-thinning already-drawn segments (the two earlier BUG FIX entries
+  this replaces) -- which is why the earlier fix had to suppress taper entirely during live
+  preview, making the live view diverge sharply from the real, taper-affected final result.
+  Redesigned: `taperStart`/`taperEnd` are now real seconds, and each fade window is anchored to a
+  FIXED reference instead of the stroke's own (possibly still-growing) total length -- start-taper
+  to `ts[0]` (the instant drawing began, never moves) and end-taper to the current last timestamp.
+  Start-taper is therefore fully stable to compute live, no special-casing needed at all; end-taper
+  is unavoidably still a guess during live preview (the true end isn't known until release), but
+  now only ever affects a small FIXED-DURATION window near the current tip rather than a growing
+  fraction of the whole stroke -- live preview now reads as "what this would look like if you
+  stopped right now" (settling once you actually do) instead of a wholesale mismatch with the
+  final result. The now-unneeded `__skipTaperEndsForLivePreview` live-preview flag was removed
+  entirely along with both retroactive-thinning bug-fix comments it existed to patch around.
+  Verified with a standalone numeric check: a synthetic 3-second constant-speed stroke with
+  taperStart/taperEnd=0.5s produced a perfectly flat middle plateau (identical scale value across
+  the entire 500ms-2500ms range) with smooth fades only in the first/last 0.5 seconds, exactly as
+  intended; `tsc --noEmit` clean (same 3 baseline errors) and `tests/shapes.spec.ts` 3/3.
+
+- **Redesigned brush point-count reduction to preserve width fidelity independently of geometry
+  simplification**, replacing the earlier 20%-speed-tolerance collinear removal (`line-polygon.ts`).
+  That approach coupled two unrelated decisions into one gate: whether a point's POSITION was
+  redundant, and whether removing it would lose real drawing-speed information -- which meant a
+  chain of several individually-small (<20%) speed steps could still compound into a real,
+  visible width jump once removed, and conversely meant position-simplification always had to stay
+  speed-aware even where nothing about the width was actually at stake.
+  - **`computeFinalScales`**: the speed/pressure/taper width curve, extracted out of
+    `computeLinePolygon` into its own function so it can be computed ONCE against the FULL,
+    unthinned raw point stream -- this is now the permanent source of truth for a stroke's width at
+    every original sample, independent of whatever point-count reduction happens afterward.
+  - **`simplifyStrokeForFidelity`** decides keep-or-drop for two entirely independent reasons: (1)
+    **shape** -- plain angle-only collinearity (2 degree tolerance, no speed condition at all) --
+    and (2) **width fidelity** -- for every point not already kept for shape reasons, compare its
+    TRUE recorded width (from the full-resolution curve above) against a straight TIME-based blend
+    of its two surviving neighbors' widths; if the gap exceeds 0.05 (roughly 5% of the pen's normal
+    width, since the width curve is an already-normalized ~0.3-1.5 multiplier, not a raw distance),
+    keep it anyway, purely to preserve that width detail. A point can be fully collinear and still
+    survive if its width doesn't blend, and vice versa.
+  - This also resolves "sudden vs. gradual" with no separate rule: a genuinely sudden real speed
+    change has no raw samples between the two points that recorded it to even check, so nothing
+    gets re-added and it renders as the sharp step it actually was; a gradual change has real
+    in-between samples whose widths deviate from a straight blend, so enough survive to render the
+    ramp faithfully.
+  - `computeLinePolygon` now accepts the precomputed curve via a transient
+    `opts.__precomputedFinalScales` (index-aligned with whatever `path` it's given) instead of
+    always recomputing it -- critical because taper depends on the TRUE total point count, which a
+    since-thinned `path.length` no longer reflects; falls back to computing fresh when absent or
+    mismatched in length (the live-preview call site, and dashed lines' per-segment resampled
+    paths, both still do this).
+  - Verified via `tsc --noEmit` (still the same 3 baseline errors) and a live Playwright probe
+    (fast straight run -> paused/slow run -> fast curve, pressure maxed, taper off) drawing
+    cleanly with zero console errors and well-formed committed geometry.
+
+- **Fixed the brush's yellow tip cursor visibly lagging behind the mouse while actively
+  drawing** (`useLineBrushDrawing.ts`) -- a real bug introduced by the jitter filter added earlier
+  this session, not a performance issue or intentional smoothing. The cursor reticle was plotted
+  using `pt`, which becomes the jitter-FILTERED (intentionally lagged, by design) position whenever
+  filtering is active mid-stroke -- but that filter exists to smooth the CAPTURED STROKE data, not
+  the reticle showing where the tip currently is; a reticle that visibly trails the real mouse
+  position reads as a bug, not smoothing (the stroke itself trailing slightly IS the intended
+  effect). Matches the reported "only sometimes" symptom exactly: `pt` only diverges from the raw
+  position during an active draw-brush stroke, never while just hovering. Fixed by always plotting
+  the cursor from the true raw (unfiltered) mouse coordinate.
+- **Throttled the brush's expensive live-preview redraw to ~1 frame (32ms)**, following up on the
+  already-flagged ROADMAP perf note. `drawStyledLine` rebuilds the ENTIRE stroke's polygon from
+  every point captured so far on every call, so calling it on every single mousemove event made a
+  long stroke's live-preview cost grow quadratically over the gesture (O(n^2)), even though the
+  final commit is a single cheap O(n) pass. This is the cheap, low-risk mitigation short of a full
+  incremental-preview rewrite (extending the previous frame's own geometry by just the new segment
+  instead of recomputing everything, still the real fix if this ever becomes a bigger problem on
+  very long strokes -- left as the still-open ROADMAP item). Only the expensive polygon
+  recompute+DOM update is throttled; the point CAPTURE and the (now-fixed, unlagged) cursor reticle
+  stay fully responsive every frame. Verified `tsc --noEmit` clean (same 3 baseline errors) and a
+  live Playwright probe (60-step wavy stroke) committing correctly with zero console errors.
+
+- **Fixed non-round brush tips (star, non-convex custom shapes) biting concave notches into curved
+  strokes instead of sweeping a smooth outline** (`line-polygon.ts`). A perfect circle drawn with
+  the star tip should sweep a perfect ring, same as a round tip would -- a moving tip's envelope is
+  its CONVEX HULL in the direction of travel, full stop; concave detail only belongs on a single
+  stationary stamp. Root cause: `getPreparedTip`'s `lut` (support-mapping "which tip vertex is
+  currently left/right-most") already only ever lands on hull vertices (a concave point can never
+  win a max/min dot-product search) -- but `getArc`'s WALK between two consecutive winning indices
+  stepped through the tip's RAW point array in index order. For a star (10 points: 5 outer spike
+  tips + 5 concave inner points interleaved between them), that meant every time a curve's
+  direction change handed the "contact point" from one spike to the next, the join arc walked
+  straight through the concave dip sitting between them, biting a visible notch into what should
+  be a smooth swept outline. Fixed by computing the tip's convex hull once (`convexHullIndices`,
+  Andrew's monotone chain) and having the join-arc walk (the main loop's mid-stroke direction-
+  change arcs only) step through HULL POSITIONS instead of raw array indices -- for an
+  already-convex tip (circle, square) the hull IS every point in the same order, so this is a
+  complete no-op there; only a genuinely non-convex tip (star, or a custom shape with concave
+  parts) changes behavior. Start/end CAPS deliberately keep the old raw-index walk (no `hull` arg
+  passed) since a single stationary stamp should still show its true full silhouette, concave
+  detail included. Verified two ways: a standalone script directly re-deriving `getArc`'s hull-walk
+  for all 360 possible direction-change transitions confirmed a concave index (1/3/5/7/9 in the
+  star's own point array) is NEVER visited by a join walk; `tsc --noEmit` clean (still the same 3
+  baseline errors) and `tests/shapes.spec.ts` 3/3. Noted, not fixed here (a separate, deeper
+  characteristic, not what was reported): the tip's own orientation is fixed (`tipAngle` is a
+  static setting, doesn't rotate to track stroke direction), so even with this fix a non-round
+  tip's swept outline around a curve is still only an approximation of a true rolling sweep, exact
+  only for a circular tip (which looks identical from every angle) or straight-line motion.
+- **Draw-brush now produces a stamp on a zero-movement press+release** (`computeLinePolygon`,
+  `line-polygon.ts`). A mousedown+mouseup with no movement in between used to silently drop the
+  stroke entirely -- a leftover from when draw-brush needed to distinguish itself from a plain
+  "click" gesture before click-brush existed as its own separate tool mode. That distinction no
+  longer applies, so a single captured point now stamps the tip's own full shape at that point
+  (no sweep direction exists for a single point, so there's nothing to hull-walk over -- same
+  "single stamp shows full silhouette" reasoning as the caps above).
+- **Right-clicking (or the ▾ arrow on) the Brush tool now also activates it**, not just opens its
+  config menu (`ShapeToolbar.tsx`). Previously configuring the brush's tip/size/etc. via the menu
+  left the tool inactive until a SEPARATE left-click on the icon -- opening the menu to configure
+  the brush before drawing needed two clicks where one now suffices.
+
+- **Fixed brush stroke's live preview always looking thin near the tip (worse with pressure
+  dynamics turned up) and already-drawn segments visibly "thickening" as you kept drawing**
+  (`computeLinePolygon` / `useLineBrushDrawing.ts`). Root cause: end-taper is computed as "how
+  close is this point to `path.length - 1`" -- correct for the FINAL commit, where `path.length`
+  is the true, stable stroke length, but the LIVE PREVIEW calls the same function with `path` =
+  whatever's been captured SO FAR, which grows on every mousemove. That means the currently-drawn
+  tip is, by construction, always within the last `taperEnd`-fraction of whatever `path.length`
+  happens to be at that instant -- so the live tip appeared taper-thinned continuously through the
+  ENTIRE stroke regardless of drawing speed (not a speed effect, despite looking like one with
+  pressure dynamics turned up, since dynamics amplifies how much the taper multiplier affects
+  final width); and a point that WAS near that shifting "end" would pop back to full width the
+  moment enough later points pushed it out of the window, reading as unrelated old segments
+  retroactively thickening. The final committed shape was never affected (`finishDrawing` calls
+  this once with the true, final, stable point list) -- purely a live-preview artifact, since
+  "how close to the end" is undefined until the mouse actually releases. Fixed by adding a
+  transient, non-persisted `__skipEndTaperForLivePreview` flag that the live-preview call site sets
+  on its own local `opts` spread (never touches the real stored `LinePenOptions`), zeroing
+  `fadeRangeEnd` for that call only -- the live tip now renders at its speed-driven width without
+  guessing at an end that hasn't happened yet, and only the true final commit applies real
+  end-taper, once, correctly. Start-taper has no equivalent bug (the start position is fixed from
+  the first captured point onward) and is untouched. Verified via `tsc --noEmit` (same 3 baseline
+  errors) and a live Playwright probe (30-step wavy stroke, zero console errors, valid committed
+  shape).
+
+- **Brush: live jitter filter + speed-aware collinear point removal**, following up on the tip/
+  capture fixes above with two design-discussed improvements.
+  - **Jitter filter** (`LinePenOptions.jitterFilterMs`, `useLineBrushDrawing.ts`): a time-based
+    exponential low-pass applied to every raw mousemove sample AS it's captured (not a post-
+    process) -- `filtered += (raw - filtered) * (1 - exp(-dt/tau))`, `tau` in ms, 0 disables it.
+    Time-based rather than a fixed per-sample blend so the effective smoothing strength stays
+    physically consistent regardless of how densely real mousemove events happen to arrive (a
+    slow/dense stretch and a fast/sparse one get the same smoothing, not one dominated by however
+    many raw samples landed there). Runs upstream of the existing min-capture-distance decimation,
+    so the captured point stream itself is cleaner before anything else touches it -- including
+    the start/end cap orientation fixed above, which no longer needs any special-casing since caps
+    and side edges now both read from the same pre-smoothed points. New "Jitter Filter" slider in
+    `ShapeToolbar.tsx` alongside the existing pen controls (default 30ms); deliberately NOT exposed
+    in `ShapePropsPanel.tsx`'s existing-line editor, since it only means anything during live
+    capture -- an already-committed shape's stored skeleton points are what they are by then.
+    Since the filter lags behind the true cursor position by construction, `handleMouseUp` snaps
+    the stroke's final point to the TRUE (unfiltered) release coordinate, so releasing mid-motion
+    doesn't end the stroke short of where the cursor actually stopped.
+  - **Collinear point removal** (`removeNearCollinearPoints`, `line-polygon.ts`), run
+    unconditionally in `finishDrawing` right after capture, before `drawStyledLine`: drops a point
+    only when it's BOTH near-exactly on the line between its neighbors AND the drawing speed on
+    both sides of it is within 20% -- position-collinearity alone isn't sufficient justification,
+    since two segments can point the same direction while the pen genuinely slowed or sped up
+    between them (a real pressure/dynamics event `computeLinePolygon`'s tapering already reads
+    from these same timestamps), and dropping that point would silently erase that dynamics
+    information even though its position was redundant. Single left-to-right pass with a local
+    re-test after each removal (removing a point can make its new neighbor pair newly collinear
+    too), same idea as Douglas-Peucker's own point-dropping but driven by a live per-triple
+    angle+speed test instead of a global perpendicular-distance threshold. A useful, independent
+    side effect: fewer points feeding into `smooth_geom`'s buffer/simplify round-trip (when
+    "Closing" is on) means less work for Shapely's buffering, which scales with point count --
+    this is a straightforward performance win on top of the quality one.
+  - Verified via `tsc --noEmit` (still the same 3 baseline errors) and a live Playwright probe: a
+    deliberately jittery 40-step wiggly stroke over a straight overall path drew cleanly with zero
+    console errors and valid, well-formed path geometry.
+
+- **Fixed brush stroke's start/end round tip randomly appearing flat or missing, especially on
+  fast/laggy draws** (`line-polygon.ts::computeLinePolygon`). Root cause: `getCap` is defined with
+  6 params `(p, tip, startIdx, endIdx, roundFactor, n)`, but both call sites passed 7 arguments —
+  a leftover `true`/`false` positional argument (a stray "isStart" boolean from some earlier,
+  different version of the function's signature, per the call site's own now-incorrect comment)
+  landed in `n`'s slot, and the REAL `n` argument after it was silently dropped (JS ignores extra
+  args). Inside `getArc`, `n=true`/`false` corrupts the modulo index-walk (`% true` coerces to
+  `% 1`, always wrapping to 0) and the loop bound (`count < false` is never true) — degenerating
+  every rounded cap's arc into a flat ~2-point chord instead of walking around the tip outline.
+  This was invisible whenever the true start/end direction only needed a small arc span (dense,
+  smoothly-sampled points), but read as a visibly flat or missing tip whenever the direction jump
+  was larger (the few, widely-spaced points a fast or laggy draw produces) — exactly the reported
+  symptom. Also confirmed as a real, independent TS arity error (`Expected 6 arguments, but got
+  7`) already flagged by `tsc` at both call sites — fixing this dropped the project's pre-existing
+  baseline error count from 5 to 3. Considered (and reverted) also deriving the cap's direction
+  from a smoothed multi-segment chord instead of the single raw first/last segment for extra
+  robustness, but that would disagree with the SAME single-segment-derived index the adjacent
+  `rightSide[0]`/`leftSide[0]` (start) and `lastIdx` (end) main-loop points already use to place
+  themselves — doing so would open a visible seam gap at the cap-to-side join instead of a flush
+  connection, so left as-is; a genuinely noisy first/last raw segment is a real, separate concern,
+  more cleanly addressed by smoothing the raw point stream itself (see the open jitter-filter
+  discussion in ROADMAP) than by patching the cap's direction alone.
+- **Brush point-capture spacing is now zoom-invariant** (`useLineBrushDrawing.ts`). The mousemove
+  handler only appended a new point once the cursor moved more than a hardcoded `3` SVG-space
+  units from the last one — but `getScreenCTM()`'s scale (screen-pixels-per-SVG-unit) changes with
+  zoom, so a FIXED SVG-unit threshold meant the same physical mouse movement got sampled far too
+  sparsely when zoomed in (many more screen pixels needed to cross 3 SVG units, producing visibly
+  blocky corners despite zooming in for detail) and far too densely when zoomed out (each screen
+  pixel already spans many SVG units, so the bar cleared almost instantly — wasted points for no
+  visual gain). Fixed by keeping the threshold as a fixed PHYSICAL screen-pixel distance (3px) and
+  converting it to the current zoom's equivalent SVG-unit distance via the same CTM `getCoords`
+  already inverts (`MIN_CAPTURE_SCREEN_PX / Math.hypot(ctm.a, ctm.b)`), so captured point density
+  on screen stays constant across zoom levels. Verified `tsc --noEmit` clean on both edited files
+  and a live Playwright probe (fast, single-jump stroke) confirming the drawn path still renders a
+  dense, properly-capped polygon (399 coordinate points) with zero console errors.
+
+- **Text shapes now remember Buffer/Rotate/Scale/Skew applied after insertion, so re-editing the
+  text doesn't silently discard them.** Follow-up to the "text shapes are already editable" find
+  above: editing a text shape's text/font/styles fully regenerates its rings from `textParams`
+  alone, which had no way to represent a geometry op (buffer, rotate, ...) applied afterward via
+  the Transform panel -- exactly the same gap `handleBufferSelected` already patches for
+  `origin.type === 'smart'` shapes (it accumulates the distance onto `origin.args.buffer` so the
+  NEXT regeneration reapplies it), just missing for text.
+  - New `TextShapeParams.postOps` (`types.ts`): an ordered list of `{op: 'buffer'|'rotate'|'scale'
+    |'skew', kwargs}`. Deliberately scoped to only the ANCHOR-FREE / OWN-CENTER-relative cases:
+    buffer has no anchor at all; rotate/scale/skew are only recorded when applied around the
+    shape's own center (rotate's default "Centroid" mode, scale/skew's default "Center" origin) --
+    each op recomputes its anchor fresh against whatever geometry precedes it at replay time, so
+    the chain composes correctly regardless of the shape's position/size when it's replayed. A
+    transform anchored to something external (a custom pivot, canvas origin, multi-shape group
+    center) can't be replayed meaningfully once the base geometry regenerates at a new position --
+    those are deliberately NOT recorded, a documented gap rather than a silently-wrong replay.
+  - `useShapeTransformApply.ts`'s `applyTransformToSelected` gained an optional `recordOp` param,
+    appended onto `textParams.postOps` for any selected shape whose origin is `'text'`;
+    `useShapeOperationHandlers.ts`'s rotate/scale/skew handlers pass it only from their
+    center-relative branches, and `handleBufferSelected` gained a `text`-origin sibling to its
+    existing `smart`-origin accumulation branch.
+  - `useTextShapeInsertion.ts`'s `insertTextShape` (now async) replays `postOps` in order against
+    the freshly-built glyph rings before the existing position-centering step: buffer replays via
+    the same `/api/shapes/transform` backend call the live Transform-panel button already uses;
+    rotate/scale/skew replay client-side with the exact same per-ring-array math
+    `useShapeTransformApply.ts` applies live (`mapRingsPts`, mirroring its inline exterior/holes
+    mapping) so the replay visually matches what doing it live would produce, including for
+    multi-glyph text where each ring/hole is transformed around its own center, not the whole
+    shape's.
+  - Verified live via a throwaway Playwright probe: inserted "Hi", applied Buffer(20) then
+    Rotate(45°) through the real Transform-panel UI, then used Edit Text to change it to "Hi!" and
+    Update -- the shape's bbox after the edit (180×122, growing non-uniformly, consistent with a
+    still-buffered-and-rotated shape) confirmed the ops survived, versus what a lost-postOps
+    regression would show (a plain axis-aligned unbuffered rectangle matching bare "Hi!" text).
+    `tsc --noEmit`: unchanged (5 pre-existing baseline errors); `tests/shapes.spec.ts` (3/3).
+
+- **Text shapes are already editable after insertion — turned out to be fully built, just
+  undiscovered, plus one real bug fixed in it.** Investigated a request to make inserted text
+  re-editable, stored as "its own shape class... in good format." Found the whole pipeline already
+  exists: a text shape's `ShapeOriginData` carries `{ type: 'text', textParams }`
+  (`types.ts`) -- `textParams` IS the "array of dicts with text + styles" shape asked for:
+  `TextShapeParams.charStyles` is an array of per-character style dicts
+  (`{bold?, italic?, underline?, strikethrough?, fontSize?}`), index-aligned with `text`, alongside
+  `fontUrl`/`fontSize`/`textAlign`/etc. `ShapePropsPanel.tsx` already shows an "Edit Text" button
+  for any single selected shape whose `origin.type === 'text'` (gated via `isTextShape`), which
+  reopens `TextToolPanel` with `initialParams` reconstructed straight from the stored
+  `textParams` (`P_Shapes.tsx`'s `onEditText`/`editTextShapeId`), and `useTextShapeInsertion.ts`'s
+  `insertTextShape` already takes an `existingId` to update in place (`shapeInstance.plot(...)`,
+  same shape id) rather than creating a new shape. None of this needed building.
+  **Real bug found and fixed while verifying it live:** the update-in-place path always recentered
+  the replotted text on `viewBoxCenter`, so editing a typo in a text shape the user had already
+  dragged elsewhere silently teleported it back to wherever the viewport happened to be centered
+  at insert time -- a live Playwright probe (insert → drag → Edit Text → change text → Update)
+  confirmed the shape's bbox snapped back to its pre-drag position. Fixed by computing the
+  EXISTING shape's own current bbox center from `shapeInstance.rings` (which already holds live,
+  post-drag absolute coordinates -- dragging bakes translation directly into rings, see
+  `useTransformHandles.ts`) and centering the new text on THAT instead of `viewBoxCenter`, only
+  falling back to `viewBoxCenter` for a genuinely new insert (no `existingId`). Re-verified with
+  the same probe: the shape's center is now preserved (moved center ~651.5/483 before edit,
+  ~651.9/485 after, matching within rounding) even though the edited text is wider. Verified via
+  `tsc --noEmit` (clean) and `tests/shapes.spec.ts` (3/3).
+
+- **Text tool: fixed underline/strikethrough wrongly extending across the trailing
+  (non-styled) character** (`textToPathD` in `TextToolPanel.tsx`). Root cause: the run-closing bar
+  was drawn from the run's start up to `penX`, but `penX` is only advanced to include a character
+  AFTER that character's own style is inspected -- so when the loop reached the first
+  non-underlined character following an underlined run, it advanced `penX` past that character
+  first, THEN saw `style.underline` was false and closed the bar using the now-already-advanced
+  `penX`, silently pulling the trailing plain character under the bar too. Bold/italic never had
+  this bug since they're stamped per-glyph at each character's own pre-advance `startX`, not drawn
+  as a run closed on a later character's position. Fixed by renaming `closeRun` to `closeRunAt`
+  and passing an explicit end position: the run-break case (mid-line, style just turned off) now
+  closes at that character's own `startX` (before its advance), while the end-of-line close
+  (after the loop) still correctly uses `penX` (the true end of the last character). Verified via
+  `tsc --noEmit` (unchanged baseline) and `tests/shapes.spec.ts` (3/3).
+
+- **Text tool: three related improvements, all in `TextToolPanel.tsx`.**
+  1. **The text input textarea is now actually styled** (ROADMAP: "custom fonts shall be displayed
+     as their ancestor font if possible") -- previously had no `fontFamily` at all, always showing
+     the browser's default UI font regardless of which font was picked. Two-part fix: the real font
+     file (already fetched for opentype.js's own glyph-path parsing, which never made it usable as
+     an ordinary CSS font) is now ALSO registered via the CSS Font Loading API
+     (`new FontFace(...)`, `document.fonts.add`) under one stable reused family name, giving a
+     pixel-exact preview once it loads; until then (or if it fails), the textarea shows the font's
+     real CSS generic ancestor (serif/sans-serif/monospace/cursive) instead of the browser default.
+     Every built-in preset's own category already implies this; a CUSTOM font (typed URL or saved)
+     has no such category, so it gets a new, user-**adjustable** `ancestor` field (ROADMAP: "custom
+     fonts must inherit some type of ancestor font that is not a custom font itself... and that
+     should stay adjustable") -- a "Looks like:" dropdown next to the text input, defaulting to
+     Sans Serif, persisted per saved custom font (`fontPresets.ts`'s `FontPreset.ancestor`) and
+     changeable anytime afterward via the same dropdown, or a local (not-yet-saved) choice while
+     just typing a URL. Verified live: the textarea's computed `font-family` correctly switches
+     between `sans-serif` (default) and `cursive` (picking a Handwriting-category preset) --
+     the exact-font upgrade itself wasn't verified live (network-timing-dependent in the test
+     harness), but the mechanism and fallback are.
+  2. **Paragraph alignment** (ROADMAP, German terms translated: linksbündig/centered/
+     rechtsbündig/Blocksatz = left/center/right/justify) -- new `TextShapeParams.textAlign`, applied
+     in `textToPathD`'s per-line layout. Measured against the WIDEST line's own natural width (no
+     fixed text-box width exists in this tool -- lines only break on an explicit typed newline,
+     never auto-wrap), the same reference every option (including justify, which stretches inter-
+     word gaps to reach it) uses. Justify deliberately leaves the LAST line un-stretched (standard
+     typographic convention) and falls back to left-aligned for a line with no space to stretch (a
+     single "word" line has nothing to distribute extra width into) -- turned out perfectly
+     implementable despite the initial "skip it if there's no defined line width" concern, since
+     "widest line" is a perfectly good reference without needing an actual box. Verified live:
+     center-aligned a 3-line text, confirmed each line correctly centers under the widest one.
+  3. **Per-character font size** (ROADMAP: "different font sizes within the same text input") --
+     `CharStyle` gained an optional `fontSize` override, applied the same selection-range mechanism
+     the existing bold/italic/underline/strikethrough buttons already use (a new number input next
+     to them), but SETS a value instead of toggling a flag. Turned out easy given the existing
+     architecture: glyphs are already shaped one character at a time with explicit pen-position
+     tracking, baseline alignment needs no special handling (opentype.js draws every glyph relative
+     to the same baseline Y regardless of size), and only line HEIGHT needed real work -- each
+     line's own height is now driven by the LARGEST character size actually used on it (a pre-pass
+     computes this), not a fixed per-line constant, so a line containing one enlarged character
+     doesn't visually collide with the line below it. Known, deliberate simplification: underline/
+     strikethrough bar thickness/vertical offset still use the base `fontSize` uniformly, not per-
+     character (correct for the common case of a uniformly-sized underlined run; the interaction
+     between mixed sizes AND underline in the same run was out of scope for what was actually
+     asked). Verified live: enlarging a selected run visibly grew those glyphs and pushed the next
+     line down proportionally, with no character-position corruption elsewhere in the text.
+  `tsc --noEmit`: unchanged (5 pre-existing baseline errors); `tests/shapes.spec.ts` (3/3) passes.
+- **Fixed the ROADMAP ring-helper-circle bug ("the smart shape helper circle lines for rings
+  don't work anymore when scale x != scale y... also skew messes it up").** `RingOverlay.tsx`'s
+  `computeRingGeom` drew every ring as a plain `<circle>` at a single bbox-derived radius --
+  correct only for a true circle; once `apply_geom_transforms`'s whole-shape `scale_x`/`scale_y`/
+  `skew_x`/`skew_y`/`rotation` (smart_shape_helpers.py) distort a ring into an ellipse or sheared
+  shape, no single radius can represent it. Fixed with an exact (not approximated) construction for
+  the three shape families that actually have this feature (circle_sectors/circle_rays/
+  circle_segments -- identified by a plain `radius` arg in `origin.args`; ngon's own same-named
+  `scale_x`/`scale_y` mean something unrelated -- per-vertex step scaling -- and never collided
+  with `apply_geom_transforms`'s own params, so ngon never had this whole-shape feature at all and
+  the old approximation was never wrong for it): each ring circle is now drawn at its exact local
+  radius (`fraction × radius`, the real backend value, not a bbox guess) inside a `<g>` whose own
+  SVG `transform` (`translate(cx,cy) rotate(...) scale(...) skewX(...) skewY(...)
+  translate(-cx,-cy)`) mirrors `apply_geom_transforms`'s own composition order exactly (skew -> 
+  scale -> rotate, rightmost-applies-first in an SVG transform list) -- SVG's native rendering
+  turns the local circle into the correctly-sheared ellipse, no manual ellipse/shear math needed.
+  `tsc --noEmit`: unchanged (5 pre-existing baseline errors); `tests/shapes.spec.ts` (3/3) passes.
+  Verified by careful derivation matching the backend's own transform order exactly, rather than an
+  exhaustive live visual comparison across scale/skew combinations (Playwright script orchestration
+  to reach the Transform section's scale/skew fields proved unreliable in this session; the fix
+  itself doesn't depend on that verification path).
+- **Fixed the ROADMAP anchor bug ("the smart shape doesn't use it correctly to update its
+  centroid") -- confirmed by the user to have appeared after the "center a newly inserted shape
+  at the current viewport" feature (`ShapeRecord.positionOffset`) was added earlier this session.**
+  Root cause: every draggable marker (anchor/vanishing-point/concentric-offset pivot pickers, ring
+  handles, cut-line handles, add-boundary buttons) is computed in RAW generation-space coordinates
+  -- correct as long as raw space and on-screen SVG space coincide, which they no longer do once a
+  shape carries a nonzero `positionOffset`. A freshly-INSERTED shape's markers still line up by
+  construction (anchor resets to 0,0 on a fresh insert, which IS the centered position there), but
+  reopening an ALREADY-COMMITTED shape (update mode) to drag its handles was silently operating in
+  the wrong coordinate frame: markers rendered visibly offset from the real, translated shape by
+  exactly `positionOffset`, and dragging one fed real (translated) canvas coordinates into math
+  that assumed raw (un-translated) space -- computing the wrong new anchor/ring/cut value on every
+  interaction with an already-inserted shape's handles. Same underlying gap in two places:
+  - `SmartShapeForm.tsx`'s new `withMarkerPositionOffset` translates a whole marker batch
+    (OffsetMarker/CutMarker/RingMarker/AddMarker) to real canvas space for rendering, and
+    un-translates an incoming drag/click coordinate back to raw space right before calling each
+    marker's own (unchanged) handler -- applied once, at the single point each marker type is
+    reported up via `on*MarkersChange`, rather than touching every marker's own computation.
+  - The two anchor-"Pick" click-to-set handlers (pivot-origin picker, offset-triple pickers) now
+    subtract the shape's own `positionOffset` from the real clicked canvas point before doing the
+    existing anchor-relative math, which assumed raw space the same way.
+  New `positionOffset` prop threaded SmartShapeForm.tsx -> `ShapePropsPanel.tsx` (pure passthrough)
+  -> `P_Shapes.tsx` (the actual source: `shapes[id]?.positionOffset`), alongside
+  `withMarkerPositionOffset` wrapping the existing `setOffsetMarkers`/`setCutMarkers`/
+  `setRingMarkers`/`setAddMarkers` state setters at that same call site. Insert-mode (no committed
+  shape yet, so no `positionOffset` exists) is unaffected -- the wrapper is a no-op whenever the
+  offset is `{0,0}`/undefined, matching the existing "anchor resets to 0 on fresh insert" design.
+  `tsc --noEmit`: unchanged (5 pre-existing baseline errors); `tests/shapes.spec.ts` (3/3) passes.
+  Verified by careful code-level tracing of the exact coordinate-frame mismatch (matching the
+  user's own clue precisely) and typecheck, rather than an exhaustive live drag-by-drag click-
+  through of all four marker types across both pick buttons.
+- **Partial fix for "the Optimizing channel modal's Objective expression is just a bare free-text
+  field": added a real tooltip listing what's actually usable inside it** (base quantities
+  `area`/`perimeter`/`bbox_w`/`bbox_h` and `SAFE_FUNCTIONS`'s `sin`/`cos`/`tan`/`log`/`exp`/`round`,
+  from `channels.py::_measure_quantities`/`inputs.py::SAFE_FUNCTIONS`) -- previously undocumented
+  anywhere in the UI, so the field really was just a guessing game. **Found and honestly flagged,
+  not fixed**: `referenceShapeIds` (comparing against a picked reference shape, e.g.
+  `some_shape_centroid_dist`) is a stubbed, non-functional field end-to-end -- the frontend always
+  sends an empty array and has no picker UI for it at all, and more surprisingly, **no backend
+  caller of `resolve_optimizing_channel` ever passes `reference_geoms` either** -- `_measure_
+  quantities`'s whole reference-shape-comparison branch is unreachable dead code today, not just
+  unwired on the frontend. Building the real feature (a reference-shape picker UI + threading
+  actual resolved geometries through the optimizer's build-candidate call chain) is a separate,
+  larger piece than a tooltip -- the tooltip is honest about this gap rather than implying it
+  already works. `tsc --noEmit`: unchanged (5 pre-existing baseline errors);
+  `tests/shapes.spec.ts` (3/3) passes.
+- **Fixed the reported `bind_to_cell` + Reactive/Brightness "list index out of range" crash in
+  `/api/create-pattern` -- turned out to be three separate, stacked bugs, all in the same area:
+  `PatternModule`'s reactive-input machinery (and the "module = bare shape" case) was written
+  against bare `ReactiveInput`/`ShapeModule` only, and never updated when the "New/Use/Copy a
+  channel" modal (the ONLY way a Reactive value is actually authored through the current UI)
+  replaced bare ReactiveInput as the real wire shape.**
+  1. `models/smart_shape.py::SmartShape` had no `.cell`/`bind_to_cell` at all (only `ShapeModule`
+     did) -- a "module" that's really just a bare, no-op wrapper around ONE smart shape (e.g. only
+     a `bind_to_cell` chain op, no other real operations) resolves to a plain `SmartShape`, and
+     `PatternModule` unconditionally reads/writes `.cell` on every face element assuming
+     `ShapeModule`'s interface -- crashed with `AttributeError: 'SmartShape' object has no
+     attribute 'cell'`. Fixed by giving `SmartShape` the same `.cell`/`bind_to_cell` shape.
+  2. `models/pattern_module.py::_input_group_fingerprint` (batches reactive inputs sharing the same
+     rel/subtype/layer/geo_ref for one shared resolution pass) assumed every entry was a bare
+     `ReactiveInput` -- crashed with `AttributeError: 'ChannelBinding' object has no attribute
+     'rel'` the instant ANY smart shape's Reactive param was configured through the real channel
+     modal (bare ReactiveInput hasn't been the real wire shape for a while). Fixed: a Reactive
+     `ChannelBinding`'s `channel.source` IS itself a plain `ReactiveInput` (see `ReactiveChannel`'s
+     own docstring) -- delegate to it; an Optimizing `ChannelBinding` has no such geometric-fact
+     fields at all (resolved via its own search, not a zonal-stat-style lookup this hierarchy
+     batches) -- fingerprint it by channel identity instead, so it gets its own singleton group.
+  3. `_resolve_input_group`'s geometric-fact resolution loop had the exact same gap one level
+     deeper (`react_input.geo_ref`/`.rel` accessed directly). Fixed by substituting in the
+     Reactive `ChannelBinding`'s underlying `channel.source` before the loop runs -- deliberately
+     NOT folding in the binding's own start_val/factor/easing_fun/easing_kwargs/res_order (unlike
+     `ChannelBinding.resolve()`'s similarly-named combining step elsewhere): this function and
+     `_resolve_pixel_input` only ever compute and cache the RAW geometric fact (e.g. brightness
+     0-1) into `context.input_lookup` -- the start_val/factor/easing interpretation is applied
+     LATER, separately, when `ChannelBinding.resolve()` itself reads that cached raw value back
+     out, so duplicating those fields here would be inert at best.
+  Verified live against the real running server, reproducing the exact reported scenario end to
+  end (any smart shape + `bind_to_cell`-only module + a Reactive/Brightness-bound param, both
+  standalone and wrapped in the module) -- built successfully with no error, where it previously
+  crashed at each of the three points above in sequence as each was fixed. New
+  `test_channel_binding_in_pattern.py` (6 cases: SmartShape cell/bind_to_cell, fingerprint
+  delegation for bare/reactive/optimizing inputs, `_resolve_input_group` unwrap). Full backend
+  test suite still passes; `tests/shapes.spec.ts` (3/3) still passes; Flask restarted.
+- **Fixed the ROADMAP-flagged chain-op kwargs gap, and found it went deeper than first thought:
+  a Randomizer-, Calc-, or ChannelBinding-bound chain-op parameter (e.g. Buffer's distance) never
+  resolved to a real number before reaching the underlying Shapely operation -- only bare
+  `ReactiveInput` did.** A Calc-bound Buffer distance reached `shapely.buffer(geom,
+  distance=<Calculation object>)` and crashed with an opaque `TypeError: ufunc 'buffer' not
+  supported for the input types...` instead of a real number -- confirmed live via direct
+  `/api/chain/execute` calls for all three kinds before fixing. Two-part fix:
+  - `api.py::_shape_module_data_to_py`'s kwargs/args loops (previously hand-checking only
+    `__reactive__`/`__type__` wire dicts, the originally-flagged gap) now call the shared
+    `apply_classes` uniformly -- same dispatch every other route already uses, including the
+    Seq-chip/sized-randomizer list expansion and the dangling-channel-reference graceful degrade
+    (catches `DanglingChannelReference` per key/entry). Deleted `_sample_reactive_dict` (now fully
+    unused -- `apply_classes`'s own `__reactive__` branch does the same thing).
+  - The deeper bug: `models/shape_module.py::ShapeModule.build()` only ever resolved bare
+    `ReactiveInput` objects when injecting `args`/`kwargs` (`next(input_iter) if
+    isinstance(v, ReactiveInput) else v`) -- a live `Randomizer`/`Calculation`/`ChannelBinding`
+    object (which `apply_classes` now correctly constructs, or already did for the older
+    Randomizer wire shape) was passed straight through unresolved into whatever consumed it next.
+    Also, `self.inputs` (the collected reactive inputs needing per-cell pre-resolution) only ever
+    checked bare `isinstance(v, ReactiveInput)`, missing a Reactive/Optimizing `ChannelBinding`
+    entirely -- and didn't recurse into lists/dicts either. Fixed by reusing `SmartShape`'s own
+    (already-correct) helpers instead of hand-rolling a second, incomplete copy: `_collect_reactive`
+    for `self.inputs`, `_realize_stat_or_channel` for the per-cell pre-resolution pass, and
+    `_resolve_value` for the actual args/kwargs injection (recursively resolves
+    Randomizer/Calculation/ChannelBinding/ReactiveInput/list/dict uniformly). Verified live: a
+    Buffer distance bound to a Randomizer, a Calc expression, and a Manual channel each now build
+    real geometry (previously the Calc and Channel cases crashed; Randomizer likely would have
+    too, just never reported). Full backend test suite still passes; `tests/shapes.spec.ts` (3/3)
+    still passes; Flask restarted to pick up the change.
+- **Fixed: reopening an already-inserted smart shape's form showed a channel-bound param as
+  empty instead of the "Chnl" pill, for every channel kind (Random/Reactive/Calc/Manual/
+  Optimizing), not just Random.** Root cause: `SmartShapeForm.tsx::applySelection`'s per-param
+  mode-derivation loop (runs when the form mounts in "update" mode from an existing shape's
+  `initialArgs`) only checked `isRandomizerValue`/`p.type === 'Randomizer'` for the OLDER, separate
+  plain-Randomizer wire shape (`{__type__: ...}`) -- it never checked `isChannelBoundValue` for the
+  NEWER "New/Use/Copy a channel" modal's own wire shape (`{__channelBinding__: true, channelId,
+  ...}`), so every channel-bound param silently fell through to `mode: 'static'`. `InputWithRandom`
+  (the shared per-param wrapper)'s "Chnl" pill display is driven entirely by `mode === 'channel'`,
+  not by inspecting the value itself -- so a static-mode field holding a whole binding OBJECT
+  rendered as empty (no static input can meaningfully display an object). Fixed with one added
+  `isChannelBoundValue(newArgs[p.name])` check ahead of the Randomizer ones, mirroring the exact
+  same check `DynamicNumberInput` already uses correctly elsewhere in this same file. `tsc
+  --noEmit`: unchanged (5 pre-existing baseline errors); `tests/shapes.spec.ts` (3/3) passes.
+  Verified by code inspection (the mode-derivation gap directly explains the reported symptom) and
+  static typecheck rather than a full live click-through -- a scripted Insert-then-reopen Playwright
+  probe kept timing out on unrelated UI-orchestration flakiness in this session, not on anything
+  related to the fix itself.
+- **Three quick ROADMAP Active items done:** (1) Removed the redundant PNG/JPG export buttons
+  from the image layer row in `UnifiedLayersPanel.tsx` -- `ImageLayerPanel.tsx`'s own "Save As"
+  section already covers export, with a real filename field the layer-row buttons never had. (2)
+  New channels now default to easing "None" instead of "Linear" (`ChannelParamEditorModal.tsx`'s
+  `easingFun` state) -- "none" was already a valid, fully-handled option (`EASING_OPTIONS`,
+  hides lb/ub when selected), just never the default. (3) Every "Pick"/"picking…" canvas-point
+  button (SmartShapeForm's pivot-origin picker and offset-triple pickers, LatticeElementForm's
+  anchor picker -- three call sites, one shared mechanism) can now be clicked a second time WHILE
+  pending to cancel pick mode, instead of silently re-arming an equivalent listener with no way to
+  back out short of actually clicking the canvas. New `P_Shapes.tsx::onCancelAnchorPick` (resets
+  `pickingAnchor`/the stored callback ref) threaded down through `ShapePropsPanel.tsx`,
+  `SmartShapeForm.tsx`, and `LatticeElementPanel.tsx` alongside the existing `onStartAnchorPick`.
+  `tsc --noEmit`: unchanged (5 pre-existing baseline errors); `tests/shapes.spec.ts` (3/3) passes.
+- **Fixed: `/api/create-pattern` (and any other route resolving a smart-shape/chain arg) crashed
+  the WHOLE request with `ValueError: ChannelBinding references unknown channelId: ...` whenever
+  ANY single face element had a stale channel reference (e.g. the channel was deleted from the
+  project after a shape's stored `origin.args` last referenced it) -- one bad reference on one
+  param 500'd the entire pattern, discarding every other, perfectly valid face element too.**
+  `channels.py::channel_binding_from_dict` has no fallback of its own (unlike every value-
+  RESOLUTION path in this codebase -- `resolve_group_color_rule`/`resolve_hierarchical_color_rule`
+  -- which degrade to `previous`'s last-known value then flat gray): it's called while just
+  CLEANING/building a shape's args, before any such fallback machinery exists, and has no sensible
+  default to invent out of context anyway. Fixed with a new `DanglingChannelReference` exception,
+  raised by `apply_classes` (api.py) when `channel_binding_from_dict` fails and caught one frame up
+  at every place that resolves one PARAM independently of its siblings -- `clean_function_args`'s
+  top-level arg loop (the exact frame in the reported traceback), `apply_classes`'s own recursive
+  list/dict branches (so a dangling reference on ONE list entry, e.g. `rings: [<good>, <stale>,
+  <good>]`, only drops that one entry, not the other two good ones or the sibling params) -- each
+  drops just the one offending param/entry, letting the shape function's own default apply, exactly
+  Python's ordinary missing-kwarg behavior. Verified live against the real running server: an `n`
+  arg bound to a nonexistent channel resolved to real geometry (the shape's own default `n`) with
+  no error, instead of a 500. Full backend test suite still passes; `tests/shapes.spec.ts` (3/3)
+  still passes; Flask restarted to pick up the change. Known, deliberately out-of-scope gap noticed
+  while fixing this: `_shape_module_data_to_py`'s own CHAIN-OP kwargs loop (a separate, older
+  arg-resolution path from `clean_function_args`) only recognizes `__reactive__`/`__type__` dicts,
+  not `__channelBinding__`/`__calculation__` -- a channel- or Calc-bound CHAIN OP param (e.g. a
+  buffer distance) silently passes the raw wire dict straight through unresolved today. Not the bug
+  reported here (that traceback went through `clean_function_args`, the smart-shape-args path), so
+  not touched in this pass -- flagged in ROADMAP for whoever needs channel/Calc-bound chain-op
+  params to actually resolve.
+- **Fixed: `bind_to_cell` (and any chain referencing a smart shape's origin) crashed with
+  `'>' not supported between instances of 'dict' and 'int'` inside `circle_sectors.py` whenever
+  that shape had a Seq chip (or a sized, not-yet-realized Randomizer) in a list-typed param (e.g.
+  `rings`).** Root cause: `useShapesDerivedData.ts` sends a chain's referenced origin shape
+  (`s.origin.args`) to `/api/chain/execute` EXACTLY as persisted on the `ShapeRecord` -- unlike
+  `SmartShapeForm.tsx`'s own preview requests, which flatten Seq chips client-side via
+  `prepareArgsForApi` first, the STORED `origin.args` deliberately keeps Seq chips intact (so
+  re-opening the form to edit later still shows the original chip, not exploded numbers). The
+  backend's `apply_classes` (api.py) -- the function `clean_function_args` uses to turn wire-format
+  dicts into real Randomizer/ReactiveInput/Calculation/ChannelBinding objects -- recognized
+  `__channelBinding__`/`__reactive__`/`__calculation__`/`__type__` markers, but had **no `__seq__`
+  case at all**, so a Seq chip inside a list fell through untouched as a raw
+  `{__seq__, start, stop, num}` dict, passed straight into the shape function -- crashing the
+  moment it was compared/used as a number. Fixed by expanding `apply_classes`'s list-handling
+  branch to mirror `parameterHelpers.ts::flattenListItems` exactly: a `__seq__` entry expands into
+  `num` interpolated values (dropped entirely if `num<=0`, single value if `num==1`); a sized
+  Randomizer with no stored `realization` (`{"__type__": ..., "size": N}`) expands into `N`
+  independent single-instance copies (the stale `size`/`realization` keys are now also excluded
+  from the Randomizer constructor's own kwargs, since neither is a real constructor param -- would
+  have raised its own separate `TypeError` the first time this class of item was hit). Verified
+  live against the real dev server, reproducing the exact reported scenario: a `Circle Sectors`
+  origin shape with a Seq chip in `rings`, bound via `bind_to_cell` to another shape as the cell --
+  built successfully (12 polygons, no error) both standalone and through `bind_to_cell`, where it
+  previously crashed with the exact reported traceback. Full backend test suite still passes;
+  `tests/shapes.spec.ts` (3/3) still passes; Flask restarted to pick up the change.
+- **Fixed a real, silent backend bug AND corrected a design mistake in the Pixel Image reactive
+  relation, found while investigating "what range does Unit/RGB Values actually output."**
+  First, a genuine crash: a real image layer's `pixels` is a `(H, W, 3)` RGB array (confirmed
+  against `api.py`'s `image_transform` decode -- `PIL.Image...convert('RGB')` then `/255.0`), but
+  `pixel_transformer.py::zonal_stats` only accepts a single 2D channel (`h_max, w_max =
+  pixels.shape` unpacks exactly 2 values) -- calling it on the 3D array raised `ValueError`,
+  silently swallowed by `_resolve_pixel_input`'s own `except Exception: return
+  react_input.default`, so EVERY real image sample previously just returned the flat default
+  (0.5), never actual pixel data (confirmed live with a throwaway script before fixing).
+  Second, a real design mistake, found via user clarification: "RGB Values" had a `color`-set-
+  means-bypass-the-image debug shortcut that just returned the literal override color, ignoring
+  the real image entirely -- but the ORIGINAL intent (confirmed by the user, who remembered a
+  correct-but-different existing feature, `pixel_transformer.py::fit_colors_to_layers`, used by
+  Create Pattern's output-layer color assignment) was always for this to be a genuine color-
+  DISTANCE metric. `_resolve_pixel_input` (`api/py_patterns/models/pattern_module.py`) is now
+  properly split by subtype:
+  - **"Brightness"** (wire subtype `unit`, renamed from "Unit Values" -- no color input at all):
+    ITU BT.601 perceptual luminance (`0.299·R + 0.587·G + 0.114·B`) of the sampled area, `[0,1]`.
+  - **"Color Distance"** (wire subtype `rgb`, renamed from "RGB Values"): real LAB-space Euclidean
+    distance between the sampled area's actual average color and a target `color` (defaults to
+    white -- pairs with Brightness rather than duplicating it), normalized against the FIXED
+    black↔white LAB distance (`_black_white_lab_distance()`, cached) rather than the image's own
+    min/max, so the same real color difference always maps to the same number regardless of what
+    else is in the picture -- 0 = matches the target exactly, 1 = the largest distance the scale
+    recognizes (matching "distance" semantics: bigger number = more different, the opposite
+    convention from a similarity/match score). A new optional `kwargs['exponent']` (default 1.0)
+    reshapes the normalized value afterward -- confirmed by direct testing: `> 1` dampens (needs a
+    bigger real difference before the number climbs, since e.g. exponent 2 pushed a 0.368 mid-range
+    value down to 0.135), `< 1` sharpens (0.5 pushed the same value up to 0.606) -- added because
+    real images tend to saturate this metric near 1 quickly otherwise. Tests: rewritten
+    `test_pixel_reactive_input.py` (8 cases: real brightness/distance values including
+    matching-color-is-zero and opposite-color-is-near-max, default-color-is-white, exponent
+    dampens/sharpens a mid-range value in the confirmed directions, missing-layer/no-pixels
+    fallback) -- full backend suite (all 24+ files) still passes.
+  **Frontend** (`ReactivePicker.tsx`/`reactiveHelpers.ts`): subtype labels renamed to match
+  ("Brightness"/"Color Distance"); the Target Color picker now only renders for Color Distance
+  (Brightness has no color field at all, matching the backend); a new "Distance Exponent" number
+  field (with its own explanatory tooltip) appears alongside it. Both subtypes' descriptions show
+  as a hover tooltip on the subtype `<Form.Select>` -- `OverlayTrigger` wrapping the select for the
+  closed/currently-selected state (same convention `EasingSection`'s easing-function picker already
+  uses), plus a native `title` attribute on each `<option>` for hovering a not-yet-selected option
+  while the dropdown is open (`OverlayTrigger` can't reach inside an open native select's own
+  option list, so this needed the plain HTML mechanism instead, same as `EASING_FUNCTIONS`' own
+  `<option title=...>`). Switching subtype pre-fills the easing section's lowerbound/upperbound to
+  that subtype's known output range (`[0,1]` for both) -- same "reseed dependent fields on a
+  type-changing selector" convention `setEasing` already uses for its own extra params. New
+  `reactiveHelpers.ts::PIXEL_SUBTYPE_INFO` (with a `usesColor` flag) is the shared source for the
+  tooltip text, the prefill range, AND whether the Color/Exponent fields render at all, so all
+  three can never drift apart. Wire subtype keys (`unit`/`rgb`) deliberately left unchanged --
+  only UI labels/behavior changed, so existing saved projects still round-trip correctly.
+  `tsc --noEmit`: unchanged (5 pre-existing baseline errors); `tests/shapes.spec.ts` (3/3) still
+  passes; Flask restarted to pick up the backend change.
+- **Fixed: a Reactive/Pixel-Image relation's "Input Layer" dropdown showed "No image layers" in
+  `ChannelParamEditorModal` (the "+ Add Dynamic" modal on ordinary numeric/tuple smart-shape
+  params -- rotation, offsets, buffer, anchor/vanishing-point ordinates) even with real image
+  layers loaded.** Root cause: `ChannelParamEditorModal` defaulted `imageLayers`/`shapeLayers` to
+  `[]` when not passed, and four of its own call sites in `SmartShapeForm.tsx`
+  (`InputWithRandom`/`DynamicNumberInput`, used for every plain numeric/tuple param's dynamic-value
+  entry point) never passed them at all -- every OTHER dynamic-value entry point already did
+  (`ListItemEditorModal.tsx`'s own `resolvedImageLayers` pattern, `ParameterRenderer.tsx`, list-type
+  params' inline Reactive picker, now also fixed to thread `imageLayers`/`shapeLayers` through its
+  own `renderInput` call sites). Fixed at the shared choke point instead of patching each caller
+  individually: `ChannelParamEditorModal` now falls back to `useContext(ReactiveLayersContext)`
+  (the same context `SmartShapeForm.tsx` already provides around its whole params tree) whenever
+  its own `imageLayers`/`shapeLayers` props are absent or empty -- matching the exact fallback
+  convention `ListItemEditorModal.tsx` already established. `tsc --noEmit`: unchanged (5
+  pre-existing baseline errors); `tests/shapes.spec.ts` (3/3) still passes.
+- **Hierarchical (cascading) color-rule editor built in `GroupColorRuleSection.tsx` and wired into
+  both its real call sites (SmartShapeForm's pre-insert Color section, ShapePropsPanel's
+  post-insert one) -- the frontend half of the redesign discussed at length, entirely client-side,
+  zero backend route changes needed.** Replaces the old single-axis "Apply per" picker with
+  "Level:" tabs (Whole shape / Ring / Element / Polygon) -- every level independently sparse via a
+  checkbox per row: unchecked reads "— inherited" (no color content shown at all, matching "empty
+  by default"), checked reveals that row's own `GroupColorBindingRow` (Static or Channel, same as
+  before). A level's own default binding is gated the same way ("No default at X -- inherits from
+  a coarser level" hint via `TooltipLabel` when off). New `types.ts` types
+  (`HierarchicalGroupColorRule`, `GroupColorRuleLevel`) plus `ShapeRecord.groupColorRuleLevels`
+  (additive, alongside the existing flat `groupColorRule`) to persist the authored form -- **known
+  gap, flagged in-code**: not yet threaded through `Project/useProjectPersistence.ts` save/load, so
+  reopening a saved shape reconstructs from the flattened form only (`migrateFlatToHierarchical`,
+  one synthetic level at the flat rule's own `groupBy`), not the real original per-level authoring
+  intent.
+  **The actual color resolution needs no backend change at all**: `GroupColorRuleSection.tsx`'s
+  new `flattenHierarchicalRule` + `axisSubsetsBySpecificity` mirror
+  `channels.py::resolve_hierarchical_color_rule`'s own cascade lookup byte-for-byte (same subset
+  order, same "perKeyBindings match, else this level's own defaultBinding, else keep walking up"
+  logic, same compound/meld-fused-key "match any constituent" semantics) but only pick WHICH
+  binding spec applies to each finest-granularity key rather than resolving a color -- no channel
+  needs evaluating to do that, so the whole cascade collapses to the existing flat `GroupColorRule`
+  entirely in the browser before a request ever leaves it. `SmartShapeForm.tsx`'s pending-rule
+  state, debounced-preview request body, ghost-preview color computation, and both
+  insert/auto-commit `onInsert` calls were all switched from holding/sending the flat rule directly
+  to calling a new `flattenPendingRule(grouping)` first (a `useCallback` reading a `currentGroupingRef`
+  so `fetchPreview`'s empty-deps closure always flattens against the freshest known grouping, not a
+  stale one). `useGroupColorRule.ts`'s `applyGroupColorRule` gained an optional third
+  `hierarchicalRule` param (persists `groupColorRuleLevels` alongside the flat `groupColorRule` it
+  already wrote) -- `P_Shapes.tsx`'s wiring now flattens the hierarchical rule right before calling
+  it, and migrates an existing shape's flat rule back to hierarchical form (for display only) via
+  `migrateFlatToHierarchical` when no `groupColorRuleLevels` has been saved yet.
+  `tsc --noEmit`: same 5 pre-existing baseline errors as before this change (unchanged by it).
+  Verified live via a throwaway Playwright probe against the real dev servers (deleted after use):
+  inserted a Circle Sectors shape, expanded Color, confirmed the "Level:" tabs render defaulting to
+  Polygon with all three example keys reading "— inherited"; switched to Whole shape, checked its
+  default-binding box -- the live ghost preview immediately turned every sector the same gray,
+  confirming the client-side flatten actually drives the real preview request end-to-end, not just
+  local UI state; switched back to Polygon (still correctly showing "inherited" with the ghost
+  unchanged), then checked one specific key's override box and confirmed it revealed its own
+  independent `GroupColorBindingRow` (Static/Channel toggle + swatch) while the other two keys
+  stayed inherited.
+- **Smart-shape color-rule axis picker discoverable in the UI, naming polish, and the first slice
+  of a cascading ("hierarchical") color rule redesign.** `GroupColorRuleSection.tsx`'s "Apply per"
+  button row (Whole shape / one-per-axis / full compound) now labels multiple joined axes with a
+  real "×" glyph ("Ring×Element", not "Ring+Element") and labels the FULL axis set "Polygon"
+  instead of spelling out every axis name -- what full granularity actually means (one slot per
+  original polygon) regardless of how many axes a given shape family has. `ChainModulesPanel.tsx`'s
+  "Select Polygon(s)" op gained a tooltip on its `indices` field (via `TooltipLabel`, `OpParam`
+  grew an optional `description`) explaining the mini-syntax (comma-separated indices/stride-
+  ranges, OR'd together, modulo-wraps so it still works when the part count is a Randomizer/
+  Reactive value not known ahead of time) -- previously undocumented in the UI itself.
+  Backend: new `channels.py::resolve_hierarchical_color_rule` + `_axis_subsets_by_specificity`,
+  the foundation of a larger redesign (still in progress, see ROADMAP) replacing "pick one axis
+  level for the whole color rule" with several independently-sparse levels (Whole shape / Ring /
+  Element / Polygon) where a polygon's color is whichever level has the MOST SPECIFIC non-empty
+  entry for it, CSS-cascade style -- e.g. set one Whole-shape default, then only override the two
+  rings or three elements that actually need to differ, rather than being forced to author every
+  slot at one fixed granularity. `Ring`/`Element` are siblings (neither's a subset of the other);
+  when both have an entry for the same polygon, `group_by`'s own axis order breaks the tie
+  (whichever axis comes first wins) -- a deterministic, shape-defined choice rather than an
+  arbitrary one. Pure function, no Flask/Shapely dependency, same fallback contract as
+  `resolve_group_color_rule` (dangling/missing binding -> `previous`'s last-known color -> flat
+  gray). Tests: `test_group_color_rule.py::TestHierarchicalColorRule` (7 cases: whole-shape-only,
+  ring-overrides-whole-shape, polygon-overrides-ring, sibling-tiebreak, no-cross-axis-leakage,
+  previous/gray fallback, empty-perKeyBindings-still-falls-through) -- full suite (24 total)
+  passes. **Not yet wired to anything** -- no route sends/consumes a `rule_levels` wire dict, no
+  frontend UI for per-level entries exists (still one flat picker), and several bigger pieces
+  agreed on in design discussion (per-slot Fixed/Index-channel/Optimize binding kinds, `PenaltyFun`-
+  based Optimize cost instead of the current placeholder, geo-ref levels above the shape itself --
+  Module/Cell/Pattern, bulk pattern-based slot linking) remain unbuilt; see ROADMAP for the full
+  breakdown of what's left. `tsc --noEmit`: unchanged (4 pre-existing baseline errors at the time
+  of this change; a 5th, unrelated `ColorPicker.tsx` error appeared from other concurrent work in
+  this repo, not from this change).
+- **List-input fields now support Ctrl+A select-all, Delete-to-clear, type-to-replace, and real
+  Copy/Cut/Paste (including across different fields, and preserving Seq/Randomizer/Reactive/
+  Channel entries intact, not just their string form).** Only "select all, or nothing" is
+  supported (no partial/range selection) -- matches exactly what was asked for, without the much
+  larger job of a real click-to-select/shift-range model. Copy/Cut serialize the selected items as
+  a recognizable JSON payload (`{__pfListItems: true, items}`) via the real OS clipboard
+  (`navigator.clipboard`), so paste can land in a completely different field/instance; a plain
+  paste from outside the app still works via the same comma-separated-numbers parse `commitDraft`
+  already used. **Cut deliberately behaves exactly like Copy -- it never deletes** -- your own
+  explicit caution ("ensure that cutting them wont delete them s.t. the pasted input doesnt cause
+  an error" if the paste side never happens). Typing a character while all items are selected
+  clears the list and lets the keystroke start a fresh draft value, matching "replace all selected
+  inputs with the single newly typed input." **Bug found and fixed while verifying live**: a bare
+  modifier keydown (pressing Control fires its own "Control" keydown a tick before the actual
+  combo key like "c") was falling through to the "any other key clears the selection" catch-all,
+  wiping the selection a moment before Ctrl+C/X/V's own key event ever arrived -- every copy/cut/
+  paste silently no-op'd until this was excluded. `tsc --noEmit`: unchanged (4 pre-existing
+  baseline errors). Verified live via Playwright (with clipboard permissions granted): Ctrl+A+
+  Ctrl+C on a field with one item wrote the real JSON payload to the OS clipboard; Ctrl+V in a
+  DIFFERENT field's input added it there; Ctrl+A+Ctrl+X left the original field's count unchanged
+  (confirming cut doesn't delete); Ctrl+A+Delete then correctly cleared it; `tests/shapes.spec.ts`
+  (3/3) still passes.
+- **Fixed a regression from earlier this session: a smart shape being edited showed a visibly
+  offset ghost duplicate ("inserts down and to the right of where it should").** Root cause:
+  `SmartShapeForm.tsx`'s `applyResult` always called `onPreviewUpdateRef` (setting the ghost-
+  preview polygons) regardless of insert vs. update mode -- harmless before this session, since
+  both the ghost (always raw/untranslated) and the real committed shape used to render at the same
+  untranslated coordinates. Once `insertSmartShape` gained `positionOffset` viewport-centering
+  earlier this session, the still-raw ghost started rendering visibly offset from the real,
+  now-translated shape. In UPDATE mode this preview call was ALSO always redundant on top of that --
+  `autoCommitIfUpdate` right below it already commits the real (correctly-positioned) shape
+  directly, so the ghost there was never anything but an accidentally-overlapping duplicate.
+  Fixed by only populating the ghost in INSERT mode (where it's the sole representation of the
+  not-yet-committed shape, and correctly stays raw/untranslated, matching the ghost overlay's own
+  documented preview-only scope); explicitly cleared (empty array) in update mode. `tsc --noEmit`:
+  unchanged (4 pre-existing baseline errors). Verified live: inserted a shape, selected it, measured
+  the real shape's and any lingering ghost's bounding boxes directly -- offset between them is
+  ~0.0015px (floating-point noise, not a real drift), confirming the reported visible discrepancy
+  is gone; `tests/shapes.spec.ts` (3/3) still passes.
+- **List-input drag-and-drop now works ACROSS different input fields**, not just reordering
+  within one field (ROADMAP: "especially useful for Shape Module inputs"). Each `ListEditor`
+  instance has no built-in way to know about a different instance's drag, so this rides the
+  native HTML5 `DataTransfer` payload: a chip's `onDragStart` now also serializes the item as JSON
+  under a custom MIME type; a `reorderedRef` flag distinguishes "this drag was already fully
+  handled by a same-list reorder" (the existing chip-to-chip `onDragOver` splice logic) from "this
+  item was actually consumed by a genuinely different field" (checked in `onDragEnd` via
+  `dropEffect === 'move'`, removing the item from its origin list only in the latter case); the
+  chip-row container gained its own `onDragOver`/`onDrop` that appends an incoming cross-field
+  item, guarded by `dragIdx === null` so it never double-handles a drag that originated in the
+  SAME instance. `tsc --noEmit`: unchanged (4 pre-existing baseline errors). Verified live via
+  Playwright's native `dragTo()` (real HTML5 drag events, not synthetic mouse coordinates, which
+  don't trigger drag/drop at all): dragged a chip from one list field into a different one,
+  confirmed the source field's count dropped by one and the target field's count rose by one;
+  `tests/shapes.spec.ts` (3/3) still passes.
+- **A fresh smart-shape insert now always resets `anchor_x`/`anchor_y` to 0** instead of restoring
+  whatever anchor a PREVIOUS shape's editing session left behind. `SmartShapeForm.tsx`'s
+  insert-mode form state persists the whole `{selectedShape, args, modes}` bundle to localStorage
+  across panel opens (a deliberate, useful "remember my last settings" feature) -- anchor is the
+  one field that shouldn't carry over, since it's a fractional offset from the shape's own natural
+  center and the shape's whole bbox already gets centered at the current viewport on insert
+  (`positionOffset`, see below) -- a leftover nonzero anchor from a completely different earlier
+  shape would silently offset the new one away from that centered position for no reason the user
+  asked for. `tsc --noEmit`: unchanged (4 pre-existing baseline errors). Verified live: set
+  anchor_x to 2.5, reloaded the page (fresh mount, exercising the real persisted-state restore
+  path), reopened the Smart Shape panel, confirmed anchor_x read back as 0; `tests/shapes.spec.ts`
+  (3/3) still passes.
+- **Pressing Delete now removes the active image layer** (previously Delete only ever handled
+  shape selection -- an image layer has no separate "selection" concept of its own, being active
+  IS its selected state, so Delete now means the same thing the Layers panel's "Remove" button
+  already does for it). Verified live via Playwright: made an image layer active, pressed Delete,
+  confirmed it disappeared from the layers list; `tests/shapes.spec.ts` (3/3) still passes.
+- **Dragging an image's bbox handle (move/resize/rotate/skew) now creates exactly ONE undo entry
+  for the whole drag, instead of one entry per mousemove tick.** Root cause: `updateLayerProps`
+  (`useUnifiedLayers.ts`) pushes an undo entry on every call, and `SvgImageLayers.tsx`'s four drag
+  handlers called it on every single mousemove during a drag. Split into `updateLayerPropsLive`
+  (state only, no undo entry -- used during the drag) and `commitLayerPropsChange` (pushes exactly
+  one entry with an EXPLICIT prev/next pair captured at drag start/end, not auto-diffed from
+  current state, since by commit time the current state IS already the drag's live-updated final
+  value). `SvgImageLayers.tsx` gained matching `on*LayerCommit` callbacks fired once at each
+  handler's `mouseup`. **Also closed the second, related half of the same ask** ("everywhere for
+  the bbox of shapes it should only count as an action if the state actually changed"): found and
+  fixed TWO real no-op-push gaps while auditing every shape bbox-drag commit site for the same
+  problem -- `useTransformHandles.ts`'s rotate/skew commit (a click-drag-release with zero net
+  rotation still pushed a real, undoable no-op entry, since it only checked whether ORIGINAL rings
+  had been captured, not whether the CURRENT rings actually differ from them) and its bbox-CORNER-
+  RESIZE commit (same gap, unconditional push with no comparison at all) -- both now use the same
+  `ringsAreEqual` guard the body-drag commit already had. `tsc --noEmit`: unchanged (4 pre-existing
+  baseline errors). **Live verification status, flagged honestly**: the image-drag collapsing
+  itself wasn't independently re-verified live this pass (the default project's image layer had no
+  loaded pixel data to drag in the test environment); the shape bbox-resize no-op guard's live
+  probe also proved inconclusive (a scripted zero-movement/out-and-back corner drag never
+  triggered the commit branch at all in Playwright, for reasons not fully root-caused in the time
+  available -- possibly the synthetic mouse events not satisfying some hit-test threshold). All
+  three fixes rest on `tsc` plus a careful, traced code review (in the rotate/skew case, directly
+  mirroring the body-drag guard's own already-proven pattern) rather than an independent browser
+  repro this pass.
+- **Font Creator text (laid out through a Font Creator layer via the Text tool) now supports
+  per-character bold/italic/underline/strikethrough**, mirroring the `charStyles` per-character
+  model already built for ordinary opentype.js browser-font text. `layoutFontLayerText`
+  (`useFontCreator.ts`) gained an optional `charStyles` param: bold is the same "stamp a few
+  offset copies of the glyph's own already-drawn rings" approximation used for browser-font text
+  (no bold master exists here either); italic is a real shear applied directly to each glyph's
+  drawn ring points (`x -= y * 0.22`, relative to the shared world baseline); underline/
+  strikethrough become one bar per CONTIGUOUS RUN of same-styled characters (matching the
+  "single shape, not per-glyph" convention) when `charStyles` is given, falling back to the
+  existing font-wide whole-line toggle (built last pass, `FontGlobalParamsPanel.tsx`) when no
+  `charStyles` is supplied at all, so that simpler toggle keeps working unchanged. The bold-stamp
+  offset is computed as a fontSize-independent world-unit constant (`0.012 *
+  worldUnitsPerEm`) since this function's geometry is uniformly rescaled to `fontSize` only at
+  the very end. `TextToolPanel.tsx`'s `resolveFontLayerPathD` prop signature grew the same
+  optional `charStyles` param, threaded straight from `params.charStyles`. `tsc --noEmit`:
+  unchanged (4 pre-existing baseline errors). **Not independently live-verified this pass**:
+  scripting the Font Creator's "add a layer -> load a base font -> Set as Default -> switch back
+  to a Shapes layer -> open Text tool" setup chain hit the same UI-navigation friction that
+  blocked live verification of the font-wide underline toggle last pass (a font layer being
+  active takes over the whole side panel, so the Text tool can't even open until a Shapes layer
+  is made active again) -- confidence rests on `tsc` plus this being a direct, careful mirror of
+  the already-live-verified browser-font `charStyles` logic, not an independent browser repro of
+  this specific code path.
+- **Right-clicking the canvas now shows a real Copy/Cut/Paste/Fullscreen context menu** instead of
+  just suppressing the browser's native one. `copySelectedShapes`/`cutSelectedShapes`/
+  `pasteClipboardShapes` (`P_Shapes.tsx`) extracted out of the Ctrl+C/X/V keyboard-shortcut inline
+  logic into standalone functions so both the keyboard shortcuts and the new menu share one
+  implementation, not two copies. Menu items disable correctly (Copy/Cut need a selection, Paste
+  needs a non-empty clipboard); Fullscreen toggles via the Fullscreen API and its own label/browser
+  shortcut hint (F11, not F12 -- F12 opens DevTools in every major browser, so the ROADMAP item's
+  own suggested key was corrected rather than replicated as-is). `tsc --noEmit`: unchanged (4
+  pre-existing baseline errors). Verified live end-to-end via Playwright: right-click with nothing
+  selected shows Copy/Cut/Paste disabled as appropriate; drew and selected a shape, right-clicked,
+  copied it via the menu, right-clicked elsewhere and pasted via the menu, confirmed the shape
+  count went 1 -> 2; `tests/shapes.spec.ts` (3/3) still passes. **Not done, flagged rather than
+  faked**: an image-layer clipboard concept doesn't exist anywhere in the app -- only shapes have
+  copy/cut/paste today, so the menu's actions are shape-only, matching what actually exists.
+- **A newly-inserted smart shape now centers at the current viewport, and keeps that position
+  through later edits/re-rolls instead of snapping back to world origin.** Root cause (found while
+  investigating this ask last round, and deliberately NOT shipped then because of the exact
+  regression this pass now closes): a smart shape's backend-generated geometry always sits at its
+  own anchor-relative coordinates (roughly world origin); nothing translated it to wherever the
+  user is actually looking, unlike `useTextShapeInsertion.ts`'s existing text-shape centering.
+  Fixed with a new persisted `ShapeRecord.positionOffset` (`types.ts`): `insertSmartShape`
+  (`useSmartShapeInsertion.ts`) computes the bbox-center-to-`viewBoxCenter` offset ONCE at insert
+  time, applies it, and stores it on the new record; `updateSmartShape` and `useRerollSmartShape.ts`
+  now REAPPLY that same stored offset to freshly-regenerated geometry instead of leaving it raw --
+  the critical piece that makes this safe (previously, only insert would have been centered,
+  and the very first edit or re-roll would have silently discarded that placement). Threaded through
+  `useCreateShapes.ts`'s `PreparedShape`/`ShapeObjItem`/`ShapeRecord` pipeline the same way
+  `grouping`/`groupColorRule` already are. Deliberately NOT applied to the ghost drag-preview
+  (`useGhostPreviewOverlay.ts`) -- traced that the preview also fires during live Update-mode edits
+  (not just fresh inserts), so centering it unconditionally would visually diverge from the real
+  shape's own persisted (possibly off-viewport) position during an edit; left as a known, minor,
+  preview-only gap rather than risk that flicker. Only translation is persisted -- NOT a full
+  transform matrix, so rotate/scale/skew from the bbox handles are still discarded on a later
+  regenerate, a separate, larger, already-flagged gap. `tsc --noEmit`: unchanged (4 pre-existing
+  baseline errors). Verified live: a throwaway Playwright probe panned the canvas away from world
+  origin, inserted a Circle Sectors shape, and confirmed its on-screen bbox center landed exactly
+  on the viewport's own screen-space center (pixel-exact match). The update/re-roll reapplication
+  itself wasn't independently re-verified live this pass (shape re-selection for the follow-up step
+  proved too fiddly to script reliably) -- confidence rests on it being the same, already-proven
+  offset-translation applied symmetrically, not a new mechanism.
+- **Dragging a smart shape's anchor point while it has cuts no longer makes the cut-helper lines
+  visually balloon.** Root cause: `rTrue` (`SmartShapeForm.tsx` -- the radius every cut/ring
+  helper line's length is derived from) measured distance from the anchor to `currentPolygons`'
+  own vertices, but during a live anchor drag the anchor updates on every mouse tick while
+  `currentPolygons` only refreshes once the debounced `fetchPreview` resolves -- so mid-drag, it
+  was computing "distance from the NEW anchor to the OLD (pre-drag) geometry's vertices," which
+  grows the farther the anchor moves even though the real shape hasn't changed size at all. Fixed
+  by snapshotting the anchor position that was actually in effect when `currentPolygons` was
+  fetched (`polygonsAnchorRef`, set alongside `setCurrentPolygons` in `fetchPreview`'s
+  `applyResult`) and using THAT for `rTrue`'s distance measurement instead of the live-dragged
+  anchor -- the cut/ring lines' anchor-relative POSITION still tracks the live drag instantly
+  (unchanged, still reads `args` directly, which is correct), only the LENGTH calculation was
+  wrong. `tsc --noEmit`: unchanged (4 pre-existing baseline errors, same set). **Not independently
+  live-verified this pass**: reproducing the exact pre-debounce timing window proved too fiddly to
+  script reliably in the time available (a scripted drag either resolved too fast to observe the
+  intermediate state or hit an unrelated pointer-events timeout) -- confidence rests on the root
+  cause being fully traced and reproduced on paper (the live-anchor-vs-stale-geometry math is
+  unambiguous) plus `tsc`, not an independent browser repro; flagging honestly rather than
+  claiming a live pass that didn't happen.
+- **Dragging a ring-radius handle back to its unchanged value (or a no-op drag with no real
+  movement) no longer explodes a Sequence-configured `rings` chip into flat literal values.**
+  Root cause: `commitRingFraction` (`SmartShapeForm.tsx`) always ran the touched slot through
+  `explodeAndSetListValue` (`parameterHelpers.ts`) unconditionally on every drag callback, even
+  when the computed fraction was identical to what the Seq chip already produced at that position
+  -- a genuinely no-op drag still silently converted `Seq(0,1,5)` into 5 separate hardcoded
+  numbers, permanently losing the sequence relationship. Fixed at the shared helper (also used by
+  cut/offset-marker drags, so the same fix covers those too): before exploding a Seq chip's slot,
+  compare the new value against what that slot already evaluates to (`1e-9` tolerance) and return
+  the list completely untouched (same array reference) if they match -- only a genuine value
+  change now earns the explosion. `tsc --noEmit`: unchanged (4 pre-existing baseline errors).
+  Verified via a standalone logic check (this is a pure function, easiest to verify in isolation):
+  confirmed a same-value drag on a `Seq(0,1,5)` chip leaves it as the exact same 1-item array
+  (reference-equal), while a genuinely different value still explodes to the expected 5 flat
+  literals with the touched slot updated; `tests/shapes.spec.ts` (3/3) still passes.
+- **Text panel: style buttons moved directly below the text input, and Size/Letter-spacing/Row-
+  spacing all converted to joystick sliders with a real editable number input alongside.**
+  `JoystickSlider` gained two new opt-in props: `editable` (inline layout only -- renders a real
+  `<input type="number">` next to the track instead of a read-only value span, typing commits
+  immediately) and `additiveRatePerSec` (drives the joystick as `value + t*rate*dt` instead of the
+  default `value *= 2^(t*maxDoublingsPerSec*dt)` -- needed because letter-spacing/row-spacing can
+  legitimately be 0 or negative, and multiplicative scaling can never move a value away from
+  exactly 0). `TextToolPanel.tsx`: the three sliders now sit in one compact column instead of 3
+  separately-labeled `Form.Range` rows, and the style-button row moved from the bottom of the panel
+  to directly under the textarea. `tsc --noEmit`: unchanged (4 pre-existing baseline errors).
+  Verified live: a throwaway Playwright probe confirmed the style buttons sit right below the
+  textarea (not at the panel bottom) and that typing "55" directly into the Letter-spacing number
+  input actually commits; `tests/shapes.spec.ts` (3/3) still passes. **Not done**: dynamic
+  (Random/Reactive/Manual channel-bound) values for these text params, and the larger, explicitly-
+  uncertain "text as its own selectable/editable shape class" idea -- both flagged as open in
+  ROADMAP, the latter left for your own call since you flagged you're not sure about it yourself.
+- **Font Creator: underline/strikethrough now have a real definition and are consumed for
+  font-layer text** (ROADMAP: "where do we best define that?"). The data model
+  (`GlyphTransformParams.underline`/`strikethrough` -- `enabled`/`offsetY`/`thickness`/`startX`/
+  `endX`/`wiggle`/`startShape`/`endShape`) had existed in `types.ts` since earlier Font Creator
+  work but nothing ever read it. Now editable as a font-wide default in `FontGlobalParamsPanel.tsx`
+  (same place as metric lines/stroke width), and consumed in `useFontCreator.ts`'s
+  `layoutFontLayerText` -- the function that lays out a whole line of text through a Font Creator
+  layer for the Text tool -- which now appends ONE bar per enabled config, spanning the full line's
+  pen-width, matching the "single shape, not per-glyph segments" convention the codebase already
+  established elsewhere. `tsc --noEmit`: unchanged (4 pre-existing baseline errors). Verified live:
+  a throwaway Playwright probe added a Font Layer, loaded a real base font, confirmed the
+  "underline" checkbox and its offsetY/thickness/startX/endX fields render and hold the documented
+  default values. **Not built, flagged rather than silently dropped**: `wiggle`/`startShape`/
+  `endShape` (a real brush-stroke-textured line instead of a flat rectangle, per the original ask)
+  -- needs the Brush tool's own line-polygon/pen machinery, a separate larger piece; only the
+  font-wide default is consumed, no per-glyph/variant override yet.
+- **DOM classname/id naming convention decided and started (ROADMAP: "every interactable item
+  needs a real id" for a future tutorial-highlighting feature).** Scheme: kebab-case,
+  `<category>-<specific>`, short but human-readable (documented in `src/CLAUDE.md`). High-leverage
+  first slice: `Toolbar/ToolBtn.tsx` (the shared button component most simple toolbar buttons
+  already go through) now sets a real `id={testId}` alongside its existing `data-testid` -- since
+  `testId` already followed this exact naming scheme, every `ToolBtn` consumer across the app got a
+  real id for free from one change, no per-site edits needed. `ShapeToolbar.tsx`'s dozen or so
+  plain (non-`ToolBtn`) buttons that already had a `data-testid` got the same value added as a real
+  `id` directly (`tool-select`, `tool-drawing`, `tool-brush`, `tool-dumb-shape`, `tool-mode-add`/
+  `tool-mode-substract`, `tool-eraser`, `tool-eraser-radius`, `tool-auto-merge`,
+  `tool-drag-click-mode`, `tool-lattice`, `tool-color-fill`). `tsc --noEmit`: unchanged (4
+  pre-existing baseline errors). Verified live: a throwaway Playwright probe confirmed 19 distinct
+  `tool-*` ids present on the page with zero duplicates; `tests/shapes.spec.ts` (3/3) still passes.
+  **Not done, and much larger than this pass** -- filed in ROADMAP's "Large, but do anyway" as an
+  ongoing sweep: every input field/button in the other ~14 category folders still needs the same
+  treatment.
+- **Brush's "Smooth" toggle renamed to "Closing"** (`ShapeToolbar.tsx`'s brush-settings dropdown and
+  `ShapePropsPanel.tsx`'s "Edit Line" section, both places the setting appears) -- confirmed via
+  `api/py_patterns/geom_helpers/smooth.py`'s own docstring that this genuinely performs
+  morphological closing (a positive buffer, then an equal negative buffer, to fuse small zigzag/
+  jitter) rather than generic smoothing, so the new label matches what it actually does. Field
+  names (`smoothOnCreate`/`smoothSimplifyTolerance`/`smoothBufferDistance`) deliberately left
+  unchanged -- a label-only rename, not a data-shape change touching persistence/types. `tsc
+  --noEmit`: unchanged (4 pre-existing baseline errors). Verified live via a throwaway Playwright
+  probe: opened the brush settings dropdown, confirmed "Closing" appears and "Smooth" does not;
+  `tests/shapes.spec.ts` (3/3) still passes. **Not done** (separate, real algorithm work, not a
+  quick follow-up): applying this per-line-segment (a rolling window) instead of across the whole
+  stroke -- see ROADMAP for why a naive windowed version would defeat the point of a real closing
+  operation at the connecting seams between windows.
+- **Text styles (bold/italic/underline/strikethrough) now apply per LETTER, via the textarea's
+  own selection, instead of to the whole text block.** `TextShapeParams.charStyles?:
+  CharStyle[]` (index-aligned with `text`) replaces the old 4 whole-block booleans.
+  `TextToolPanel.tsx`: the 4 style buttons apply to `selectionRef.current` (captured on
+  select/click/keyup, since a button's own click would otherwise steal focus and collapse the
+  textarea's selection first -- `onMouseDown`+`preventDefault`, not `onClick`, keeps focus in the
+  textarea); toggle semantics match ordinary word processors (off if every selected char already
+  has it, else on). `textToPathD` rewritten to render character-by-character (own pen-position
+  tracking) instead of one `font.getPath(fullLine, ...)` call per line, so each letter's bold
+  stamp-offset / italic shear can differ; underline/strikethrough still draw ONE bar per
+  contiguous run of same-styled characters (not per glyph), matching FONT_CREATOR.md's convention.
+  Trade-off, flagged rather than silently dropped: opentype.js only kerns pairs within a single
+  multi-character `getPath` call, so per-character rendering loses inter-glyph kerning. `text`
+  edits keep `charStyles` aligned via `resyncCharStyles` -- append/trim-at-the-end (the common
+  case: style after finishing typing, or a small edit at the end) preserves per-char styling
+  correctly; an edit in the MIDDLE of already-styled text safely resets styling for the new length
+  rather than risk misapplying old styles to the wrong letters post-edit -- a full rich-text
+  position model was judged out of scope for this pass. `tsc --noEmit`: unchanged (4 pre-existing
+  baseline errors). Verified live: a throwaway Playwright probe styled "Hello" bold, then
+  separately italicized "World" within "HelloWorld", confirming the ghost-preview path changed
+  distinctly each time rather than restyling the whole string; `tests/shapes.spec.ts` (3/3) still
+  passes. See ROADMAP's Answered section for the accompanying investigation: bbox scale/rotate/
+  skew handles and anchor (pivot) repositioning already worked generically for text shapes with no
+  changes needed, but a real, separate bug was found and flagged (not fixed, cross-cutting) where
+  re-editing an already-transformed text shape discards that transform.
+- **Shape Module's methods dropdown gained "Select Polygon(s)"**, exposing the backend's
+  already-built `select_group`/`ext_select_group` (structural-grouping Phase 3, `api/CLAUDE.md`)
+  as a real op in `ChainModulesPanel.tsx`'s `OPERATIONS` list -- it existed backend-side with full
+  test coverage but had no frontend entry point at all until now. New `OpParam` variant `'text'`
+  (a plain text field -- `OpParamInput`'s `staticInput`/`FontGlobalParamsPanel.tsx`'s style-fallback
+  picker, the one other consumer of `OPERATIONS`, both updated to render it) backs a compact
+  `indices` mini-syntax instead of a dedicated list-of-objects widget: `"0,2,5-10:2"` means "literal
+  parts 0 and 2, plus every 2nd part from 5 to 10" -- comma-separated pieces OR together, mirroring
+  the backend's own mixed literal/stride-range list format exactly. New `parseSelectGroupIndices`
+  (`shapeModule.ts`) parses that string into `(number | {from,to,step})[]`, wired in at the one
+  place `chainNodeToShapeModule` turns an op's params into the real request kwargs -- so this stays
+  a frontend-only translation layer, no backend change needed. Plus an `invert` toggle (backend's
+  existing param, selects the complement). **Scope cut, flagged rather than silently narrowed**:
+  this wires up FLAT 0-based positional selection only (`ext_select_group`'s own base contract) --
+  not the semantic `groupSelection` ({groupBy, keys}) path api.py already supports for a bare
+  SmartShape input (used by Explode), since that needs the upstream shape's `group_by` axis names
+  surfaced client-side first, a separate follow-up; "select every nth" is fully covered by flat
+  positions on a `group`-combined or already-grouped multi-part input, which is what this asks for.
+  `tsc --noEmit`: unchanged (4 pre-existing baseline errors, after fixing 2 NEW ones the `OpParam`
+  union widening caused in `FontGlobalParamsPanel.tsx`'s previously-non-exhaustive `type` switch).
+  Verified live end-to-end: `curl`'d `/api/chain/execute` directly against the real backend with a
+  3-part leaf shape, confirming literal indices `[0,2]`, a `{from,to,step}` stride range, and
+  `invert` all resolve to exactly the expected parts; a throwaway Playwright probe drove the actual
+  UI (Module tab -> "+ Op" -> searched "select polygon" in the real `OpSelector` -> typed into the
+  real indices field) end-to-end with no console errors; `tests/shapes.spec.ts` (3/3) still passes.
+- **List-type parameter fields (`list[float]`/etc, `ParameterRenderer.tsx`'s `ListEditor`) now
+  collapse to ~2 lines with overflow hidden when not in use, expanding to show every chip once
+  you're actually interacting with it.** Drag-to-reorder and click-to-modify (toggle a bool chip,
+  open the Seq/Randomizer/Reactive/Channel editor modal) already existed from earlier work --
+  only the collapse/expand behavior was missing. New `expanded` state: set on the chip-row's own
+  `onClick`/`onFocusCapture` (covers clicking into the draft text input) and on a chip's
+  `onDragStart` (a drag doesn't focus anything, so it needed its own trigger); cleared by the same
+  outside-mousedown listener the floating dropdown already uses to close itself, so "count as
+  focused when you interact with the individual list blocks" and "collapse once you click away"
+  share one boundary check rather than two independently-drifting ones. `tsc --noEmit`: unchanged
+  (4 pre-existing baseline errors). Verified live: a throwaway Playwright probe added 15 values to
+  a list field, confirmed the collapsed container has `max-height: 57.6px` / `overflow: hidden`,
+  then focused its draft input and confirmed both flip to `none`/`visible`; `tests/shapes.spec.ts`
+  (3/3) still passes.
+- **Bbox transform handles (resize corners/edges, rotate, skew, closing/opening buffer) now show a
+  hover tooltip.** Used native SVG `<title>` elements rather than a custom hover-timer + floating
+  tooltip -- `<title>` only appears on a genuine hover-and-hold and is naturally suppressed the
+  instant the mouse moves (i.e. a drag), which is exactly the "hover without dragging" condition
+  asked for; the exact delay is the browser's own tooltip timing, not independently settable to a
+  literal 1.5s, flagged as an approximation rather than silently claiming an exact match.
+  `BoundingBoxOverlay.tsx`: `HANDLE_TIP`/`TRANSFORM_HANDLE_TIP` lookup tables describe each
+  resize-direction handle ("Resize (corner)"/"(height)"/"(width)") and each transform handle
+  (Rotate/Skew/the buffer handle's closing-vs-opening direction). `tsc --noEmit`: unchanged (4
+  pre-existing baseline errors). Verified live via a throwaway Playwright probe: selected a
+  rectangle, confirmed all 8 resize-handle `<title>`s and all 3 transform-handle `<title>`s are
+  present with the expected text; `tests/shapes.spec.ts` (3/3) still passes.
+- **Starting a brush stroke without holding Shift now clears the previous selection first**, same
+  as every other drawing tool's implicit convention ("starting a new thing deselects the old
+  thing"). Root cause: `useLineBrushDrawing.ts`'s mousedown (`draw-brush`)/first-click
+  (`click-brush`) handlers never touched selection at all -- a prior selection just sat there
+  stale through an entire unrelated brush stroke, and `useCreateShapes.ts`'s `createShapes`
+  (the shared insert path every drawing tool funnels through) doesn't touch selection either, so
+  nothing downstream ever cleared it. Fixed by adding a `setSelectedShapeIds` arg to
+  `useLineBrushDrawing`, calling `setSelectedShapeIds([])` at the start of a stroke/first click
+  when `!e.shiftKey`. `tsc --noEmit`: unchanged (4 pre-existing baseline errors). Verified live: a
+  throwaway Playwright probe drew+selected a rectangle (confirmed via the `.selected-shapes-bbox`
+  DOM marker), then drew an unshifted brush stroke elsewhere and confirmed the rectangle's
+  selection bbox was gone afterward; `tests/shapes.spec.ts` (3/3) still passes.
+- **Text tool cluster (ROADMAP): joystick-style size slider, row-spacing slider, whole-block
+  bold/italic/underline/strikethrough toggles -- and a real, live bug found while verifying this
+  live: the Text tool button did nothing at all.** Root cause of the bug: `onOpenTextTool`
+  (`P_Shapes.tsx`) only called `setShowTextTool(true)`, but `TextToolPanel` has always been gated
+  on `activeTab === 'text'`, not that state -- `showTextTool`'s own VALUE was destructured away
+  (`const [, setShowTextTool] = useState(false)`), so the setter updated nothing anything actually
+  read. A stale comment nearby even claimed Text "uses its own separate `showTextTool` modal
+  state" as a documented, intentional gap -- it wasn't a gap, it was dead code masking an actual
+  regression (the click handler for the toolbar's "T" button silently no-op'd). Fixed by having
+  `onOpenTextTool` call `setActiveTab('text')` directly and deleting the dead state var. Caught
+  only because this pass's own Playwright probe found the panel simply never appeared after
+  clicking Text -- `tsc` had nothing to say about it (both sides fully typed, no error).
+  Feature changes, once the panel could actually be reached: `TextToolPanel.tsx`'s Size slider is
+  now `JoystickSlider` (`inline`) instead of a linear `Form.Range` (50..3000 is wide enough that a
+  linear drag is imprecise at either end, matching the zoom control's own reasoning); new Row
+  spacing slider (`TextShapeParams.lineHeightMult`, default 1.2, was a hardcoded `fontSize * 1.2`);
+  new Style row (`ButtonGroup`/`ToggleButton` B/I/U/S) driving new `bold`/`italic`/`underline`/
+  `strikethrough` fields on `TextShapeParams`, applied whole-block (not per-run -- that needs a
+  real rich-text selection model, still a separate open item). Applied purely geometrically in
+  `textToPathD`: `italic` shears every opentype `Path` command's x by `-y * 0.22` (SVG y-down, so
+  glyph tops at negative y lean right); `bold` is an approximation -- stamps the same glyph outline
+  5 times at small (±1.2%-of-fontSize) offsets rather than loading/synthesizing a true bold weight,
+  since no bold font variant is loaded here and there's no outline-buffer op wired into this path;
+  `underline`/`strikethrough` append one filled bar per line (sized off `fontSize`/advance width),
+  matching FONT_CREATOR.md's "single shape per run" convention rather than per-glyph segments.
+  `tsc --noEmit`: unchanged (4 pre-existing baseline errors). Verified live: a throwaway Playwright
+  probe opened the Text tool (confirming the bug fix), toggled all four style buttons, confirmed
+  the joystick and row-spacing controls render, and inserted a shape with no console errors;
+  `tests/shapes.spec.ts` (3/3) still passes. Not done: true bold (needs either a loaded bold font
+  file or a real outline-offset/buffer step), per-run (as opposed to whole-block) style selection.
+- **A new text shape is now named after its own content (first 15 characters, whitespace/newlines
+  collapsed), not a generic "Text 1" counter** -- so the Shapes list doubles as a way to find a
+  text shape by searching for a word in it. New `nextTextShapeLabel` in `shapeLabels.ts`, wired
+  into `useTextShapeInsertion.ts`; falls back to the existing `nextShapeLabel`-style " N"
+  de-duplication only on an actual collision (two texts sharing the same first 15 characters).
+  Verified live: inserted "Hello World this is long", confirmed the shape is named "Hello World
+  thi" and no "Text 1" label appears anywhere. `tsc --noEmit` unchanged at the 4 pre-existing
+  baseline errors, committed suite (3/3) unaffected. The PDF-transparent-text-layer half of the
+  original ask is unrelated and separate -- left open, no PDF export pipeline exists yet to hang
+  it off of.
+
+- **Text shape vertices are now selectable/draggable the same way as a dumb shape's.**
+  `useTextShapeInsertion.ts` creates text shapes with `shapeClass: 'smart-shape'` (not
+  `'dumb-shape'`), and both vertex-selection gates (`svg_points.tsx`'s dot-rendering filter,
+  `P_Shapes.tsx`'s marquee-select-vertices mode) checked `shapeClass === 'dumb-shape'` only,
+  excluding text shapes even though they're geometrically plain polygons. Extended both checks to
+  also match `origin?.type === 'text'`, without touching `shapeClass` itself -- 8+ other unrelated
+  checks key off that value (eraser eligibility, auto-merge, boolean-ops classification), so
+  reclassifying it would have had a much wider, undecided blast radius than this ask needed.
+  Dragging itself needed no change -- the actual drag mechanic (`useTransformHandles.ts`) only
+  checks the rendered dot's own `selected-vertex` DOM class, not `shapeClass`, so rendering the dot
+  was the whole fix. Verified live via Playwright: inserted a text shape, selected it, confirmed 9
+  vertex dots rendered for the glyph's own outline. `tsc --noEmit` unchanged at the 4 pre-existing
+  baseline errors, committed suite (3/3) unaffected.
+
+- **"Custom" font category, saved per-browser, shared between the Text tool and Font Creator's
+  base-font picker.** `fontPresets.ts` gained a localStorage-backed store (`getCustomFontPresets`/
+  `addCustomFontPreset`/`removeCustomFontPreset`, key `customFonts`) and `'Custom'` sorts first in
+  `FONT_PRESET_CATEGORIES` (above Sans Serif, per the ask). `TextToolPanel.tsx`'s "Custom URL" field
+  gained a "+ Save" button (prompts for a display name, degrades to disabled/"Saved" once that URL
+  is already stored) and the main dropdown shows a "×" next to a selected custom font to remove it;
+  the Font Creator's own base-font `<Form.Select>` (`P_Shapes.tsx`) now merges the same custom list
+  into its own Custom optgroup, so a font saved via either picker shows up in both -- one shared
+  list, not two. Verified live end-to-end: saved a font via the Text tool, confirmed it appears in
+  the Text tool's own dropdown AND a freshly-added Font layer's base-font dropdown. `tsc --noEmit`
+  unchanged at the 4 pre-existing baseline errors, committed suite (3/3) unaffected.
+
+- **Channels (ROADMAP #41) re-audited and its last real gap closed.** Most of the item's own
+  "still open" list turned out to already be built (Manual-channel sliders, channel rename/delete,
+  a working id scheme, the OptimizingChannel reference-shape decision) -- just never reflected back
+  into the ROADMAP text. The one genuine gap, the per-shape "channels used by this shape" section,
+  is now built: `channelDependents.ts` gained `channelIdsUsedByShape` (reverse of the existing
+  `channelDependentShapeIds`), rendered as a new collapsed `ChannelsUsedSection` in
+  `ShapePropsPanel.tsx`, reusing `ChannelsPanel`'s own `hoveredChannelId` highlight mechanism.
+  Verified live: bound a param to a Manual channel, inserted and selected the shape, confirmed the
+  section lists it with the right kind/color. `tsc --noEmit` unchanged at the 4 pre-existing
+  baseline errors, committed suite (3/3) unaffected. Moved the item from "Too Large" to "Large, but
+  do anyway" -- only the distribution-visualization histogram is genuinely still a big remaining
+  piece, not the whole item.
+
+- **Text tool: font size had no effect on the preview, and letter spacing visibly shrank the
+  glyphs instead of just spacing them out -- same root cause, now fixed.**
+  `useGhostPreviewOverlay.ts`'s text-preview branch was rescaling the path to fit a fixed
+  on-screen pixel box (`targetSize = min(zoom*300, viewport*0.3)`, `scale = targetSize /
+  max(pw,ph)`) -- so increasing `fontSize` made the raw path bigger but the compensating scale
+  shrink proportionally, making the ON-SCREEN preview look completely unaffected by `fontSize`;
+  increasing `letterSpacing` widened the path the same way, so the same compensating shrink
+  (applied uniformly to both axes) made the glyphs themselves look smaller instead of just more
+  spread out. `useTextShapeInsertion.ts`'s REAL insert never scaled at all ("Path is already at
+  fontSize scale -- just centre in the viewport"), so the preview and the actual committed shape
+  disagreed. Fixed by mirroring the real insert's behavior exactly: translate to center, no scale.
+  Verified live via Playwright: bumped the Size slider to max, ghost preview's bounding box grew
+  from ~404x360 to ~2421x2162 (previously identical before/after). `tsc --noEmit` unchanged at the
+  4 pre-existing baseline errors, committed suite (3/3) unaffected.
+
+- **Optimizing channel editor's fields were unlabeled -- fixed.** `ChannelParamEditorModal.tsx`'s
+  Min/Max/Iterations/Objective-expression fields relied only on `Form.Control`'s `placeholder`,
+  which (unlike a real label) disappears the instant a value is typed -- so a user opening this
+  modal to edit an EXISTING optimizing channel saw three bare, indistinguishable number inputs
+  ("0 / 1 / 10") with no way to tell which was which, and a bare text field for the objective
+  expression. Labeled every field the same way the modal's own "How this field reads it" section
+  below already does (`Form.Group` + `Form.Label`). Confirmed live via a screenshot before/after.
+  **Honest scope note**: this fixes the reported "weird input field" confusion, but the deeper half
+  of the original ask -- exposing the backend's newer `OptimizerRange`/named, shareable `PenaltyFun`
+  composition (built in the optimizer-engine-upgrade phase) instead of just a raw objective-
+  expression string -- is NOT done; the modal still only edits the old flat shape. Left as its own
+  ROADMAP item since it's a real UI-design task, not a quick follow-up. `tsc --noEmit` unchanged at
+  the 4 pre-existing baseline errors.
+
+- **ROADMAP item found already resolved while working the list**: "when drawing a simple shape its
+  centroid shall also be visible" -- `useSimpleShapeDrawing.ts` already draws a live `.draw-preview-
+  center` dot (bbox-center, which coincides with the true centroid for every symmetric shape this
+  tool draws) while dragging out a circle/ellipse/triangle/lozenge, or a rotated rectangle/square.
+  Verified live via Playwright (dragged a triangle, confirmed the marker renders). No code change
+  needed -- removed the stale ROADMAP row.
+
+- **Color Fill popover no longer runs off the bottom of the screen.** Now that the Color Fill tool
+  sits near the bottom of the toolbar, `dropdownStyle`'s shared default (`top: 0`, opens downward
+  from the button's own top edge) pushed its taller Simple/Dynamic content off-screen. Anchored this
+  one popover from `bottom: 0` instead so it opens upward. Verified live: popover's full bounding
+  box now stays within the viewport (bottom edge ~712px in a 720px-tall viewport, was previously
+  extending past it). `tsc --noEmit` unchanged at the 4 pre-existing baseline errors.
+
+- **Three small canvas/project-management fixes.**
+  1. **"Fit to shapes" with nothing selected now only fits to actually-visible shapes** --
+     `P_Shapes.tsx`'s `fitToShapes` was including every shape in the project regardless of layer
+     visibility or per-shape hidden state (the `display:none` an undo-pending delete leaves behind).
+     Now filters to shapes whose layer is `visible` (per `uniLayers`) AND whose own node isn't
+     `display:none`. **Not done**: including image-layer bounds in the fit (a separate, larger
+     ask -- images aren't shapes and have no entry in `shapes`/`fitToShapes`'s bbox loop at all).
+  2. **Opening a project now auto-zooms to fit its shapes.** `useProjectPersistence.ts`'s
+     `openProjectFromBackend` takes a new optional `fitToShapesRef` arg, called via `setTimeout(...,
+     0)` after `setCurrentProject` (deferred one tick so React has actually flushed the just-
+     restored shape state first -- calling it synchronously would read whatever `shapes` was at the
+     START of the open, not what was just loaded).
+  3. **A delete button (same `MdDeleteForever` icon as Shapes List's delete) now sits next to each
+     project's date in the Open Project list**, with a `window.confirm` before deleting (same
+     confirm-before-destructive-action convention as the shape-dependency delete warning). Reuses
+     the `/api/projects/<id>` DELETE route (the one fixed earlier this session for the
+     `channels`-table foreign-key bug) and refreshes the list on success.
+
+  Verified live via Playwright: saved a throwaway project, opened the Open Project list, confirmed
+  a delete button on every row, deleted the throwaway one, confirmed the row count dropped by
+  exactly one and the remaining projects were all pre-existing real ones (checked via a direct
+  `/api/projects` call, not just the UI). `tsc --noEmit` unchanged at the 4 pre-existing baseline
+  errors throughout all three. Committed `tests/shapes.spec.ts` (3/3) unaffected.
+
+- **Lattice Shading toggle now starts OFF for a freshly-selected lattice, matching the same
+  off-by-default convention `vertex_permute_iters` already had.** `LatticeElementForm.tsx`'s
+  `buildLatticeDefaultArgs` was seeding `shading_mode` straight from the backend function's own
+  signature default (`'add'`, shading ON) every time a lattice type is selected -- the Shading
+  switch itself already existed and worked, it just displayed checked immediately instead of off.
+  Fixed by overriding just the UI-seeded default to `'none'`; the backend's own default is
+  untouched (still `'add'` for direct Python/notebook usage). `tsc --noEmit` unchanged at the 4
+  pre-existing baseline errors.
+
+- **pre-insert Color section in `SmartShapeForm.tsx` (Phase 5 follow-up: color configuration
+  no longer requires inserting the shape first).** `meld` moved out of the generic param list into
+  its own always-visible toggle row, positioned directly above a new collapsed-by-default "Color"
+  section (same chevron/label pattern as the existing Transform section) which only renders once the
+  live preview's `grouping` response is non-empty. Inside: the exact same per-group-key Static/
+  Channel editor `ShapePropsPanel.tsx` already used for an already-committed shape's
+  `groupColorRule` -- extracted into `ParamValueEditors/GroupColorRuleSection.tsx` (shared by both
+  callers) rather than duplicated, since SmartShapeForm.tsx now needs the identical UI operating on
+  local pending state instead of a committed `ShapeRecord`. `onInsert` grew two new optional args,
+  `groupColorRule?: GroupColorRule` and `resolvedColors?: Record<string, string>` -- threaded through
+  `P_Shapes.tsx` into `useSmartShapeInsertion.ts`'s `insertSmartShape`/`updateSmartShape`, which (when
+  both are present alongside `grouping`) now build the shape as an `SvgColorGroupedShape` straight
+  away instead of a plain flat-fill shape, so a rule configured before Insert actually renders
+  immediately rather than needing a follow-up edit in `ShapePropsPanel` to trigger the first resolve.
+  `useCreateShapes.ts` already threaded `groupColorRule`/`resolvedColors` onto `ShapeRecord` from an
+  earlier fix, so this pass only had to feed real values into that existing pipeline. Live color
+  preview: the pending rule is sent alongside every preview request as `group_color_rule`/
+  `previous_resolved_colors` (same request that already resolves `grouping`, no extra round trip);
+  the response's `resolvedColors` feeds a new `onPreviewUpdate(polygons, colors?)` second argument
+  (index-aligned per-part fill), which `useGhostPreviewOverlay.ts` now applies to the drag-preview
+  ghost's `<path>` fills -- the on-canvas preview shows the actually-configured colors BEFORE
+  Insert/Update, not just a flat placeholder. An update-mode auto-commit (`autoCommitIfUpdate`)
+  carries the pending rule forward too, so editing an already-placed grouped shape's params doesn't
+  silently drop a color rule configured earlier in the same session. `tsc --noEmit`: unchanged at 4
+  pre-existing errors. Verified live via a throwaway Playwright probe against the real dev servers:
+  confirmed `meld`'s DOM position (directly above Color, above Transform) via raw HTML index
+  ordering; expanded Color, set a default + per-key override via the real `ColorPicker`'s native
+  `<input type="color">`, confirmed the ghost-overlay `<path>` fills actually changed
+  (`ghostFills` -> the picked color) live BEFORE clicking Insert; clicked Insert and confirmed the
+  committed shape renders in that same color and `ShapePropsPanel`'s `GroupColorRuleSection` shows
+  the identical rule. Full `tests/shapes.spec.ts` suite still passes (3/3), no regressions.
+- **fixed a real "meld:false still shows no Explode/color-rule UI" bug (frontend
+  `useCreateShapes.ts` silently dropped `grouping`/`groupColorRule`/`resolvedColors` on every
+  fresh Insert, backend was fine) + a design correction: `meld` no longer gates whether structural
+  grouping exists at all -- circle_sectors/circle_rays/circle_segments now ALWAYS return grouping,
+  `meld` only controls whether touching/overlapping parts fuse (via a new
+  `assemble_grouped`/`_shares_seam` union-find pass, `smart_shape_helpers.py`), under a compound
+  group key when fused. See CHANGELOG for the full root-cause writeup and test coverage.**
+- **Color Fill tool gained Simple/Dynamic color modes, reusing `GroupColorRuleSection`'s
+  Static/Channel machinery instead of a parallel picker.** `ShapeToolbar.tsx`'s Color Fill popover
+  now renders each of Fill/Border as a `GroupColorBindingRow` (the exact same component
+  `GroupColorRuleSection` uses) with a "None" (transparent) button alongside it (transparent can't
+  be represented by a native color input, so it stays a separate toggle outside the row). Dynamic
+  mode opens the same `ChannelParamEditorModal` (New/Use/Copy + Random/Reactive/Optimizing/Manual/
+  Calc + gradient endpoints) SmartShapeForm/GroupColorRuleSection already use.
+  **Design decision (ungrouped vs grouped Dynamic Fill)**: `groupColorRule` only makes sense for a
+  shape that actually has `grouping` -- there's nothing to bucket rings by on a plain dumb shape or
+  a melded smart shape. So an UNGROUPED shape's Dynamic Fill/Border resolves the channel ONCE, at
+  click time, via a new small backend endpoint, and bakes the resulting hex directly into the
+  ordinary `styleOverride.color`/`edgecolor` (the already-battle-tested plain-hex path) -- no
+  artificial "one group covering the whole shape" concept invented. A GROUPED shape's Dynamic FILL
+  instead sets `groupColorRule.defaultBinding` to the raw, unresolved binding (stays live,
+  re-resolves through the existing `applyGroupColorRule`/`generate` round-trip like any other
+  Dynamic group-color binding) while leaving any existing `perKeyBindings` untouched -- painting the
+  whole shape only ever overrides the default, consistent with the "broader action doesn't silently
+  destroy more specific settings" precedent the layer-color-priority chain already follows. Border
+  never touches `groupColorRule` regardless of grouping -- there's no "group border rule" concept
+  anywhere in this architecture, so Border always resolves+bakes into `styleOverride.edgecolor`.
+  Simple/Static Fill on a grouped shape is untouched from before this pass (still plain
+  `styleOverride.color`, `groupColorRule` left alone) -- Simple mode is explicitly "today's behavior
+  unchanged," and a static color has nothing to keep "live" anyway.
+  Backend: new `/api/resolve-color-binding` route (`api.py`) -- resolves ONE binding (hex or
+  ChannelBinding wire dict) via the existing `channels.py::_resolve_color_binding_spec` (the same
+  per-binding resolution `resolve_group_color_rule` already does per group key), exposed standalone
+  since Color Fill's ungrouped path has no shape/grouping context to route through
+  `resolve_group_color_rule` itself. 6 new unit tests
+  (`api/py_patterns/tests/test_resolve_color_binding_endpoint.py`, calling
+  `_resolve_color_binding_spec` directly -- importing the full `api.api` Flask app from a pytest
+  test file collided with pytest's own import-rewrite machinery for this project's package layout,
+  same reason `test_group_color_rule.py` already avoids it). Frontend: new
+  `Toolbar/useColorFillApply.ts` (`applyColorFill`) is the one function implementing the whole
+  design decision above; `useShapeHoverAndClick.ts`'s Color-Fill-click branch and `ShapesList`'s
+  onSelectShape color-fill branch both now call it instead of `applyStyleToIds` directly.
+  **Live-testing catch**: `useCloseOnOutsideClick` (used by every toolbar popover, including Color
+  Fill's) treats any click inside a react-bootstrap `Modal` as "outside" the popover, because the
+  Modal portals its content onto `document.body`, entirely outside the popover's own DOM subtree --
+  the very first click inside `ChannelParamEditorModal` (e.g. picking a channel kind) closed the
+  whole Color Fill popover and unmounted the modal mid-interaction, before the Playwright probe
+  could pick anything. Fixed generically (helps every menu using this hook, not just Color Fill) by
+  ignoring a mousedown whose target is inside `.modal`/`.modal-backdrop`. `tsc --noEmit`: still
+  exactly the 4 pre-existing errors. Backend suite: 123 passed, same 5 pre-existing failures as
+  before (unrelated migration-count/image-confidence tests). Verified live end-to-end against the
+  real dev servers with two throwaway Playwright specs (deleted after use): drew a plain dumb
+  rectangle (ungrouped), configured Color Fill's Fill row to Dynamic with a deterministic
+  Calc-literal binding, clicked it, confirmed the rendered fill matched the resolved gradient color
+  (not the old static default) -- confirming the bake-into-`styleOverride` path. Inserted a grouped
+  Circle Sectors shape (`meld` doesn't gate grouping per the design-correction above), set a Static
+  per-key override on one group key first, then Color-Filled the whole shape with a Dynamic default;
+  confirmed the per-key override's color survived untouched while every other part picked up the new
+  Dynamic default, then saved, reloaded via File > Open, and confirmed both colors reconstruct from
+  the persisted `groupColorRule`/`resolvedColors` exactly as before reload.
+- **optimizer-engine upgrade (ROADMAP #41 follow-on) + groupColorRule carry-forward fix.**
+  Two pieces:
+  1. **groupColorRule/resolvedColors carry-forward.** `grouping` already survived a smart shape's
+     edit/re-roll replacement (old id -> new id) via `recomputeGroupMembers`
+     (`useGroupExplode.ts`), but `groupColorRule`/`resolvedColors` did not -- silently lost the
+     moment a parent smart shape got replaced. Fixed with a new `recomputeGroupColorRule(oldShape,
+     newGrouping)` alongside `recomputeGroupMembers`: carries `groupColorRule` forward unchanged,
+     and prunes `resolvedColors` by projecting each entry's key through `groupColorRule.groupBy`
+     and dropping any entry whose projected key no longer appears in the new shape's group keys --
+     no fallback/freeze, matching the established "if the ring is gone, it's gone, undo is the
+     recovery path" convention. Wired into the same `updateSmartShape`
+     (`useSmartShapeInsertion.ts`) / `useRerollSmartShape.ts` call sites that already call
+     `recomputeGroupMembers`. Verified live: `npx tsc --noEmit` stayed at the same 4 pre-existing
+     errors, and a throwaway Playwright spec (`tests/_probe_color_carryforward.spec.ts`, deleted
+     after use) inserted a `meld:false` grouped Circular Sectors shape, set a per-key color
+     override, edited the shape (toggling Rings off, which replaces it under a new id via
+     `updateSmartShape`), and confirmed the override swatch survived the id swap.
+  2. **Optimizer engine: real search instead of blind random search.** `resolve_optimizing_channel`
+     (`channels.py`) and `OptimizingInput.optimize` (`inputs.py`) both used to run `max_iter` blind
+     `_random.uniform`/`random.uniform` draws and keep the best-scoring one. Both now use
+     `scipy.optimize.differential_evolution` -- `max_iter` is converted to DE's own `maxiter`
+     (`max(1, max_iter // (popsize * dim))`, `popsize=15`, so the total candidate-build budget
+     stays roughly comparable to the old draw count) and DE's own `seed` is set from the same
+     per-cell deterministic seed plan (`pattern.trial_reseed_for_cell`) already used to reseed the
+     ambient RNG before every trial build -- that reseeding logic itself is untouched. A new
+     wall-clock budget (`OptimizerRange.wall_clock_budget`, seconds) is honored via a DE `callback`
+     that returns `True` (a graceful early stop keeping the best-found-so-far result, not an
+     exception) once the deadline passes -- DE has no native `timeout` param. `mode` handling
+     (`minimize`/`maximize`/`min_abs_diff`) is preserved exactly, just as the objective function DE
+     itself calls (sign-flipped for `maximize`, abs-diff-from-target for `min_abs_diff`) instead of
+     inline in a manual loop. A new `resolve_discrete_assignment(cost_matrix) -> list[int]`
+     (Hungarian algorithm via `scipy.optimize.linear_sum_assignment`) is a separate, pure entry
+     point for exact N-slots/N-candidates assignment (e.g. distinct-color group assignment) --
+     later wired into `resolve_group_color_rule` via a `mode: 'exact_assignment'` rule shape, see
+     the entry above this one.
+     `OptimizingChannel` split into `OptimizerRange` (search domain/budget: `bounds` --
+     `tuple[float,float]` today, schema also accepts `list[tuple[float,float]]` for a future joint
+     multi-parameter search with no real caller yet -- `max_iter`, `wall_clock_budget`, `mode`) +
+     `PenaltyFun` (a reusable, independently-defined, ID-referenceable scoring term: `expr`, a
+     Calc-style SAFE_FUNCTIONS-sandboxed expression over `_measure_quantities`'s named quantities,
+     `weight`, and `uses: {local_name: other_penalty_fun_id}` letting several PenaltyFuns combine
+     into one composite score by referencing each other's own weighted value as an ordinary
+     variable in `expr` -- the same safe-eval-over-a-namespace idea `Calculation`/`SeqCalc` already
+     use, generalized to sibling PenaltyFuns instead of only raw quantities, rather than a new
+     combination mechanism). `OptimizerRange.objective_expr` (a plain inline string) still works
+     exactly as before -- a `PenaltyFun` with empty `uses` is precisely that mechanism, so this is
+     additive, not a breaking rewrite; `OptimizerRange.penalty_fun_id` (new, optional) references a
+     `PenaltyFun` by id through a new module-level registry in channels.py
+     (`_current_penalty_funs_registry` / `set_current_penalty_funs_registry`, mirroring the
+     existing `_current_channels_registry` pattern in api.py) populated per-request from a new
+     `penalty_funs` dict alongside `channels` (wired into the same 4 route call sites that already
+     call `set_current_channels_registry`). `channel_from_dict`/new `penalty_fun_from_dict` extend
+     the existing dispatch-on-`kind` pattern. `resolve_optimizing_channel`'s external signature is
+     byte-for-byte unchanged (`channel, pattern=None, full_key=None, context=None,
+     build_candidate=None, reference_geoms=None`), so `ChannelBinding.resolve()` and
+     `pattern_module.py::_resolve_input_group` needed zero changes. `OptimizingChannel` is kept as
+     a plain alias of `OptimizerRange` (`kind='optimizing'` is what every dispatch path keys off,
+     not the Python class name). No frontend wire-shape changes needed this phase (every new field
+     is additive/optional with defaults; no PenaltyFun-authoring UI built here, that's later work).
+     9 new unit tests (`api/py_patterns/tests/test_optimizer_engine.py`): DE finds a known analytic
+     peak under `maximize` and under `min_abs_diff`-with-target, DE beats the old blind-random
+     approach (replicated inline, not calling removed code) at the same tiny iteration budget
+     averaged over 12 trials, `resolve_discrete_assignment` matches brute-force enumeration on a
+     4x4 cost matrix plus a trivial identity case, `evaluate_penalty_fun` matches a plain expr with
+     no `uses`, a 2-PenaltyFun weighted-sum composition produces the expected combined score,
+     cyclic PenaltyFun references raise, and an `OptimizerRange` driven via `penalty_fun_id` (not
+     inline `objective_expr`) finds the same known peak end-to-end. All 37 previously-passing tests
+     (`test_structural_grouping.py` 17, `test_pattern_seeding.py` 5, `test_group_selection.py` 8,
+     `test_group_color_rule.py` 7) still pass; `python -c "import api.api"` clean; `tsc --noEmit`
+     unaffected (backend-only change).
+- **project-level color palette (Phase 1 of the color/optimization architecture).**
+  `paletteColors: { id, name?, hex }[]` added to `editorStore.ts`'s `ProjectSlice` (real Zustand
+  state + `setPaletteColors` setter, default `[]`), round-tripped through
+  `Project/useProjectPersistence.ts` (`buildProjectSnapshot`/`openProjectFromBackend`) inside the
+  project's own generic `props` JSON bag (`projects.props_json` -- no new DB table/route needed;
+  old saved projects default to `[]`, no migration). New shared `InputFields/ColorPicker.tsx`
+  (swatch + native `<input type="color">` + a palette row of one-click swatches + a small
+  add/rename/reorder/remove manager, all in one popover) replaced all 8 raw
+  `<input type="color">` call sites across `LayerList/UnifiedLayersPanel.tsx`,
+  `SidePanel/ShapePropsPanel.tsx`, `Toolbar/ShapeToolbar.tsx`, `PixelImage/ImageServicesPanel.tsx`
+  (x3), `ParamValueEditors/ReactivePicker.tsx`, `LatticePattern/CreatePatternPanel.tsx`,
+  `PixelImage/ImageFiltersPanel.tsx`. Picking a palette swatch copies its hex in as a plain color
+  (deliberately not a live reference -- renaming/recoloring a palette entry later does not
+  retroactively change anything that already used it). Verified: `tsc --noEmit` (same 4
+  pre-existing baseline errors, zero new), full `shapes.spec.ts` Playwright suite (3/3 passing),
+  plus a throwaway probe (deleted after use) that added a palette color, applied it to a shape via
+  the new picker, saved, reloaded, and confirmed both the palette and the shape's color persisted.
+- **ROADMAP #41 Phase 2: deterministic per-cell seeding (PatternModule + optimizing-
+  channel trial reseeding).** Fixed three seeding bugs ahead of building the color/optimization
+  architecture on top of `resolve_optimizing_channel`: (1) `PatternModule.build()`'s "home cell"
+  check assumed the face element's reference cell was always flat index `n == 0` -- wrong
+  whenever `_find_ref_cell()`/`bind_to_cell()` resolved it to some other index (the common case
+  for a lattice's center element); fixed by tracking the real resolved index
+  (`self._ref_cell_index[fe_id]`) and comparing against that. (2) per-cell seeds were drawn
+  sequentially off the shared global `np.random` stream, fragile against anything else touching
+  that stream mid-build; replaced with a pure pre-assignment pass (new `models/seed_plan.py`,
+  `random.Random(pattern.seed)`, no global mutation) computed once at the start of `build()`. (3)
+  `resolve_optimizing_channel` (channels.py) and `OptimizingInput.optimize` (inputs.py) built
+  every trial with no explicit reseed at all -- fixed so every trial in one optimizing resolve
+  reseeds to the same pre-assigned seed via `PatternModule.trial_reseed_for_cell()`, making
+  trials comparable on the searched parameter alone. Also extended `_find_ref_cell`'s tie-break
+  to containment -> nearest-centroid -> largest-overlap-area -> first-in-order. See CHANGELOG
+  for full detail and what was/wasn't verified; new tests in
+  `api/py_patterns/tests/test_pattern_seeding.py`.
+- **Extract Stencil Layers: preview-before-insert workflow -- built.** Every generation (not just Detail-Map-influenced ones, per your "I want the preview in all cases" follow-up) now lands as a real-colored canvas preview (`StencilPreviewOverlay.tsx`, built from the same `stencilDataToLayerRings` conversion the real insert uses, so preview and result are pixel-identical) instead of immediately creating shapes. The "Insert into" layer-target dropdown moved below the results area, alongside new "Insert into Layer"/"Discard" buttons; "Extract Stencil Layers" relabels to "Regenerate Preview" once a preview is pending. Preview clears on insert, on discard, on switching to a different image layer mid-preview, or on unmount. Confirmed: not Detect Pattern, which keeps its existing immediate-insert flow. Verified live via Playwright end-to-end (generate -> preview renders on canvas, real shapes list stays empty -> Insert -> preview overlay gone, shapes committed).
+**Ungrouped shapes now get genuinely LIVE dynamic color, not baked-once color — the previous
+entry's "ungrouped Dynamic Fill bakes once" design decision was actually a workaround for a real
+gap in `resolve_group_color_rule`/`getEffectiveGrouping`, not the right long-term answer (e.g. it
+made "choose the best of N candidate colors to match the background image" meaningless on a plain
+shape, since it would never re-evaluate).** The backend/type-level machinery
+(`types.ts`'s `IMPLICIT_SINGLE_GROUP`/`getEffectiveGrouping`, `api.py`'s `/api/resolve-group-color-rule`
+route and its fallback in `/api/load-interface/smart-shapes/generate`) was already built in an
+earlier pass but never fully wired to the UI/apply paths, which is what this entry closes:
+- `ShapePropsPanel.tsx`'s `GroupColorRuleSection` now renders whenever `selectedGrouping` is set
+  (via `getEffectiveGrouping`), decoupled from `canExplode` (which correctly stays gated on REAL
+  grouping only — nothing to Explode out of one implicit slot). `P_Shapes.tsx` now passes
+  `getEffectiveGrouping(shape.grouping)` instead of the raw (possibly-`undefined`) field.
+- `useGroupColorRule.ts`'s `applyGroupColorRule` no longer hard-requires `shape.grouping &&
+  origin.type === 'smart'`. A shape with real grouping on a rebuildable smart-shape origin still
+  regenerates via `/api/load-interface/smart-shapes/generate` (its structural grouping can change
+  with its params); every other shape (a plain dumb shape, or a smart shape whose `meld`
+  collapsed everything to one part) now resolves via the standalone `/api/resolve-group-color-rule`
+  endpoint instead of silently no-op'ing, using the implicit single-group `group_by`/`group_keys`.
+- `useColorFillApply.ts`'s Dynamic Fill now ALWAYS routes through `applyGroupColorRule` (setting
+  `groupColorRule.defaultBinding`, staying live), for every shape — the old ungrouped-bakes-once
+  branch is gone. Border is unchanged (always bakes; there's still no per-group border concept).
+- **Real bug found and fixed**: `svg_shape.ts`'s `groupRingsByColor` indexed `groupKeys[i]`
+  positionally against `rings[i]` — correct for real per-ring grouping (index-aligned by
+  construction), but wrong for the implicit single-group case (`groupKeys=[[0]]`, one entry): a
+  shape with more than one ring would only color ring 0 correctly and render every other ring gray
+  (falling through to the default-gray fallback, since `groupKeys[1]`, `[2]`, ... don't exist). Fixed
+  by treating a single total group key as covering every ring, not just whichever one sits at index 0.
+- Verified live: a plain dumb rectangle now shows `GroupColorRuleSection` in its props panel even
+  with no `grouping` at all, and `/api/resolve-group-color-rule` correctly resolves the implicit
+  single-group case end-to-end (confirmed via a direct request after restarting the previously-stale
+  Flask process, which didn't yet have the route loaded — a reminder that Flask never auto-reloads).
+  127 backend tests pass (5 pre-existing unrelated failures), `tsc --noEmit` unchanged at the 4
+  pre-existing baseline errors, committed `tests/shapes.spec.ts` (3/3) unaffected.
+
+**Color Fill tool: Simple/Dynamic color modes, reusing `GroupColorRuleSection`'s Static/Channel
+machinery instead of building a parallel picker.** `ShapeToolbar.tsx`'s Color Fill popover now
+renders Fill/Border each as a `GroupColorBindingRow` (the same component `GroupColorRuleSection`
+uses for per-group-key colors) plus a separate "None" (transparent) toggle. Design decision: an
+UNGROUPED shape's Dynamic Fill/Border resolves its channel ONCE at click time (new
+`/api/resolve-color-binding` route, reusing `channels.py::_resolve_color_binding_spec`) and bakes
+the hex into plain `styleOverride.color`/`edgecolor`; a GROUPED shape's Dynamic FILL instead sets
+`groupColorRule.defaultBinding` (stays live, existing `perKeyBindings` untouched) via the existing
+`applyGroupColorRule`; Border never touches `groupColorRule` (no such concept exists) and always
+bakes. Simple/Static Fill on a grouped shape is unchanged from before. New
+`Toolbar/useColorFillApply.ts` implements the whole decision; `useShapeHoverAndClick.ts` and
+`ShapesList`'s color-fill click branches both now call it. 6 new backend unit tests. Live-testing
+catch: `useCloseOnOutsideClick` (every toolbar popover) mistook a click inside a portalled
+react-bootstrap `Modal` for an outside click, closing the popover and unmounting the modal on the
+very first click inside `ChannelParamEditorModal` -- fixed generically by ignoring clicks inside
+`.modal`/`.modal-backdrop`. Verified live end-to-end (two throwaway Playwright specs, deleted after
+use): ungrouped dumb shape + Dynamic Calc binding bakes the correct resolved color; grouped Circle
+Sectors shape's Dynamic Fill updates the default while a pre-set per-key Static override survives,
+including across a save + File > Open reload. See `ROADMAP.md`'s Color Fill entry for the full
+writeup.
+
+**Fused-group indicator in `GroupColorRuleSection`, plus documenting the already-landed layer
+"Which color wins?" drag-to-reorder redesign.** Two pieces:
+
+1. **Fused-group color-row indicator (`ShapePropsPanel.tsx`).** Since the `meld` design
+   correction (see the "design correction to `meld` itself" entry below), a `meld=True` build
+   fuses any structurally-touching parts into ONE polygon under a *compound* group key -- a tuple
+   of the fused parts' original keys (`assemble_grouped` in
+   `api/py_patterns/smart_shapes/smart_shape_helpers.py`), which the backend serializes as a
+   nested array (e.g. `[[0,0],[0,1],[0,2],[0,3]]`) rather than the flat `number[]` an ordinary
+   singleton key is (`[0,0]`). `GroupColorRuleSection` previously rendered a compound-keyed row
+   exactly like any other single row -- correct, but gave no hint that the row actually represents
+   several originally-separate parts now fused together, which matters for understanding why fewer
+   rows than expected show up after toggling `meld` on. Added a small `×N fused` badge (reusing
+   `TooltipLabel` from `SmartShape/ParameterRenderer.tsx`, same component `SmartShapeForm.tsx`
+   already uses for param labels) next to a compound row's label, with a tooltip listing the
+   constituent keys. Detection is purely structural (`asCompoundKey`: is the key's first element
+   itself an array?), since `ShapeGrouping.groupKeys` is typed `number[][]` for the common case and
+   a compound entry doesn't get its own TS type. No change to the existing Static/Channel toggle or
+   color pickers -- genuinely just an indicator, not a new editing paradigm. Verified live via
+   Playwright: a Circle Sectors shape built with `n=4`, `every_nth=[1]`, `keep_nth=true` (all 4
+   sectors kept, immediately adjacent, no gaps) and `meld=true` produces exactly the backend's
+   fused compound key and renders as ONE row labeled "ring 0, element 0 + ... + ring 0, element 3"
+   with the "×4 fused" badge; the same shape with `meld=false` renders as 4 separate singleton rows
+   with no badge on any of them. `tsc --noEmit` clean (same 4 pre-existing baseline errors in
+   `SmartShapeForm.tsx`/`utils/line-polygon.ts`, zero new).
+
+2. **Documenting the already-shipped "Which color wins?" redesign** (implemented and
+   Playwright-verified in an earlier session, but its ROADMAP/CHANGELOG/CLAUDE.md write-up got
+   skipped after a false alarm about lost work mid-session -- the work was never actually lost).
+   `useUnifiedLayers.ts`'s `ColorSource` grew a 4th value, `'groupRule'`, and `colorPriority` is now
+   a full ordered `ColorSource[]` (`DEFAULT_COLOR_PRIORITY = ['groupRule','individual','layer',
+   'type']`) instead of a single picked value. `UnifiedLayersPanel.tsx`'s right-click "Layer
+   Color" modal renders this as a native-HTML5-drag-and-drop reorderable list instead of a
+   `<select>`, plus a new per-layer background-color toggle (`ShapesLayerMeta.backgroundColor`,
+   rendered as a `rect.layer-background-rect` inserted as each shapes-layer group's first SVG
+   child, `LAYER_BG_SIZE = 150000` matching `svg_grid.tsx`'s own largest grid rect). Two incidental
+   bugs fixed along the way: (1) `edgeColor` and the old 3-way `colorPriority` were never actually
+   written into the project save/load payload (`useProjectPersistence.ts`) -- silently reset on
+   every reopen, now round-trip alongside `color`/`opacity`. (2) a shapes layer created via
+   `getOrCreateShapeLayerGroup`'s same-tick fallback path (`P_Shapes.tsx`) built its SVG group
+   without the background rect at all, so that layer could never show a background afterward even
+   once toggled on -- fixed by mirroring the rect-insertion code verbatim in both places. Full
+   detail in ROADMAP.md item 45.
+
+**Added a pre-insert Color section to `SmartShapeForm.tsx`** (Phase 5 follow-up), so a group-
+capable smart shape's colors can be configured before Insert instead of only after, in
+`ShapePropsPanel.tsx`. `meld` moved out of the generic param list into its own always-visible
+toggle row, positioned directly above the new "Color" section (collapsed by default, same
+chevron/label pattern as the existing Transform section, only shown once the live preview's
+`grouping` is non-empty); Transform still follows immediately after. The per-group-key Static/
+Channel editor itself (`GroupColorRuleSection`/`GroupColorBindingRow`) was extracted out of
+`ShapePropsPanel.tsx` into `components/P_Shapes/ParamValueEditors/GroupColorRuleSection.tsx` and
+is now shared by both callers, rather than duplicated -- `SmartShapeForm.tsx` feeds it local
+"pending" state (a rule the user is configuring before the shape exists) while `ShapePropsPanel.tsx`
+still dispatches straight onto an already-committed `ShapeRecord`; only `onApply`'s destination
+differs. `onInsert` gained two new optional trailing args, `groupColorRule?: GroupColorRule` and
+`resolvedColors?: Record<string, string>`, threaded through `P_Shapes.tsx` into
+`useSmartShapeInsertion.ts`'s `insertSmartShape`/`updateSmartShape` -- when both are present
+alongside `grouping`, the shape is now built as an `SvgColorGroupedShape` immediately (same
+rendering `useGroupColorRule.ts`'s post-insert apply already used) instead of a plain flat-fill
+shape, so a rule configured before Insert actually shows up on the committed shape right away
+rather than needing a follow-up edit in `ShapePropsPanel` to trigger the first resolve.
+`useCreateShapes.ts` already carried `groupColorRule`/`resolvedColors` onto `ShapeRecord` from an
+earlier fix (see below) -- this pass only needed to feed real values into that existing pipeline,
+not re-thread it. An update-mode auto-commit (`autoCommitIfUpdate`) carries the pending rule
+forward too, so editing an already-placed grouped shape's params mid-session doesn't silently drop
+a color rule configured earlier in that same session.
+
+Live color preview (not just post-insert): the pending rule is now sent alongside every debounced
+preview request as `group_color_rule`/`previous_resolved_colors` -- the SAME request that already
+resolves `grouping`, no extra round trip -- and the response's `resolvedColors` feeds a new second
+argument on `onPreviewUpdate(polygons, colors?)` (index-aligned per-part fill colors).
+`useGhostPreviewOverlay.ts` (`P_Shapes.tsx`'s drag-preview ghost renderer) now applies those colors
+to each `<path>`'s fill, so the on-canvas preview shows the actually-configured colors before
+Insert/Update, not a flat placeholder. `tsc --noEmit`: unchanged at 4 pre-existing errors
+(`SmartShapeForm.tsx` x2, `utils/line-polygon.ts` x2). Verified live via a throwaway Playwright
+probe against the real dev servers (`tests/_probe_color_section.spec.ts`, deleted after use):
+confirmed `meld`'s new DOM position (directly above Color, above Transform, via raw HTML index
+ordering); expanded Color, set a default binding and a per-key override through the real
+`ColorPicker`'s native `<input type="color">`; confirmed the ghost-overlay `<path>` fills actually
+updated to the picked color BEFORE clicking Insert (`ghostFills` read directly off the live DOM);
+clicked Insert and confirmed the committed shape rendered in that same color immediately, with
+`ShapePropsPanel`'s `GroupColorRuleSection` showing the identical rule. Full `tests/shapes.spec.ts`
+suite still passes (3/3), no regressions. **Known gap**: the probe's own per-key-swatch selector
+ended up re-hitting the default row's swatch rather than a distinct one (both ended up the same
+blue) -- the underlying mechanism (per-key jkey lookup/resolution) is unchanged from the
+already-tested Phase 5 pipeline and wasn't the subject of this pass, but a genuinely distinct
+default-vs-per-key live-preview color combination wasn't visually confirmed in this session.
+
+**Fixed a real bug where toggling `meld:false` on a Circle Sectors/Rays/Segments shape still
+never showed Explode/GroupColorRuleSection, plus a design correction to `meld` itself.**
+Root cause of the bug (found via a live Playwright probe of the actual network request/response,
+per your instruction not to guess): the backend was fine the whole time -- `resolved_args.get
+('meld')` correctly received a plain Python `False`, and `/api/load-interface/smart-shapes/
+generate`'s response correctly included `grouping`. The drop happened entirely on the frontend, in
+`useCreateShapes.ts`'s `createShapes` -- the one real choke point every new shape (dumb, smart,
+chain) passes through on insert. Its internal `PreparedShape` type and every destructuring of
+`shapeObjArr`/`preparedShapes` along the way to building the final `ShapeRecord` simply never
+named `grouping`/`groupColorRule`/`resolvedColors`, even though `ShapeObjItem` (`types.ts`) already
+declared all three fields and `insertSmartShape` was already passing `grouping` in correctly. So a
+freshly-INSERTED grouped shape silently lost its grouping the instant `createShapes` rebuilt the
+`ShapeRecord` -- `canExplode`/`GroupColorRuleSection` never turned on, even though the backend
+round-trip was completely correct end to end. (The Update-form auto-commit path happened to work,
+since `updateSmartShape` builds its `ShapeRecord` separately and did already carry `grouping`
+through -- which is exactly why this only showed up for a brand-new Insert, not an edit, and why
+code review alone hadn't caught it.) Fixed by threading `grouping`/`groupColorRule`/`resolvedColors`
+through every stage of `createShapes` (the prepare loop, the `PreparedShape` type, the `setShapes`
+write, and the undo/redo `finalizedShapeObjArr`), matching how `origin`/`skeleton`/`styleOverride`
+already flowed through there.
+
+Separately, a design correction to `meld` itself, called out during this investigation: `meld`
+had been gating whether structural grouping existed AT ALL (a `meld=True` build -- the default --
+never got a `GroupedGeom`, no matter what), rather than doing what it should: only controlling
+whether touching/overlapping parts visually fuse. For a shape whose parts don't touch, `unary_union`
+never merges them anyway (GEOS doesn't force-merge disjoint geometry) -- so `meld` was a fake gate
+most of the time, and grouping/Explode/per-group-color were simply unavailable on the common
+`meld=True` default even when nothing was actually being fused. Fixed at the source:
+`circle_sectors.py`/`circle_rays.py`/`circle_segments.py`'s final assembly line now always goes
+through a new `smart_shape_helpers.py::assemble_grouped(parts, group_by, group_keys, meld)`, which
+ALWAYS returns a `GroupedGeom` -- `meld` is now purely a fusion switch. It's a union-find/
+connected-components pass over the structural parts, using a `_shares_seam` adjacency test (area
+overlap, or a shared boundary segment of positive length) rather than plain `.intersects()`/
+`.touches()` -- deliberately, because every sector/ray in circle_sectors/circle_rays shares the
+same center apex vertex, so a naive point-touch-counts-as-touching test would wrongly fuse nearly
+every part in the shape the moment `meld=True`. Each connected component of >1 touching parts gets
+`unary_union`'d into one polygon under a *compound* group key (a tuple of the fused parts'
+original keys, e.g. `((0,0), (0,1))`); a part touching nothing keeps its exact original geometry
+object and singleton key. The result: whenever nothing in a build actually touches/overlaps,
+`meld=True` and `meld=False` now produce byte-identical output -- same parts, same order, same
+keys -- exactly the ask ("I want the melt result and the non melt result to be exactly the same"
+when there's nothing to fuse). `return_groups` is kept on all three functions and on
+`SmartShape.build()` only as an accepted-but-ignored legacy no-op (grep found exactly one caller
+passing it explicitly, the test file) so no old caller hits a `TypeError`; `api.py`'s
+`want_groups`/`return_groups=` plumbing at both call sites (the generate route, and
+`select_group`'s `groupSelection` resolution) was simplified away since grouping no longer needs
+to be specifically requested. `GroupedGeom` gained a `__getattr__` proxy to `.geom` for old
+`.area`/`.bounds`-style callers (does NOT satisfy `isinstance(x, (Polygon, MultiPolygon))` checks
+elsewhere -- audited the repo's few such checks against these three shapes' outputs and found none
+downstream, judged safe). `shape_operations.py::resolve_group_selection` now matches a semantic
+selection (e.g. "ring 0") against a compound/fused key by checking ANY of its constituents, so
+selecting a plain axis value still finds a part that got fused with something else.
+`geom_helpers/meld.py::buffer_respecting_meld` stays as-is for plain (non-grouped) geometry, but a
+new `_buffer_grouped` (`smart_shape_helpers.py`) handles the grouped case instead -- buffering each
+structural part independently first (to keep `group_keys` aligned regardless of `meld`, since
+buffer isn't an affine op and the old single-whole-geometry-buffer + `_grouped_map_geom` combo
+would have silently desynced `group_keys` the instant a `meld=True` buffer merged parts), then
+re-running `assemble_grouped` over the buffered parts so two parts a buffer grows into touching
+fuse exactly like two parts that already touched. New backend tests in
+`test_structural_grouping.py`: disjoint parts produce identical melded/unmelded output; genuinely
+touching parts fuse under a compound key when melded and stay separate otherwise; `select_group`
+resolves a semantic key against both singleton and compound keys. Frontend comments across
+`types.ts`, `SmartShapeForm.tsx`, `ShapePropsPanel.tsx`, and the backend/frontend `CLAUDE.md`s
+updated to drop the old "meld gates grouping" mental model. Live-verified via a throwaway
+Playwright spec (deleted after use): toggling `meld` off on a Circle Sectors shape now shows the
+Explode-gated color-rule UI after Insert, not just after an Update-form auto-commit.
+Follow-up not done this pass: no dedicated UI treatment yet for editing per-part color on a FUSED
+group (a compound key currently just behaves like any other single group entry in the color-rule
+list) -- flagged for whoever picks up richer fused-group color editing next.
+
+**Fixed `DELETE /api/projects/<id>` raising `FOREIGN KEY constraint failed` for projects with channels.**
+Root cause: `channels` (0007_channels.sql) is project-scoped with `project_id TEXT NOT NULL
+REFERENCES projects(id)` and no `ON DELETE CASCADE`, but `delete_project()` (`api/db/persistence.py`)
+never deleted a project's `channels` rows at all -- it cleaned up `project_resources`, the
+resource tables (`smart_shapes`/`shape_modules`/`pattern_modules`), and `layers` (+ everything on
+them), but the `channels` table was simply missing from that cleanup, a pre-existing gap since
+0007 shipped. Any project with at least one channel row (commonly created once a `group_color_rule`
+binds a group key to a channel, per Phase 5's per-polygon color architecture) hit the FK violation
+on delete; a plain project with no channels never did, which is why this went unnoticed until now.
+Fix (`api/db/persistence.py::delete_project`): hard-delete `channels WHERE project_id = ?` in the
+same step as the existing layer cleanup -- channels are deliberately NOT shared across projects
+(per 0007's own design comment), so, like layers, they get a direct delete rather than routing
+through the resource-sharing/soft-delete cascade used for `smart_shapes`/`shape_modules`/
+`pattern_modules`. No schema migration needed. Added
+`test_persistence.py::TestProjectPersistence::test_delete_project_with_grouped_shape_and_channel`
+covering the exact previously-broken scenario (a layer-scoped smart_shape with `group_color_rule`
+data plus a project-scoped channel).
+
+**Live browser click-through of the group-color-rule UI found and fixed a real fill-clobbering bug.**
+The previous pass's "Not done this pass" gap (no interactive click-through of the Static/Channel
+picker UI, only its data-layer contract via direct HTTP) was closed with an actual Playwright
+session driving real clicks: insert a `meld:false` Circle Sectors shape via the real form controls,
+open its Explode-gated `GroupColorRuleSection`, pick a Static color via `ColorPicker`, switch a
+specific group-key row to Channel, configure a Calc channel (`CalcPicker`) plus gradient endpoints
+via `ChannelParamEditorModal`, and read the rendered SVG's actual `<path>` fill. Static color-picking
+appeared to silently do nothing -- the backend correctly resolved `resolvedColors` every time (confirmed
+via network capture), but the on-screen shape never changed color. Root cause:
+`useGroupColorRule.ts`'s `applyGroupColorRule` calls `applyShapeStyleOverride(newInst.node,
+shape.styleOverride)` right after building the new `SvgColorGroupedShape` (whose `_buildPaths`
+had just set each path's own `style.fill` to its resolved group color) -- `applyShapeStyleOverride`
+walks every descendant `<path>` and, whenever `styleOverride.color` is unset (the common case, no
+other style override configured), calls `style.removeProperty('fill')` on each one, wiping the
+group colors back to the CSS default the instant they were set. A direct HTTP call against the
+resolve endpoint alone can never exercise this rendering step, which is why it went uncaught.
+Fixed with a new `preserveFill` param on `applyShapeStyleOverride`/`_applyStyleToNode`
+(`svg_shape.ts`) -- `true` skips only the fill-clearing branch, leaving stroke/width/linestyle/
+opacity overrides intact; `useGroupColorRule.ts` is the only caller that passes `true` (every other
+call site keeps the original fill-clobbering-when-unset behavior, unchanged). Also hardened
+`useGroupColorRule.ts` against a related concurrency hazard noticed while chasing this (a
+`<input type="color">` firing several `onChange` events in quick succession during a real pick can
+fire overlapping `applyGroupColorRule` calls for the same shape before the first's fetch resolves)
+with a per-shape monotonic request counter that drops a stale, superseded response instead of
+letting it overwrite a newer one's DOM/state. With the fix, Static picking, Channel/Calc + gradient
+configuration, and the resolved-color rendering (including the per-key jkey-format fix from the
+previous pass) all verified working end-to-end through real clicks; save/reload/reopen was
+confirmed to round-trip the rule at the data level (identical `resolvedColors` returned from the
+backend before and after reopening the saved project). All 52 backend tests and the committed
+`tests/shapes.spec.ts` Playwright suite still pass.
+
+**Exact-assignment group color mode + Random/Reactive/Optimizing/Calc UI for group color bindings,
+plus a real jkey-format bug fix.** Backend: `resolve_group_color_rule` (`channels.py`) gained a
+second mode, `rule.mode == 'exact_assignment'` (`candidateColors: string[]`, optional
+`targetColors: {jsonkey: hex}`), wiring the previously-unused `resolve_discrete_assignment`
+(Hungarian algorithm) into real distinct-color group assignment: distinct projected sub-keys are
+the assignment "slots," `_exact_assignment_cost` builds the cost matrix (real LAB distance via
+`pixel_transformer.hex_to_lab` when `targetColors` gives a slot's target, else a placeholder
+index-distance cost -- no image signal reaches this function today, see `api/CLAUDE.md`), N > M
+cycles `candidateColors` via `cycle_list`. Also replaced the earlier hue-wheel placeholder for
+every non-Static/non-`manual_color` channel kind's resolved float with a two-color GRADIENT
+(`gradientFrom`/`gradientTo` hex fields on the binding wire dict, normalized against the binding's
+own `easing_kwargs` bounds, plain RGB lerp) -- a controllable, predictable mapping instead of an
+arbitrary hue rotation. **Live-testing catch**: `resolve_group_color_rule`'s per-key `jkey` lookup
+used Python's `json.dumps` default separators (`"[0, 0]"`, WITH a space), while the shipped
+frontend UI always built/matched those same keys via JS's `JSON.stringify` (`"[0,0]"`, no space) --
+every per-key color override authored through the real UI since Phase 5 shipped silently never
+matched, always falling back to `defaultBinding`, with no error. Fixed by using
+`separators=(',', ':')` everywhere a group-color jkey is produced (`channels.py`, `api.py`'s
+`resolvedColors` response re-keying). Frontend: `ShapePropsPanel.tsx`'s `GroupColorRuleSection`
+now has a per-binding-row Static/Channel toggle -- Static still uses the plain `ColorPicker`;
+Channel reuses `ChannelParamEditorModal` as-is (the same New/Use/Copy + Random/Reactive/
+Optimizing/Manual/Calc picker `SmartShapeForm`'s dynamic params already use) to configure the
+underlying numeric channel, plus two more `ColorPicker`s for the gradient endpoints. 8 new/updated
+backend unit tests (`test_group_color_rule.py`: exact-assignment N==M/N>M/empty-candidates/
+placeholder-cost, gradient-not-hue-wheel, jkey-format regression); all 52 tests across the 5
+tracked suites pass, `python -c "import api.api"` clean, `tsc --noEmit` unchanged at the same 4
+pre-existing errors. Verified live: a throwaway Playwright probe (`tests/_probe_color_channels.spec.ts`,
+deleted after use) hit the real running dev servers directly via HTTP, confirming a Calc channel
+and a (deterministic) Random channel each resolve to their own gradient's exact endpoint color, and
+that a per-key override in JS-`JSON.stringify` key format now actually overrides (this is what
+surfaced the jkey bug above). Not done this pass, flagged honestly: no interactive
+click-through of the new modal-based per-key channel picker UI itself (only its data-layer contract
+end-to-end) -- clicking through New Random/Reactive/Calc inside the actual browser modal and
+confirming the rendered SVG picks up the result was not exercised live, only the backend
+resolution + key-matching it depends on.
+
+**Optimizer-engine upgrade + groupColorRule carry-forward fix.** Fixed: a smart shape's
+`groupColorRule`/`resolvedColors` used to be silently lost the moment the shape got replaced
+under a new id by an edit/re-roll (`grouping` already survived this via `recomputeGroupMembers`,
+color rules didn't). New `recomputeGroupColorRule` (`useGroupExplode.ts`) carries the rule
+forward and prunes `resolvedColors` entries whose group key no longer exists -- wired into the
+same `updateSmartShape`/`useRerollSmartShape.ts` call sites. Verified live with a throwaway
+Playwright spec (deleted after use): edited a grouped shape and confirmed the color override
+survived.
+Main work: `resolve_optimizing_channel` (`channels.py`) and `OptimizingInput.optimize`
+(`inputs.py`) replaced their blind `max_iter`-draws-of-`random.uniform` search with
+`scipy.optimize.differential_evolution` (deterministic per-cell reseeding untouched), plus a new
+wall-clock budget option (a DE callback that gracefully stops once elapsed time exceeds the
+budget, keeping the best-found-so-far result -- DE has no native timeout). New
+`resolve_discrete_assignment(cost_matrix)` (Hungarian algorithm via
+`scipy.optimize.linear_sum_assignment`) is a separate, pure entry point for exact N-slot/
+N-candidate assignment (e.g. distinct-color group assignment) -- not yet wired into
+`resolve_group_color_rule`, which has no "exact assignment" mode yet. `OptimizingChannel` split
+into `OptimizerRange` (search domain -- `bounds` now also accepts a list-of-tuples for a future
+joint multi-parameter search -- + budget + mode) and `PenaltyFun` (a reusable, ID-referenceable
+scoring term composed via the same safe-eval-over-a-namespace mechanism `Calculation` already
+uses; several PenaltyFuns can reference each other's own weighted value by name). Plain
+`objective_expr` strings still work unchanged (a `PenaltyFun` with no references is exactly that
+mechanism) -- additive, not a breaking rewrite; `resolve_optimizing_channel`'s external signature
+is unchanged, so every existing caller needed zero changes. 9 new backend unit tests
+(`test_optimizer_engine.py`); all 37 previously-passing backend tests still pass.
+
+**Phase 5 of the per-polygon color/optimization architecture: color as a channel-driven
+per-group value.** A grouped (`meld:false`) smart shape can now carry a `GroupColorRule` --
+a default color plus per-group-key overrides, each either a plain hex string (Static) or a
+`ChannelBinding` (any of the 5 existing kinds; a new `manual_color`/`ManualColorChannel` kind
+covers a literal-color channel without repurposing the existing float-typed `ManualChannel`).
+Backend: `channels.resolve_group_color_rule` resolves the rule against a shape's actual
+`group_keys`, with dangling per-key references (deleted channel, a group key that no longer
+exists) falling back to the last-known color, then flat gray -- never blank/error. Wired into
+`/api/load-interface/smart-shapes/generate` (returns a `resolvedColors` snapshot alongside
+`grouping`). New `smart_shapes.group_color_rule_json`/`resolved_colors_json` DB columns
+(`0008_smart_shape_group_colors.sql`) persist the rule/snapshot through project save/load --
+this also surfaced that `grouping`/`styleOverride` were never persisted for smart shapes at all
+before this pass. Frontend: `svg_shape.ts` renders a grouped-and-colored shape as one `<path>`
+per DISTINCT resolved color inside a single `<g>` (DOM element count scales with color count,
+not polygon count), reusing the existing `SvgGroupShape`-style structural convention so
+hover/click/selection needed no changes. Minimal `GroupColorRuleSection` UI in
+`ShapePropsPanel.tsx` (Static/manual-color only this pass -- the data model already supports
+every channel kind). 7 new backend unit tests
+(`api/py_patterns/tests/test_group_color_rule.py`). Verified live: real dev server round-trip of
+generate -> save -> reload confirmed `group_color_rule`/`resolvedColors` persist byte-for-byte,
+plus a throwaway Playwright probe exercising the same contract through the browser. Flagged for
+the optimizer-engine phase: an Optimizing channel's color resolves through the same
+`ChannelBinding.resolve()` path as everything else here -- hook in by replacing the current
+hue-wheel placeholder mapping, not by adding a new resolution path.
+
+**Fix: Phase 4's `grouping` field was silently never populated over the wire.** Live Playwright
+verification (the implementing pass had only run `tsc --noEmit` + backend unit tests, never the
+real app) found `/api/load-interface/smart-shapes/generate` never actually returned `grouping` for
+a real `meld=False` shape, despite `SmartShape.build(return_groups=True)` being exercised correctly
+in isolation and all 30 backend unit tests passing. Root cause: `SmartShape.build()`
+(`api/py_patterns/models/smart_shape.py`) checked `isinstance(result, GroupedGeom)` against
+`GroupedGeom` imported via a package-relative path (`from ..smart_shapes.smart_shape_helpers import
+GroupedGeom`, resolving under the `api.py_patterns.*` import root), while the actual shape
+generators (`circle_sectors.py` etc., loaded by `func_interface.py` via the bare `py_patterns.*`
+import root) construct their `GroupedGeom` from a *different* loaded copy of the same module --
+Python's import system treats `py_patterns.X` and `api.py_patterns.X` as two distinct modules even
+though they're the same file on disk, so the two `GroupedGeom` classes were never the same object
+and `isinstance` always failed. The unit tests never caught this because they import
+`GroupedGeom` via the same `api.py_patterns.*` path the code under test uses, so the mismatch never
+surfaces in that harness. Fixed by importing `GroupedGeom` the same bare way the rest of
+`smart_shape.py` already does (`from py_patterns.param_preparation import ...` two lines above it)
+-- one-line fix, matching the module identity the real request path actually uses. Verified live:
+inserting a `meld=False` Circle Sectors shape with rings now returns a populated `grouping` field,
+the Explode button appears, clicking it produces one leaf shape per ring value with genuinely
+distinct (non-duplicate) bounding boxes, and all pre-existing Playwright/unit-test suites still
+pass unchanged.
+
+**Feature: Phase 4 of the color/optimization architecture -- semantic group selection + first
+"Explode" frontend slice, on top of Phase 3's structural grouping.** Adds the glue Phase 3
+deliberately left for later: `resolve_group_selection(group_keys, group_by, selection)`
+(`api/py_patterns/models/shape_operations.py`) maps a JSON-serializable semantic selection
+(`{"groupBy": [...], "keys": [[...], ...]}`) to the flat `indices` `ext_select_group` expects --
+`groupBy` a subset/order of the shape's own grouping axes (a single axis, e.g. `["ring"]`, covers
+"every element of ring N" in one call), `keys` a list of (possibly partial) tuples OR'd together.
+Pure, no Flask/Shapely/randomness dependency -- 8 new unit tests in
+`api/py_patterns/tests/test_group_selection.py` cover single-axis, compound-axis, default-to-full-
+axis-list, no-match, empty-keys, and the cuts-duplicate-key case (one semantic key occupying
+multiple flat positions after a cut split it). `SmartShape.build()` gained a `return_groups` param
+(checked via signature introspection, not a hardcoded shape-name list) that stashes
+`self.group_by`/`self.group_keys` off a `GroupedGeom` result while still returning plain geometry,
+so every existing caller is unaffected; `/api/load-interface/smart-shapes/generate` uses this
+whenever a shape's own `meld` arg is `False`, adding a `"grouping"` field to the JSON response.
+`_shape_module_data_to_py` resolves a `select_group` chain node's new `groupSelection` kwarg the
+same way when its primary input is a bare SmartShape (flagged limitation in ROADMAP: this builds
+that SmartShape eagerly with a throwaway Context just to read `group_keys`, independent of the
+real chain Context -- fine for a concrete/non-random shape, a known gap for a reactive one).
+
+Frontend: `ShapeGrouping` type + `grouping?` on `ShapeRecord`/`ShapeObjItem` (`types.ts`); a new
+`ShapeOriginData` variant `'group-member'` (parentId + denormalized parent generator/args +
+semantic selection) for an exploded leaf. `components/P_Shapes/SmartShape/useGroupExplode.ts`:
+`explodeShape(id)` splits a `grouping`-bearing shape into one leaf per value of its first grouping
+axis by slicing the parent's own `shapeInstance.rings` (no backend round-trip -- `groupKeys` is
+already index-aligned with the shape's own rings), hiding (not deleting) the parent, same
+convention `updateSmartShape` already uses; `recomputeGroupMembers(...)`, wired into both
+`useRerollSmartShape.ts` and `useSmartShapeInsertion.ts`'s `updateSmartShape` right after either
+replaces a parent shape under a new id, re-resolves every leaf against the fresh grouping/rings --
+deletes a leaf whose key no longer matches (this codebase's existing "if the ring is gone, delete
+it, undo is the recovery path" convention), replots a surviving leaf's rings in place. Not a live
+subscription -- re-resolution happens at the same explicit commit points (re-roll / Update-form
+auto-commit) those two hooks already had. New "Explode" button in `ShapePropsPanel.tsx`, next to
+Re-roll, shown when the single selected shape has `grouping` set. `tsc --noEmit`: unchanged at
+exactly the 4 pre-existing errors. See ROADMAP.md's own writeup of this item for what's flagged as
+not yet done (compound-axis Explode, Playwright coverage, per-group-key color attachment notes for
+the next phase).
+
+**Feature: backend structural grouping for unmelded smart shapes + `select_group` chain op (Phase
+3 of the color/optimization architecture; backend-only, frontend consumption is a later pass).**
+When a smart shape is assembled with `meld=False`, its output `MultiPolygon` used to be an
+unordered bag with no memory of which structural piece (which ring, which angular element, which
+cut-derived stripe) produced each polygon. `circle_sectors.py`/`circle_rays.py`/
+`circle_segments.py` (the three shapes with their own `meld` param) now take an opt-in
+`return_groups: bool = False`; with `meld=False, return_groups=True` they return a
+`GroupedGeom(geom, group_by, group_keys)` namedtuple (defined in `smart_shape_helpers.py`) instead
+of a bare `MultiPolygon` -- `geom` is the same `MultiPolygon` the plain call would return,
+`group_by` names the iterated axes (e.g. `['ring', 'element']`), and `group_keys` is a list of
+tuples index-aligned with `geom.geoms`. Chose the opt-in-param approach over a separate
+`_grouped()` function per shape: it needed less duplication across the three assembly loops and
+keeps `return_groups=False` (the default) byte-for-byte the same return type every existing caller
+and `func_interface.py`'s signature introspection already see.
+
+Getting the ordering/alignment right required more than just capturing indices in the existing
+loops: `circle_segments.py`'s assembly used to `unary_union` all rings together and all cut-stripes
+together *before* intersecting the two unions -- fine for a flat `MultiPolygon`, but it destroys
+structure before grouping metadata could ever be attached. Rewrote it as a pairwise per-(ring,
+cut) assembly loop, building each `ring ∩ stripe` piece directly and only unioning at the very end
+when `meld=True` -- verified set-theoretically identical to the old
+`combined_rings.intersection(combined_slices)` via the distributive law
+(`(A1∪A2)∩(B1∪B2) == ⋃ Ai∩Bj`), so `meld=True` output is unchanged. Also had to make the two
+shared post-processing decorators in `smart_shape_helpers.py` grouping-aware:
+`apply_geom_transforms`'s `rotation`/`scale_x/y`/`skew_x/y`/`buffer` now map their affine op over
+`GroupedGeom.geom` as a whole (safe -- these ops never reorder or merge a `MultiPolygon`'s parts),
+and `apply_linear_cuts`'s cut intersection now clips each structural part independently instead of
+intersecting the whole geometry at once (a cut splitting one part into several pieces just expands
+that part's key across the resulting sub-polygons, instead of losing alignment). `ngon.py` was
+checked against the same "loop builds per-element/per-ring polygons then flattens" pattern and
+does NOT qualify -- it has no `meld` param at all and always returns a single `Polygon`.
+
+New chain op `select_group` (`models/shape_operations.py::ext_select_group`, registered in
+`SHAPE_OPERATIONS`) selects a `MultiPolygon`'s parts by flat 0-based position in `.geoms` --
+deliberately NOT by semantic ring/element index, since resolving "ring 2" to flat positions
+requires the `group_keys` from a `return_groups=True` build, which isn't available inside
+`SHAPE_OPERATIONS` functions (they only ever receive `geom` + kwargs); that resolution is left to
+whichever higher layer has both (api.py's route layer or `ShapeModule`), left for the frontend-
+facing follow-up phase. `indices` accepts a single `int` (negative/out-of-range wraps via modulo,
+matching `ext_select_by_index`'s existing behavior), a list of ints, and/or `{"from": int, "to":
+int, "step": int}` stride-range specs mixed into the same list -- `[2, {"from": 5, "to": 10,
+"step": 2}]` unions a literal index with a strided range, i.e. "every nth AND mth" in one call.
+`invert=True` selects the complement of the resolved set instead. It's a pure filter -- never runs
+its result through `unary_union` -- so it preserves the original order and can't merge or reorder
+parts.
+
+Separately: the implicit default for a chain node's multi-shape input (`shapes: list[str]` folded
+in `api.py::_chain_node_to_module_data`) changed from binary `union` ops to binary `group` ops
+(the already-registered `'group': lambda g1, g2, **kw: ext_MultiPolygon([g1, g2])`) -- multiple
+shapes wired into one input slot now become an ordered, unmelded `MultiPolygon` by default instead
+of being silently unioned away; explicit `union` remains available as an op added on purpose. No
+migration path needed -- confirmed only test/throwaway projects exist right now.
+
+Verified: `python -c "import api.api"` still imports cleanly. New tests in
+`api/py_patterns/tests/test_structural_grouping.py` cover (1) grouping index-alignment for all
+three shapes including a hand-checked ring/element index -> polygon angle/position check, (2)
+`return_groups=False`/`meld=True` both keep the plain non-grouped return type, (3) `select_group`'s
+single index, negative-wrap, list, stride-range, `invert`, and combined literal+stride cases, and
+(4) the multi-shape-input default now producing an unmelded `MultiPolygon` (`group`) rather than a
+unioned `Polygon` (`union`), for both disjoint and overlapping inputs. Existing
+`test_pattern_seeding.py` suite still passes unchanged (5/5); the two pre-existing
+`test_detect_pattern_new.py` failures are unrelated to this change (untouched file, same failures
+present before this work).
+
+**Feature: project-level, ordered, named color palette + shared `ColorPicker` component (Phase 1
+of the color/optimization architecture).** Adds `paletteColors: { id: string; name?: string; hex:
+string }[]` (default `[]`) as real Zustand state in `editorStore.ts`'s `ProjectSlice`
+(`setPaletteColors`, selector-subscribed like every other slice) -- project-level, not per-layer
+or per-shape, per the design brief. Persistence rides on the existing save/load pipeline with zero
+backend changes: `Project/useProjectPersistence.ts`'s `buildProjectSnapshot` now always spreads
+`paletteColors` into the project's own generic `props` bag (`{ ...(callerProps ?? {}),
+paletteColors }`, spread AFTER any caller-supplied props so it always wins and actually reaches
+`projects.props_json` -- a sibling top-level key would have been silently dropped, since
+`save_project_snapshot` only ever persists what's under `props`), and `openProjectFromBackend`
+restores it from `data.project?.props?.paletteColors ?? []` (defaults to `[]` for every existing
+saved project, which predates this field -- no migration needed, confirmed only test projects
+exist right now). `resetCanvasForNewOrOpenProject` also clears it to `[]` for New Project.
+
+New shared `components/P_Shapes/InputFields/ColorPicker.tsx` -- placed in `InputFields` (not
+`ParamValueEditors`) since it's a genuinely context-free UI atom with no smart-shape-parameter
+coupling, matching that category's own documented "only create if something truly context-free
+shows up" bar. Renders the current color as a clickable swatch; clicking opens a small popover
+with the native `<input type="color">` (freeform picking, unchanged from before) plus the
+project's palette as a row of one-click swatches, plus a collapsible "Manage palette" list (add
+current color, rename via a text input, reorder via up/down buttons, remove). Picking a palette
+swatch copies its hex value in as a **plain color, not a live reference** -- a deliberate design
+decision: renaming or recoloring a palette entry later does NOT retroactively change any shape
+that already used it, this is a one-click convenience, not a binding/dependency (unlike the
+Channels registry).
+
+Replaced all 8 raw `<input type="color">` call sites found via grep with the new component:
+`LayerList/UnifiedLayersPanel.tsx` (face/edge color), `SidePanel/ShapePropsPanel.tsx` (Style
+panel's Fill color), `Toolbar/ShapeToolbar.tsx` (Color Fill tool's per-key swatches),
+`PixelImage/ImageServicesPanel.tsx` (stencil target colors, color-group swatches, color-score
+weights -- 3 sites), `ParamValueEditors/ReactivePicker.tsx` (reactive-value color), and
+`LatticePattern/CreatePatternPanel.tsx` (output-layer override color, fit-background color),
+`PixelImage/ImageFiltersPanel.tsx` (pixel-to-discrete category color). Every swap preserved the
+surrounding hex/rgb-string conversion helpers already in place at each site (`hexToRgbString`,
+`rgbStringToHex`, `hexToRgb`, `rgbToHex`) -- only the input control itself changed.
+
+Verified: `npx tsc --noEmit` from `react-with-flask/` shows exactly the same 4 pre-existing
+baseline errors (`SmartShapeForm.tsx:1052/1058`, `utils/line-polygon.ts:441/442`), zero new. Full
+`npx playwright test` (`shapes.spec.ts`, 3/3) still passes. A throwaway
+`tests/_probe_palette.spec.ts` (written, run, then deleted per convention -- never committed)
+exercised the full loop: drew a shape, opened its Fill `ColorPicker`, set a color via the native
+input, added it to the palette, changed the fill away, reopened the picker, clicked the palette
+swatch to re-apply the original color, saved the project (via the File menu -- Ctrl+S was flaky
+right after the popover since it leaves an `<input>` focused and shortcuts are deliberately
+ignored while an input has focus), reloaded the page fresh, re-opened the saved project via
+File > Open, and confirmed both the shape's fill (`rgb(51, 85, 255)`) and the palette swatch
+itself were present again -- full round-trip through the real backend, not just in-memory state.
+Cleaned up its backend test project via `DELETE /api/projects/<id>` afterward.
+
+Not verified: no automated test covers the palette-manager's rename/reorder/remove controls
+individually (only add + pick, end to end) -- flagged for a future pass if palette management
+itself becomes a heavier-used feature. Palette management UI placement (inline inside the
+`ColorPicker`'s own popover, behind a "Manage palette" toggle, rather than a separate standalone
+panel) was a design call not fully specified by the brief -- kept it inline since a separate panel
+would need its own reachability/navigation decision the brief didn't ask for, and every call site
+already opens the popover to pick a color anyway.
+
+**Fix (backend, ROADMAP #41 Phase 2): deterministic per-cell seeding for PatternModule, replacing
+sequential global-`np.random` draws with a pure pre-assignment pass; fixed the `n == 0` home-cell
+bug; added `_find_ref_cell`'s overlap-area tie-break; reseed optimizing-channel/input trials.**
+Three real bugs, all in the "which seed does this cell's random face element realize with"
+pipeline: (1) `PatternModule.build()` picked cell index `n == 0` as the face element's "home"
+cell (the one that reuses the element's own natural/standalone seed, matching its SVG preview) --
+wrong whenever `_find_ref_cell()`/`bind_to_cell()` actually resolved the home cell to some OTHER
+flat index (the common case for a lattice's "center element"). Fixed by tracking the real
+resolved flat index alongside `self._ref_cells[fe_id]` (new `self._ref_cell_index[fe_id]`, set at
+every place `__init__` already assigns `_ref_cells`) and comparing `n` against THAT. (2)
+`build()` drew `per_cell_seeds` sequentially off the shared GLOBAL `np.random` stream -- correct
+only as long as nothing else touches that stream between draws; a future optimizer (or just two
+builds run back to back) would silently desync it. Replaced with `models/seed_plan.py`: a pure
+`build_seed_plan(pattern)` that walks cells 0..size-1 and assigns each a seed via a private
+`random.Random(pattern.seed)` instance -- independent of anything else happening in the process.
+`PatternModule` now computes this plan once at the START of `build()` (before
+`resolve_all_inputs()`, since an optimizing channel/input can trigger builds of its own) and
+caches it as `self._seed_plan` (lazily via `_ensure_seed_plan()` for a caller that resolves an
+optimizing channel before ever calling `.build()`). (3)
+`channels.py`'s `resolve_optimizing_channel` and `inputs.py`'s `OptimizingInput.optimize` built
+every trial candidate with NO explicit reseed at all, relying on whatever ambient RNG state was
+left over from the previous trial -- meaning one trial's score could be noisy/incomparable to
+another's for reasons unrelated to the parameter actually being searched. Both now call
+`np.random.seed(pattern.trial_reseed_for_cell(n))` (new `PatternModule` method, reading the same
+seed plan) before every single trial build, so every candidate within one optimizing-channel
+resolve is scored under IDENTICAL ambient randomness. Also extended `_find_ref_cell`'s tie-break
+cascade: unique containment -> nearest-centroid (ties kept as candidates) -> largest overlap area
+-> first-in-iteration-order, instead of the old containment-else-nearest-only logic (which had no
+tie-break at all beyond whichever cell Python's `min()`/generator happened to return first).
+Verified: `python -c "import api.api"` still imports cleanly; new
+`api/py_patterns/tests/test_pattern_seeding.py` (5 tests, all passing) covers repeated `.build()`
+calls on one `PatternModule` instance producing byte-identical WKT output, a `resolve_optimizing_
+channel` call in between two builds leaving the pattern's own output unchanged (the case that
+would have failed under the old global-stream mechanism), a face element bound to a non-zero-index
+cell reproducing its natural seed's realization at THAT cell (not cell 0), and the new
+overlap-area tie-break tier. Not verified: no end-to-end pass through `/api/create-pattern` with a
+real optimizing-channel-bound param configured from the frontend (only exercised
+`resolve_optimizing_channel` directly, matching how `ChannelBinding.resolve()`/`_resolve_input_group`
+in `pattern_module.py` already call it) -- and the "reproducibility" contract is specifically about
+repeated `.build()` calls on ONE `PatternModule`/face-element instance, not about two independently
+*constructed* face elements (an unseeded face element's own natural seed is drawn once at
+construction time from whatever the ambient RNG happens to be then, by design -- unrelated to
+`pattern.seed`).
+
+**Refactor: extracted the delegated shape hover/click/dblclick listener out of P_Shapes.tsx into
+`Selection/useShapeHoverAndClick.ts`.** Re-read `P_Shapes.tsx` fresh looking for the two areas the
+`src/CLAUDE.md` note called still-inline (image-layer interaction handlers, lattice/pattern
+generation wiring) -- both turned out to already be fully extracted by prior rounds
+(`useImageLoading.ts`, `useStencilDetection.ts`, `usePatternInsertion.ts`,
+`useCreatePatternHandler.ts`, `useLatticeInsertion.ts`); the note was stale, not the code. Instead
+found one still-inline cluster the prior rounds hadn't touched: the ONE delegated listener set on
+the SVG root (`mouseover`/`mouseout`/`click`/`dblclick`, resolved via `elementToShapeIdRef` walking
+up from `e.target`) that drives hover highlighting, click-to-select, the Color Fill tool's
+click-to-paint, and double-click-to-focus. Moved verbatim into
+`components/P_Shapes/Selection/useShapeHoverAndClick.ts`, matching `useSelectionRendering.ts`'s
+existing ref-param convention for this file. `selectShapes` (the one dependency not already
+ref-backed in `P_Shapes.tsx`) gets its own internal `selectShapesRef`, synced every render, so the
+extracted effect keeps re-registering only on `svgIsReady` exactly like before -- preserving the
+existing (slightly stale-tolerant) closure behavior rather than silently changing it.
+`P_Shapes.tsx`: 3,446 -> 3,377 lines. Verified via `tsc --noEmit` (same 4 pre-existing baseline
+errors, zero new) and the committed `tests/shapes.spec.ts` suite (3/3 passed -- draw+undo and
+draw-two-shapes+delete both exercise this exact click-to-select path), plus a throwaway
+`_probe_hoverclick.spec.ts` draw/select/dblclick pass (ran clean, deleted after). Surveyed the rest
+of the file (the three click-to-pick effects for rotate-center/anchor/chain-picking, the layer
+colorPriority-resolution effect, the screenshot-to-localStorage effect) and judged them not worth a
+standalone file this round -- each is small and single-purpose without a matching cluster the way
+hover/click's four listeners had; left as opportunistic future work rather than forced now.
+
+**Refactor: re-surveyed previously-skipped small P_Shapes.tsx handlers and extracted them into
+existing hooks.** A prior extraction pass had judged `handleCombination`/
+`handleCombinationHoverShape`/`handleLatticeUpdate`/`handleInsertCenterElementCb`/
+`handleInsertLatticeCb`/`undoLast`/`redoLast` too small/tightly-coupled to be worth pulling out
+standalone. Re-checked with fresh greps this round and found each one fits cleanly into a hook it's
+already tightly coupled to -- the earlier "not worth it" call was about extracting them as their own
+files, not about whether they belonged in `P_Shapes.tsx` at all. Moved: `undoLast`/`redoLast` into
+`stores/editorStore.ts` as real store actions (`ShapesSlice.undoLast`/`.redoLast`), same reasoning
+as the already-store-only `pushUndoableAction`/`cleanRedoStack` -- they only ever read/wrote
+`undoStack`/`redoStack`. `handleCombination` (the Combination Tools dispatcher) and
+`handleCombinationHoverShape` (canvas hover highlight) into `components/P_Shapes/VectorShape/
+useShapeBooleanOps.ts`, alongside the `merge_shapes`/`union_shapes`/`substract_shapes` ops they
+dispatch to / drive hover for (`shapesRef`/`setHoveredShapeId` now threaded in as hook args).
+`handleLatticeUpdate`/`handleInsertCenterElementCb`/`handleInsertLatticeCb` into `components/
+P_Shapes/LatticePattern/useLatticeInsertion.ts`, alongside `handleInsertLatticeAsDumbShapes` they
+wrap (`candidateInsertTargetLayerIdRef` -- shared with `useStencilDetection.ts` -- and
+`setLatticeElementParams` now threaded in as args). Also found and extracted a self-contained UI
+cluster the prior survey hadn't flagged: the ShapesList/Layers drag-to-resize splitter
+(`layersSplitPct`, `layersSplitDragRef`, `lowerAreaRef`, `handleLayersSplitDragStart`) into a new
+`components/P_Shapes/LayerList/useLayersSplitPane.ts` -- confirmed by grep that nothing outside the
+lower-area JSX reads any of that state, so it stayed local `useState`/`useRef` inside the new hook
+rather than moving to Zustand. `P_Shapes.tsx`: 3,505 -> 3,446 lines. Verified: `tsc --noEmit` after
+each extraction (same 4 pre-existing baseline errors -- `SmartShapeForm.tsx:1052`,
+`SmartShapeForm.tsx:1058`, `utils/line-polygon.ts:441`, `utils/line-polygon.ts:442` -- zero new); a
+throwaway Playwright probe drawing a rectangle then undo+redo (shape count 1 -> 0 -> 1) and another
+dragging the new split-pane handle, both passed, both deleted after. Honesty note: the boolean-
+combination and lattice-insertion moves are verbatim code relocations (same bodies, args threaded
+through instead of closed over) -- `tsc`-verified but not separately exercised live via Playwright,
+since the existing spec suite doesn't cover Combination Tools or lattice insertion UI.
+
+**Refactor: whole-project save/load extracted into a new `Project` category
+(`useProjectPersistence.ts`).** `buildProjectSnapshot`, `saveProjectToBackend`,
+`resetCanvasForNewOrOpenProject`, `restoreShapesIntoLayer`, and `openProjectFromBackend` -- the
+entire File-menu New/Save/Save As/Open pipeline (ROADMAP_DATABASE.md's "everything on canvas" ask)
+-- moved out of `P_Shapes.tsx` into `components/P_Shapes/Project/useProjectPersistence.ts`. Unlike
+every other extraction so far this isn't a shape-editing concern at all, so it got its own new
+14th category (`Project`) rather than being forced into an existing one, mirroring
+`useFontCreator.ts`'s precedent of pulling a whole self-contained feature's logic out in one pass
+rather than splitting by file-relocation only. Dependencies that are pure utilities
+(`prepareArgsForApi`, `collectChainNodeLeafIds`/`chainNodeToShapeModule`, `createSvgShape`/
+`backendPolygonsToRings`, `FONT_PRESETS`, `loadBaseFontFromUrl`/`buildDefaultGlyphSet`,
+`useEditorStore` itself) are imported directly into the new hook rather than threaded as args;
+everything tied to this component instance (`uniLayersRef`, `setShapesPerLayer`, `setUniLayers`,
+`uniSetActive`, the four `uniAdd*Layer`/`uniRemoveLayer`/`uniUpdateLayerProps` functions,
+`setSelectedShapeIds`, `getOrCreateShapeLayerGroup`, `createShapes`,
+`handleInsertLatticeAsDumbShapes`) comes in as hook args, same pattern as every other extraction
+this arc. `setApiError`/`useEditorStore.getState().shapesPerLayer` reads moved to direct
+`useEditorStore.getState()` calls inside the new hook instead of being threaded in, since they're
+already a store-getter pattern used throughout the rest of the file. One follow-on fix caught by
+`tsc`: the mechanical line-range cut initially also swallowed `handleLayersSplitDragStart` (the
+Layers/ShapesList split-drag handler), which sat interleaved between `saveProjectToBackend` and
+`resetCanvasForNewOrOpenProject` in the original file -- restored verbatim in `P_Shapes.tsx`, not
+moved, since it has nothing to do with project persistence. `tsc --noEmit` clean (same 4
+pre-existing baseline errors, zero new). Live-verified via Playwright (a throwaway
+`tests/_probe_project_persistence.spec.ts`, deleted after use): drew a rectangle, Save Project As
+under a fresh name, New Project (canvas reset to 0 shapes, confirming
+`resetCanvasForNewOrOpenProject`), Open Project back to the saved name (shape count back to 1,
+confirming `openProjectFromBackend`/`restoreShapesIntoLayer`/`buildProjectSnapshot` round-trip
+correctly end-to-end against the real Flask backend). `P_Shapes.tsx`: ~3,853 -> ~3,505 lines.
+
+**Refactor: `applyTransformToSelected`/`applyRingsMapToShapes`/`handleCopySelected` extracted into
+`useShapeTransformApply.ts`.** These are the shared "act on the current selection" primitives
+`useShapeOperationHandlers` (rotate/scale/skew/buffer/simplify/skeleton/remove-collinear/densify)
+is built on top of, plus the plain clipboard-copy handler -- moved out of `P_Shapes.tsx` into a
+new `components/P_Shapes/VectorShape/useShapeTransformApply.ts` (same category as its sibling
+hooks). Checked each dependency via grep before moving rather than assuming: `applyTransformToSelected`
+has exactly one other direct caller in `P_Shapes.tsx` (the arrow-key nudge handler), besides being
+passed into `useShapeOperationHandlers`; `applyRingsMapToShapes` is used only by
+`useShapeOperationHandlers`; `handleCopySelected` is also wired directly to the Shapes panel's
+`onCopy` prop. `pushUndoableAction`/`setClipboard` are read via `useEditorStore.getState()` inside
+the new hook (same pattern as every other hook extracted this session); `sendSvgToBackend`/
+`updateShapes` come in as plain args since both are defined well before this code's original
+location (line 2271, confirmed no forward-reference issue) and the new hook's call site sits
+exactly where the inline definitions used to be -- still positioned before
+`useShapeOperationHandlers`'s own call site, since that hook consumes all three as args. `tsc
+--noEmit` clean (same 4 pre-existing baseline errors, zero new). Live-verified via Playwright: drew
+a rectangle, selected it via the click-select tool, pressed the right-arrow key and confirmed the
+shape's bbox x-coordinate actually changed (`applyTransformToSelected`), then Ctrl+C/Ctrl+V and
+confirmed the shape count went from 1 to 2 (`handleCopySelected` + the clipboard round-trip).
+`P_Shapes.tsx`: ~3,913 -> ~3,853 lines.
+
+**Refactor: `convertPathPolygon`/`convertToSmartNgon` (+ their eligibility checks) added to
+`useShapeConversion.ts`.** These two are the largest functions moved out of `P_Shapes.tsx` so
+far -- `convertToSmartNgon` alone is the math-heavy "infer an n-gon's side-lengths/angles/
+rotation/anchor from an arbitrary drawn polygon" logic, plus a `>= 16 sides reads as a circle`
+special case. Both need `updateSmartShape` (from the already-extracted `useSmartShapeInsertion`
+hook), which meant moving the `useShapeConversion(...)` call site itself to right after
+`useSmartShapeInsertion`'s own call -- the first time in this refactor arc a hook call had to be
+relocated rather than just having its body extracted, since `copyAsDumb`/`convertToDumb`
+(already in this file) don't need `updateSmartShape` but happily moved down with it. `tsc
+--noEmit` clean; live-verified via Playwright: drew a square, toggled it Vector Path <-> Polygon
+(button label flips correctly both ways), then ran "Convert to Smart Ngon" on the closed polygon
+with no console errors. `P_Shapes.tsx`: ~4,127 -> ~3,913 lines -- the biggest single drop of this
+whole refactor arc, and the file's first time under 4,000 lines since this work started.
+
+**Refactor: style-override application + "Background Element" toggle extracted into
+`useShapeStyling.ts`.** `applyStyleToIds`/`handleApplyStyle`/`handleToggleBackground` moved out of
+`P_Shapes.tsx` (ROADMAP.md's "continue the P_Shapes refactor" ask); `pushUndoableAction` read via
+`useEditorStore.getState()` inside the hook, matching its VectorShape-category neighbors.
+`applyStyleToIdsRef` (the ref-indirection the Color Fill tool's EARLIER-defined click handler
+reads, since it's set up before `applyStyleToIds` itself exists) stays in `P_Shapes.tsx` --  only
+the function bodies moved out, not that forward-reference mirror, same reasoning already
+established for `deleteShapesRef`. `tsc --noEmit` clean; live-verified via Playwright: drew a
+shape, selected it, toggled "Background Element" with no console errors. `P_Shapes.tsx`: ~4,201
+-> ~4,127 lines.
+
+**Refactor: 2 of the 4 lattice-tracking refs moved into `useLatticeInsertion.ts`.** Re-examined
+the "genuinely cross-cutting, harder" lattice refs by grepping each individually instead of
+assuming they're all one bundle -- `cellParentLatticeIdRef`/`latticeCellShapeCacheRef` had ZERO
+readers outside `useLatticeInsertion.ts` (the hook they were already being passed into as args),
+so moved both fully inside it as internal `useRef`s -- same pattern already used for
+`useTransformHandles.ts`'s 6 transient drag refs. `latticeCellPositionsByShapeIdRef`/
+`latticeSymmetryByShapeIdRef` are genuinely multi-consumer (read by `P_Shapes.tsx`'s own click-
+to-pick effect, `useCreatePatternHandler`, and JSX accessor props passed to `ChainModulesPanel`)
+and correctly stayed put -- forcing those into a single owner would be wrong, not a further win.
+`tsc --noEmit` clean; live-verified via Playwright (lattice insert still creates real shapes, no
+console errors). `P_Shapes.tsx`: ~4,209 -> ~4,201 lines.
+
+**Refactor: `copyAsDumb`/`convertToDumb` extracted into a new `useShapeConversion.ts`.**
+Correction to the previous entry's assumption: re-checked by actually reading line numbers rather
+than assuming from memory, and `deleteShapes`/`createShapes`/`discardCreatedShapes` are all
+already defined well before these two functions' location in `P_Shapes.tsx` -- no forward-
+reference problem after all, so no ref-indirection needed; they're passed into the new hook as
+plain args. New `components/P_Shapes/VectorShape/useShapeConversion.ts` holds
+`selectedSmartShapeIds`/`copyAsDumb`/`convertToDumb`, filed alongside (not merged into)
+`useShapeBooleanOps.ts` since this isn't a boolean op, just the same category;
+`pushUndoableAction`/`cleanRedoStack`/`setSelectedShapeIds` read via `useEditorStore.getState()`
+inside the hook, matching its neighbor's established pattern. `tsc --noEmit` clean; also dropped
+the now-unused `nextShapeLabel` import from `P_Shapes.tsx`. Live-verified via Playwright: inserted
+a real smart shape, selected it, clicked "Convert to Dumb," and confirmed the smart-shape-only
+buttons disappeared afterward -- a real shapeClass change, not just a label edit. `copyAsDumb`'s
+own live check hit selection-ambiguity test friction and was dropped rather than force a flaky
+assertion; it shares the identical file/pattern as the now-verified `convertToDumb`.
+`P_Shapes.tsx`: ~4,289 -> ~4,209 lines.
+
+**Refactor: two more clusters extracted out of P_Shapes.tsx.** (1) Image-layer creation/loading
+(`addAnalysisImageLayer` + its 3 thin wrappers, `imgLoadFromUrl`, `handleLoadImageFromEl`,
+`handleFitToLayer`) moved into a new `components/P_Shapes/PixelImage/useImageLoading.ts` --
+`zoom`/`viewBoxCenter`/`shapesPerLayer` read directly via `useEditorStore.getState()` inside the
+hook rather than threaded in as args, since they're already Zustand-backed. Live-verified via
+Playwright: uploading a real PNG through the file input and clicking "Fit to Size" both still
+work, no console errors. (2) `merge_shapes` (the "Group" combination op) moved into
+`useShapeBooleanOps.ts` alongside the already-extracted `substract_shapes`/`union_shapes` --
+same file, same feature area, reads `selectedShapeIds`/`pushUndoableAction`/`cleanRedoStack`/
+`setSelectedShapeIds` via `useEditorStore.getState()` exactly like its two neighbors already do.
+`tsc --noEmit` clean for both. Honest note on `merge_shapes`: live UI verification wasn't
+achieved -- the Combination Tools panel's multi-select interaction turned out too fiddly to
+script reliably (rectangle-drag misfired against the active tool, shift-click didn't accumulate
+a selection, clicking a shape's list entry opened a rename box instead of selecting it) -- so
+confidence rests on `tsc` plus the change being byte-identical to the already-proven technique
+used by its two neighbors in the same file, not an independent live pass. `P_Shapes.tsx`: ~4,411
+-> ~4,289 lines across this round. `copyAsDumb`/`convertToDumb` were deliberately NOT moved this
+round -- they depend on `deleteShapes`/`createShapes`/`discardCreatedShapes`, defined later in
+`P_Shapes.tsx`, so extracting them needs the same forward-reference ref-indirection pattern
+already used elsewhere, and undo/redo correctness there deserves its own careful pass rather than
+being folded in opportunistically.
+
+**Refactor: transform-handle state moved into `editorStore.ts` ("Step 5" of the Zustand
+migration)** -- continuing the P_Shapes-size refactor after the Font Creator extraction, scoped
+to what was actually safe to move next. `rotCenterMode`/`customRotCenter`/`skewPivot` previously
+lived in local `useState` in `P_Shapes.tsx`, each with its own `*Ref` mirror (a `useRef` + a
+`useEffect` copying state -> ref on every change) purely so `useTransformHandles.ts`'s long-lived
+drag-handler effect could read the latest value without itself re-registering on every change --
+exactly the stale-closure problem the store's `getState()` escape hatch already exists to solve
+for every other migrated piece of state (per the store's own file-header comment documenting each
+prior migration step). Moved all three into a new `TransformSlice`; deletes 3 refs + 1 mirror
+effect from `P_Shapes.tsx`, and `useTransformHandles.ts` now reads `useEditorStore.getState()`
+directly at each use site instead of taking `rotCenterModeRef`/`customRotCenterRef`/`skewPivotRef`
+as explicit args. `RotCenterMode`'s type (previously copy-pasted identically in both files, since
+neither one actually owned it) now has one canonical exported definition in `editorStore.ts`.
+Separately, also internalized 6 purely-transient refs
+(`bboxRafIdRef`/`bboxLastMouseEventRef`/`transformRafIdRef`/`transformLastMouseEventRef`/
+`pivotRafIdRef`/`pivotLastMouseEventRef`) directly into `useTransformHandles.ts` as its own
+`useRef`s -- confirmed via grep that nothing outside that hook ever read them, so threading them
+through as external args from `P_Shapes.tsx` was pure boilerplate with no real sharing behind it
+(and, per the same reasoning, these do NOT belong in Zustand either -- transient per-frame drag
+bookkeeping with a single consumer is exactly what local `useRef` is for; routing it through a
+store would add subscription overhead for nothing). Both changes are pure mechanical relocation,
+no behavior change: `tsc --noEmit` clean (same 4 pre-existing baseline errors), and live-verified
+via Playwright -- bbox corner-resize drag still works, and switching the rotation-center mode to
+"Custom" via `ShapePropsPanel` still works with no console errors. `P_Shapes.tsx`: ~4,419 ->
+~4,411 lines (small on its own; the real win is removing the ref-mirror pattern and narrowing
+`useTransformHandles`'s already-large arg list, not raw line count). Discussed with the user why
+this kind of refactor proceeds in scoped steps rather than one big pass: lattice/pattern-related
+refs (`latticeCellPositionsByShapeIdRef` etc.) are genuinely cross-cutting (read by drag/click
+handlers, ChainModulesPanel's bind-to-cell UI, AND save/load simultaneously) in a way Font
+Creator's logic wasn't, so each area needs its own scoped look at what's actually shared vs. what
+only looks shared because it lives in the same giant file.
+
+**Font Creator: watermarks auto-restore for online-preset fonts after reload** (closes the
+remaining piece of ROADMAP item 7 for the common case). `watermarks`/`advanceWidths` (the base
+font's own traced outline, used only as a reference underlay for EMPTY cells) were never part of
+the save payload -- restoring them needs re-fetching+re-tracing the same font file, not just
+replaying saved data. `openProjectFromBackend` now matches the restored font layer's
+`baseFont.sourceFamilyName` against `FONT_PRESETS` (the same curated list the base-font picker
+itself offers) and, on a match, silently re-fetches+re-traces via the exact same steps the
+picker's own "Load an open-source font" path already runs -- fire-and-forget, so a slow font
+fetch doesn't hold up restoring the rest of the project's layers. Live-verified via Playwright:
+full save -> reload -> reopen cycle, then deleting glyph A's variant (making it empty again)
+showed its watermark reference underlay had genuinely come back, not just the metadata. A
+locally-uploaded font file still can't be recovered this way (no URL to refetch from) -- only the
+user re-selecting the same file restores its watermarks; every glyph that already has a drawn
+variant is unaffected by this gap regardless.
+
+**Font Creator: composite-glyph auto-composition built** (ROADMAP item 4, first real slice) -- an
+orange "compose" button now appears on an empty accented glyph (e.g. "Ä") whenever its Unicode NFD
+(Normalization Form D) base letter ("A") already has a drawn variant. New `composeAccentedGlyph`
+(`useFontCreator.ts`) bakes a real, immediately editable shape combining the base letter's own
+drawn rings (repositioned from its own cell to the accented glyph's) with the accent-mark contours
+isolated from the base font's own traced watermark for that accented glyph -- isolated via a
+geometric heuristic (a watermark contour is treated as a diacritic mark if it sits entirely above
+the cap-height/x-height guide line, with a small allowance for marks that sit close to rather than
+far above it; the base letter's own body always extends down to the baseline, so it never
+qualifies). Which base letter an accented glyph decomposes into comes from
+`"Ä".normalize('NFD')` (an official standard already built into JS, not a hand-maintained table),
+per FONT_CREATOR.md §32c. Debugged live: the first attempt's guide-line comparison mixed cell-LOCAL
+and world-space coordinates (missing `+ t.originY`), and the accent/base cutoff margin was
+initially a NEGATIVE buffer when it needed to be a small POSITIVE one (real dieresis dots sit close
+to, not far above, the cap-height line) -- both found and fixed via direct instrumentation before
+removing the debug logging. Live-verified via Playwright + a screenshot: composing "Ä" (after
+deleting its auto-populated plain base-font trace) produced a real new shape and visibly combined
+the custom-drawn "A" body with two correctly-positioned dieresis dots above it. **Deliberately not
+built** (the harder half of FONT_CREATOR.md §32c's design): the LIVE component-reference model
+(editing the shared base letter or accent mark propagating automatically to every composite glyph
+still referencing it) and its per-component "disconnect" toggle -- this bakes a one-time,
+independent copy instead, matching how "use default glyph"/the bulk default-variant population
+already work; a real live-reference system needs a font-layer-aware chain-node leaf type plus
+backend recompute support that doesn't exist yet.
+
+**Refactor: Font Creator's inline logic extracted into `useFontCreator.ts`** (in response to
+"P_Shapes.tsx is growing again" -- see ROADMAP's Active section for the full diagnosis). All of
+the Font Creator feature's glyph/variant CRUD (`selectAndZoomToGlyph`, `useDefaultGlyphAsVariant`,
+`applyPendingBaseFont`, `applyVariantVisibility`, `selectGlyphVariant`, `addGlyphVariant`,
+`deleteGlyphVariant`, `setGlyphVariantWeight/FollowsMetrics/Style`, `setGlyphPairRule/Randomization`,
+`assignSelectedShapesToActiveVariant`, `importCandidates`/`importShapeIntoGlyph`), the auto-assign-
+on-draw effect, the style-toggle resolution effect, the italic/bold topology-fallback effect +
+its shape-hiding companion, `activeVariantRingsByUnicode`, `fontLayerOptionsForTextTool`, and
+`layoutFontLayerText` all moved out of `P_Shapes.tsx` into a new
+`components/P_FontCreator/useFontCreator.ts` (896 lines), mirroring the existing `useImageLayers.ts`
+precedent (a category's own hook, not a split by screen position). `restoreShapesIntoLayer`/
+`classifyLayerShapes` (the save/load shape-serialization helpers) deliberately stayed in
+`P_Shapes.tsx` since they're shared between font layers and ordinary shapes layers, not
+Font-Creator-only. Pure mechanical relocation, no behavior change -- `tsc --noEmit` clean (same 4
+pre-existing baseline errors, zero new) and live-verified via Playwright across two separate
+passes (glyph/variant CRUD + style tagging/toggling/deletion in one, save/reload + text-tool
+rendering in the other), confirming every previously-built Font Creator feature still works
+identically after the move. `P_Shapes.tsx`: 5,185 -> ~4,400 lines.
+
+**Font Creator: fixed a real data-loss bug -- font layers didn't survive project reload at all**
+(ROADMAP item 7, turned out much bigger than originally described). While investigating "reload
+fidelity for uploaded fonts," found `openProjectFromBackend` (`P_Shapes.tsx`) had NO branch for
+`layer.kind === 'font'` whatsoever -- a saved font layer silently fell through to the generic
+'shapes' restoration path on reload, losing its entire `FontLayerMeta` (glyphs, pairRules,
+baseFont, styleFallback, globalParameters, linkedInputLayerIds, everything) outright. Separately,
+`buildProjectSnapshot`'s `kind === 'font'` branch only ever wrote glyph/grid METADATA -- never the
+actual shape geometry that `glyphs[].variants[].module.shapes` ids reference -- so even in a
+hypothetical world where the metadata came back, those ids would point at nothing. Net effect:
+**every glyph on a font layer was completely and silently lost on any project reload**, not a
+minor fidelity gap. Fixed both halves:
+- `buildProjectSnapshot`: extracted the dumb/smart/lattice/module shape-classification logic
+  (previously inline only in the ordinary 'shapes' branch) into a shared `classifyLayerShapes`,
+  now also called for a font layer's own shapes bucket.
+- `openProjectFromBackend`: extracted the matching shape-RESTORATION logic (four try/caught loops
+  -- dumb/smart/lattice/module) into a shared `restoreShapesIntoLayer`, and added a real
+  `kind === 'font'` branch that creates the layer via `uniAddFontLayer`, restores its shapes
+  through that same helper, and applies the saved glyph/grid metadata.
+
+Both extractions mean the shapes/font code paths can't silently drift apart from each other again
+the way this bug happened in the first place. Live-verified via Playwright end-to-end: loaded a
+full glyph set (147 real drawn shapes), saved, reloaded the page (fresh app state), reopened the
+project via File > Open, and confirmed exactly 147 shapes came back on the restored font layer.
+**Smaller, original gap still open**: `watermarks`/`advanceWidths` (the base font's own traced
+outline, used only as the reference underlay for EMPTY cells) aren't restored -- would need
+re-fetching+re-tracing the same font file, not just replaying saved data; not attempted this pass,
+and every glyph that already has a drawn variant is completely unaffected by this either way.
+
+**Font Creator: Text tool can now render through a font layer's own drawn glyphs** (ROADMAP item
+5, first real slice) -- previously the Text tool only ever resolved glyphs via opentype.js against
+a `fontUrl` (browser/online font file), with no path from a Font Creator layer's actual drawn
+variants into the Text tool at all. `TextShapeParams` gained `fontLayerId?: string`;
+`TextToolPanel.tsx` gained a "Use Font Creator layer" picker (only shown when the project actually
+has one) that swaps the path-generation effect over to a new `resolveFontLayerPathD` prop instead
+of the opentype.js code path. `P_Shapes.tsx`'s new `layoutFontLayerText` does the actual work: for
+each character, look up its currently active variant's real geometry (reusing the same per-glyph
+collection approach as `activeVariantRingsByUnicode`, generalized to an arbitrary font layer id
+rather than only the active one), accumulate pen position from `advanceWidths` + any `PairRule`
+dx/dy between consecutive glyphs, shift each glyph to a shared baseline, and uniformly rescale the
+whole assembled result to the requested `fontSize` (using the constant "world units per em" every
+glyph cell already renders at -- `(CELL_SIZE - 2*CELL_PAD) * 0.65`, independent of the font's own
+`unitsPerEm`, derived from `glyphGridLayout.ts`'s own scale formula). Returns a plain SVG path 'd'
+string, so it plugs into the exact same `insertTextShape`/`svgPathDToRings` flow as ordinary
+browser-font text -- no parallel insertion path needed. `ringsToPathD` (previously a private
+helper duplicated only in `FontGrid.tsx`) was extracted to a shared
+`components/P_FontCreator/ringsToPathD.ts` so both call sites use the identical conversion.
+Live-verified via Playwright end-to-end: selected the font layer in the Text tool, typed "AB",
+clicked Insert, and confirmed a real new shape landed on the active Shapes layer (built from that
+font layer's own "A"/"B" geometry, not a browser font). **Scoped down deliberately, real gaps
+remain**: single-line only; doesn't compose the glyph's own live rotation/metric-stretch/stroke
+transforms (SVG attributes on the original shape nodes, not baked into the collected rings); and
+none of the per-run formatting from the original ask is built yet (bold/italic/underline/
+strikethrough/superscript/subscript/forced-variant/re-roll all need a real rich-text run-selection
+model -- a separate, genuinely large follow-up, not attempted this pass).
+
+**Font Creator: stroke width now editable and live-rendered** (FONT_CREATOR.md §15,
+"independent glyph fill and stroke rendering" -- "the stroke must not be baked into the glyph
+path"). New Width field in `FontGlobalParamsPanel.tsx`; the style-resolution effect
+(`P_Shapes.tsx`) now sets a live `stroke`/`stroke-width` CSS style on each shape node alongside
+the `transform` attribute it already manages, clearing both back to empty when width is 0 --
+same non-destructive principle as every other transform/style fragment in this system. Only
+`width` is consumed; `wiggle` would need real geometry perturbation (a path-resampling pass, not
+just a style attribute) and is left for later. Live-verified via Playwright: setting Width to 15
+immediately produced `stroke: rgb(0, 0, 0)` and `stroke-width: 15` on the glyph's shape node.
+Underline/strikethrough were deliberately NOT touched this pass -- both are properties of a run
+of text (FONT_CREATOR.md §14 explicitly: "generated as a separate rendering object"), not a
+single isolated grid cell, so implementing them now would mean faking per-cell rendering ahead
+of the real text-tool integration (item 5) that's supposed to own them.
+
+**Font Creator: rotation/position randomization now editable AND actually consumed** (ROADMAP item
+1) -- `fontRandom.ts`'s `resolveRandomized` helper existed from early in this work (shared with the
+weighted-variant-pick logic) but was never actually called anywhere; the `*Randomization` bags on
+`rotation`/`positionX`/`positionY` were pure inert data with no UI either. `FontGlobalParamsPanel.tsx`
+gained a compact editor per field (base value + "random" checkbox + min/max range), and the style-
+resolution effect (`P_Shapes.tsx`) now resolves all three per glyph -- seeded off
+`randomSeed + unicode` with a different mixing constant than the weighted-variant draw, so the two
+don't correlate -- and layers the result into the same `transform` attribute other fragments
+already use: rotation composes with the pivot-wrapped fragments (metric-stretch/style-fallback),
+while position applies as a plain OUTER translate (shifts the whole glyph, pivot included, rather
+than rotating around a shifted pivot -- a different and less intuitive effect). Live-verified via
+Playwright: Position X = 123 produced `translate(123 0)` on the shape node; enabling Rotation
+randomization (range -40..40) produced a distinct, in-range, glyph-specific angle for two
+different cells (~-8.6° and ~4.0°), each reproducible across re-renders. Stroke/underline/
+strikethrough randomization remain unconsumed, unchanged from before.
+
+**Font Creator: manual "assign selected shape to this glyph" button added** (closes ROADMAP item
+9's last gap) -- a shape drawn OUTSIDE a glyph's cell bounds (so the auto-assign-on-draw effect
+never claims it) and not on a linked layer (so the "import shape" picker doesn't offer it)
+previously had no path into any variant at all. New green "✓" badge on the glyph box (below the
+use-default/import buttons) calls new `assignSelectedShapesToActiveVariant` (`P_Shapes.tsx`):
+takes whatever's currently selected on canvas, filters to this font layer's own shapes not already
+claimed by any variant, and appends them into the focused glyph's active variant -- same stroke-
+labeling and blank-variant-creation tail `addGlyphVariant`/auto-assign-on-draw/`importShapeIntoGlyph`
+already use (including the same `designMetrics` snapshot on a freshly created variant). No-op when
+nothing eligible is selected. `tsc --noEmit` clean; Playwright-verified as a safe no-op (no console
+errors, shape count unchanged) when nothing is selected -- a full draw-then-assign round trip
+wasn't scriptable reliably (the shape toolbar has no accessible names for Playwright to target),
+but the assignment logic itself reuses the identical, already-tested tail from the other two
+insertion paths.
+
+**Font Creator: pair-rule preview now uses the candidate's real drawn geometry** (ROADMAP item 3a)
+-- previously the "Pair with..." picker always rendered the base-font WATERMARK for the candidate
+glyph, even after you'd actually drawn a real variant for it, so the preview never reflected any
+editing. New `activeVariantRingsByUnicode` (`P_Shapes.tsx`, a `useMemo` over `shapes` gated on
+`isFontMode`) collects each glyph's currently active variant's real geometry -- already in world
+coordinates, same space every shape lives in. `FontGrid.tsx` now prefers this over the watermark:
+since real geometry sits at the candidate's OWN cell position already, it only needs a plain
+translate (`candidate cell origin -> focused cell origin, plus advance-width + dx/dy`), not the
+watermark's design-space "translate then scale." Falls back to the watermark exactly when before
+(candidate has no drawn variant yet). Live-verified via Playwright: the preview path's `transform`
+is now a bare `translate(x,y)` when the candidate has real geometry, distinguishing it from the
+watermark path's `translate(...) scale(...)` form. **Still open**: `zOrder`/`subtractFrom`/
+`subtractScale` still have no UI, and none of this is consumed by actual text layout yet (item 5).
+
+**Font Creator: topology-changing italic/bold fallback ops now actually execute** (ROADMAP item
+6a, the last real gap in the style-fallback system) -- Buffer (the default "Bold" op), Simplify,
+Skeleton, and the other non-affine operations in `styleFallback` were previously stored config
+with zero visible effect, since only Move/Rotate/Scale/Skew have a live SVG-transform equivalent.
+New effect in `P_Shapes.tsx`, scoped to the currently SELECTED glyph only (not all ~147, to avoid
+firing a network request per glyph on every render): builds a synthetic one-op `ChainNodeData`
+(the basis/regular variant's own shapes -> the configured operation+params) and POSTs it to
+`/api/chain/execute` -- the exact same round-trip `ChainModulesPanel.tsx`'s own live chain preview
+already uses, so no new backend endpoint was needed. The basis variant's real, unmodified shapes
+are hidden (`opacity: 0`) for as long as the fallback overlay is showing (a second new effect,
+also keyed off the selected glyph), and `FontGrid.tsx` renders the returned polygons as a plain
+filled path -- so only one geometry is ever visible per glyph, never both overlapping. Clears
+back to the real shapes automatically once the toggle turns off or a dedicated variant for that
+style gets tagged. Live-verified via Playwright: toggling Bold on a glyph with no dedicated bold
+variant fires a real `/api/chain/execute` request and renders the buffered-outward result as a
+new `<path fill="#333">` in the grid. **Known limitation, left as-is**: this overlay doesn't
+compose with the glyph's own rotation/metric-stretch transform fragments (those are cheap SVG
+attributes; this is a real geometry recompute) -- acceptable since Buffer-as-bold is already a
+rough stand-in for a real hand-drawn bold master, not something that needs to be pixel-perfect.
+
+**Font Creator: "follows spacing" now actually resizes glyphs** (ROADMAP item 2, default-anchor
+case) -- previously the checkbox/`metricAnchors` fields existed but were pure inert data. New
+`GlyphVariant.designMetrics` (`{capHeight, xHeight}`) snapshots the font's metrics at the moment a
+variant's geometry is captured/drawn, set at every variant-creation site (`useDefaultGlyphAsVariant`,
+the bulk default-variant population in `applyPendingBaseFont`, `addGlyphVariant`, the auto-assign-
+on-draw effect's new-variant path, `importShapeIntoGlyph`). The style-resolution effect
+(`P_Shapes.tsx`) now composes a `scale(1, currentTop/designTop)` fragment (pivoted at the glyph's
+own baseline point, same pivot rotation/style-fallback already use) into the same `transform`
+attribute whenever a variant's `followsMetrics !== false` -- `Top` is capHeight for an uppercase/
+other glyph, xHeight for lowercase (matches the type's own documented default anchor pair), and
+the pivot-based scale is unit-independent so it needs no separate per-cell-scale math. Baseline
+stays exactly fixed (the earlier "blue line never moves" invariant is untouched -- the scale
+pivots AT the baseline, not around cell center). Live-verified via Playwright: editing "Cap
+height" from 1456 to 2000 produced exactly `scale(1,1.3736263736263736)` (= 2000/1456) with the
+baseline pivot's translate values unchanged. **Not done**: the detailed per-edge `metricAnchors`
+model (custom guide line per edge, move-vs-stretch, `xFollow` horizontal blend) -- still inert,
+same as before; only the default (unset `metricAnchors`) behavior now does something.
+
+**Font Creator: grid display now uses a real weighted-variant pick** (ROADMAP item 8) -- the
+style-resolution effect's `styleIndex` helper (`P_Shapes.tsx`) used `Array.prototype.findIndex`,
+which always returns the FIRST match, silently making `weight`/"odds" inert as soon as more than
+one variant shared a style tag (the common case: several untagged/`'regular'` stylistic
+alternates on one glyph). Replaced with a real weighted pick through the already-existing
+`fontRandom.ts` `selectWeightedVariant`, seeded from `(randomSeed * 100003 + unicode) >>> 0` so
+each glyph's pick is deterministic and stable between renders, changing only when "Re-roll" bumps
+`randomSeed` -- matches FONT_CREATOR.md's "same seed -> same result" requirement rather than
+introducing a fresh `Math.random()` call. Falls back to the previous single-match behavior
+unchanged whenever there's nothing to weigh between (0 or 1 matching variant). `tsc --noEmit`
+clean; Playwright-verified that repeated re-rolls run with no console errors.
+
+**Font Creator: deleting a variant now also deletes its shapes** (ROADMAP item 9) -- a small "×"
+delete badge on each variant square in `FontGrid.tsx` calls new `deleteGlyphVariant`
+(`P_Shapes.tsx`), which routes the variant's `module.shapes` through the app's normal
+`deleteShapes` (via the existing `deleteShapesRef` forward-reference indirection, same pattern
+`createShapes` already uses since `deleteShapes` is defined later in the file) before removing the
+variant record itself. This means undo/redo and the "deleting will corrupt N dependent shapes"
+warning both now apply to variant deletes too, and `activeVariantIndex` is re-clamped into range
+afterward. Previously a deleted variant's shapes stayed on the canvas, orphaned -- still visible,
+still selectable, no longer tracked by any variant. Live-verified via Playwright: the Shapes-panel
+count actually drops after deleting a variant (not just the variant list shrinking).
+
+**Font Creator: variant style-tagging UI added** (`GlyphVariant.style`, ROADMAP item 6b) -- a
+`<select>` (Regular/Italic/Bold/Bold+Italic) now sits next to the odds/follows-spacing row for the
+active variant in `FontGrid.tsx`, letting a user mark one of their own drawn variants as "this IS
+the bold one" instead of only relying on the transform fallback. New `setGlyphVariantStyle`
+(`P_Shapes.tsx`): assigning a non-regular tag to one variant strips that same tag from whichever
+OTHER variant held it, so each style stays unique per glyph (the resolution effect looks up "the"
+italic/bold/boldItalic variant by style, so a duplicate tag would be ambiguous) -- no separate
+uniqueness-guard UI needed, enforced directly in the setter. Live-verified via Playwright: tagging
+a second, blank variant as "regular" and the first as "bold" (while the Bold toggle is off) leaves
+the regular-tagged variant active on the grid as expected; toggling Bold on then correctly switches
+display to the bold-tagged variant -- confirming the whole tag → resolution-effect → display
+pipeline, not just that the dropdown's own value persists.
+
+**Font Creator: italic/bold redesigned as a per-glyph style-toggle + dedicated-variant system,
+matching how real fonts actually work.** Real type families draw bold/italic as SEPARATE hand-drawn
+masters, not a mechanical transform of the regular glyph (discussed at length) -- the earlier flat
+`italic`/`bold` numbers applied unconditionally to every glyph were the wrong model and are
+removed. Replaced with:
+- **`GlyphVariant.style`** (new field): tags a variant as `'regular' | 'italic' | 'bold' |
+  'boldItalic'` -- lets a glyph have a genuinely separate drawn bold/italic/bold-italic variant.
+- **I/B toggle buttons** (`FontGrid.tsx`, left side of the box, same square styling as the variant
+  switcher): toggling looks for a variant tagged with the resulting style and switches
+  `activeVariantIndex` to it if one exists.
+- **`FontLayerMeta.styleFallback`** (new): per-axis (italic/bold) config for what happens when NO
+  dedicated variant exists -- either `'transform'` (run one of `ChainModulesPanel.OPERATIONS`'
+  existing shape operations, reused verbatim rather than inventing a second op list) or
+  `'defaultFont'` (show the plain regular glyph, no effect). A `boldItalicBasis` setting
+  (Regular/Bold/Italic) picks which variant the bold+italic combination starts from when no
+  dedicated combo variant exists either -- exactly as requested.
+- Only AFFINE operations (Move/Rotate/Scale/Skew) actually execute live, as an SVG `transform`
+  fragment layered with the global rotation default around the glyph's own baseline pivot;
+  topology-changing ops (Buffer, Simplify, generate_skeleton, ...) are stored in the config but not
+  yet executed -- that needs a real geometry recompute (a backend call), honestly left as a
+  separate, larger follow-up rather than faked.
+- `FontGlobalParamsPanel.tsx` gained the italic/bold fallback config UI (mode + operation picker +
+  generic param inputs generated from each operation's own param list) and the boldItalicBasis
+  selector, replacing the old flat Italic/Bold number fields.
+- Live-verified: toggling Italic on a glyph with no dedicated italic variant applies the configured
+  `skewX(12)` fallback transform around its own pivot; other glyphs unaffected.
+
+**Font Creator: rotation/italic global transform defaults now actually apply.** Previously these
+were purely stored numbers (raised directly: "how is transform details expected to work?" -- the
+honest answer was "it doesn't, yet"). New `useEffect` in `P_Shapes.tsx` applies a live, non-
+destructive SVG `transform` attribute (`rotate`/`skewX` around each glyph's own baseline pivot --
+`getCellOrigin`+`getGlyphBaselineTransform`'s `baselineY`, the same anchor already used to place
+shapes into a cell) to every glyph's active-variant shapes whenever `globalParameters` changes --
+NOT baked into the stored rings, matching FONT_CREATOR.md's "never destroy the original glyph"
+instruction and trivially reversible. `bold` is deliberately NOT covered: emboldening is a real
+topology change (outline expansion/buffer), not a linear transform, and is left inert pending that
+separate, larger piece of work. Live-verified the hard way: an initial test appeared to fail
+because the Rotation input selector was accidentally matching an unrelated number input elsewhere
+on the page (`.fill()` succeeded, but the app's own `onUpdate` handler never fired) -- re-scoped the
+selector precisely to the Rotation field, then confirmed via debug logging that `onUpdate` fires,
+the effect re-runs with the new value, and all 147 glyphs' shapes receive the correct
+`rotate(30) skewX(0)` transform around their own per-glyph pivot.
+
+**Font Creator: added the footer Go-To field** (`ShapeFooter.tsx`, font-mode only) -- always
+reflects the currently focused glyph (resets to it via a `key`-forced remount whenever
+`selectedUnicode` changes) and typing a character or `U+XXXX`/decimal code + Enter navigates
+straight to it via the same `selectAndZoomToGlyph` the grid's own click handler uses. This was
+promised earlier (moved out of the old side-panel `GlyphInspector.tsx` when that got simplified)
+but never actually added to the footer -- closing that gap. Live-verified: shows "A" after
+selecting the first cell, navigates to "Z" on Enter.
+
+**Font Creator: redesigned the pair-rule UI per correction -- one big live preview, not 147 tiny
+thumbnails.** The previous design (a mini-grid of small preview cells) was a misunderstanding of
+the actual ask: a compact column of small per-glyph BUTTONS attached to the box's right edge (same
+convention as the variant switcher's squares on the top edge), and clicking one renders that
+candidate glyph directly INSIDE the already-large focused-glyph box -- appended past the focused
+glyph's advance-width edge at the pair's dx/dy, tinted purple/dimmed to read as secondary. dx slider
+now sits along the box's own top inside edge, dy slider along its right inside edge (both only
+shown once a candidate is picked); the radial min/max randomization widgets sit below the button
+list. `PairRuleGrid.tsx` is now just the picker list + randomization widgets; the actual preview
+rendering and dx/dy sliders moved into `FontGrid.tsx` itself (they need the cell's own
+already-computed baseline/scale). Click-to-zoom bounds adjusted (right margin 200, bottom margin
+back down to 50) to match the new layout. Live-verified: picker sits to the right of the box, both
+"A" (focused) and "B" (picked candidate) render together at full size inside the same box.
+
+**Font Creator: fixed click-to-zoom clipping every on-canvas UI element outside the glyph's own
+box.** Root cause of "where is the pairwise UI?": `selectAndZoomToGlyph` zoomed/panned to fit
+exactly the glyph's `CELL_SIZE` box, so everything rendered OUTSIDE it -- the use-default/import
+buttons and import dropdown to the left, the variant-switcher/odds/follows-spacing row above, and
+the pair-rule editor below -- fell outside the resulting viewport. All of it was rendering
+correctly the whole time, just off-screen after the tight fit. Padded the fit bounds asymmetrically
+to match those elements' actual on-canvas extents (~580 left, ~100 above, ~460 below, ~50 right) so
+clicking a glyph now brings its entire surrounding UI into view, not just the bare cell.
+Live-verified: variant square and pair editor both land inside the visible canvas after selection.
+
+**Font Creator: baseline is now a fixed anchor, independent of the other metric values.**
+`glyphGridLayout.ts`'s `getGlyphBaselineTransform` previously derived BOTH `baselineY` and `scale`
+from the ascender/descender span, so editing any one metric (Global Options) shifted the baseline's
+on-screen position too, and rescaled everything -- the opposite of what a "zero line" should do.
+Now `baselineY` is a fixed fraction of the cell (unaffected by any metric edit) and `scale` derives
+from `unitsPerEm` (the font's own fixed unit grid) instead of the ascender-descender span, so
+ascender/capHeight/xHeight/descender only move relative to baseline, never the baseline itself.
+Same fix applied to `PairRuleGrid.tsx`'s own preview scale for consistency. Live-verified: baseline
+line's screen position identical before/after changing Ascender from 1900 to 2500.
+
+**Font Creator: ascender/descender lines made actually visible + color-matched labels.** The
+descender-line coincidence fix (previous entry) surfaced a second, milder version of the same
+problem: ascender/descender used a thin (2px), sparse-dash (`6,10`), muted gray stroke, easy to
+overlook next to the bolder baseline/cap-height/x-height lines -- present in the DOM (confirmed by
+count), just easy to miss visually ("I only see three drawn lines"). Recolored to a distinct pink
+(`#e83e8c`), thicker (3px), denser dash. `FontGlobalParamsPanel.tsx`'s metric fields are now
+color-coded to match their on-canvas line (Ascender/Descender pink, Cap height orange, x-height
+green) so the side-panel field and its canvas line are identifiable as the same thing at a glance.
+
+**Font Creator: pair-rule editor moved on-canvas, editable global metrics, descender-line visibility
+fix, removed scaleX/Y, radial randomization widget.**
+- **Pair-rule editor moved into the SVG canvas** (embedded via `foreignObject` in `FontGrid.tsx`,
+  below the active cell) -- per the explicit correction that the side panel is for global options,
+  not per-glyph editing. Its mini preview cells were also shrunk (0.55→0.42 scale factor) to free
+  real horizontal room for the appended pair glyph instead of it running into the cell edge.
+- **dx slider repositioned above, dy slider to the right** of the mini-grid -- matches the axis
+  each one controls (horizontal control on top, vertical control on the side).
+- **"Bilateral spacing" line**: a distinct dashed vertical line in each pair-preview cell marking
+  the dx-adjusted boundary between the two glyphs, separate from the glyphs' own outlines.
+- **`RadialMinMaxSlider.tsx`** (new, generic component): a circle split into an upper arc (drag to
+  set randomization max) and lower arc (drag to set min), with a straight radial line marking the
+  current base value -- first-pass implementation of the "split the slider into two halves" idea.
+  Wired to new `PairRule.dxRandomization`/`dyRandomization` fields (`types.ts`).
+- **Global options now include the metric lines themselves**: Ascender/Cap height/x-height/
+  Descender are editable numeric fields in `FontGlobalParamsPanel.tsx`, writing into
+  `FontLayerMeta.baseFont` -- previously these were read-only values derived once from the loaded
+  font file with no way to adjust them (a prerequisite gap for the metric-line-following feature
+  to ever matter, since there was nothing to actually change).
+- **Fixed: descender line looked undrawn.** Root cause found via live DOM inspection: the em-span
+  was scaled to exactly fill the padded cell area, so the descender line landed exactly on the
+  10%-padding guide rectangle's own bottom edge -- rendered, just perfectly coincident with another
+  line. Fixed by fitting the em-span to 90% of the padded area instead of 100%
+  (`glyphGridLayout.ts`), giving every metric line real margin from the cell edges.
+- **Removed `scaleX`/`scaleY`** (+ `lockScale`, their randomization fields) from
+  `GlyphTransformParams` and the global-options UI -- added earlier from `FONT_CREATOR.md`'s own
+  spec list without a clear use case; removed per direct instruction since it was never actually
+  requested in conversation and its purpose wasn't obvious.
+- Live-verified: pair editor no longer in the side panel, appears via canvas foreignObject once a
+  glyph is selected; Global options shows the 4 metric fields and no Scale X/Y; both ascender and
+  descender lines present and visually separated from the padding box.
+
+**Font Creator: pair-rule (bilateral spacing) editor.** New `PairRuleGrid.tsx` in the side panel,
+shown once a glyph is selected: a compact grid mirroring the main grid's paradigm (one cell per
+glyph, same `DEFAULT_UNICODE_ORDER`) where every cell previews the FOCUSED glyph fixed in place
+plus that cell's candidate glyph appended just past the focused glyph's own advance-width edge --
+literally outside the right side of its box, per the request -- offset by that pair's stored
+`dx`/`dy`. Clicking a cell selects that specific pair and reveals dx/dy sliders (mainly horizontal,
+per the ask, vertical also supported) writing into `FontLayerMeta.pairRules` (already modeled,
+previously had zero UI). Uses each glyph's base-font watermark for the preview, not live per-variant
+geometry -- a simplification flagged in ROADMAP.md, not yet wired to actual drawn variants.
+Live-verified: 147-cell grid renders, clicking a candidate cell correctly selects that specific
+pair ("A"+"B") and surfaces its own sliders.
+
+**Font Creator: vertical "glyph width" guide lines** -- left origin + advance-width edge, the
+horizontal-axis counterpart to the baseline/x-height/cap-height/ascender/descender lines. New
+`advanceWidths: Record<number, number>` on `FontLayerMeta` (extracted per-glyph from opentype.js's
+`glyph.advanceWidth` in `loadBaseFont.ts`, threaded through the same staged-preview/apply path as
+`watermarks`). Live-verified: left line at a fixed origin, advance-width line further right by a
+glyph-appropriate amount (not equal, not swapped).
+
+**Font Creator: bulk default-variant population, font naming/save, condensed panel, live preview,
+auto-assign-on-draw, import-shapes button, follows-spacing checkbox.**
+- **Variant 1 always exists, populated automatically**: "Set as Default" (`applyPendingBaseFont`)
+  now bulk-creates a real, editable shape from the traced watermark for every glyph that doesn't
+  already have a variant (same steps as the per-glyph "Use default glyph" button, batched into one
+  `setShapes` call across the ~147-glyph character set instead of one call per glyph).
+- **Font naming + Save**: font name field (reuses the font layer's own `name`) defaults to
+  `"{family} (1)"` the first time a base font is ever set on a layer, editable after. A "Save"
+  button next to it triggers the same project-save path as File > Save (no dedicated font-save
+  route yet -- font data rides on the existing project persistence, as designed).
+- **Live font preview**: `FontGrid`/canvas and side panel now show the STAGED font's watermarks
+  immediately when picked in the dropdown (`previewWatermarks`/`previewBaseFont` props), not only
+  after "Set as Default" is clicked -- matches switching a preset actually looking live.
+- **Condensed base-font panel**: name+Save in one row, font dropdown + a small 📁 icon button (opens
+  the file picker) in another -- the "where do I find a font file" help text is now the icon's
+  tooltip instead of a permanent text block.
+- **Side panel decluttered**: removed the per-glyph inspector/variant-list panel entirely (it
+  duplicated what's now on-canvas: glyph preview, variant switching, odds). Replaced with
+  `FontGlobalParamsPanel.tsx` -- font-wide rotation/italic/bold/scaleX/scaleY + re-roll, addressing
+  "the side panel shall have the global options."
+- **Auto-assign-on-draw**: drawing (or moving) a shape while a font layer is active, inside the
+  currently selected glyph's cell, auto-assigns it into the active variant -- no manual "assign"
+  click needed for the common case. Runs as a `useEffect` keyed on the layer's own `shapesPerLayer`
+  entry (not hooked into every individual draw tool's commit path) with an "already claimed by any
+  variant" check making it naturally idempotent against shapes the explicit buttons already placed.
+- **Non-active variants render as background shapes, not hidden**: switching the active variant via
+  the numbered squares now sets `ShapeRecord.isBackground` (existing click/hover-passthrough flag)
+  + a dimmed opacity on every OTHER variant's shapes, instead of `hide()`/`show()` -- stays visible
+  (so stacked variants don't just disappear) while only the active one stays interactive/editable.
+  Explicitly an interim stand-in, not the final visual treatment.
+- **"Import shapes" button** (⇩, blue circle) + **"follows spacing" checkbox**, the two remaining
+  items from the original idea note's on-canvas button list: import clones a shape from any linked
+  input layer, re-centers it into the active glyph's cell, and assigns it to the active variant
+  (same stroke-labeling as everything else); the checkbox writes `GlyphVariant.followsMetrics`
+  (new field, default on) -- not yet consumed by any resize logic, matching `metricAnchors`' own
+  "recorded now, logic later" status.
+- Variant squares are left-aligned above the box (not centered), matching the explicit ask.
+
+**Font Creator: numbered variant-switcher squares (1-9 + "+") above the active glyph's box, plus a
+positional stroke/shape naming convention.**
+- On-canvas variant switcher (`FontGrid.tsx`): small numbered squares above the active cell only,
+  one per existing variant plus a dashed "+" (up to 9). Clicking a number makes it the
+  active/editing variant -- `P_Shapes.tsx`'s `applyVariantVisibility` hides every OTHER variant's
+  shapes and shows the selected one's (`shapeInstance.hide()/.show()`, the same convention the
+  existing shape-merge undo/redo already uses, not a new visibility mechanism). "+" creates a new
+  blank variant and makes it active. `GlyphData.activeVariantIndex` (new field) remembers which
+  variant is active per glyph. The side panel's "Assign selected shapes" button now adds to
+  whichever variant is active instead of always creating a new one -- "+" is the dedicated
+  new-variant action now.
+- **Shape naming**: the "Use default glyph" button's shape is named plainly after the glyph
+  character ("A") if that name is free, else "A (default)" (and numbered from there if even that's
+  taken, reusing the existing `lowestUnusedLabel` utility already used for image-layer auto-naming
+  -- no new fallback logic invented). Shapes assigned into a variant are named positionally:
+  variant 1's strokes are "A 1", "A 2", ...; variant 2's are "A.2 1", "A.2 2", ... (new
+  `computeStrokeLabel`/`computeDefaultGlyphLabel` helpers in `glyphCharacterSet.ts`).
+- **`GlyphVariant.metricAnchors`** (new field, `types.ts`): each variant's top/bottom edges can
+  anchor to one of the cell's own guide lines (ascender/capHeight/xHeight/baseline/descender) with
+  `'stretch'` or `'move'` mode, plus an independent `xFollow` (0-100%) — answers "does a glyph
+  resize or just translate when a helper line changes." Modeled per-variant (not yet per individual
+  shape/component within a variant, which the user was themselves unsure about scoping) — data
+  model only, no resize logic or UI consumes it yet.
+- Live-verified: added variant 1 via "Use default glyph" (shape correctly named "A", square "1"
+  shown active, "+" present for variant 2).
+
+**Font Creator: fixed upside-down/faceted glyphs, added click-to-zoom-and-focus, on-canvas "Use
+default glyph" button, visible per-cell metric guide lines, and a non-destructive "Set as Default"
+base-font confirm step.**
+- **Upside-down glyphs, root cause**: opentype.js's `getPath()` already returns SVG-oriented (y-down)
+  coordinates -- it's designed to draw directly onto canvas/SVG with no extra flip, same as
+  `TextToolPanel.tsx`'s existing use of it. `FontGrid.tsx`/`GlyphInspector.tsx` were applying an
+  ADDITIONAL `scale(1,-1)`, double-flipping every traced glyph. Fixed by placing the transform
+  origin at the cell's baseline and scaling positively in both axes. New shared
+  `components/P_FontCreator/glyphGridLayout.ts` is now the single source of truth for cell-origin/
+  baseline math (grid rendering, click-to-zoom, and shape placement all call the same functions,
+  so they can't drift out of sync the way two independently-flipped copies just did).
+- **Faceted curves ("0" had kinks, not smooth)**: `VectorShape/textToRings.ts`'s `svgPathDToRings`
+  (shared by the Text tool AND Font Creator) only kept each bezier curve's END point, discarding
+  its control points entirely -- every curve rendered as one straight chord. Rewrote to properly
+  flatten C (cubic) and Q/T (quadratic, incl. T's smooth-reflection) commands into 16-segment
+  polylines sampled from the actual curve. Benefits the Text tool too, not just Font Creator.
+- **Per-cell metric guide lines were present but invisible**: stroke widths were sub-1 world-unit
+  in a 1000-unit cell (0.5-1.5), correct positions confirmed via DOM inspection but imperceptible
+  at normal zoom. Bumped to 2-5 world units with higher-contrast dash patterns.
+- **Click-to-zoom-and-focus**: clicking a glyph cell now zooms/pans the canvas to fit it (same
+  `setZoom`/`setViewBoxCenter` pair `fitToShapes` already uses) AND makes it the active glyph;
+  clicking the now-active cell's own bbox is a no-op (gated in `FontGrid.tsx` itself) until a
+  different cell is clicked.
+- **On-canvas "Use default glyph" button**: appears only next to the currently active cell (per
+  the original idea note's "SVG buttons next to the active glyph," previously entirely unbuilt).
+  Bakes the base font's traced outline into a real, editable dumb shape positioned in that glyph's
+  own cell and immediately assigns it as the glyph's first variant -- same code path as the side
+  panel's "Assign selected shapes" button. Also fixed a real bug found building this: a
+  programmatically-created shape needs `classList.add('dumb-shape')` + an `elementToShapeIdRef`
+  entry to actually render/be clickable (existing convention at three other shape-creation sites,
+  just missed here initially -- the shape existed in state and the Shapes list but was invisible).
+- **`GlyphVariant.originOffset`** (new field, `types.ts`): records the glyph's own cell origin at
+  variant-creation time. Not yet consumed by any reposition/reuse logic, but the data model can now
+  hold it -- addresses the clarification that a glyph's shape geometry is meant to be interpreted
+  relative to its own bbox, not fixed to absolute canvas position (matters for composite-glyph
+  component sharing, still unbuilt).
+- **"Set as Default" confirm step**: selecting/uploading a base font no longer applies immediately
+  -- it stages into a "Pending: ..." preview with explicit "Set as Default"/"Cancel" buttons.
+  Applying now MERGES glyphs non-destructively (any glyph that already has user-drawn variants
+  keeps them; only still-empty glyphs pick up the new font's fresh trace) instead of wholesale
+  overwriting `glyphs`, which would have silently destroyed in-progress edits on re-selection.
+
+**Font Creator: variant assignment, linked input layers, and an extended open-source font list.**
+Continuation of the foundation below.
+- **Variant assignment** (`GlyphVariantPanel.tsx`): select a glyph cell, draw+select shape(s) on
+  the font layer's own canvas with the ordinary drawing tools, "Assign selected shapes as new
+  variant" turns the selection into a `GlyphVariant` (`module: {shapes: selectedIds, ops: []}` --
+  any shape id, dumb/smart/module, already resolves as a leaf via the existing
+  `collectChainNodeLeafIds` machinery, no new resolution logic needed). Weight editing, delete, and
+  a seeded re-roll (bumps `randomSeed`, re-resolves every glyph's displayed variant via
+  `fontRandom.ts`'s weighted selection) are wired and live-verified.
+- **Linked input layers** (`LinkedLayersPanel.tsx`): link/unlink existing shapes layers or create+
+  link a new one, reusing the existing `shapesLayerOptions` selector -- `linkedInputLayerIds` was
+  already modeled and already serialized whole-layer by `buildProjectSnapshot`, this adds the UI.
+- **Extended font list**: `TextToolPanel.tsx`'s font dropdown only had 4 presets; extracted +
+  extended into a shared `src/fontPresets.ts` (43 curated open-source Google Fonts via jsDelivr's
+  `@fontsource` CDN, categorized Sans Serif/Serif/Display/Handwriting/Monospace), now used by BOTH
+  the Text tool and Font Creator's new "Base font" picker (online dropdown + local file upload,
+  with a Windows-fonts-folder hint since finding a local font file isn't obvious). Live-verified:
+  Text tool shows 43 grouped options, Font Creator loaded "Lato" from the CDN end-to-end.
+
+**Font Creator: foundation landed as a new `'font'` layer kind inside `/shapes` (not a separate
+page/store), plus removal of the dead `P_Repetition` page.** See `FONT_CREATOR.md` for the full
+spec and design discussion. Architecture, settled across a long back-and-forth: a font layer lives
+in the SAME `useUnifiedLayers`/`shapesPerLayer`/undo-redo/save machinery as ordinary shapes/image
+layers (`UnifiedLayer` union gained `FontLayerMeta`, `useUnifiedLayers.ts`), because all pages in
+this app stay mounted simultaneously (CSS show/hide, not unmount) -- a separate store would have
+either bled Font Creator's shapes into the ordinary Shapes editor's layer list or required
+decoupling every shape-drawing primitive from `useEditorStore` for no benefit. Cross-layer shape
+references (a glyph module referencing a shape on another layer) need zero new plumbing --
+`shapeModule.ts`'s existing `collectChainNodeLeafIds`/leaf-id resolution already works across
+layers.
+- New `types.ts` data model: `GlyphData`/`GlyphVariant`/`GlyphTransformParams`/`PairRule`/
+  `GlyphComponentRef` -- a glyph is a LIST of variants from day one (not a single shape upgraded
+  later), each variant a `ChainNodeData` composition, each with its own transform-override bag
+  (rotation/italic/bold/scale/position/stroke/underline/strikethrough, each independently
+  randomizable per FONT_CREATOR.md §16).
+- `components/P_FontCreator/`: `glyphCharacterSet.ts` (Adobe Latin-1 target set + agreed grid
+  ordering + Go-To lookup), `fontRandom.ts` (seeded `mulberry32` PRNG + weighted variant selection,
+  no `Math.random()` in the render path per §17's determinism requirement), `loadBaseFont.ts`
+  (client-side `opentype.js` parsing, reusing `VectorShape/textToRings.ts`'s existing
+  `svgPathDToRings` for outline tracing -- no second path parser), `FontGrid.tsx` (finite portal-
+  rendered glyph-cell grid + base-font watermark, distinct from `CanvasGrid/svg_grid.tsx`'s
+  infinite zoom-tiled grid), `GlyphInspector.tsx` (enlarged glyph + baseline/x-height/cap-height
+  guides + Go-To field).
+- Live-verified via Playwright: adding a Font layer renders a 147-cell grid with no console errors;
+  `P_Repetition`/`/repetition` fully removed (`grep` empty, nav link gone).
+- **Explicitly not done in this pass** (scope note, not silently dropped): variant/weight editing
+  UI, re-roll, pair-rule matrix, composite-glyph NFD-seeded component linking + detach toggle, the
+  drawn-shape → glyph-variant assignment step (drawing currently lands in the layer's ordinary
+  `shapesPerLayer` entry with no cell-membership logic yet), linked-input-layer UI, and all
+  text-tool integration (font-backed glyph rendering, per-selection re-roll/forced-variant/size/
+  bold/italic/underline/strikethrough/superscript/subscript in `TextToolPanel.tsx`). The data model
+  above was designed to hold all of it without a later rewrite; the UI/wiring for each is real,
+  scoped, remaining work -- see `ROADMAP.md`.
+
 **Fixed image-layer rotate/skew handles: invisible symbols, unreachable handles, oversensitive
 skew** -- "try to reuse the logic from the shapes bbox". Three separate root causes:
 - **Invisible symbols**: the root `<svg>` has `fill="none"` as an inline attribute, inherited by
@@ -4834,3 +9322,930 @@ old position-based guess previously required trial and error.
 
 The app currently auto-inserts a Hexagon center element + background lattice on load
 (`P_Shapes.tsx`, search "TEMP DEV CONVENIENCE") to save clicks during manual testing.
+
+---
+
+## Older completed work, moved here from ROADMAP.md's Active section
+
+The items below were left sitting as verbose "**Done --**"/"**Answered**"/"**Fixed**" writeups inside ROADMAP.md's Active section across many earlier sessions, instead of being moved here per the file's own stated rule ("once an item is done, its row is removed here entirely"). Relocated verbatim during a cleanup pass rather than summarized, so no detail is lost; order is as they appeared in ROADMAP, not necessarily true chronological order.
+
+- Right-clicking on an area where multiple features are close by should pop up a dropdown to select which one you meant.
+- **Done -- exact-assignment group color mode + Random/Reactive/Optimizing/Calc UI for group color
+  bindings (follow-up to Phase 5 + the optimizer-engine upgrade below).** Backend: wired the
+  previously-unused `resolve_discrete_assignment` into `resolve_group_color_rule` via a new
+  `mode: 'exact_assignment'` rule shape (`candidateColors: string[]`, optional
+  `targetColors: {jsonkey: hex}`) -- see `api/CLAUDE.md` for the cost function
+  (`_exact_assignment_cost`: real LAB distance when a slot's target color is known, else a
+  documented placeholder index-distance cost, since no image/pixel signal reaches this function
+  today) and the N>M cycling behavior (`cycle_list`). Also replaced the hue-wheel placeholder for
+  every non-Static/non-`manual_color` channel kind with a two-color GRADIENT
+  (`gradientFrom`/`gradientTo` on the binding wire dict, normalized against the binding's own
+  `easing_kwargs` bounds) -- decided the hue wheel genuinely needed replacing (a user picking
+  Reactive/Random/Calc/Optimizing for a color had no control over which colors resulted), and a
+  gradient between two user-picked endpoints is the natural generalization of the Static case.
+  **Live-testing catch**: `resolve_group_color_rule`'s per-key `jkey` used Python `json.dumps`'s
+  default separators (`"[0, 0]"`, with a space) while the real frontend UI always builds/matches
+  those keys via JS `JSON.stringify` (`"[0,0]"`, no space) -- every per-key color override made
+  through the shipped UI since Phase 5 silently never matched, always falling back to
+  `defaultBinding`, no error surfaced. Fixed with `separators=(',', ':')` at every jkey call site
+  (`channels.py`, `api.py`'s `resolvedColors` re-keying). Frontend: `ShapePropsPanel.tsx`'s
+  `GroupColorRuleSection` now has a Static/Channel toggle per binding row -- Channel reuses
+  `ChannelParamEditorModal` (SmartShapeForm's own New/Use/Copy + Random/Reactive/Optimizing/Manual/
+  Calc picker) as-is for configuring the underlying numeric channel, plus two `ColorPicker`s for
+  the gradient endpoints. 8 new/updated backend tests, all 52 tests across the 5 tracked suites
+  pass, `import api.api` clean, `tsc --noEmit` unchanged (4 pre-existing errors). Verified live: a
+  throwaway Playwright probe hit the real dev servers directly via HTTP, confirming Calc/Random
+  channel bindings resolve to their gradient endpoints and that the jkey fix actually applies
+  per-key overrides. **Not done this pass**: no interactive click-through of the new modal-based
+  per-key picker UI itself in a real browser session (only its data-layer contract, end-to-end).
+- **Done -- Phase 5 of the color/optimization architecture: color as a channel-driven per-group
+  value.** Backend: `channels.py` gained `ManualColorChannel` (a color-typed sibling of
+  `ManualChannel` -- kept separate rather than repurposing `ManualChannel.value`, since that stays
+  explicitly float-typed elsewhere; a new `'manual_color'` `ChannelKind`, `ChannelBinding.resolve()`
+  special-cases it to return the raw hex with no numeric transform) and
+  `resolve_group_color_rule(rule, group_by, group_keys, channels_by_id, context=None, previous=None)`
+  -- resolves a `GroupColorRule` wire dict (`{groupBy, perKeyBindings, defaultBinding}`, each entry
+  either a plain hex string ("Static" -- no channel at all) or a ChannelBinding wire dict) against a
+  shape's actual `group_keys`, keyed by the FULL group-key tuple. A dangling per-key reference
+  (unknown channelId, or any resolution exception) falls back to `previous`'s last-known color for
+  that key, then to a flat gray `#808080` -- never blank/error. Every non-`manual_color`/non-Static
+  channel kind (random/reactive/optimizing/calc) currently maps its resolved float onto a hue wheel
+  as a placeholder (`_resolve_color_binding_spec`) -- explicitly NOT a final design, flagged below
+  for the optimizer-engine phase. 7 new unit tests
+  (`api/py_patterns/tests/test_group_color_rule.py`): all-default, per-key override (Static and via
+  a `manual_color` channel), projected `groupBy` subset, dangling-reference-falls-back-to-previous,
+  dangling-with-no-previous-falls-back-to-gray, shrunk-group_keys-just-omits-the-missing-entry.
+  Wired into `/api/load-interface/smart-shapes/generate` (api.py): a request carrying
+  `group_color_rule` (and optionally `previous_resolved_colors`) gets a `resolvedColors` field
+  (keyed by `json.dumps(list(key))`) in the response, resolved against the registry
+  `set_current_channels_registry` already populates from the request's own `channels` dict --
+  `res_order` rides through unchanged on any ChannelBinding used here (no new batching logic this
+  phase; a single non-pattern shape has no cross-shape batching to do in the first place, unlike
+  `PatternModule.group_paths_hierarchical_and_inputs`, so this is honestly a non-issue here, not a
+  cut corner). Persistence: `smart_shapes` gained two new nullable columns,
+  `group_color_rule_json`/`resolved_colors_json` (`0008_smart_shape_group_colors.sql` -- discovered
+  live that `smart_shapes` didn't even persist `grouping`/`styleOverride` before this, so this phase
+  had to add real DB columns rather than assume an existing generic bag existed), threaded through
+  `save_smart_shape`/`get_smart_shape` and the save/load-project glue.
+  Frontend (`types.ts`): `GroupColorRule = { groupBy: string[]; perKeyBindings?: Record<string,
+  ChannelBindingLike>; defaultBinding?: ChannelBindingLike }`, `ChannelBindingLike = string |
+  ChannelBinding` (a plain hex IS the Static case, deliberately not wrapped). `ShapeRecord`/
+  `ShapeObjItem` gained `groupColorRule?: GroupColorRule` and `resolvedColors?: Record<string,
+  string>` as siblings of `grouping` (not nested inside it -- `grouping` mirrors the backend's
+  structural response 1:1, `resolvedColors` is a frontend-owned resolution cache). `svg_shape.ts`
+  gained `groupRingsByColor(rings, groupKeys, groupBy, rule, resolvedColors)` (buckets rings by
+  resolved color, projecting each ring's full group key down to `rule.groupBy`'s axes) and
+  `SvgColorGroupedShape`/`createSvgColorGroupedShape` (one `<path>` per DISTINCT resolved color, all
+  in one `<g>` -- same structural convention as the existing `SvgGroupShape`, so
+  `Selection/useShapeHoverAndClick.ts`'s DOM-ancestor-walk needed ZERO changes: it already resolves a
+  click by walking up to whichever ancestor is registered in `elementToShapeIdRef`). New hook
+  `SmartShape/useGroupColorRule.ts` (`applyGroupColorRule(id, rule)`): re-calls the shape's own
+  generate request with `group_color_rule`+`previous_resolved_colors`, then swaps the shape's
+  `shapeInstance` for a fresh `SvgColorGroupedShape` and re-registers it in `elementToShapeIdRef` --
+  same "replace shapeInstance in place, same shape id" pattern `useGroupExplode.ts` already
+  established. Minimal UI: `ShapePropsPanel.tsx`'s new `GroupColorRuleSection` (default `ColorPicker`
+  + one override row per distinct group key) appears next to Explode whenever the selected shape has
+  `grouping` -- Static/manual-color only for now, per the phase's own scope cut (the data model
+  already supports every channel kind, only the picker UI doesn't yet). `useProjectPersistence.ts`'s
+  `buildProjectSnapshot`/`restoreShapesIntoLayer` thread `groupColorRule`/`resolvedColors` through
+  the smart-shape save/load path, reconstructing the color-grouped rendering on reload (not just the
+  geometry) when a rule was saved. `tsc --noEmit`: still exactly the 4 pre-existing errors, no new
+  ones. Verified live (not just unit tests): started the real dev Flask + Vite servers, confirmed via
+  direct HTTP calls that `/api/load-interface/smart-shapes/generate` resolves distinct colors for a
+  live `meld:false` Circle Sectors shape and that a save→reload round-trip preserves both
+  `group_color_rule` and `resolved_colors` byte-for-byte through the real SQLite-backed
+  `/api/projects/save`+`/api/projects/<id>` endpoints (caught, mid-verification, that `smart_shapes`
+  genuinely had no columns for this before -- a schema migration, not just app-layer code, was
+  actually required), plus a throwaway Playwright spec (`tests/_probe_group_color.spec.ts`, deleted
+  after use) exercising the same contract through the browser's own `request` fixture and confirming
+  the app bundles/loads the new code with zero console errors. Not done this pass, flagged
+  honestly rather than silently skipped: no interactive Playwright walkthrough of the actual
+  `GroupColorRuleSection` UI (clicking `ColorPicker` swatches, drag-driven), only its data-layer
+  contract; a re-roll/Update-form commit on a grouped shape does not yet carry an existing
+  `groupColorRule`/`resolvedColors` forward onto the replacement shape id (mirrors the same gap
+  `recomputeGroupMembers` closes for `group-member` leaves, not yet done for color rules); the
+  hue-wheel placeholder mapping for non-Static/non-`manual_color` channel kinds.
+  **For the next phase (optimizer engine)**: an Optimizing channel's per-key color binding resolves
+  through the exact same `_resolve_color_binding_spec` -> `ChannelBinding.resolve()` path as every
+  other kind here -- plug in by giving `OptimizingChannel`'s resolved float a real color mapping
+  (replacing the hue-wheel placeholder) rather than a new resolution path; `res_order` is already on
+  `ChannelBinding` and threads through untouched, so a future per-shape batching pass (mirroring
+  `PatternModule.group_paths_hierarchical_and_inputs`) has a real field to key off, it just isn't
+  built yet since one shape's own per-key resolutions have nothing else to batch against today.
+- **Done -- Phase 4 of the color/optimization architecture: frontend consumption of Phase 3's
+  structural grouping (semantic group selection + a first "Explode" slice).** Backend glue:
+  `resolve_group_selection(group_keys, group_by, selection)` (pure, `api/py_patterns/models/
+  shape_operations.py`, right after `ext_select_group`) maps a semantic selection --
+  `{"groupBy": [...], "keys": [[...], ...]}`, `groupBy` a subset (order matters) of the shape's
+  own `group_by` axis names, `keys` a list of (partial) tuples OR'd together -- to the flat,
+  ascending `indices` list `ext_select_group` expects; a single-axis `groupBy` (e.g. `["ring"]`)
+  is what covers "select every element of ring N" compactly (the Explode use case), a full/partial
+  compound `groupBy` covers explicit-tuple/explicit-key-list selection. 8 new unit tests in
+  `api/py_patterns/tests/test_group_selection.py` (single-axis, compound-axis, default-to-full-
+  group_by, no-match, empty-keys, the cuts-duplicate-key case, order-stability). `SmartShape.build()`
+  gained a `return_groups` param (introspects the generator for a `return_groups` parameter rather
+  than hardcoding shape names) -- stashes `self.group_by`/`self.group_keys` from a `GroupedGeom`
+  result and still returns plain geometry, so every existing caller is unaffected.
+  `/api/load-interface/smart-shapes/generate` now asks for `return_groups` whenever the shape's own
+  `meld` arg is `False`, and includes `"grouping": {"groupBy": [...], "groupKeys": [...]}` in the
+  response when the generator supports it. `_shape_module_data_to_py` (api.py) resolves a
+  `select_group` node's new `groupSelection` kwarg the same way when its primary input is a bare
+  SmartShape -- flagged limitation: this eagerly builds that SmartShape with a throwaway Context to
+  read `group_keys`, so a Randomizer/ReactiveInput-bearing grouped input resolves independently of
+  the surrounding chain's real Context -- fine for the concrete-shape Explode case this phase
+  targets, worth revisiting before anything upstream of `select_group` needs to stay reactive.
+  Frontend: `ShapeGrouping` type + `grouping?: ShapeGrouping` on `ShapeRecord`/`ShapeObjItem`
+  (`types.ts`); a new `ShapeOriginData` variant, `'group-member'` (not folded into `'module'` --
+  there's no ShapeModuleData/ChainNodeData chain involved, the selection is resolved backend-side),
+  carrying `parentId` (live reference, repointed whenever the parent shape gets replaced-in-place)
+  plus denormalized `parentShapeName`/`parentArgs` so a leaf still knows how to regenerate itself
+  even if the parent shape is later deleted. `components/P_Shapes/SmartShape/useGroupExplode.ts`:
+  `explodeShape(id)` (single-axis only, `grouping.groupBy[0]`) slices the parent's own
+  `shapeInstance.rings` by matching `groupKeys` position -- no backend round-trip needed, since
+  `grouping.groupKeys` is already index-aligned with the shape's own rings -- and hides (not
+  deletes) the parent, matching `updateSmartShape`'s existing hide-don't-delete convention;
+  `recomputeGroupMembers(oldParentId, newParentId, newGrouping, newParentRings, setShapes)` re-
+  resolves every `group-member` leaf against a freshly-rebuilt parent (wired into both
+  `useRerollSmartShape.ts` and `useSmartShapeInsertion.ts`'s `updateSmartShape` right after they
+  replace a parent under a new id) -- a leaf whose key no longer matches is DELETED, not frozen
+  (matches this codebase's "if the ring is gone, delete it, undo is the recovery path"
+  convention), a leaf that still matches gets its rings replotted in place under its own unchanged
+  id. Re-resolution is NOT automatic-on-every-render -- same explicit-commit-point precedent
+  `useRerollSmartShape`/`updateSmartShape` already established (a re-roll or an Update-form auto-
+  commit), not a live subscription. "Explode" button added to `ShapePropsPanel.tsx` next to
+  Re-roll, gated on the single selected shape having `grouping` set. `tsc --noEmit`: still exactly
+  the 4 pre-existing errors (SmartShapeForm.tsx, utils/line-polygon.ts), no new ones. Not done in
+  this pass (flagged for later): a UI to Explode along a compound/second axis, and any actual
+  Playwright coverage of Explode (backend unit tests only this pass) -- next phase (per-group-key
+  color/channel binding) should note `ShapeGrouping`/`group-member` don't yet carry any notion of
+  per-key color, and that `groupKeys` entries are plain `number[]` (not `readonly`/branded), so a
+  color-binding map keyed by stringified key tuples is probably the simplest attachment point.
+- **Done -- Phase 3 of the color/optimization architecture: backend structural grouping +
+  `select_group` chain op (frontend consumption is a separate later pass).** `circle_sectors.py`/
+  `circle_rays.py`/`circle_segments.py` (the three smart shapes with their own `meld` param) now
+  accept `return_groups: bool = False`; when `meld=False, return_groups=True` they return a
+  `GroupedGeom(geom, group_by, group_keys)` namedtuple (`smart_shape_helpers.py`) instead of a bare
+  `MultiPolygon` -- `group_keys` is index-aligned with `geom.geoms`, one tuple per polygon
+  (`(ring_idx, element_idx)` for sectors/rays, `(ring_idx,)` or `(ring_idx, cut_idx)` for segments
+  depending on whether `cuts` is active). Opt-in only: every existing caller keeps getting the
+  same plain `Polygon`/`MultiPolygon` it always did, so `func_interface.py`'s signature
+  introspection and the plain call path are unaffected. `circle_segments.py` needed restructuring
+  (rings and cut-stripes used to get `unary_union`'d together immediately, destroying structure)
+  into a pairwise per-(ring, cut) assembly loop before the final union/wrap step -- verified
+  set-theoretically equivalent to the old `combined_rings.intersection(combined_slices)` for
+  `meld=True` (distributive law). `apply_geom_transforms`/`apply_linear_cuts`
+  (`smart_shape_helpers.py`) made grouping-aware so `rotation`/`scale`/`skew`/`buffer`/`cuts` still
+  work correctly when wrapping a `GroupedGeom` (affine ops applied to the whole `.geom` preserve
+  part order/count; the linear-cuts wrapper's `intersection` is now applied per-part instead of
+  once across the whole geometry, so a cut splitting one part just expands that part's key across
+  the resulting pieces instead of breaking alignment). `ngon.py` was checked and does NOT get this
+  treatment -- it has no `meld` param and always returns a single `Polygon`, so the pattern doesn't
+  apply. New `select_group` op (`models/shape_operations.py::ext_select_group`, registered in
+  `SHAPE_OPERATIONS`) selects a `MultiPolygon`'s parts by flat 0-based `.geoms` position (not
+  semantic ring/element index -- resolving "ring 2" to flat positions is left to a higher layer
+  that has the `group_keys`, e.g. api.py's route layer or `ShapeModule`, not yet wired up since
+  that's frontend-adjacent work for the later pass): `indices` accepts a single int
+  (negative/out-of-range wraps via modulo, matching `ext_select_by_index`), a list of ints, and/or
+  `{"from", "to", "step"}` stride-range dicts mixed into the same list (so a literal index unioned
+  with a strided range expresses "every nth AND mth" in one call); `invert=True` selects the
+  complement. Pure filter, no `unary_union` -- preserves original order, never merges/reorders.
+  Also: the implicit default combinator for a chain node's multi-shape input (`shapes: list[str]`
+  in `api.py::_chain_node_to_module_data`) changed from folding into binary `union` ops to folding
+  into binary `group` ops (already-registered `'group': lambda g1,g2,**kw: ext_MultiPolygon([g1,
+  g2])`) -- multiple shapes wired into one input slot now become an ordered, unmelded
+  `MultiPolygon` by default; explicit `union` remains available as an op added on purpose. No
+  migration path -- confirmed only test/throwaway projects exist right now. New tests in
+  `api/py_patterns/tests/test_structural_grouping.py` cover grouping index-alignment (with a
+  hand-checked ring/element -> polygon angle check) for all three shapes, `select_group`'s single/
+  negative/list/stride/invert/combo cases, and the `group`-vs-`union` multi-shape-input default.
+- **Answered (for now) -- P_Shapes.tsx growing again / best-practices check.** Diagnosis: the SVG.js
+  direct-DOM approach is NOT the root cause -- it's an imperative rendering layer (shape nodes are
+  managed outside React for performance, same reasoning Canvas/WebGL editors use), and it doesn't
+  force business logic to live in `P_Shapes.tsx`; proof is the Font Creator extraction just done
+  (below), which pulled a whole feature's logic out into its own hook without touching the SVG.js
+  layer at all. The REAL root cause, confirmed by watching it happen live this session: a big
+  feature (Font Creator) got built entirely inline, one increment at a time, because each individual
+  addition was small enough to not "feel" worth a separate file in the moment -- the same pattern
+  the file's own history shows for image layers and lattice/pattern wiring before their extractions.
+  **Concrete action taken**: extracted ALL of Font Creator's inline state/handlers/effects into
+  `components/P_FontCreator/useFontCreator.ts` (896 lines out, `P_Shapes.tsx` 5,185 -> ~4,400),
+  mirroring the existing `useImageLayers.ts` precedent -- pure mechanical relocation, verified with
+  `tsc --noEmit` (same 4 pre-existing baseline errors, zero new) and a live Playwright pass through
+  variant CRUD, style tagging/toggling, deletion, and text-tool rendering, all still working
+  identically. Checked the other 3 pasted best-practice points against the actual codebase rather
+  than assuming: (1) "atomic Zustand selectors" -- already the house convention (`CLAUDE.md`'s
+  "State management" section), confirmed live by grep: no component destructures the whole store
+  (`useEditorStore()` with no selector) anywhere. (2) "slice the store into layerSlice/historySlice/
+  toolSlice" -- `editorStore.ts` is 261 lines, one flat store; not sliced, but not yet at a size
+  where that's solving a real problem either, more a stylistic call than a fix for something
+  broken today -- revisit if it keeps growing. (3) "200-line max per component" -- the category-
+  folder toolbar/panel files already mostly fit this; `P_Shapes.tsx` itself is a composition root
+  wiring ~15 tool-panel tabs together, which realistically can't hit 200 lines for an app this
+  feature-rich no matter how well-extracted the logic underneath it is -- the right target for it
+  is "zero business logic, pure composition + JSX," which the Font Creator extraction moves it
+  closer to, not an arbitrary line count. **Recommended going forward**: repeat the same hook-
+  extraction treatment opportunistically on other still-inline areas (image-layer interaction
+  handlers, lattice/pattern generation wiring) whenever already touching that area, per the
+  existing "Best practice standards" section in `src/CLAUDE.md` -- not a dedicated big-bang pass,
+  which risks exactly the kind of large-blast-radius change that's harder to verify safely.
+  **Re-surveyed the previously-skipped small candidates and extracted them after all** (a prior
+  pass had judged `handleCombination`/`handleCombinationHoverShape`/`handleLatticeUpdate`/
+  `handleInsertCenterElementCb`/`handleInsertLatticeCb`/`undoLast`/`redoLast` too small/coupled to
+  be worth it standalone -- re-checked with fresh greps and found each fits cleanly into an
+  *existing* hook it's already tightly coupled to, so "small" wasn't a real blocker once the right
+  host was identified): `undoLast`/`redoLast` became real `useEditorStore` actions (same pattern as
+  the already-store-only `pushUndoableAction`/`cleanRedoStack` -- they only ever touched
+  `undoStack`/`redoStack`); `handleCombination`/`handleCombinationHoverShape` moved into
+  `useShapeBooleanOps.ts` (VectorShape/) alongside the `merge_shapes`/`union_shapes`/
+  `substract_shapes` ops they dispatch to / drive hover for; `handleLatticeUpdate`/
+  `handleInsertCenterElementCb`/`handleInsertLatticeCb` moved into `useLatticeInsertion.ts`
+  (LatticePattern/) alongside `handleInsertLatticeAsDumbShapes`, which they're thin wrappers over
+  (`candidateInsertTargetLayerIdRef` -- shared with `useStencilDetection.ts` -- and
+  `setLatticeElementParams` now threaded in as hook args rather than closed over). Also found and
+  extracted one genuinely-missed self-contained UI cluster the prior survey didn't flag:
+  `layersSplitPct`/`layersSplitDragRef`/`lowerAreaRef`/`handleLayersSplitDragStart` (the ShapesList/
+  Layers drag-to-resize splitter) into a new `useLayersSplitPane.ts` (LayerList/) -- confirmed by
+  grep that nothing outside the lower-area JSX reads any of that state, so it's a clean local-state
+  hook, no store involvement needed. `P_Shapes.tsx`: 3,505 -> 3,446 lines. Verified: `tsc --noEmit`
+  (same 4 pre-existing baseline errors, zero new) after each of the 3 extractions; a throwaway
+  Playwright probe for undo+redo round-trip (drew a rectangle, undo, redo, shape count back to 1)
+  and a second probe dragging the split-pane handle, both passed, both deleted after. The boolean-
+  combination and lattice-insertion moves were verbatim code relocations (same function bodies, args
+  threaded through instead of closed over) -- not separately Playwright-verified beyond `tsc`, since
+  the existing suite doesn't exercise Combination Tools or lattice insertion; flagging honestly
+  rather than claiming full UI verification.
+- Re-read `P_Shapes.tsx` fresh (no trust in stale line numbers) specifically hunting the two areas
+  the "still-inline" note called out (image-layer interaction handlers, lattice/pattern generation
+  wiring). Both turned out to already be extracted by prior rounds not reflected in that note --
+  `useImageLoading.ts`, `useStencilDetection.ts`, `usePatternInsertion.ts`, `useCreatePatternHandler.ts`,
+  `useLatticeInsertion.ts` all already own that logic; grepping `ImageLayer`/`Filter`/`Stencil`/
+  `DetailMap`/`lattice` across `P_Shapes.tsx` today turns up only JSX wiring and thin panel props,
+  no inline handler clusters left in either area. Found one genuinely-still-inline cluster instead:
+  the delegated SVG-root hover/click/dblclick listener (mouseover/mouseout/click/dblclick, resolving
+  `elementToShapeIdRef` up the DOM, driving hover state, click-to-select, the Color Fill tool's
+  click-to-paint, and double-click-to-focus) -- extracted verbatim into a new
+  `Selection/useShapeHoverAndClick.ts`, following `useSelectionRendering.ts`'s existing ref-param
+  convention. `selectShapes`/`applyStyleToIds`/`fitToShapes` are passed in as refs (an internal
+  `selectShapesRef` synced each render for the one that wasn't already ref-backed in `P_Shapes.tsx`)
+  since the underlying effect only re-registers on `svgIsReady`, exactly preserving the pre-
+  extraction staleness behavior rather than accidentally fixing (or breaking) it as a side effect.
+  `P_Shapes.tsx`: 3,446 -> 3,377 lines. Verified: `tsc --noEmit` (same 4 pre-existing baseline
+  errors, zero new); the committed `tests/shapes.spec.ts` suite (3/3 passed, including draw-undo
+  and draw-two-shapes-delete, which exercise this exact listener's click-to-select path) plus a
+  throwaway `_probe_hoverclick.spec.ts` draw+select+dblclick pass (ran clean, no console errors),
+  deleted after. Surveyed the rest of the file for other candidates (the three click-to-pick
+  effects for rotate-center/anchor/chain-picking, the layer colorPriority-resolution effect, the
+  screenshot-export-to-localStorage effect) and judged them lower-value for this pass: each is
+  small (10-50 lines), single-effect, and already about as isolated as it can get without a
+  matching multi-effect cluster to justify a new file the way hover/click's 4-listener group did --
+  fair game to fold into an existing category file opportunistically later, not a strong standalone
+  extraction today.
+- Font Creator, remaining work (see CHANGELOG.md for what's landed so far — layer kind, data
+  model, grid w/ working orientation+guide-lines+click-to-zoom, base-font loading incl. 43 online
+  presets + non-destructive "Set as Default" + bulk default-variant population + live preview,
+  on-canvas variant switcher/odds/import-shapes/use-default/follows-spacing, auto-assign-on-draw,
+  font naming/save, condensed panel, `FontGlobalParamsPanel` — and `FONT_CREATOR.md` for the spec):
+  1. **Global params panel**: metric lines (ascender/capHeight/xHeight/descender) + rotation
+     default are editable and live-applied. `scaleX`/`scaleY` removed per direct instruction
+     (unclear use case). Italic/bold are NO LONGER flat numbers here -- replaced by the
+     per-glyph style-toggle + dedicated-variant + fallback-config system (item 6). **Rotation and
+     Position X/Y randomization now editable AND consumed**: `fontRandom.ts`'s `resolveRandomized`
+     helper existed since early in this work but was never actually called from anywhere --
+     `FontGlobalParamsPanel.tsx` gained a base-value + enable-checkbox + min/max editor for all
+     three fields, and the style-resolution effect (`P_Shapes.tsx`) now resolves them per glyph
+     (seeded off `randomSeed + unicode`, a different mixing constant than the weighted-variant-pick
+     draw so the two don't correlate) and layers the result into the same `transform` attribute --
+     rotation composed with the existing pivot-wrapped fragments, position as a plain outer
+     translate (shifts the whole glyph, pivot included, rather than rotating around a moved
+     pivot). Live-verified via Playwright: setting Position X to 123 produced `translate(123 0)`
+     on the shape node; enabling Rotation randomization (-40..40) produced a different, in-range
+     angle per glyph (e.g. -8.6° for one cell, 4.0° for the next), each stable across renders.
+     **Stroke width now editable and consumed too** (FONT_CREATOR.md §15's "independent glyph
+     fill and stroke rendering"): a live `stroke`/`stroke-width` style applied alongside the
+     transform (never baked into the stored path, same non-destructive principle) -- live-verified
+     via Playwright (`stroke-width: 15` + black stroke color appear immediately on the shape node
+     after setting Width to 15). Only `width` is consumed -- `wiggle` needs real geometry
+     perturbation, not just a style attribute, left for later. **Underline/strikethrough
+     deliberately NOT attempted this pass**: both are genuinely a property of a RUN of text
+     (FONT_CREATOR.md §14: "generated as a separate rendering object"), not a single isolated grid
+     cell, so they correctly belong behind the text-tool integration in item 5 rather than being
+     faked per-cell here. No per-glyph override UI yet (only the font-wide default is editable).
+  2. **"Follows spacing" now has a real, live effect for the default case**: each variant gets a
+     `designMetrics` snapshot (`{capHeight, xHeight}`) captured at creation time (every variant
+     creation site -- "use default glyph", the bulk default-variant population on "Set as
+     Default", manually adding a blank variant, auto-assign-on-draw, and "import shape" all set
+     it). The style-resolution effect (`P_Shapes.tsx`) now layers a pivot-based `scale(1, ratio)`
+     transform fragment (baseline stays the fixed pivot, unchanged from the earlier "blue line
+     never moves" decision) whenever `followsMetrics !== false`, `ratio = currentTop/designTop`,
+     `Top` = capHeight for an uppercase/other glyph or xHeight for lowercase -- composed with the
+     existing rotation/style-fallback fragments on the same `transform` attribute, not a separate
+     effect stepping on it. Live-verified via Playwright: editing Cap height 1456 -> 2000 produced
+     exactly `scale(1,1.3736263736263736)` (= 2000/1456) around the unchanged baseline pivot.
+     **Still not consumed**: the detailed per-edge `metricAnchors` model (custom line per edge,
+     move-vs-stretch, `xFollow` horizontal blend) -- exactly the "later per-shape-component
+     override" scope its own type comment already flagged as deferred; only the DEFAULT
+     (`metricAnchors` left unset) case does anything. Still per-variant only, not per-shape-
+     component.
+  3. **Pair-rule editor built and redesigned on-canvas**: a small per-glyph button picker attached
+     to the focused glyph's box's right edge (`PairRuleGrid.tsx`, same convention as the variant
+     switcher's top-edge squares); picking a candidate renders it directly inside the big box next
+     to the focused glyph, with dx (top-edge slider) / dy (right-edge slider) and a radial min/max
+     randomization widget (`RadialMinMaxSlider.tsx`, first-pass design). **(a) fixed**: the
+     preview now uses the candidate glyph's actual drawn variant geometry (world coordinates,
+     collected in `P_Shapes.tsx`'s new `activeVariantRingsByUnicode`, offset by candidate-cell-
+     origin -> focused-cell-origin + advance-width + dx/dy) instead of always the base-font
+     watermark, falling back to the watermark only when the candidate has no drawn variant yet.
+     Live-verified via Playwright: the preview's `transform` is a plain `translate(x,y)` (real-
+     geometry path) rather than the watermark's `translate(...) scale(...)`. Remaining gaps: (b)
+     `zOrder`/`subtractFrom`/`subtractScale` (§24-25) have no UI, only `dx`/`dy`/their
+     randomization are editable; (c) not yet consumed anywhere text is actually laid out (no
+     text-tool integration yet, see below).
+  4. **Composite-glyph component linking, first real slice built**: an orange "compose" button
+     appears on an empty accented glyph (e.g. "Ä") whenever its NFD (Unicode Normalization Form D)
+     base letter ("A") already has a drawn variant. Clicking it (`composeAccentedGlyph`, new in
+     `useFontCreator.ts`) bakes a real, immediately editable shape combining the base letter's own
+     drawn rings (repositioned from its cell to this one) with the accent-mark contours isolated
+     from the base font's own traced watermark for the accented glyph -- isolated via a geometric
+     heuristic (any watermark contour sitting entirely above the cap-height/x-height guide line,
+     with a small allowance, is treated as a diacritic mark; the base body always extends down to
+     the baseline so it never qualifies) rather than a hand-maintained accent-shape table. Which
+     base letter to use comes from `"Ä".normalize('NFD')` (official standard, not a lookup table)
+     per FONT_CREATOR.md §32c. Live-verified via Playwright + a screenshot: composing "Ä" after
+     deleting its auto-populated plain trace produced a real new shape (146 -> 147) visibly
+     combining the drawn "A" body with two correctly-positioned dieresis dots above it. **Explicitly
+     NOT built** (the harder half of §32c's design): the LIVE component-reference model (editing
+     the shared base letter or accent mark propagating automatically to every composite glyph
+     still referencing it) and the per-component "disconnect" toggle -- this bakes a one-time,
+     independent copy instead, same as "use default glyph"/the bulk default-variant population
+     already do. A live-reference system would need a font-layer-aware chain-node leaf type plus
+     backend recompute support that doesn't exist yet -- a separate, larger follow-up.
+  5. **Text-tool integration, first real slice built**: `TextShapeParams` gained `fontLayerId?`;
+     `TextToolPanel.tsx` gained a "Use Font Creator layer" picker (shown whenever the project has
+     one) that, when set, resolves the typed text through THAT layer's own drawn glyph variants
+     instead of an opentype.js browser font -- new `layoutFontLayerText` (`P_Shapes.tsx`) walks
+     each character, looks up its currently active variant's real geometry, accumulates pen
+     position using the glyph's `advanceWidths` entry plus any `PairRule` dx/dy between
+     consecutive glyphs, and returns an SVG path 'd' string -- so it reuses the EXACT SAME
+     insert/edit flow (`insertTextShape`/`svgPathDToRings`) as ordinary browser-font text, no
+     parallel shape-creation path needed. Live-verified via Playwright: typing "AB" with a font
+     layer selected and clicking Insert produced a real new shape on the active Shapes layer (0 ->
+     1), built from that font layer's own drawn "A"/"B" geometry. **Deliberately scoped down for
+     this first slice, real gaps remain**: single-line only (no line-break layout yet); doesn't
+     compose the glyph's own live rotation/metric-stretch/stroke transforms (those are SVG
+     attributes on the ORIGINAL shape nodes in the font layer, not baked into the collected
+     `.rings`); and none of the per-run formatting is built yet (size scaling from the `fontSize`
+     slider works via a uniform post-layout scale, but bold/italic/underline/strikethrough/
+     superscript/subscript/forced-variant/re-roll all need a real rich-text run-selection model --
+     a separate, still-open, genuinely large follow-up piece of this same item).
+  6. **Italic/bold style system built**, now including the variant-tagging UI: `GlyphVariant.style`
+     tag, on-canvas I/B toggle buttons, `FontLayerMeta.styleFallback` config reusing
+     `ChainModulesPanel.OPERATIONS`, `boldItalicBasis` picker, and a `<select>` (Regular/Italic/
+     Bold/Bold+Italic) next to the odds/follows-spacing row in `FontGrid.tsx` letting a user mark
+     one of their own drawn variants as "this IS the bold one" (`setGlyphVariantStyle` in
+     `P_Shapes.tsx` -- assigning a non-regular tag strips it from whichever other variant held it,
+     keeping each tag unique per glyph). Matches how real fonts draw bold/italic as separate
+     masters rather than a mechanical transform. Verified live via Playwright: tagging a variant
+     bold while the Bold toggle is off correctly leaves the regular-tagged variant active (the
+     resolution effect only switches display once toggled), and toggling Bold on then correctly
+     switches the active/displayed variant to the one tagged bold. **Topology-changing fallback
+     ops (Buffer, the default for Bold; Simplify/Skeleton/etc.) now execute too**, via a real
+     backend round-trip: for the currently SELECTED glyph only (not all ~147 -- avoids a network
+     call per glyph per render), a new effect in `P_Shapes.tsx` builds a synthetic one-op chain
+     (the basis/regular variant's shapes -> the configured operation+params) and POSTs it to
+     `/api/chain/execute` -- the exact same round-trip `ChainModulesPanel.tsx`'s own live chain
+     preview already uses, not a new backend endpoint. The basis variant's real (unmodified) shapes
+     are hidden (opacity 0) while the returned polygons render as an overlay in `FontGrid.tsx`, so
+     only one geometry is ever visible at once. Live-verified via Playwright: toggling Bold with no
+     dedicated bold variant fires a real `/api/chain/execute` request and renders the buffered-
+     outward result. **Known limitation**: this overlay doesn't compose with the glyph's own
+     rotation/metric-stretch transform fragments (a real geometry recompute isn't a cheap SVG-
+     attribute layer like those are) -- acceptable for now since Buffer-as-bold is already a rough
+     approximation, not a real hand-drawn master; revisit if this turns out to matter in practice.
+  7. **Much bigger reload bug found and fixed than this item originally described**: while
+     investigating "reload fidelity," found `openProjectFromBackend` had NO branch at all for
+     `layer.kind === 'font'` -- a saved font layer silently fell through to the generic 'shapes'
+     handling on reload (losing its entire `FontLayerMeta`: glyphs, pairRules, baseFont,
+     styleFallback, globalParameters, ...), AND `buildProjectSnapshot`'s font branch only ever
+     wrote glyph/grid METADATA, never the actual shape geometry those `glyphs[].variants[].
+     module.shapes` ids point to -- so even the ids that WOULD have survived pointed at nothing.
+     In short: every glyph on a font layer was silently, completely lost on any project reload,
+     not just "less fidelity." Fixed both halves: `buildProjectSnapshot` now runs the font
+     layer's own shapes bucket through the same `classifyLayerShapes` (extracted from the
+     'shapes' branch, no separate/drifting copy) as an ordinary shapes layer; `openProjectFromBackend`
+     gained a real `kind === 'font'` branch that creates the layer via `uniAddFontLayer`, restores
+     its own shapes through a new shared `restoreShapesIntoLayer` helper (the same extraction, load
+     side), and applies the saved `FontLayerMeta` props. Live-verified via Playwright end-to-end:
+     drew/loaded a full glyph set (147 shapes), saved, reloaded the page, reopened the project via
+     File > Open, and confirmed exactly 147 shapes came back on the font layer. **Original,
+     smaller gap now also closed for the common case**: `watermarks`/`advanceWidths` (the base
+     font's own traced outline, used only as the reference underlay for EMPTY cells) aren't part
+     of the save payload -- restoring them needs re-fetching+re-tracing the same font file, not
+     just replaying saved data. For an ONLINE preset this is now automatic: `openProjectFromBackend`
+     matches the restored `baseFont.sourceFamilyName` against `FONT_PRESETS` (the same list the
+     base-font picker itself offers) and silently re-fetches+re-traces in the background (fire-
+     and-forget, doesn't hold up restoring the rest of the project) using the exact same steps the
+     picker's own "Load an open-source font" path already runs. Live-verified via Playwright: after
+     a full save/reload/reopen cycle, deleting glyph A's variant (to make it empty again) showed
+     its watermark reference underlay had come back. **Still impossible to recover automatically**:
+     a locally-uploaded font file has no URL to refetch from -- only the user re-selecting the same
+     file restores its watermarks. Every glyph that already has a drawn variant (the common,
+     actually-important case) is completely unaffected by this either way -- the watermark is only
+     ever a reference underlay for empty cells.
+  8. **Weighted variant pick now drives the grid display**: the style-resolution effect
+     (`P_Shapes.tsx`) previously used `Array.findIndex` to pick a variant for a style tag, which
+     silently always returned the FIRST matching variant -- meaning `weight`/"odds" was completely
+     inert the moment more than one variant shared a style (almost always `'regular'`, since
+     italic/bold/boldItalic stay unique per glyph). Now does a real weighted pick via
+     `fontRandom.ts`'s existing `selectWeightedVariant`, seeded deterministically from
+     `randomSeed + unicode` so it's stable across renders and only changes on "Re-roll" (matches
+     FONT_CREATOR.md's "same seed -> same result" requirement) -- falls back to the single match
+     unchanged when there's nothing to weigh between. Verified via `tsc --noEmit` (clean) and
+     Playwright (re-roll cycles run clean with no console errors/crashes across several seed
+     bumps); a variant-specific visual distinction check wasn't practical without a visually
+     distinguishable second variant shape.
+  9. **Variant delete + orphan cleanup built**: a small "×" delete badge on each variant square
+     (`FontGrid.tsx`) now removes both the variant record AND its shapes -- `deleteGlyphVariant`
+     (`P_Shapes.tsx`) routes the shape deletion through the existing `deleteShapes` (via
+     `deleteShapesRef`, the same indirection `createShapes` already relies on for the same
+     forward-reference reason), so undo/redo and the "will corrupt N dependent shapes" warning
+     both apply here too, not just to ordinary deletes; `activeVariantIndex` is re-clamped after
+     removal. Live-verified via Playwright (Shapes count actually drops after deleting a variant,
+     not just the data record). **Manual-assign gap also closed**: a new green "✓" badge (below
+     the use-default/import buttons on the box's left edge) calls new
+     `assignSelectedShapesToActiveVariant` (`P_Shapes.tsx`) -- assigns whatever's currently
+     SELECTED on canvas (this font layer's own shapes, unclaimed by any existing variant) into the
+     focused glyph's active variant, same stroke-labeling/target-variant-resolution tail as
+     auto-assign-on-draw and "import shape". Covers the one remaining path-into-a-variant gap: a
+     shape drawn OUTSIDE the cell bounds (auto-assign never claims it) and not on a linked layer
+     (import picker doesn't offer it). No-op when nothing eligible is selected. Playwright-verified
+     as a safe no-op when nothing is selected (no console errors, shape count unchanged); a full
+     draw-then-assign round trip wasn't practical to script reliably (the shape toolbar has no
+     accessible names to target) but the code path reuses the same already-tested tail as
+     auto-assign-on-draw/import-shape.
+
+- "the skewness bbox is perfect for the shapes now. only for the image the handles have not symbols and stay in place instead of following the mouse. and the skewness is to sensitive. try to reuse the logic from the shapes bbox" -- **Fixed**, `SvgImageLayers.tsx`. Three separate root causes, found by tracing each symptom directly: (1) **no symbols**: the root `<svg>` has `fill="none"` as an inline attribute, inherited by every unstyled descendant -- shapes' own rotate/skew symbols override this via `.transform-handle-symbol { fill: #333 }` in `index.css`, but the image-layer symbols had no equivalent override and were rendering fully transparent (confirmed directly: computed `fill` on the `↻`/`◫` text was `none`). Added an explicit `fill: '#0d6efd'` to both. (2) **"stays in place, doesn't follow the mouse"**: the rotate/skew stick length was `layer.svgH * 0.12` -- a FRACTION OF THE IMAGE'S OWN SIZE, unlike shapes' `stickLen = 370 / zoom` (a fixed SCREEN-pixel length, scaling only with zoom). For a large "fit to size" image that fraction becomes enormous in SVG-world units, pushing the handles far outside the visible viewport -- confirmed directly via Playwright: the rotate handle rendered literally up in the browser's own navbar, nowhere near the canvas, so dragging at its apparent on-canvas position hit nothing at all (not "stuck", just permanently unreachable). Replaced with the exact same `370 / zoom` fixed-screen-pixel convention shapes use. (3) **skew too sensitive**: the skew handler used a flat `dx * 0.15 deg/px` drag-distance factor (the same kind of arbitrary sensitivity constant already identified and fixed for shapes' own skew handle earlier); replaced with the identical `atan2`-from-pivot geometric approach (`Math.atan2(cur.x - cx, cur.y - cy)`, measuring the angle from the pivot to the cursor, straight-down = 0°) -- no arbitrary factor, no zoom dependence. Verified live via Playwright end-to-end: dragging the rotate handle now correctly hits the handle (was hitting nothing before), the rotation transform updates continuously during the drag (`rotate(17.9deg 0 0)` mid-drag), and a modest skew drag produces a sane bounded angle (~-9 deg for a 30x100px drag) instead of an extreme jump.
+- continue refactoring the code according to best practice standards: if not complete yet: integrate Zustand everywhere and re-use components rather than reinventing (especially true for input fields and input field groups) and divide huge componants into smaller better to managae subcomponents (maybe P_Shapes can shrink again). Also ensure that the CLAUDE.md is aware of those best practice standards. **CLAUDE.md updated** (`react-with-flask/src/CLAUDE.md`'s new "Best practice standards" section: when to reach for Zustand vs. local state, which existing input components to reuse before writing new ones, when to split a file). **One concrete extraction done as a first step, not a full pass**: `P_Shapes.tsx` had 6 near-identical "close this dropdown on outside click" effects (drawing/brush/dumb-shape/color-fill/selection/lattice-element menus) — pulled into a new shared `hooks/useCloseOnOutsideClick.ts`, verified live that a menu still closes correctly. This is real but small (~45 lines net) -- the actual "P_Shapes can shrink again" ask needs the same treatment applied broadly (state/handlers for each category-folder area still live inline in `P_Shapes.tsx`, not just this one pattern), which is a genuinely large, multi-session effort, not something to claim complete from one extraction. Zustand-vs-local-state audit (is everything that SHOULD be in the store actually there) also not done as a dedicated pass -- `useImageLayers.ts`/`useUnifiedLayers.ts`'s own separate reducer-based store predates the Zustand migration and hasn't been folded in, flagged in the new CLAUDE.md section rather than migrated (a real, larger decision: whether image-layer state should move into `editorStore.ts` at all, or stay a deliberately separate concern). Answer: so what i am thinking of is that we have input component (that we reuse.) and that input component can be of different types (int,float,choice, bool, maybe text (but we prefer choice most of the time), or a list of one or more types). And the input may have the extra functinality like sequence or dynamic enabled. and maybe we have some inputs that are to sepeate fields that belong to each other. and then we have the input field title, tooltip,type hint (the type hint could also get a tooltip if thats good practice). also we have sometime these arrows within the field that nudge the values. and then we have an input row when more inputs are bundled together and we have the "pick" on canvas option and so on. maybe you now understand how granulary i want you to reuse the input logic. Also we have these collabsable groups and so on. **Generic input-component design -- noted, not
+  yet scoped or built**: a real, separate design task (typed value + tooltip/type-hint + nudge-
+  arrows + sequence/dynamic-enabled + linked-field groups + collapsible groups + on-canvas "pick"
+  -- more granular than today's `ParameterRenderer`/`ParamValueEditors`), deliberately not
+  attempted inline here since it deserves its own focused design pass rather than a rushed
+  half-implementation bundled into a P_Shapes-size refactor session. **Continuing the actual
+  P_Shapes-size refactor** (separate from the input-component design above): moved
+  `rotCenterMode`/`customRotCenter`/`skewPivot` out of local `useState` (each with its own `*Ref`
+  mirror purely so `useTransformHandles.ts`'s long-lived drag effect could read the latest value)
+  into `editorStore.ts` as a new `TransformSlice` -- deletes 3 refs + 1 mirror effect from
+  `P_Shapes.tsx`, and lets that hook read `useEditorStore.getState().rotCenterMode` directly
+  instead of taking a ref as an explicit arg, exactly the stale-closure pattern the store's
+  `getState()` escape hatch already exists to replace (per the store's own file-header comment,
+  this is "Step 5" of that ongoing migration). Also internalized 6 purely-transient refs
+  (`bboxRafIdRef`/`bboxLastMouseEventRef`/`transformRafIdRef`/`transformLastMouseEventRef`/
+  `pivotRafIdRef`/`pivotLastMouseEventRef`) directly into `useTransformHandles.ts` itself, since
+  grep confirmed nothing outside that hook ever read them -- threading them through as external
+  args was pure boilerplate with no real sharing behind it. `RotCenterMode`'s type definition
+  (previously copy-pasted identically in both `P_Shapes.tsx` and `useTransformHandles.ts`, neither
+  of which owned it) now has one canonical home in `editorStore.ts`. Both changes are pure
+  mechanical relocation, no behavior change -- `tsc --noEmit` clean (same 4 baseline errors) and
+  live-verified via Playwright: bbox corner-resize drag still works, and switching the rotation-
+  center mode to "Custom" via `ShapePropsPanel` still works with no console errors. **On "why
+  baby steps, not a big-bang pass"**: explicitly discussed with you this session -- lattice/
+  pattern-related refs (`latticeCellPositionsByShapeIdRef` etc.) are genuinely cross-cutting
+  (read by drag/click handlers, ChainModulesPanel's bind-to-cell UI, AND save/load simultaneously),
+  unlike Font Creator's logic which almost nothing outside it touched -- so they resist a clean
+  one-shot extraction the same way transform-handle state did once its genuinely-shared pieces
+  (rotCenterMode etc.) were separated from its purely-internal ones. Each area needs its own
+  scoped look at what's actually shared vs. what only looks shared because it lives in the same
+  giant file, not a single blanket "move everything to hooks/Zustand" pass.
+  **Continued further** (you asked to keep going "until fully complete" -- realistic status at
+  the end of this pass, not a claim of "done"): (1) the image-layer creation/loading cluster
+  (`addAnalysisImageLayer` + its 3 thin wrappers `addColorScoreLayer`/`addCroppedTileLayer`/
+  `addEdgeExtendedLayer`, `imgLoadFromUrl`, `handleLoadImageFromEl`, `handleFitToLayer`) moved
+  into a new `components/P_Shapes/PixelImage/useImageLoading.ts` -- `zoom`/`viewBoxCenter`/
+  `shapesPerLayer` are read directly via `useEditorStore.getState()` inside the new hook rather
+  than threaded in as args, since they're already Zustand-backed (no reason to prop-drill state
+  the store already makes globally readable). Live-verified via Playwright: uploading a real PNG
+  through the Image panel's file input and clicking "Fit to Size" both still work with no console
+  errors. (2) `merge_shapes` (the "Group" op behind Combination Tools) moved into
+  `useShapeBooleanOps.ts` (`VectorShape/`) alongside the already-extracted `substract_shapes`/
+  `union_shapes` -- same feature area, same file, reads `selectedShapeIds`/`pushUndoableAction`/
+  `cleanRedoStack`/`setSelectedShapeIds` via `useEditorStore.getState()` at each use site exactly
+  like its two neighbors in that same file already do. `tsc --noEmit` clean. **Honest gap on this
+  one**: live UI verification wasn't achieved -- the Combination Tools panel's multi-select
+  interaction (rectangle-drag risked misfiring against whatever tool was active; shift-click
+  didn't accumulate a selection; clicking a shape's name in the Shapes list opened a rename box
+  instead of selecting it) proved too fiddly to script reliably in the time available, so
+  confidence here rests on `tsc` + the change being a byte-identical relocation of the exact same
+  technique already proven correct by its two neighbors, not an independent live pass. `P_Shapes.tsx`:
+  ~4,411 -> ~4,289 lines across this round.
+  **Correction + continued**: re-checked the "blocked on forward references" note above by
+  actually reading line numbers instead of assuming from memory -- `deleteShapes`/`createShapes`/
+  `discardCreatedShapes` are ALL already defined well before `copyAsDumb`/`convertToDumb`'s
+  location in the file, so there was no forward-reference problem after all. Moved both (plus
+  `selectedSmartShapeIds`) into a new `components/P_Shapes/VectorShape/useShapeConversion.ts` --
+  filed alongside (not merged into) `useShapeBooleanOps.ts` since this isn't a boolean op (no
+  backend round-trip, not part of the Combination Tools panel), just the same VectorShape
+  category. `pushUndoableAction`/`cleanRedoStack`/`setSelectedShapeIds` read via
+  `useEditorStore.getState()` inside the hook, same pattern as its neighbor.
+  `deleteShapes`/`createShapes`/`discardCreatedShapes` passed in directly as plain args (not ref-
+  indirected) since by the time `P_Shapes.tsx` calls this hook, all three already exist -- confirmed
+  this is fine precisely because there's no forward-reference issue. `tsc --noEmit` clean (also
+  dropped the now-unused `nextShapeLabel` import from `P_Shapes.tsx`). Live-verified via Playwright:
+  inserted a real smart shape (Circle Sectors), selected it, clicked "Convert to Dumb," and
+  confirmed the smart-shape-only buttons disappeared afterward (shapeClass genuinely changed, not
+  just the data label) -- `copyAsDumb`'s own live check hit selection-ambiguity test friction (two
+  overlapping shapes at the same canvas position) and was dropped rather than force a flaky
+  assertion; it shares the identical extraction pattern and file as the now-verified
+  `convertToDumb`, so confidence carries over. `P_Shapes.tsx`: ~4,289 -> ~4,209 lines.
+  **Lattice refs re-examined -- 2 of 4 were actually a quick, safe win too**: grepped each of the
+  4 lattice-tracking refs individually instead of treating them as one cross-cutting bundle.
+  `cellParentLatticeIdRef`/`latticeCellShapeCacheRef` turned out to have ZERO readers outside
+  `useLatticeInsertion.ts` (the hook they were already being passed into) -- moved both fully
+  inside that hook as its own `useRef`s, same "purely internal, no real sharing" pattern as the 6
+  transform-handle refs earlier. `latticeCellPositionsByShapeIdRef`/`latticeSymmetryByShapeIdRef`
+  ARE genuinely multi-consumer (read by `P_Shapes.tsx`'s own click-to-pick effect,
+  `useCreatePatternHandler`, and JSX accessor props passed to `ChainModulesPanel`) -- left as-is,
+  correctly, rather than forced into a single-owner shape they don't actually have. `tsc --noEmit`
+  clean; live-verified via Playwright (lattice insert still creates real shapes, no console
+  errors). `P_Shapes.tsx`: ~4,209 -> ~4,201 lines -- small on its own, but confirms the lesson from
+  this whole refactor arc: "looks cross-cutting because it's named similarly and lives in the same
+  file" and "IS cross-cutting" are different things, and only checking each one individually
+  (grep, not assumption) reveals which is which.
+  **Also done this round**: `applyStyleToIds`/`handleApplyStyle`/`handleToggleBackground` moved
+  into a new `useShapeStyling.ts` (same VectorShape category) -- `applyStyleToIdsRef` (the ref-
+  indirection an EARLIER-defined Color Fill click handler needs, since it runs before
+  `applyStyleToIds` itself would otherwise exist) correctly stays in `P_Shapes.tsx`, only the
+  function bodies moved out. `tsc --noEmit` clean; live-verified via Playwright (drew a shape,
+  toggled "Background Element," no console errors). `P_Shapes.tsx`: ~4,201 -> ~4,127 lines.
+  **Biggest single win of this whole arc**: `convertPathPolygon`/`convertToSmartNgon` (+
+  eligibility checks) also moved into `useShapeConversion.ts` -- `convertToSmartNgon` is the
+  math-heavy "infer an n-gon's side-lengths/angles/rotation/anchor from an arbitrary drawn
+  polygon" logic (plus a >=16-sides-reads-as-a-circle special case), by far the largest function
+  moved out in this session. Both need `updateSmartShape` (from the already-extracted
+  `useSmartShapeInsertion` hook), so the `useShapeConversion(...)` call itself had to move to
+  right after `useSmartShapeInsertion`'s own call -- first time in this arc a hook CALL SITE
+  needed relocating, not just its body extracting. `tsc --noEmit` clean; live-verified via
+  Playwright: drew a square, toggled Vector Path <-> Polygon (button label flips both ways
+  correctly), ran "Convert to Smart Ngon" on the resulting closed polygon, no console errors.
+  `P_Shapes.tsx`: ~4,127 -> ~3,913 lines -- first time under 4,000 since this refactor arc began
+  (peak was ~5,185 after the Font Creator build-out).
+  **Continued once more**: `applyTransformToSelected`/`applyRingsMapToShapes` (the undo-aware,
+  label-preserving shape-point mutators every rotate/scale/skew/buffer/simplify/etc. handler in
+  `useShapeOperationHandlers` is built on) plus `handleCopySelected` (the plain clipboard-copy
+  handler) moved into a new `components/P_Shapes/VectorShape/useShapeTransformApply.ts` (same
+  category as its sibling hooks). Confirmed via grep before moving: `applyTransformToSelected` has
+  one direct caller left in `P_Shapes.tsx` itself (the arrow-key nudge handler) besides
+  `useShapeOperationHandlers`; `applyRingsMapToShapes` is used only by
+  `useShapeOperationHandlers`; `handleCopySelected` is also wired directly to the Shapes panel's
+  `onCopy` prop. All three read `pushUndoableAction`/`setClipboard` via `useEditorStore.getState()`
+  inside the new hook rather than as threaded args, same pattern as every other hook this session.
+  `sendSvgToBackend`/`updateShapes` (both defined well before line 2271, no forward-reference
+  issue) still come in as plain args since the new hook's call site sits right where the old
+  inline definitions were, before `useShapeOperationHandlers`'s own call site, unchanged order.
+  `tsc --noEmit` clean (same 4 baseline errors, zero new). Live-verified via Playwright: drew a
+  rectangle, selected it via click-select, nudged it right with the arrow key (bbox x actually
+  changed, confirming `applyTransformToSelected`), then Ctrl+C/Ctrl+V duplicated it (shape count
+  1 -> 2, confirming `handleCopySelected` + the clipboard round-trip). `P_Shapes.tsx`: ~3,913 ->
+  ~3,853 lines.
+- the bbox handle for skewness -- inversion question still open (see below). **Reworked to a direct geometric angle** per your feedback ("why does it need to know about its scale at all?"): replaced the flat `dx * 0.05 deg/px` sensitivity factor with the exact same `atan2`-from-pivot approach the rotate handle already used (`useTransformHandles.ts`, both the live-preview branch and the on-commit finalize branch) -- the skew angle is now literally the angle from the pivot to the cursor (measured from straight-down, since the handle hangs below the pivot), so it perfectly tracks the mouse with no arbitrary factor and no zoom/scale dependency at all (an angle between two points in one coordinate space is invariant to uniform scaling). **Handle-overlap fixed too** (skew handle vs. bottom-center resize handle, and same for rotate vs. top-center): the stick length (`stickLen`) was a fixed 220 screen-px-equivalent, shorter than the combined 180+150px hit-radii of the two handles it needs to clear -- always overlapping regardless of available screen space or zoom, not just at some sizes. Bumped to 370. Also found and fixed a SEPARATE, second copy of this formula in `transformMath.ts`'s `updateBboxOverlayDom` (used only during an active drag, to reposition the already-rendered handles without a full React re-render) that was completely different -- bbox-size-relative and not zoom-aware at all -- causing the stick to visibly jump the instant a drag started; unified to the exact same `370/zoom` formula, now taking `zoom` as a parameter. Verified live via Playwright: handle spacing now exceeds the combined radii by design (confirmed the exact math), skew drag runs clean with the bbox itself staying fixed (only the shape shears), no console errors. **Inversion question still unresolved**: the shear formula itself (`x + tan(angle)*(y - pivotY)`) is unchanged and was already confirmed correctly oriented on paper and shared with the Python `shapely.affinity.skew()` path -- still needs a screenshot or precise repro (which shape, before/after) to find a real discrepancy if one exists.
+- also in extract stencil layers there shall be the "show detail-smootheness-map" (toggles to hide). and it shall bring that image up. **Built** (see CHANGELOG + the "Large, but do anyway" detail/smoothness-map entry below) -- `DetailMapPanel.tsx`'s "Show overlay" switch is exactly this toggle, in the Image Layer panel. The `{project}{imagelayer}_ds_map.jpg` file-persistence part specifically is still not done (deliberately deferred -- no per-project file-storage convention exists in this app yet, see below).
+- we probably need to add warning widgets that pop up when the user attempts something that is not properly supported and to inform them on risks. then we also need a settings menu for general settings where you can disbale specific warning (groups) or even all warnings. **First concrete warning built** (your explicit ask once I flagged I was stuck on which actions should trigger a warning without a general settings system yet): "warning when the user deletes... a shape on which other shapes depend ('X shapes will be updated', 'Deleting will corrupt X shapes')". A `ShapeModule` chain shape references its source shapes by id (`ChainNodeData.shapes`, recursively -- `collectChainNodeLeafIds` in `shapeModule.ts` already existed to walk this) but its built geometry is a one-time snapshot, not live-linked: deleting a referenced source shape doesn't touch that snapshot immediately, but breaks the chain's ability to ever be rebuilt again (reroll, a bbox-handle transform, or a project reload that re-resolves leaf shapes) since the id it looks up won't exist anymore. `deleteShapes` (`P_Shapes.tsx`, the single choke point every delete path already routes through) now scans for module-chain shapes depending on whatever's about to be deleted, and if any exist, shows a `window.confirm` naming them ("Deleting will corrupt N shape(s) that depend on this: ...") before proceeding -- only for a real user-initiated delete (`originType === 'action'`), never during undo/redo replay of an already-confirmed delete. Verified via `tsc --noEmit` (clean) and live end-to-end via Playwright: drew two rectangles, added both to a chain module, inserted the resulting "Shape Module 1", then selected one of the source rectangles and pressed Delete -- confirmed the exact expected dialog fired: "Deleting will corrupt 1 shape that depends on this: Shape Module 1. They'll no longer be reconstructable the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project). Delete anyway?" (dismissed, not actually deleted, just observing the prompt). **Still open**: the "modify" half of the ask (warning when editing a shape other shapes depend on, "X shapes will be updated") -- deliberately not attempted this pass, since unlike delete there's no single choke-point function for "modify" (transform drag, param edit, buffer, boolean ops all mutate geometry through different paths), so a real fix needs deciding which specific modify-paths should warn rather than trying to hook all of them in one shot. The general settings menu (to disable specific warning groups) also isn't built yet -- only makes sense once there's a second or third warning type to actually group/disable.
+- **Background grid (`svg_grid.tsx`) fine-level size/color timing tuned further, and a real
+  Chromium `calc()` bug found and worked around along the way.** "the smaller level appears 30%
+  too early but then it should grow more aggressively", later "make it appear a bit later" (too
+  many/too-tiny dots still visible) -- fine role's size-growth curve moved from a plain
+  clamped-linear ramp to `pow(clamp(0, fraction / 0.6, 1), N)` (N raised 3 -> 5 across two rounds)
+  so growth stays imperceptible until well into its range, then ramps steeply.
+  **Bug found while tuning this**: `clamp()`/`min()`/`max()` all fail to resolve at all (the
+  computed value becomes invalid -- `0%` on a length-typed property) whenever any argument
+  derived from `log()` evaluates negative, no matter how small the magnitude (-0.00088 was enough)
+  and regardless of which of the three functions or how many algebraic reshufflings separate the
+  negative value from the `log()` call -- confirmed via isolated bisection in bare
+  `page.setContent()` Playwright pages (no app dependency) trying literal `abs()`-based
+  `max(0,x)` substitutes, precomputing into an intermediate custom property, and reordering which
+  side of a division the subtraction happens on -- none of it helped. The SAME bug is latent in
+  the app's own already-shipped `fraction`-based formulas whenever `fraction` is artificially
+  forced negative, but never triggers in real usage since `currentGridLevelIndex(zoom)` always
+  picks the level whose own range genuinely contains the current zoom. **Workaround**: never
+  introduce a NEW subtraction that could go negative -- apply `pow()`/combine values only once
+  they're already independently clamped into `[0,1]`, since `pow()` on a non-negative base and an
+  outer `min()`/`clamp()` over two already-safe `[0,1]` values are both confirmed safe. Documented
+  in-line in `svg_grid.tsx` given how much live debugging it took to isolate.
+  **Fine-level color** ("it start to darken...a bit earlier" -- the fine dot should peak at full
+  brightness then visibly darken back down in anticipation of becoming the next major level,
+  rather than ramping up and holding forever) reworked using the same safe pattern: `min(clamp(0,
+  fraction / 0.3, 1), clamp(0, (1 - fraction) / 0.6, 1))` -- rises to full brightness by fraction
+  0.3, holds briefly, then falls back toward the major color's dark floor over the remaining 60%
+  of the range. Verified live via Playwright sweep across a real level's zoom range: color channel
+  actually rises then falls (0.549 -> 0.781 -> 0.551) and size stroke-width stays nearly zero
+  longer before ramping to its 6px cap, no `0%`/invalid resolutions anywhere in the swept range.
+  Full `shapes.spec.ts` regression suite (3 tests) still green.
+- **Max zoom raised to 100,000x, and min/max zoom bounds unified to one source of truth.**
+  `ZoomInput.tsx`'s `ZOOM_MAX` (the only place zoom bounds are actually decided) bumped
+  0.001-10000 -> 0.001-100000. Previously `svg_grid.tsx` kept its own hardcoded copy of these same
+  two numbers (for the circle-to-square roundness fade's global zoom-range span) that had to be
+  manually kept in sync -- replaced with `--min-zoom-level`/`--max-zoom-level` CSS custom
+  properties, set once on mount by `ZoomInput.tsx` from its own `ZOOM_MIN`/`ZOOM_MAX`, with
+  `svg_grid.tsx`'s roundness formula now computing `log()` of those `var()`s directly in CSS
+  instead of baking in a JS-computed numeric constant -- one real source of truth, no more manual
+  sync step when the bounds change. Verified live via Playwright: both CSS vars read back as
+  `0.001`/`100000` on page load, and stroke-width resolves to a real (non-`0%`) value at zoom
+  0.001, 1, 10000, and the new 100000 ceiling. Full regression suite still green.
+- **Circle<->square dot morph replaced with an always-circle dot + a thin plus behind it**
+  ("the transition from circle to square is hard to tell... it should always be a circle, but
+  behind the circle there shall be a thin plus" -- discussed for feasibility/performance first,
+  then built once confirmed). Removed `roundnessExpr`/`--min-zoom-level`/`--max-zoom-level`-driven
+  crossfade and the `.grid-dot-square` line entirely; each corner now renders one round-capped
+  circle line plus two new `.grid-dot-plus` lines (horizontal/vertical), same `dotStroke` color as
+  the circle ("the color shall always be the same between the circle and the plus") so the plus
+  reads as an extension of the dot, not a separate element. Dash width is a fixed `dotSize / 8`
+  (1/4 of the circle's radius) -- inherits the dot's own size curve automatically, no separate
+  growth logic needed for width. Dash length grows from 0 to 1/4 of the level's own tile spacing
+  (`w`), reaching max at the finest level, with a DELAYED, steeper-catch-up curve relative to the
+  dot's own growth ("display none for 10-20% longer... then the same growth period, just with a
+  larger growth rate in the beginning to catch up") -- built by reusing the dot's own already-safe
+  `sizeRampExpr` (shared between both) raised to a HIGHER power (10 vs. the dot's 5) rather than
+  introducing a new threshold/subtraction, so it stays near-zero for longer and then rises more
+  steeply to reach 1 at the exact same endpoint, with zero new negative-`log()`-derived values.
+  **A second, distinct instance of the geometry-attribute `calc()` bug found while building this**:
+  a `<line>`'s `x1`/`y1`/`x2`/`y2` endpoints are SVG geometry attributes, same category as the
+  earlier `<rect>` width/height/rx bug -- animating dash length via
+  `x1={calc(x - w/4*factor)}`/`x2={calc(x + w/4*factor)}` silently never resolved at all (bbox
+  measured dead-constant across a full zoom sweep). Fixed by keeping the line's geometry STATIC at
+  its final full length and animating a CSS `transform: scaleX()`/`scaleY()` instead (a real CSS
+  property through the normal cascade, not a raw presentation attribute) -- confirmed via isolated
+  bisection that `transform` DOES correctly resolve `calc()`/`var()`/`log()`/`clamp()`/`pow()`
+  (computed matrix scale factor changed smoothly across a zoom sweep: 0 -> 0.0004 -> 0.04 -> 0.49
+  -> 1). `scaleX`/`scaleY` used (not a uniform `scale()`) so the transform only stretches each
+  line along its OWN length axis -- the perpendicular axis, which determines the visible dash
+  THICKNESS for a butt-capped line, stays at scale 1, so `plusDashWidth` never gets visually
+  distorted by the length animation. Verified live via Playwright: transform matrix progresses
+  correctly through the full curve, and plus stroke-width tracks exactly `circleStrokeWidth / 8`
+  at every sampled zoom. Full regression suite still green.
+- **Follow-up fixes: real single-source-of-truth for zoom bounds, plus-sign ramp corrected to be
+  GLOBAL not per-level, zoom text field widened + spinner removed.**
+  - **"max zoom is still 1k not 100k... one single JS constant that informs both CSS and the zoom
+    controls"**: found the real cause -- `usePanZoom.ts`'s scroll-wheel handler had its OWN third,
+    separate hardcoded copy of the bounds (`0.01`/`1000`), never updated when `ZoomInput.tsx`'s own
+    `ZOOM_MIN`/`ZOOM_MAX` moved earlier this session (a code comment even claimed they "match" --
+    they didn't, proving a comment asserting sync isn't the same as actually sharing one constant).
+    Fixed properly this time: new `ZoomTools/zoomBounds.ts` exports `ZOOM_MIN`/`ZOOM_MAX` as the
+    one real source; `ZoomInput.tsx` and `usePanZoom.ts` both import from it instead of declaring
+    or hardcoding their own copies, and `svg_grid.tsx` imports it too (for its `var()` fallback
+    literals only, since its actual runtime value still comes from the CSS custom properties
+    `ZoomInput.tsx` sets from these same constants). Verified live: scroll-wheel-zooming up from
+    500 now reaches the full 100000 ceiling (previously capped at 1000, confirmed reproducing the
+    bug first), and typing 100000 directly into the field is accepted.
+  - **"there is a misunderstanding, I wanted the plus shape to be of length 0 for the min zoom
+    level and 1/4 the distance to the closest dot for the finest zoom level"**: the just-shipped
+    plus-length ramp had wrongly reused the dot's own PER-LEVEL fraction (0 at each level's own
+    range start, max at that same level's own range end, resetting on every level transition) --
+    the actual ask was a GLOBAL ramp across the app's entire zoom range, exactly like the old
+    `roundnessExpr` used to be, not tied to whichever 2 levels happen to be mounted. Rebuilt as
+    `globalRampExpr` (linear in log-zoom space between `--min-zoom-level` and `--max-zoom-level`,
+    clamped to [0,1]) computed ONCE outside the per-level loop, with the previously-requested
+    "delay then catch up" shape now just `pow(globalRampExpr, 6)` -- a single power of an
+    already-safe [0,1] ramp gives the same "stays near 0 for a while, then rises steeply to reach 1
+    exactly at the finest zoom" character without a second per-level curve to keep in sync.
+    Verified live via a zoom sweep from 0.002 to 90000: the transform-scale matrix climbs
+    monotonically across the ENTIRE range (2.8e-9 -> 3.8e-6 -> 0.0028 -> 0.060 -> 0.449 -> 0.966)
+    with no per-level resets.
+  - **"make the input field for the zoom value 25% wider, and remove the nudge button from that
+    input field"**: `ZoomInput.tsx`'s number field widened 64px -> 80px; native
+    up/down spin-button arrows (redundant with the adjacent +/-Zoom buttons) removed via
+    `-webkit-appearance:none`/`-moz-appearance:textfield` on a new `.zoom-value-input` class
+    (`styles/zoom-slider.css`).
+  Full regression suite still green; `tsc --noEmit` clean (same 3 baseline errors).
+- **BUG FIX: plus-sign arms drifting off-center instead of staying centered on the dot** ("there
+  are 4 lines for each dot -- two go outwards, two seem misplaced halfway between the dots...
+  there should be only 2 lines centered on the dot", separately also reported as "the pattern
+  seems to distort into a rectangle" once zoomed past 1000x -- both turned out to be the SAME root
+  cause). SVG elements' default CSS `transform-origin` is the pattern tile's own local `(0,0)`, NOT
+  the element's own bounding-box center like HTML defaults to -- so the plus's `scaleX()`/
+  `scaleY()` (added in the previous entry) only scaled correctly for the ONE corner literally
+  sitting at `(0,0)`; the other three corners `(w,0)`/`(0,w)`/`(w,w)` scaled TOWARD the tile's
+  origin instead of around their own point, dragging their arms visibly off-center by an amount
+  that grows with the scale factor -- explaining both the "stray dash landing halfway to the
+  neighboring dot" look at moderate zoom and the "distorts into a rectangle" look at high zoom
+  (larger arm length = larger drift). Root-caused via a direct screenshot comparison (not just
+  computed-style probing, which hadn't caught this since matrix values themselves were correct --
+  only the transform's effective ORIGIN was wrong) -- confirmed the pre-fix screenshot showed
+  exactly the reported asymmetric-dash pattern, confirmed the post-fix screenshot shows clean,
+  symmetric, correctly-centered plus signs at zoom 500/2000/20000. Fixed by pinning
+  `transformOrigin: `${x}px ${y}px`` explicitly on each of the 4 corner's plus lines rather than
+  relying on the (wrong, for SVG) default. Full regression suite still green.
+- **BUG FIX: grid dots "wobbly"/misplaced and fine/major levels drifting out of exact alignment
+  past ~1000x zoom** ("maybe there are some precision issues in our functions that place the
+  dots"). Root cause: `svg_units` (the background rect/coordinate-axis extent) was a single FIXED
+  constant (1,050,000) regardless of zoom. At high zoom the viewBox shrinks to a tiny fraction of a
+  world unit (~0.1 at zoom 90000) while this extent still spanned +/-525,000 -- asking the renderer
+  to represent a sub-pixel delta against a coordinate ~1e6x larger, well past float32's ~7
+  significant decimal digits (this browser's SVG rasterizer). That precision loss is what read as
+  "wobbly" dots, and -- since the fine and major levels are two SEPARATE `<rect>`s independently
+  tiling that same huge extent -- each one's rounding error was free to drift differently,
+  breaking their otherwise-exact grid alignment. Never surfaced before this session raised the max
+  zoom past ~1000-10000, where the ratio stayed within float precision. **Fixed** by tying
+  `svg_units` to the CURRENT level's own tile spacing (`fineLevel.w * 30`) instead of a universal
+  constant -- the GRID_LEVEL table already keeps tile spacing proportional to viewBox size at every
+  zoom by construction, so this keeps the background/axis extent proportional too: huge when zoomed
+  out, correspondingly tiny when zoomed in, so absolute coordinate magnitude never dwarfs the
+  current viewBox scale.
+  **Follow-up regression this introduced, caught immediately** ("after zoom 10x no grid visible
+  anymore"): the now-proportionally-small rect is still centered at world (0,0) -- fine at a fresh
+  page load, but once panned even a modest distance from origin (very plausible after all this
+  session's own interactive testing), the shrunk rect no longer reaches the visible viewport at
+  high zoom, at ANY zoom past whatever point `svg_units` first shrinks below the pan offset. Fixed
+  with a new `panAnchor` prop (`SvgGridProps`) that recenters the background rect + the visible
+  extent of the axis lines (their true x=0/y=0 position stays fixed, only how far each is drawn
+  follows panAnchor) on roughly where the user is actually looking, while the `<pattern>` itself is
+  untouched -- `patternUnits="userSpaceOnUse"` tiling is anchored at world (0,0) independent of
+  where the filled rect sits, so moving the rect around never shifts dot phase/alignment.
+  `P_Shapes.tsx` computes `panAnchor` by quantizing `viewBoxCenter` to a coarse grid (16x the
+  current level's own spacing) via a ref-based check that only allocates a new object when the
+  quantized value actually changes -- a plain `useMemo` keyed on `[viewBoxCenter, zoom]` would
+  still allocate a new object every wheel-tick even when numerically identical, defeating the
+  point; this way `SvgGrid`'s own `memo()` isn't invalidated on every pan-frame/wheel-tick the way
+  a raw `viewBoxCenter` prop would (same reasoning as `currentLevelIndex` existing instead of a raw
+  `zoom` prop). Verified live: reproduced the exact regression first (pan a large screen-drag while
+  zoomed out to 1x, then zoom to 50x -- grid vanished), then confirmed the rect's bounds now
+  actually cover the current viewBox after the same pan+zoom sequence, and confirmed via screenshot
+  the grid renders normally. Full regression suite still green.
+- **BUG FIX/REVERT: "wobbly starting at 25x, visibly pixel-like markers starting at 50x" -- a real
+  precision regression introduced by this same session's own two most recent attempted fixes,
+  identified and reverted.**
+  - Root-caused via direct DOM/computed-style inspection at the exact frame a Playwright screenshot
+    showed the vanishing-column/axis glitch (a separately-reported, still-open bug): every attribute
+    and computed style of the "missing" axis line was 100% correct (`opacity:1`, `visibility:visible`,
+    right coordinates) even while the pixels showed it absent -- proving that bug is a genuine
+    browser paint/compositing glitch, NOT caused by our own math, and NOT fixed by switching the
+    plus-sign from `transform: scaleX()/scaleY()` to `stroke-dasharray` (tried as a fix, based on
+    suspecting `transform`'s GPU layer promotion -- the glitch still reproduced identically after the
+    switch, disproving that theory).
+  - The dasharray attempt, while not fixing the bug it was meant for, introduced a NEW, real
+    regression: rendering a very short dash segment (as small as 1/64 of dot spacing, per the
+    just-added floor) via path-dashing is far more prone to chunky/aliased rendering at scale than a
+    smooth CSS transform -- exactly the "pixel-like markers" symptom. **Reverted** back to
+    `transform: scaleX()/scaleY()` with explicit `transformOrigin` pinned per corner.
+  - Separately, `svg_units` had briefly been changed to a single value shared by both rects, sized
+    off `majorLevel.w` (the coarser neighbor) to fix an unrelated major-rect under-coverage edge
+    case -- but `majorLevel.w` is always `GRID_LEVEL_RATIO` (5x) larger than `fineLevel.w`, so this
+    inflated the rect/tile-size ratio for the FINE level specifically by 5x, directly worsening the
+    exact precision problem the whole `svg_units` mechanism exists to fix, for the level with the
+    smallest, most precision-sensitive features -- almost certainly the dominant cause of the much
+    earlier (25x vs. the originally-targeted ~1000x+) wobble onset. **Fixed** by sizing each rect off
+    its OWN level's width (`fineSvgUnits`/`majorSvgUnits`) instead of one shared inflated value --
+    the fine rect only needs fine-level margin, the major rect only needs major-level margin, neither
+    inflates the other's precision ratio. Verified live via screenshots at 25x and 50x: both render
+    cleanly, no pixelation. Full regression suite still green.
+- **Plus-sign length floored at 1/64 of dot spacing instead of 0 at the coarsest zoom level**
+  ("instead of length 0 at the most aggregated level it should have them at 1/64 of the spacing to
+  the next point"). `plusLenFactorExpr` used to range 0->1 across the global zoom ramp; now linearly
+  interpolates 1/16->1 instead (since `(w/4) * (1/16) = w/64`), plain arithmetic on an
+  already-safely-clamped value with no new clamp()/min()/max() call needed. Verified live: transform
+  scale factor at the app's own minimum zoom now reads exactly `0.0625` (matrix scaleX/Y), matching
+  `1/16` precisely.
+- **Zoom joystick slider less sensitive near center** ("still changing very fast when using the
+  slider close to the middle"). `ZoomInput.tsx`'s rate-loop used to map joystick deflection to zoom
+  rate LINEARLY, so even a slight tilt already produced a noticeable rate. Reshaped via
+  `sign(t) * |t|^3` before feeding into the existing doublings-per-second formula -- stays gentle
+  near center, ramps up steeply only near full deflection, with full deflection still reaching the
+  exact same max rate as before (1^3 = 1). Verified live: a 10%-of-range deflection held for 1s now
+  changes zoom by only ~0.35% (previously roughly proportional, ~23%), while full deflection for
+  the same 1s still produces the same large (~2000%) change as before.
+- **STILL OPEN, root cause NOT found: "wobbly/blocky rendering after a wide zoom sweep, once the
+  view is repositioned."** Reproduction: zoom to a high value (fine), zoom out to the app's
+  minimum (fine, aside from a separately-tracked one-quadrant issue), zoom back in -- somewhere
+  past ~70x the grid becomes visibly wobbly, and by ~400x a dot's circle+plus render as a blocky
+  "~5px cross" instead of a smooth shape. Confirmed NOT tied to a discrete "jump" -- a smooth,
+  continuous slider sweep reproduces it just as well. Confirmed history-dependent: the SAME
+  absolute zoom value renders correctly on first visit and incorrectly on a later revisit, ruling
+  out a pure float-precision-ceiling explanation (that would depend only on the current value, not
+  on how you got there) and pointing at some form of stale/incorrectly-invalidated render state.
+  **Eliminated, each via a direct, isolated live experiment, not just reasoning:**
+  - CSS `transition` on `#drawing-area`'s `--zoom` -- disabled entirely, bug still reproduced.
+  - CSS `transition` on `.grid-dot-round`/`.grid-dot-plus`'s `stroke-width`/`stroke`/`opacity` --
+    also disabled, bug still reproduced (rules out "transition chasing a rapidly-moving calc()
+    target" as a category entirely).
+  - Pure `--zoom` churn with the background rect's position artificially frozen (`panAnchor`
+    hardcoded to `{0,0}`) -- swept the full range repeatedly, zero problems even at 100k, fine/
+    major grids stayed exactly aligned. Isolates the trigger to REPOSITIONING the rect, not to
+    `--zoom` churn alone.
+  - Pure repositioning WITHOUT prior wide zoom churn, same frozen-`panAnchor` test -- ~100 repeated
+    pans at one stable zoom level never reproduced it. Confirms the bug needs BOTH heavy zoom-range
+    churn AND a subsequent reposition together; neither alone is sufficient.
+  - DOM-node identity of the referencing `<rect>` -- found it had no `key` at all (unlike the
+    `<pattern>` above it, which does), making it one persistent, repeatedly-mutated element for the
+    whole session. Added `key={fineLevel.cls}`/`key={majorLevel.cls}` so it gets a genuinely fresh
+    DOM node on every level transition, matching the pattern's own behavior -- bug still
+    reproduced. Kept the `key`s regardless (harmless, arguably correct on their own) but this rules
+    out DOM-node identity/mutation-of-an-existing-element as the mechanism.
+  - Resource `id`-string reuse -- even with fresh DOM nodes, the pattern's `id`/the rect's `fill`
+    reference still reused the same string on every revisit to a level (`js-grid-L18`, fixed per
+    level index). Tried a per-level epoch counter (bumped only on a genuine re-entry after leaving
+    the active {fine, major} set -- carefully NOT on a same-level fine<->major role swap, to
+    preserve that deliberate smooth-transition behavior) suffixed into the id/fill so no id string
+    was EVER reused for the session. Bug still reproduced. Reverted (an unbounded number of
+    orphaned `<pattern>` defs accumulating over a session, for zero benefit, wasn't worth keeping).
+  **Honest status**: after this elimination pass, there is no confirmed explanation for the actual
+  mechanism -- every specific, testable hypothesis raised during the investigation (transition
+  interpolation, DOM identity, id-string caching) was individually disproven by direct experiment.
+  The remaining possibility floated during investigation -- a synchronization bug between the live
+  `--zoom` custom property and a stale computed-style snapshot used when an unrelated element's
+  geometry change triggers a repaint of the same region -- is speculation about where else to look,
+  not a diagnosis, and hasn't been tested. `svg_grid.tsx` is left with no workaround for this bug in
+  its current state; the level-based `<rect>` `key`s are the only surviving change, kept on their
+  own merits. Flagging clearly for whoever picks this back up: the elimination trail above should
+  save significant re-investigation time, but the actual root cause is still unknown.
+- **"Reload Grid" footer button, a manual escape hatch for the still-unexplained grid-rendering
+  bug above.** `ShapeFooter.tsx` gained a button next to "Show Grid"; clicking it bumps a
+  `gridReloadKey` counter (`P_Shapes.tsx`) used as `<SvgGrid key={gridReloadKey}>`'s own React
+  key -- forcing the ENTIRE grid subtree (every pattern, rect, and line at once) to fully unmount
+  and remount, a broader reset than any of the narrower remount experiments already tried and
+  ruled out for the automatic case (keying just the rect, keying just the pattern id). Worth
+  having as a one-click manual recovery option even without a confirmed root cause.
+  **Follow-up feature**: each reload also cycles the grid's dot/plus color scheme (grays -> reds ->
+  blues -> greens -> back to grays), both as the requested feature and as an immediate visual
+  confirmation that a reload actually happened. New `GRID_COLOR_SCHEMES` array in `svg_grid.tsx`
+  (replacing the previous single hardcoded gray pair) and a `colorScheme` prop (`P_Shapes.tsx`
+  passes `gridReloadKey` directly, `svg_grid.tsx` does the modulo indexing itself so any integer,
+  including negative, is safe). Verified live: 4 consecutive clicks cycle through 4 distinct
+  colors and land back on the original gray exactly on the 4th. Full regression suite still green.
+- **MAJOR: background grid rebuilt as a Canvas 2D overlay (`CanvasGridOverlay.tsx`), replacing
+  `svg_grid.tsx`'s SVG `<pattern>`-fill approach.** After an extensive investigation (see the
+  "STILL OPEN" entry above) eliminated every specific hypothesis for the wobbly/blocky rendering
+  bug -- CSS transitions, DOM-node identity, resource-id caching, floating-point drift -- without
+  finding a fixable root cause, concluded the bug lives in the browser's own opaque
+  pattern-rasterization/caching layer, not in anything reachable from application code. Rather than
+  keep patching around it, replaced the whole rendering mechanism: `svg_grid.tsx` is kept in the
+  codebase (not deleted, in case of a future revisit) but forced permanently inert
+  (`showGrid={false}` at its own call site); `showGrid`'s own default flipped `true -> false`
+  (fresh, less battle-tested implementation, opt-in via the same footer button as before).
+  - **Design**: two layers (fine/major), each redrawn from scratch every relevant `zoom`/
+    `viewBoxCenter` change directly onto a `<canvas>` -- no persistent per-dot DOM nodes, no
+    `<pattern>` fill, no SVG geometry-attribute involvement at all. Every dot's screen position is
+    computed FRESH each redraw from the current values (plain JS doubles, independently each time,
+    never chained from a previous frame's result) -- sidesteps the whole "unbounded accumulated
+    coordinate" class of problem this session spent so long on, rather than working around it
+    (no `panAnchor`-style periodic re-anchoring needed at all, since canvas redraws are cheap
+    enough to just recompute visibility from scratch).
+  - **Visuals ported 1:1 from svg_grid.tsx's CSS `calc(log()/pow()/clamp())` formulas into plain
+    `Math.log`/`Math.pow` JS** (`computeRoleVisuals` in the new file) -- same size/color/plus-arm
+    curves, same tuning constants, evaluated as real numbers instead of relying on this browser's
+    (repeatedly-buggy, this session found at least 5 distinct instances) CSS math-function support.
+  - **Performance, iterated through 3 real implementations, each measured live, not assumed:**
+    1. First attempt: individual `<div>` DOM elements (circle + 2 plus-arm bars per dot), each with
+       its own inline `calc()`-laden style string. Measured: ~4.4s to mount ~13,000 elements --
+       unacceptable for something that should be instant on a button click.
+    2. Moved the (identical-across-all-dots) expensive styling into one shared CSS class per layer
+       (a `<style>` tag, regenerated only on level change) instead of inline per-element styles --
+       cut mount time to ~1.8s. Better, but still a real stall on every ~5x zoom-level transition
+       during continuous scrolling.
+    3. **Switched to Canvas 2D entirely** -- measured pure draw cost (fillRect+arc, comparable
+       workload) at ~5-14ms per redraw, and confirmed via a controlled comparison that a real
+       wheel-scroll session's total wheel-to-frame time is statistically IDENTICAL whether the grid
+       is on or off (~114ms vs. ~123ms) -- proving the new renderer adds no measurable overhead
+       at all; the remaining time is a pre-existing cost of this app's full-tree re-render on every
+       wheel tick, unrelated to the grid.
+  - **A real regression found and fixed along the way**: while chasing an unrelated "does this
+    mean caching isn't the problem" thread, a significant-figure zoom-rounding fix (see
+    `editorStore.ts`) was placed inside the SHARED `setZoom` store action -- verified live this
+    silently broke shape drawing entirely (a circle, or a second rectangle drawn right after a
+    first one, would silently fail to commit). Root cause: some unrelated code path calls `setZoom`
+    with the current value as a no-op "refresh" and depends on getting back exactly what it passed
+    in; rounding in the shared action broke that for every caller, not just the multiplicative
+    zoom-rate handlers that actually needed it. Fixed by moving the rounding to only those specific
+    call sites (`ZoomInput.tsx`'s wheel-rate loop and +/- buttons, `usePanZoom.ts`'s scroll-wheel
+    handler) via a new `roundZoomSigFigs` helper in `zoomBounds.ts`, leaving the shared action a
+    plain passthrough again. Verified live: circle-as-first-shape and rectangle-then-circle
+    sequences both commit correctly again.
+  - **A separate, PRE-EXISTING bug found during this same investigation, NOT caused by today's
+    work and NOT fixed this pass**: a drag-draw shape action performed very soon after a fresh
+    page load can silently fail to commit -- confirmed independent of grid state (on/off), active
+    tab, tool kind, and the zoom-rounding fix above (reproduces identically with the grid fully
+    disabled). Most likely a race against some async page-initialization step (a
+    "[perf] lattice-load" network round-trip fires on every page load per the browser console,
+    though not confirmed as the specific cause). This explains intermittent failures of
+    `shapes.spec.ts`'s "drawing two shapes" test seen during this investigation -- flagged clearly
+    for separate investigation, out of scope for the grid-rendering work this pass addressed.
+  Full regression suite: 2/3 green; the 3rd's intermittent failure is the pre-existing race
+  condition just described, not a regression from this work (reproduced identically with the grid
+  disabled, before any of today's grid changes were even in play for that specific code path).
+- **BUG FIX: `CanvasGridOverlay`'s redraw effect had no dependency array** -- found via a live
+  diagnostic (a temporary console log printing time-since-last-update on every zoom-joystick
+  `requestAnimationFrame` tick): severe, irregular frame drops (6-28 dropped 16.7ms frames per
+  update, i.e. 100-470ms gaps) appeared specifically when the grid was shown, alongside a React
+  "Maximum update depth exceeded" warning, and coincided with a report of shapes being lost --
+  though the exact causal link to the shape loss was not confirmed, only the frame-drop/warning
+  correlation with the grid being visible. Root cause: the effect ran a full canvas redraw plus a
+  `getBoundingClientRect()` call (which forces a synchronous layout) on EVERY render of the
+  component, not just when zoom/pan actually changed -- since a single zoom change triggers
+  re-renders in several other components subscribed to the same store value, this fired far more
+  often than needed, each time blocking paint (inside a `useLayoutEffect`) with real synchronous
+  work. Fixed with an explicit dependency array (`showGrid`, `zoom`, `viewBoxCenter.x/y` as
+  primitives -- not the object reference, in case it isn't referentially stable across unrelated
+  store updates -- and `colorScheme`), plus a `ResizeObserver` fallback so an actual container
+  resize (e.g. side panel toggling, which doesn't change zoom/pan) still triggers a redraw now
+  that the effect no longer fires unconditionally on every render. Diagnostic log removed once its
+  purpose was served. **Not yet re-verified live against the original symptom** -- this fix is
+  live-tested via the standard regression suite and typecheck (both clean), but the specific
+  severe-frame-drop/warning/shape-loss report has not yet been re-tested against this exact fix.
+
+

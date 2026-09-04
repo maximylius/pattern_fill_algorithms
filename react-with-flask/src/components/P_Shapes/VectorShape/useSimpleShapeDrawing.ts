@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import { dumbShapePoints, getPathBoundingBox, getShapeBoundingBox, boundingBoxesIntersect } from './shapeGeometry';
+import { snapPointToGrid } from '../utils/snapToGrid';
 import type { DumbShapeKind, Point, ShapeId, ShapeObjItem, ShapeRecord, ShapesDict } from '../../../types';
 
 export interface UseSimpleShapeDrawingArgs {
@@ -53,7 +54,7 @@ export function useSimpleShapeDrawing(args: UseSimpleShapeDrawingArgs) {
             pt.x = e.clientX;
             pt.y = e.clientY;
             const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
-            return [svgP.x, svgP.y];
+            return snapPointToGrid([svgP.x, svgP.y]);
         };
         const isDumb = (shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'square' || shapeType === 'triangle-eq' || shapeType === 'triangle-right' || shapeType === 'lozenge');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -78,17 +79,26 @@ export function useSimpleShapeDrawing(args: UseSimpleShapeDrawingArgs) {
             shapeType === 'triangle-eq' || shapeType === 'triangle-right' || shapeType === 'lozenge' ||
             ((shapeType === 'rectangle' || shapeType === 'square') && Math.abs(rotationDumb % 90) > 1e-6);
         const updateBboxPreview = (points: Point[]) => {
-            if (!wantsBboxPreview || points.length === 0) return;
+            if (points.length === 0) return;
             let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
             for (const [x, y] of points) {
                 minX = Math.min(minX, x); maxX = Math.max(maxX, x);
                 minY = Math.min(minY, y); maxY = Math.max(maxY, y);
             }
-            if (!bboxPreview) {
-                bboxPreview = drawInstance.current!.rect(0, 0).addClass('draw-preview-bbox');
-                bboxPreview.front();
+            if (wantsBboxPreview) {
+                if (!bboxPreview) {
+                    bboxPreview = drawInstance.current!.rect(0, 0).addClass('draw-preview-bbox');
+                    bboxPreview.front();
+                }
+                bboxPreview.move(minX, minY).size(maxX - minX, maxY - minY);
             }
-            bboxPreview.move(minX, minY).size(maxX - minX, maxY - minY);
+            // ROADMAP ("simple shapes shall show their centroid when drawing them"): the center
+            // marker itself used to be gated behind `wantsBboxPreview` too (only shown alongside
+            // the bbox rect), so an axis-aligned rectangle/square -- excluded from `wantsBboxPreview`
+            // since its own outline already IS its bbox -- got no centroid marker at all. Now shown
+            // unconditionally for every simple shape; only the bbox RECTANGLE stays gated (that
+            // reasoning is unchanged: drawing a second identical rect on top of an axis-aligned
+            // rectangle would be pure visual noise, but a small centroid dot is not).
             const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
             if (!centerPreview) {
                 centerPreview = drawInstance.current!.circle(16).addClass('draw-preview-center');

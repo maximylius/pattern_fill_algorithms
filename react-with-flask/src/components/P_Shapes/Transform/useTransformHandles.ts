@@ -1,16 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import { allExteriorPoints, cloneRings, transformRings } from '../VectorShape/svg_shape';
 import { rotatePointsAround, getOriginForPoints, updateBboxOverlayDom } from './transformMath';
+import { snapPointToGrid } from '../utils/snapToGrid';
 import { useEditorStore } from '../../../stores/editorStore';
 import type {
     Point, ShapeId, ShapeRings, ShapeRecord, ShapesDict, ShapeObjItem, ShapeOriginData,
     SelectedShapeEntry,
 } from '../../../types';
-// Mirrors P_Shapes.tsx's own (component-body-local, not exported) RotCenterMode type.
-type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
-
 type Bbox = { minX: number; maxX: number; minY: number; maxY: number };
 type BboxDrag = { corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: Bbox };
 type TransformDrag = { kind: 'rotate' | 'skew' | 'buffer'; startX: number; startY: number; centerX: number; centerY: number };
@@ -32,26 +30,20 @@ export interface UseTransformHandlesArgs {
     transformDragRef: RefObject<TransformDrag | null>;
     pivotDragRef: RefObject<PivotDrag | null>;
     pivotDragLastPosRef: RefObject<[number, number] | null>;
-    pivotLastMouseEventRef: RefObject<MouseEvent | null>;
-    pivotRafIdRef: RefObject<number | null>;
     bboxDragRef: RefObject<BboxDrag | null>;
-    bboxLastMouseEventRef: RefObject<MouseEvent | null>;
-    bboxRafIdRef: RefObject<number | null>;
-    bboxDragPreview: Bbox | null;
+    /** Live per-frame corner/edge-resize preview -- a ref, not state (see P_Shapes.tsx's own
+     *  declaration comment for why: the state version forced a full P_Shapes re-render on every
+     *  drag pixel). `processBboxDrag` writes here and pushes the same numbers straight into the
+     *  SVG DOM via `updateBboxOverlayDom`. The real `bboxDragPreview` STATE still exists in
+     *  P_Shapes.tsx (as `BoundingBoxOverlay`'s `dragPreview` prop, for the buffer handle's own
+     *  much-lower-frequency preview) but isn't needed by this hook at all anymore. */
+    bboxDragPreviewRef: RefObject<Bbox | null>;
     bboxOriginalRingsRef: RefObject<Record<ShapeId, ShapeRings>>;
-    transformLastMouseEventRef: RefObject<MouseEvent | null>;
-    transformRafIdRef: RefObject<number | null>;
     transformOriginalRingsRef: RefObject<Record<ShapeId, ShapeRings>>;
-    rotCenterModeRef: RefObject<RotCenterMode>;
-    customRotCenterRef: RefObject<[number, number]>;
     resolvedRotatePivotRef: RefObject<[number, number] | null>;
     resolvedSkewPivotRef: RefObject<[number, number] | null>;
-    skewPivotRef: RefObject<[number, number] | null>;
     rebuildModuleShapeWithOpRef: RefObject<((id: ShapeId, operation: 'rotate' | 'scale' | 'skew', params: Record<string, unknown>) => void) | null>;
     handleBufferSelectedRef: RefObject<((distance: number) => void) | null>;
-    setRotCenterMode: (mode: RotCenterMode) => void;
-    setCustomRotCenter: (pos: [number, number]) => void;
-    setSkewPivot: (pos: [number, number]) => void;
     setGhostPolygons: (polys: number[][][][] | null) => void;
     setBboxDragPreview: (bbox: Bbox | null) => void;
     setActiveTransformHandle: (handle: 'rotate' | 'skew' | 'buffer' | null) => void;
@@ -71,14 +63,25 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
         selectedShapeIds, shapesInteractable, drawingAreaRef, drawInstance, shapes, shapesRef,
         elementToShapeIdRef, draggingPoints, draggingBodyRef, lastBodyCoordsRef,
         bodyDragOriginalRingsRef, preVertexDragSnapshotRef, transformDragRef, pivotDragRef,
-        pivotDragLastPosRef, pivotLastMouseEventRef, pivotRafIdRef, bboxDragRef, bboxLastMouseEventRef,
-        bboxRafIdRef, bboxDragPreview, bboxOriginalRingsRef, transformLastMouseEventRef,
-        transformRafIdRef, transformOriginalRingsRef, rotCenterModeRef, customRotCenterRef,
-        resolvedRotatePivotRef, resolvedSkewPivotRef, skewPivotRef, rebuildModuleShapeWithOpRef,
-        handleBufferSelectedRef, setRotCenterMode, setCustomRotCenter, setSkewPivot, setGhostPolygons,
+        pivotDragLastPosRef, bboxDragRef,
+        bboxDragPreviewRef, bboxOriginalRingsRef,
+        transformOriginalRingsRef,
+        resolvedRotatePivotRef, resolvedSkewPivotRef, rebuildModuleShapeWithOpRef,
+        handleBufferSelectedRef, setGhostPolygons,
         setBboxDragPreview, setActiveTransformHandle, setShapes,
         updateShapes, sendSvgToBackend, ringsAreEqual,
     } = args;
+    // Purely internal bookkeeping for this hook's own rAF-throttled drag-move handlers (last raw
+    // mouse event + pending rAF id, per drag kind) -- previously threaded in from P_Shapes.tsx as
+    // args even though nothing outside this hook ever read them (confirmed by grep: each appeared
+    // only in its own P_Shapes.tsx declaration + this hook's call site). Owning them here directly
+    // is a pure narrowing of this hook's already-large arg list, not a behavior change.
+    const pivotLastMouseEventRef = useRef<MouseEvent | null>(null);
+    const pivotRafIdRef = useRef<number | null>(null);
+    const bboxLastMouseEventRef = useRef<MouseEvent | null>(null);
+    const bboxRafIdRef = useRef<number | null>(null);
+    const transformLastMouseEventRef = useRef<MouseEvent | null>(null);
+    const transformRafIdRef = useRef<number | null>(null);
 
     useEffect(() => {
         if (selectedShapeIds.length === 0) return;
@@ -92,7 +95,11 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
             pt.x = e.clientX;
             pt.y = e.clientY;
             const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
-            return [svgP.x, svgP.y];
+            // ROADMAP ("snap to grid ... maybe also with bbox scale handles and shape moving"):
+            // covers vertex-drag and whole-shape body-drag (both funnel through this shared
+            // getCoords) -- bbox corner/edge resize uses its own separate coordinate path
+            // (`processBboxDrag`'s live rAF-throttled direct-DOM preview) and isn't snapped here.
+            return snapPointToGrid([svgP.x, svgP.y]);
         };
 
         const lastCoords: [number | null, number | null] = [null, null];
@@ -243,7 +250,7 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 // Shift snaps rotation to 45° steps (standard modifier convention in
                 // design tools — Illustrator/Figma etc.), unsnapped by default.
                 if (e.shiftKey) deltaDeg = Math.round(deltaDeg / 45) * 45;
-                const mode = rotCenterModeRef.current;
+                const mode = useEditorStore.getState().rotCenterMode;
                 const ids = selectedShapeIds.map(([id]) => id).filter(id => transformOriginalRingsRef.current[id]);
                 let groupPivot: [number, number] | null = null;
                 if (mode === 'group' && ids.length > 1) {
@@ -265,7 +272,7 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                     } else if (mode === 'origin') {
                         [cx, cy] = [0, 0];
                     } else if (mode === 'custom') {
-                        [cx, cy] = customRotCenterRef.current;
+                        [cx, cy] = useEditorStore.getState().customRotCenter;
                     } else if (mode === 'bottom-left' || mode === 'bottom-right' || mode === 'top-left' || mode === 'top-right') {
                         [cx, cy] = getOriginForPoints(allExteriorPoints(original), mode);
                     } else {
@@ -423,8 +430,13 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                     else { newMaxX = startBbox.minX; newMinX = newX; }
                 }
 
-                // Update drag preview
-                setBboxDragPreview({ minX: newMinX, maxX: newMaxX, minY: newMinY, maxY: newMaxY });
+                // Update drag preview -- ref write (no re-render) + direct DOM push, NOT setState.
+                // See bboxDragPreviewRef's own doc comment for why: a React-state version of this
+                // forced a full P_Shapes re-render on every mousemove pixel of the drag, exactly
+                // the same pitfall the rotate/skew handles below already avoid via the identical
+                // updateBboxOverlayDom technique.
+                bboxDragPreviewRef.current = { minX: newMinX, maxX: newMaxX, minY: newMinY, maxY: newMaxY };
+                if (svgEl) updateBboxOverlayDom(svgEl, newMinX, newMaxX, newMinY, newMaxY, useEditorStore.getState().zoom);
 
                 // Apply transformation to shapes in real-time during drag
                 const oldW = startBbox.maxX - startBbox.minX;
@@ -592,10 +604,10 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 const pos = pivotDragLastPosRef.current;
                 if (pos) {
                     if (kind === 'rotate') {
-                        setRotCenterMode('custom');
-                        setCustomRotCenter(pos);
+                        useEditorStore.getState().setRotCenterMode('custom');
+                        useEditorStore.getState().setCustomRotCenter(pos);
                     } else {
-                        setSkewPivot(pos);
+                        useEditorStore.getState().setSkewPivot(pos);
                     }
                 }
                 pivotDragRef.current = null;
@@ -630,6 +642,14 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                     for (const id of ids) {
                         const original = transformOriginalRingsRef.current[id];
                         if (!original) continue;
+                        // ROADMAP: "only count as an action if the state has actually changed" --
+                        // a click-drag-release with zero net rotation/skew (the handle was grabbed
+                        // but the cursor never moved enough to change the angle) previously still
+                        // pushed a real, undoable no-op entry, since this loop only checked whether
+                        // ORIGINAL rings were captured, not whether the CURRENT (already-live-
+                        // previewed) rings actually differ from them. Same `ringsAreEqual` guard
+                        // the body-drag commit above already uses.
+                        if (ringsAreEqual(original, shapesRef.current[id].shapeInstance.rings)) continue;
                         oldShapeArr.push({ ...shapesRef.current[id], shapeInstance: shapesRef.current[id].shapeInstance });
                         shapeUpdateArr.push({
                             id,
@@ -664,10 +684,10 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                             };
                             const start2 = toSvg2(transformDragRef.current!.startX, transformDragRef.current!.startY);
                             const cur2 = toSvg2(lastMouse.clientX, lastMouse.clientY);
-                            const rotMode = rotCenterModeRef.current;
+                            const rotMode = useEditorStore.getState().rotCenterMode;
                             const rotOriginValue: 'centroid' | [number, number] | null =
                                 rotMode === 'shape' ? 'centroid'
-                                : rotMode === 'custom' ? customRotCenterRef.current
+                                : rotMode === 'custom' ? useEditorStore.getState().customRotCenter
                                 : rotMode === 'origin' ? [0, 0]
                                 : null;
                             if (kind === 'rotate' && rotOriginValue !== null) {
@@ -701,7 +721,7 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                                     }
                                 }
                             } else if (kind === 'skew') {
-                                const skewOriginValue: 'centroid' | [number, number] = skewPivotRef.current ?? 'centroid';
+                                const skewOriginValue: 'centroid' | [number, number] = useEditorStore.getState().skewPivot ?? 'centroid';
                                 // Same direct angle-from-pivot approach as the live-preview skew
                                 // branch above -- must use the identical pivot/formula or the
                                 // committed angle would jump relative to what was just previewed.
@@ -802,10 +822,11 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 return;
             }
 
-            // Finalize bounding box drag
-            if (bboxDragRef.current && bboxDragPreview) {
+            // Finalize bounding box drag -- reads the ref (always fresh), not the `bboxDragPreview`
+            // state arg (which `processBboxDrag` no longer writes to at all, see that call site).
+            if (bboxDragRef.current && bboxDragPreviewRef.current) {
                 const { startBbox, corner } = bboxDragRef.current;
-                const { minX: newMinX, maxX: newMaxX, minY: newMinY, maxY: newMaxY } = bboxDragPreview;
+                const { minX: newMinX, maxX: newMaxX, minY: newMinY, maxY: newMaxY } = bboxDragPreviewRef.current;
 
                 // Store old shapes for undo
                 const oldShapeArr: ShapeRecord[] = [];
@@ -963,16 +984,31 @@ export function useTransformHandles(args: UseTransformHandlesArgs) {
                 });
                 for (const { shapeId, params } of moduleOpsToApply) rebuildModuleShapeWithOpRef.current?.(shapeId, 'scale', params);
 
-                // Add to undo stack
-                useEditorStore.getState().cleanRedoStack();
-                useEditorStore.getState().pushUndoableAction({
-                    label: 'UPDATE_SHAPES',
-                    undo: () => updateShapes(oldShapeArr, 'undo'),
-                    redo: () => updateShapes(shapeUpdateArr as unknown as ShapeRecord[], 'redo'),
+                // ROADMAP: "only count as an action if the state actually changed" -- a
+                // click-drag-release with zero net resize (scaleX/scaleY both exactly 1, e.g. a
+                // corner handle grabbed then released at the same spot, or dragged out and back)
+                // previously still pushed a real, undoable no-op entry unconditionally. Compare
+                // each shape's actual committed rings against its pre-drag original (same
+                // `ringsAreEqual` helper the body-drag/rotate/skew commits already use) rather
+                // than trusting scaleX/scaleY alone, since a module-shape's queued op or a smart
+                // shape's synced anchor_x/anchor_y could theoretically differ even at scale 1.
+                const actuallyChanged = shapeUpdateArr.some(({ id }) => {
+                    const original = bboxOriginalRingsRef.current[id];
+                    return !original || !ringsAreEqual(original, shapesRef.current[id].shapeInstance.rings);
                 });
+                if (actuallyChanged) {
+                    // Add to undo stack
+                    useEditorStore.getState().cleanRedoStack();
+                    useEditorStore.getState().pushUndoableAction({
+                        label: 'UPDATE_SHAPES',
+                        undo: () => updateShapes(oldShapeArr, 'undo'),
+                        redo: () => updateShapes(shapeUpdateArr as unknown as ShapeRecord[], 'redo'),
+                    });
+                }
 
                 // Clear drag state and stored original rings
                 bboxDragRef.current = null;
+                bboxDragPreviewRef.current = null;
                 bboxOriginalRingsRef.current = {};
                 setBboxDragPreview(null);
                 return;

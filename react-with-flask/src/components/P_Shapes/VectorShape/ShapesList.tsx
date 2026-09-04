@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useState } from 'react';
 import { Button, ListGroup, Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { MdDeleteForever, MdCallSplit, MdVisibility, MdVisibilityOff, MdLock, MdLockOpen } from 'react-icons/md';
 import { TbGeometry } from 'react-icons/tb';
@@ -11,12 +11,6 @@ interface ShapesListProps {
     selectedShapeIds: SelectedShapeEntry[];
     hoveredShapeId: ShapeId | number;
     setHoveredShapeId: (id: ShapeId | number) => void;
-    editingLabelId: string | null;
-    setEditingLabelId: (id: string | null) => void;
-    editingLabelVal: string;
-    setEditingLabelVal: (v: string) => void;
-    collapsed: boolean;
-    setCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
     onSelectShape: (id: string, e: React.MouseEvent) => void;
     onDelete: (id: string) => void;
     onRename: (id: string, label: string) => void;
@@ -32,13 +26,18 @@ interface ShapesListProps {
 
 function ShapesList({
     shapes, selectedShapeIds, hoveredShapeId, setHoveredShapeId,
-    editingLabelId, setEditingLabelId, editingLabelVal, setEditingLabelVal,
-    collapsed, setCollapsed,
     onSelectShape, onDelete, onRename, onUngroup,
     hiddenShapeIds, onToggleVisibility, onToggleAllVisibility,
     unlockedGroupIds, onToggleGroupUnlock, onToggleAllGroupLock,
     onClearAll,
 }: ShapesListProps) {
+    // ROADMAP ("continue refactoring P_Shapes into smaller components" -- prioritize state that
+    // causes re-renders): these 3 used to live in P_Shapes.tsx purely to be threaded down here as
+    // props -- nothing else ever read them, so every keystroke while renaming a shape re-rendered
+    // the whole ~3,300-line parent. Now fully local: renaming only re-renders this list.
+    const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
+    const [editingLabelVal, setEditingLabelVal] = useState('');
+    const [collapsed, setCollapsed] = useState(false);
     const selectedIds = selectedShapeIds.map(([sid]) => sid);
     const allIds = Object.keys(shapes);
     const allHidden = allIds.length > 0 && allIds.every(id => hiddenShapeIds.has(id));

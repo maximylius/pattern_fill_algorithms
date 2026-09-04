@@ -1,22 +1,96 @@
-import React from 'react';
+import React, { useState, useRef } from 'react';
 import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { MdOutlineRectangle, MdOutlineSquare, MdPanTool, MdOutlineTabUnselected, MdAdd, MdRemove, MdPolyline, MdShowChart, MdCallSplit } from 'react-icons/md';
+import { MdOutlineRectangle, MdOutlineSquare, MdPanTool, MdOutlineTabUnselected, MdPolyline, MdShowChart, MdLink } from 'react-icons/md';
 import { FaPen, FaMousePointer, FaPaintBrush } from 'react-icons/fa';
 import { TbGeometry } from 'react-icons/tb';
 import { RxDrawingPin, RxDrawingPinFilled } from 'react-icons/rx';
 import { GiLasso } from 'react-icons/gi';
 import { SiJfrogpipelines } from 'react-icons/si';
-import { MdOutlineAutoDelete, MdPattern, MdFormatColorFill } from 'react-icons/md';
+import { MdPattern } from 'react-icons/md';
 import { ToolBtn, ToolSep } from './ToolBtn';
 import { useEditorStore } from '../../../stores/editorStore';
-import type { DumbShapeKind, SelectionMode, SvgPolygon, SelectedShapeEntry, ShapesDict, ShapeStyleOverride } from '../../../types';
+import { useCloseOnOutsideClick } from '../../../hooks/useCloseOnOutsideClick';
+import { useGlobalDragModeSync } from './useGlobalDragModeSync';
+import { getSimpleShapeFavorites } from './simpleShapeFavorites';
+import BrowseSimpleShapesModal from './BrowseSimpleShapesModal';
+import type { DumbShapeKind, SelectionMode, SvgPolygon, SelectedShapeEntry, ShapesDict } from '../../../types';
 import type { LinePenOptions } from '../utils/line-polygon';
-import { normalizeShapePoints } from '../utils/line-polygon';
+import { normalizeShapePoints, DEFAULT_PEN_OPTIONS } from '../utils/line-polygon';
 import { JoystickSlider } from '../utils/JoystickSlider';
+
+// ---------------------------------------------------------------------------
+// Brush presets -- 4 starting-point configs (ROADMAP ask) covering distinctly different brush
+// personalities, plus a per-preset "Restore Default" back to these factory values. Deliberately
+// NOT a fixed, read-only set: switching presets preserves whatever you last tweaked on EACH one
+// (see `selectBrushPreset`'s own doc comment) -- only the explicit Restore button snaps the
+// CURRENTLY selected preset back to its factory config below; the other three keep whatever state
+// they were last left in, exactly as asked ("if i modify one brush, then use another and then go
+// back to the first it shall retain my modification unless i pressed the reset").
+// ---------------------------------------------------------------------------
+const BRUSH_PRESET_NAMES = ['Fountain Pen', 'Marker', 'Calligraphy', 'Pencil'] as const;
+
+const BRUSH_PRESET_FACTORY_DEFAULTS: LinePenOptions[] = [
+    // Fountain Pen -- classic tapered ink line, moderate pressure response, smoothed.
+    {
+        ...DEFAULT_PEN_OPTIONS, penScaleX: 60, penScaleYPercent: 100, tipShape: 'circle', tipAngle: 0,
+        pressureDynamics: 0.8, referenceSpeed: 1, taperStart: 0.3, taperEnd: 0.3,
+        jitterFilterMs: 40, smoothSimplifyTolerance: 0, smoothBufferDistance: 8,
+    },
+    // Marker -- bold, constant width, crisp edges, no dynamics/taper at all.
+    {
+        ...DEFAULT_PEN_OPTIONS, penScaleX: 100, penScaleYPercent: 100, tipShape: 'square', tipAngle: 0,
+        pressureDynamics: 0, referenceSpeed: 1, taperStart: 0, taperEnd: 0,
+        jitterFilterMs: 10, smoothSimplifyTolerance: 0, smoothBufferDistance: 0,
+    },
+    // Calligraphy -- flat angled nib (square tip, rotated + squashed), dramatic pressure swing.
+    {
+        ...DEFAULT_PEN_OPTIONS, penScaleX: 80, penScaleYPercent: 30, tipShape: 'square', tipAngle: 45,
+        pressureDynamics: 1.2, referenceSpeed: 1, taperStart: 0.4, taperEnd: 0.4,
+        jitterFilterMs: 50, smoothSimplifyTolerance: 0, smoothBufferDistance: 6,
+    },
+    // Pencil -- thin, light pressure response, jitter left in (unfiltered) for a sketchy texture,
+    // no smoothing pass so small natural wobbles stay visible.
+    {
+        ...DEFAULT_PEN_OPTIONS, penScaleX: 40, penScaleYPercent: 100, tipShape: 'circle', tipAngle: 0,
+        pressureDynamics: 0.3, referenceSpeed: 1, taperStart: 0.1, taperEnd: 0.1,
+        jitterFilterMs: 0, smoothSimplifyTolerance: 0, smoothBufferDistance: 0,
+    },
+];
+
+const BRUSH_PRESETS_STORAGE_KEY = 'brushPresets';
+
+function loadBrushPresets(): LinePenOptions[] {
+    try {
+        const raw = localStorage.getItem(BRUSH_PRESETS_STORAGE_KEY);
+        if (!raw) return BRUSH_PRESET_FACTORY_DEFAULTS.map(p => ({ ...p }));
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed) || parsed.length !== BRUSH_PRESET_FACTORY_DEFAULTS.length) {
+            return BRUSH_PRESET_FACTORY_DEFAULTS.map(p => ({ ...p }));
+        }
+        // Merge onto the factory defaults so a preset saved before some later LinePenOptions field
+        // was added still gets a sane value for it, rather than `undefined`.
+        return parsed.map((saved, i) => ({ ...BRUSH_PRESET_FACTORY_DEFAULTS[i], ...saved }));
+    } catch {
+        return BRUSH_PRESET_FACTORY_DEFAULTS.map(p => ({ ...p }));
+    }
+}
+
+function saveBrushPresets(presets: LinePenOptions[]): void {
+    try {
+        localStorage.setItem(BRUSH_PRESETS_STORAGE_KEY, JSON.stringify(presets));
+    } catch { /* best-effort -- a full/blocked localStorage just means presets aren't remembered */ }
+}
 
 /** Compact label+slider+value row (ROADMAP: "make the brush tool settings more compact") --
  *  one line instead of label-above/value-below, reused across the brush menu's plain
- *  `<input type=range>` rows (JoystickSlider has its own `inline` prop for the same layout). */
+ *  `<input type=range>` rows (JoystickSlider has its own `inline` prop for the same layout).
+ *  ROADMAP: "all the inputs shall have an input field additional to their slider" -- the
+ *  trailing readout is now a real editable `<input type=number>` (was a plain, read-only `<span>`)
+ *  sharing the exact same `onChange` the slider itself uses (both fire a plain `Event` with a
+ *  numeric-looking `target.value`, so one handler serves both controls with no branching needed).
+ *  `unit` renders as a light-grey suffix INSIDE the input via an absolutely-positioned overlay
+ *  span (a real `<input>` can't render trailing text itself) -- `pointerEvents: 'none'` so it
+ *  never intercepts clicks meant for the input underneath. */
 function CompactSliderRow({ label, value, unit = '', displayValue, ...rangeProps }: {
     label: string;
     value: number;
@@ -24,28 +98,38 @@ function CompactSliderRow({ label, value, unit = '', displayValue, ...rangeProps
     /** Override what's shown next to the slider (e.g. a % readout) when it differs from `value`. */
     displayValue?: string | number;
 } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'value'>) {
+    const shownValue = displayValue ?? value;
     return (
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0, flexShrink: 0, minWidth: '4.2rem' }}>{label}</label>
             <input type="range" value={value} style={{ flex: 1, width: 'auto' }} {...rangeProps} />
-            <span style={{ fontSize: '0.72rem', flexShrink: 0, minWidth: '2.6rem', textAlign: 'right' }}>{displayValue ?? value}{unit}</span>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexShrink: 0, width: '3.6rem' }}>
+                <input type="number" value={shownValue} step={rangeProps.step} min={rangeProps.min} max={rangeProps.max}
+                    onChange={rangeProps.onChange as React.ChangeEventHandler<HTMLInputElement>}
+                    style={{ display: 'block', boxSizing: 'border-box', fontSize: '0.72rem', width: '100%', padding: '1px 2px', paddingRight: unit ? '1.1rem' : '2px', border: '1px solid #ccc', borderRadius: '3px', textAlign: 'right' }} />
+                {unit && (
+                    <span style={{ position: 'absolute', right: '4px', top: '50%', transform: 'translateY(-50%)', fontSize: '0.65rem', color: '#aaa', pointerEvents: 'none' }}>
+                        {unit}
+                    </span>
+                )}
+            </div>
         </div>
     );
 }
 
-const DUMB_SHAPES: { kind: DumbShapeKind; label: string; icon: React.ReactNode }[] = [
-    { kind: 'circle',         label: 'Circle',             icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
-    { kind: 'ellipse',        label: 'Ellipse',            icon: <svg viewBox="0 0 14 10" width="1.4em" height="1em" style={{ display: 'inline-block' }}><ellipse cx="7" cy="5" rx="6" ry="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
-    { kind: 'rectangle',      label: 'Rectangle',          icon: <MdOutlineRectangle /> },
-    { kind: 'square',         label: 'Square',             icon: <MdOutlineSquare /> },
-    { kind: 'triangle-eq',    label: 'Equi Triangle',  icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 9,9 1,9" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
-    { kind: 'triangle-right', label: '90° Triangle',   icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="1,1 9,9 1,9" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
+export const DUMB_SHAPES: { kind: DumbShapeKind; label: string; icon: React.ReactNode; tags: string[] }[] = [
+    { kind: 'circle',         label: 'Circle',             tags: ['circular'],      icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
+    { kind: 'ellipse',        label: 'Ellipse',            tags: ['circular'],      icon: <svg viewBox="0 0 14 10" width="1.4em" height="1em" style={{ display: 'inline-block' }}><ellipse cx="7" cy="5" rx="6" ry="4" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
+    { kind: 'rectangle',      label: 'Rectangle',          tags: ['quadrilateral'], icon: <MdOutlineRectangle /> },
+    { kind: 'square',         label: 'Square',             tags: ['quadrilateral'], icon: <MdOutlineSquare /> },
+    { kind: 'triangle-eq',    label: 'Equi Triangle',  tags: ['triangle'],      icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 9,9 1,9" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
+    { kind: 'triangle-right', label: '90° Triangle',   tags: ['triangle'],      icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="1,1 9,9 1,9" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
     // ROADMAP 35: "browsable simple-shapes tool" -- Lozenge added as a distinct, certain
     // construction (diamond touching each bounding-box edge midpoint, following the box's own
     // aspect ratio rather than being forced square). Regular n-gons (pentagon, hexagon, ...) are
     // already reachable via the existing Circle shape's own "n Segments" slider, so not
     // duplicated here as separate catalog entries.
-    { kind: 'lozenge',        label: 'Lozenge',            icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 9,5 5,9 1,5" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
+    { kind: 'lozenge',        label: 'Lozenge',            tags: ['quadrilateral'], icon: <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}><polygon points="5,1 9,5 5,9 1,5" fill="none" stroke="currentColor" strokeWidth="0.8"/></svg> },
 ];
 
 type LatticeElementType = 'Square' | 'Hexagon' | 'Triangle' | 'Cairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | '';
@@ -86,8 +170,9 @@ const SELECTION_MODE_ICONS: Record<SelectionMode, React.ReactNode> = {
 
 export const DUMB_SHAPE_KINDS = ['circle', 'ellipse', 'rectangle', 'square', 'triangle-eq', 'triangle-right', 'lozenge'] as const;
 
-/** Shared inline styles for dropdown menu items */
-function menuItemStyle(active: boolean): React.CSSProperties {
+/** Shared inline styles for dropdown menu items -- exported since CanvasHeaderTools.tsx's own
+ *  arrow-flyout menus (e.g. Split Path's mode picker) reuse the exact same look. */
+export function menuItemStyle(active: boolean): React.CSSProperties {
     return {
         display: 'flex', alignItems: 'center', gap: '8px',
         width: '100%', padding: '5px 12px', border: 'none',
@@ -112,19 +197,14 @@ const arrowBtnStyle: React.CSSProperties = {
 
 type OutlineTool = 'freehand' | 'click-poly';
 type BrushTool = 'draw-brush' | 'click-brush';
-type EraserMode = 'shapes' | 'vertices';
+export type EraserMode = 'shapes' | 'vertices';
 
 interface ShapeToolbarProps {
     shapeType: string;
     setShapeType: (t: string) => void;
     currentShape: SvgPolygon | null;
     outlineTool: OutlineTool;
-    setOutlineTool: (t: OutlineTool) => void;
     brushTool: BrushTool;
-    setBrushTool: (t: BrushTool) => void;
-    drawingMenuOpen: boolean;
-    setDrawingMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    drawingMenuRef: React.RefObject<HTMLDivElement | null>;
     brushMenuOpen: boolean;
     setBrushMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
     brushMenuRef: React.RefObject<HTMLDivElement | null>;
@@ -134,98 +214,130 @@ interface ShapeToolbarProps {
     setnSegmentsDump: (n: number) => void;
     rotationDumb: number;
     setRotationDumb: (n: number) => void;
-    dumbShapeMenuOpen: boolean;
-    setDumbShapeMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    dumbShapeMenuRef: React.RefObject<HTMLDivElement | null>;
-    selectionTool: 'freehand-selection' | 'rectangle-selection' | 'click-only-selection';
-    setSelectionTool: (t: 'freehand-selection' | 'rectangle-selection' | 'click-only-selection') => void;
     selectionMode: SelectionMode;
     setSelectionMode: (m: SelectionMode) => void;
-    selectionMenuOpen: boolean;
-    setSelectionMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    selectionMenuRef: React.RefObject<HTMLDivElement | null>;
     activeTab: string,
     setActiveTab: React.Dispatch<React.SetStateAction<string>>;
     onOpenTextTool: () => void;
     latticeElementType: LatticeElementType;
     setLatticeElementType: React.Dispatch<React.SetStateAction<LatticeElementType>>;
-    latticeMenuOpen: boolean;
-    setLatticeMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    latticeMenuRef: React.RefObject<HTMLDivElement | null>;
     setSelectedShapeIds: React.Dispatch<React.SetStateAction<SelectedShapeEntry[]>>;
     onEndClickPolygon: React.MouseEventHandler;
-    eraserMode: EraserMode;
-    setEraserMode: (m: EraserMode) => void;
-    vertexRemovalRadius: number;
-    setVertexRemovalRadius: (r: number) => void;
-    substractMode: boolean;
-    setSubstractMode: (v: boolean) => void;
     /** Split Path -- its own dedicated mode (not a variant of Substract): a finalized Vector
      *  Path always splits every shape it crosses via performPathSplit(), regardless of whether
      *  Substract is also toggled on. */
     splitPathMode: boolean;
     setSplitPathMode: (v: boolean) => void;
-    /** ROADMAP "Split Path tool: ... two modes": false (default) inserts a new vertex exactly at
-     *  the cut; true snaps to the nearest existing vertex on either side instead, dropping the
-     *  segment between them without adding new vertices. */
-    splitPathSnapToVertices: boolean;
-    setSplitPathSnapToVertices: (v: boolean) => void;
     linePenOptions: LinePenOptions;
     setLinePenOptions: (opts: LinePenOptions) => void;
     shapes: ShapesDict;
-    autoMergeOnDraw: boolean;
-    setAutoMergeOnDraw: (v: boolean) => void;
-    /** Single global drag/click-mode toggle for every tool that supports both interaction
-     *  styles — replaces the old per-tool (Outline/Line) right-click submenu toggle. */
-    globalDragMode: boolean;
-    setGlobalDragMode: (v: boolean) => void;
     vectorPathTool: 'draw-vector-path' | 'vector-path';
-    /** Color Fill tool (ROADMAP) — the paint currently configured in this tool's own
-     *  popover, applied to whatever shape gets clicked next while shapeType === 'color-fill'.
-     *  `color`/`edgecolor` may be `'transparent'` (explicit None, distinct from unset/default). */
-    colorFillPatch: Partial<ShapeStyleOverride>;
-    setColorFillPatch: React.Dispatch<React.SetStateAction<Partial<ShapeStyleOverride>>>;
-    colorFillMenuOpen: boolean;
-    setColorFillMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    colorFillMenuRef: React.RefObject<HTMLDivElement | null>;
 }
 
 export default function ShapeToolbar({
     shapeType, setShapeType,
     currentShape,
-    outlineTool, setOutlineTool, brushTool, setBrushTool,
-    drawingMenuOpen, setDrawingMenuOpen, drawingMenuRef,
+    outlineTool, brushTool,
     brushMenuOpen, setBrushMenuOpen, brushMenuRef,
     dumbShapeType, setDumbShapeType,
     nSegmentsDump, setnSegmentsDump,
     rotationDumb, setRotationDumb,
-    dumbShapeMenuOpen, setDumbShapeMenuOpen, dumbShapeMenuRef,
-    selectionTool, setSelectionTool, selectionMode, setSelectionMode,
-    selectionMenuOpen, setSelectionMenuOpen, selectionMenuRef,
+    selectionMode, setSelectionMode,
     activeTab, setActiveTab,
     onOpenTextTool,
     latticeElementType, setLatticeElementType,
-    latticeMenuOpen, setLatticeMenuOpen, latticeMenuRef,
     setSelectedShapeIds,
     onEndClickPolygon,
-    eraserMode, setEraserMode,
-    vertexRemovalRadius, setVertexRemovalRadius,
-    substractMode, setSubstractMode,
     splitPathMode, setSplitPathMode,
-    splitPathSnapToVertices, setSplitPathSnapToVertices,
     linePenOptions, setLinePenOptions,
     shapes,
-    autoMergeOnDraw, setAutoMergeOnDraw,
-    globalDragMode, setGlobalDragMode,
     vectorPathTool,
-    colorFillPatch, setColorFillPatch,
-    colorFillMenuOpen, setColorFillMenuOpen, colorFillMenuRef,
 }: ShapeToolbarProps) {
     // Roadmap ask: highlight the Pan tool while a middle-mouse-button pan is in progress, even if
     // some other tool is actually selected (usePanZoom.ts's `isPanning` covers exactly that
     // temporary-pan case, alongside the persistent "Pan tool actually selected" case below).
     const isPanning = useEditorStore(s => s.isPanning);
-    const colorFillActive = shapeType === 'color-fill';
+    const enableBrushCornerSegmentation = useEditorStore(s => s.enableBrushCornerSegmentation);
+    const setEnableBrushCornerSegmentation = useEditorStore(s => s.setEnableBrushCornerSegmentation);
+    // ROADMAP ("continue refactoring P_Shapes... a lot of prop-drilling instead of relying on
+    // Zustand"): `globalDragMode` (read-only here) and `selectionTool` used to be prop-drilled
+    // from P_Shapes.tsx; both are store-backed now (editorStore.ts's ToolSlice) since
+    // CanvasHeaderTools.tsx (a sibling, not a parent/child of this component) needs
+    // `globalDragMode` too, and `useGlobalDragModeSync` below needs both.
+    const globalDragMode = useEditorStore(s => s.globalDragMode);
+    const selectionTool = useEditorStore(s => s.selectionTool);
+    const setSelectionTool = useEditorStore(s => s.setSelectionTool);
+    useGlobalDragModeSync();
+
+    // ROADMAP ("continue refactoring P_Shapes into smaller components" -- "think about which
+    // parts actually cause the component to re-render... moving state into its own hook/store
+    // slice is more valuable than moving an equally-sized pure effect"): these 3 dropdowns' own
+    // open/closed state used to live in P_Shapes.tsx purely so it could be threaded down as props
+    // -- nothing outside THIS component ever read them, so every toggle forced the whole
+    // ~3,300-line parent to re-render for zero benefit. Moved down to where they're actually used;
+    // `brushMenuOpen` stays lifted (P_Shapes.tsx's own brush-tip-preview overlay also reads it).
+    const [dumbShapeMenuOpen, setDumbShapeMenuOpen] = useState(false);
+    const dumbShapeMenuRef = useRef<HTMLDivElement>(null);
+    // ROADMAP ("browse option in simple shapes... modal... favorites... the favorite (by default
+    // what we currently have) are those available in this quick access simple shapes") --
+    // `simpleShapeFavorites` gates which DUMB_SHAPES entries show in the quick-access dropdown
+    // below; `BrowseSimpleShapesModal.tsx` is the actual browse/search/tag/favorite UI.
+    const [simpleShapeFavorites, setSimpleShapeFavorites] = useState<Set<DumbShapeKind>>(() => getSimpleShapeFavorites());
+    const [browseSimpleShapesOpen, setBrowseSimpleShapesOpen] = useState(false);
+    const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
+    const selectionMenuRef = useRef<HTMLDivElement>(null);
+    const [latticeMenuOpen, setLatticeMenuOpen] = useState(false);
+    const latticeMenuRef = useRef<HTMLDivElement>(null);
+    // ROADMAP ("the draw outline tool and vector path tool shall also inherit the applicable
+    // config options from the brush tool... jitter filter... configurable in the little arrow
+    // menu"): both reuse Brush's own arrow-flyout convention, reading/writing the SAME shared
+    // `linePenOptions` Brush's own menu does -- literally inherited config, not a parallel copy.
+    // Only the options that are actually applicable to a thin/un-widened path are exposed (see
+    // useOutlineVectorPathDrawing.ts's own comments on why tip-shape/width/taper/pressure/
+    // line-style don't transfer without a much larger "render as a filled stroke" rework).
+    const [outlineMenuOpen, setOutlineMenuOpen] = useState(false);
+    const outlineMenuRef = useRef<HTMLDivElement>(null);
+    const [vectorPathMenuOpen, setVectorPathMenuOpen] = useState(false);
+    const vectorPathMenuRef = useRef<HTMLDivElement>(null);
+    useCloseOnOutsideClick(dumbShapeMenuOpen, dumbShapeMenuRef, () => setDumbShapeMenuOpen(false));
+    useCloseOnOutsideClick(selectionMenuOpen, selectionMenuRef, () => setSelectionMenuOpen(false));
+    useCloseOnOutsideClick(latticeMenuOpen, latticeMenuRef, () => setLatticeMenuOpen(false));
+    useCloseOnOutsideClick(outlineMenuOpen, outlineMenuRef, () => setOutlineMenuOpen(false));
+    useCloseOnOutsideClick(vectorPathMenuOpen, vectorPathMenuRef, () => setVectorPathMenuOpen(false));
+
+    // Brush presets (see the module-level doc comment above BRUSH_PRESET_NAMES) -- `brushPresets`
+    // holds each slot's CURRENT (possibly user-modified) config, `activeBrushPreset` tracks which
+    // slot the live `linePenOptions` currently belongs to (null once you've drifted from all four
+    // without explicitly picking one, e.g. right after loading a saved project).
+    const [brushPresets, setBrushPresets] = useState<LinePenOptions[]>(() => loadBrushPresets());
+    const [activeBrushPreset, setActiveBrushPreset] = useState<number | null>(null);
+    /** Switching presets saves your current tweaks into whichever slot you're LEAVING (so they're
+     *  not lost), then loads the target slot's own (possibly previously modified) config -- per
+     *  the explicit ask, only the Restore button below snaps a slot back to its factory config. */
+    const selectBrushPreset = (i: number) => {
+        if (activeBrushPreset !== null && activeBrushPreset !== i) {
+            setBrushPresets(prev => {
+                const next = [...prev];
+                next[activeBrushPreset] = linePenOptions;
+                saveBrushPresets(next);
+                return next;
+            });
+        }
+        setLinePenOptions(brushPresets[i]);
+        setActiveBrushPreset(i);
+    };
+    const restoreBrushPresetDefault = () => {
+        if (activeBrushPreset === null) { setLinePenOptions(DEFAULT_PEN_OPTIONS); return; }
+        const factory = BRUSH_PRESET_FACTORY_DEFAULTS[activeBrushPreset];
+        setBrushPresets(prev => {
+            const next = [...prev];
+            next[activeBrushPreset] = factory;
+            saveBrushPresets(next);
+            return next;
+        });
+        setLinePenOptions(factory);
+    };
+
     const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
     const selActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection'
         || shapeType === 'click-freehand-selection' || shapeType === 'click-rectangle-selection';
@@ -238,9 +350,6 @@ export default function ShapeToolbar({
     // Draw tool is selected (Split Path greyed out unless VectorPath is selected)." Draw = Outline
     // + Brush + Vector Path + Simple Shape (dumb shapes); ModeTool = Add/Substract/Erase/Split,
     // Auto-merge, Drag-vs-click mode.
-    const vectorPathActive = (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && !splitPathMode;
-    const splitPathActive = (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && splitPathMode;
-    const isDrawToolActive = outlineActive || brushActive || vectorPathActive || splitPathActive || dumbActive;
 
     return (
         // ROADMAP: "it should be prevented for any click in the toolbar" (right-click default
@@ -268,7 +377,7 @@ export default function ShapeToolbar({
                     </Tooltip>
                 }>
                     <Button variant="link" onClick={() => setShapeType(globalDragMode ? selectionTool : `click-${selectionTool}`)}
-                        onContextMenu={e => { e.preventDefault(); setSelectionMenuOpen(v => !v); }} data-testid="tool-select" style={{
+                        onContextMenu={e => { e.preventDefault(); setSelectionMenuOpen(v => !v); }} id="tool-select" data-testid="tool-select" style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',
@@ -306,71 +415,48 @@ export default function ShapeToolbar({
                     </div>
                 )}
             </div>
-
-            {/* Color Fill tool (ROADMAP): click activates paint mode with the color(s)
-                configured in this popover; clicking a shape on canvas or in the Shapes List
-                then applies that fill/border to it (P_Shapes.tsx's delegated click handler and
-                ShapesList's onSelectShape both branch on shapeType === 'color-fill'). Right-click
-                (like the other split buttons) opens the popover without changing tools, so the
-                color can be configured before switching into paint mode. */}
-            <div ref={colorFillMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
-                <OverlayTrigger placement="right" overlay={<Tooltip>Color Fill</Tooltip>}>
-                    <Button variant="link" onClick={() => setShapeType('color-fill')}
-                        onContextMenu={e => { e.preventDefault(); setColorFillMenuOpen(v => !v); }} data-testid="tool-color-fill" style={{
-                        flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                        color: colorFillActive ? '#0d6efd' : '#555',
-                        background: colorFillActive ? 'rgba(13,110,253,0.12)' : 'transparent',
-                    }}>
-                        <MdFormatColorFill />
+            
+            <ToolSep />
+            
+            {/* Outline tool (Draw / Click, driven by the global Drag/Click toggle at the bottom
+                of the toolbar). Split button since Outline's own freehand drag can now inherit
+                jitter/simplify/morph-filter config from Brush (see the arrow-menu note above). */}
+            <div ref={outlineMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
+                <OverlayTrigger placement="right" overlay={
+                    <Tooltip>{endingClickOutline ? 'End Polygon' : (outlineTool === 'click-poly' ? 'Click Outline' : 'Draw Outline')}</Tooltip>
+                }>
+                    <Button variant="link"
+                        onClick={endingClickOutline ? onEndClickPolygon : () => setShapeType(outlineTool)}
+                        id="tool-drawing" data-testid="tool-drawing"
+                        style={{
+                            flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                            color: outlineActive ? '#0d6efd' : '#555',
+                            background: outlineActive ? 'rgba(13,110,253,0.12)' : 'transparent',
+                        }}>
+                        {endingClickOutline ? <RxDrawingPinFilled /> : (outlineTool === 'click-poly' ? <RxDrawingPin /> : <FaPen />)}
                     </Button>
                 </OverlayTrigger>
-                <button onClick={() => setColorFillMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
-                {colorFillMenuOpen && (
-                    <div style={{ ...dropdownStyle, padding: '8px', width: '11rem' }}>
-                        {([
-                            { key: 'color' as const, label: 'Fill' },
-                            { key: 'edgecolor' as const, label: 'Border' },
-                        ]).map(({ key, label }) => {
-                            const val = colorFillPatch[key];
-                            return (
-                                <div key={key} className="d-flex align-items-center gap-1 mb-1">
-                                    <span style={{ fontSize: '0.72rem', color: '#555', width: '2.6rem', flexShrink: 0 }}>{label}</span>
-                                    <input type="color" value={val && val !== 'transparent' ? val : '#000000'}
-                                        onChange={e => setColorFillPatch(p => ({ ...p, [key]: e.target.value }))}
-                                        style={{ width: '1.6rem', height: '1.4rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px', flexShrink: 0 }} />
-                                    <Button size="sm" variant={val === 'transparent' ? 'secondary' : 'outline-secondary'}
-                                        style={{ padding: '0 5px', fontSize: '0.6rem', flexShrink: 0 }}
-                                        onClick={() => setColorFillPatch(p => ({ ...p, [key]: 'transparent' }))}>None</Button>
-                                </div>
-                            );
-                        })}
-                        <div style={{ fontSize: '0.62rem', color: '#888', marginTop: '2px' }}>
-                            Click a shape (canvas or list) to paint it. None = transparent.
-                        </div>
+                <button onClick={() => setOutlineMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                {outlineMenuOpen && (
+                    <div style={{ ...dropdownStyle, minWidth: '190px', display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 8px' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Outline (inherited from Brush)</span>
+                        {/* Only applies to the DRAW (freehand-drag) sub-mode -- Click Outline has
+                            no continuous mouse sampling to filter/reduce, see
+                            useOutlineVectorPathDrawing.ts's own comments. */}
+                        <CompactSliderRow label="Jitter Filter" unit="ms" value={linePenOptions.jitterFilterMs}
+                            min={0} max={150} step={5}
+                            onChange={e => setLinePenOptions({ ...linePenOptions, jitterFilterMs: Number(e.target.value) })} />
+                        <CompactSliderRow label="Simplify" unit="%" value={linePenOptions.smoothSimplifyTolerance}
+                            min={0} max={25} step={1}
+                            onChange={e => setLinePenOptions({ ...linePenOptions, smoothSimplifyTolerance: Number(e.target.value) })} />
+                        <CompactSliderRow label="Morph Filter" unit="%" value={linePenOptions.smoothBufferDistance}
+                            min={0} max={100} step={1}
+                            onChange={e => setLinePenOptions({ ...linePenOptions, smoothBufferDistance: Number(e.target.value) })} />
                     </div>
                 )}
             </div>
-
-            {/* Outline tool (Draw / Click, driven by the global Drag/Click toggle at the bottom
-                of the toolbar) */}
-            <OverlayTrigger placement="right" overlay={
-                <Tooltip>{endingClickOutline ? 'End Polygon' : (outlineTool === 'click-poly' ? 'Click Outline' : 'Draw Outline')}</Tooltip>
-            }>
-                <Button variant="link"
-                    onClick={endingClickOutline ? onEndClickPolygon : () => setShapeType(outlineTool)}
-                    data-testid="tool-drawing"
-                    style={{
-                        width: '2.25rem', height: '2.25rem', borderRadius: '4px',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: '1.15rem', padding: 0, textDecoration: 'none',
-                        color: outlineActive ? '#0d6efd' : '#555',
-                        background: outlineActive ? 'rgba(13,110,253,0.12)' : 'transparent',
-                    }}>
-                    {endingClickOutline ? <RxDrawingPinFilled /> : (outlineTool === 'click-poly' ? <RxDrawingPin /> : <FaPen />)}
-                </Button>
-            </OverlayTrigger>
 
             {/* Brush tool split button (Draw / Click driven by the global toggle; the
                 arrow still opens a menu for brush width/tip config). Renamed from "Draw Line"/
@@ -382,8 +468,16 @@ export default function ShapeToolbar({
                 }>
                     <Button variant="link"
                         onClick={endingClickBrush ? onEndClickPolygon : () => setShapeType(brushTool)}
-                        onContextMenu={e => { e.preventDefault(); setBrushMenuOpen(v => !v); }}
-                        data-testid="tool-brush"
+                        onContextMenu={e => {
+                            e.preventDefault();
+                            // Opening the config menu (right-click) means you're about to draw
+                            // with it -- it used to only toggle the menu, leaving the tool
+                            // inactive until a SEPARATE left-click, so configuring the brush and
+                            // then drawing needed two clicks. Activate the tool at the same time.
+                            setBrushMenuOpen(v => !v);
+                            if (!endingClickBrush) setShapeType(brushTool);
+                        }}
+                        id="tool-brush" data-testid="tool-brush"
                         style={{
                             flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -394,17 +488,42 @@ export default function ShapeToolbar({
                         {endingClickBrush ? <RxDrawingPinFilled /> : (brushTool === 'click-brush' ? <MdPolyline /> : <FaPaintBrush />)}
                     </Button>
                 </OverlayTrigger>
-                <button onClick={() => setBrushMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                <button onClick={() => { setBrushMenuOpen(v => !v); if (!endingClickBrush) setShapeType(brushTool); }} style={arrowBtnStyle}>▾</button>
                 {brushMenuOpen && (
-                    // maxHeight/overflowY: the menu no longer collapses its bulk behind an
-                    // "Advanced" toggle (everything's always visible now), so with the Brush
-                    // button sitting low in the toolbar it can extend below the viewport --
-                    // clamp to the visible height below the button and let it scroll instead.
-                    <div style={{ ...dropdownStyle, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 8px', maxHeight: '80vh', overflowY: 'auto' }}>
+                    // BUG FIX ("the brush config window should start a bit higher up, it extends
+                    // below screen"): `maxHeight: 80vh` alone wasn't enough -- it caps the BOX's
+                    // own height, but the box still starts at `top: 0` (dropdownStyle's default,
+                    // aligned with the button's own top edge), which itself already sits well down
+                    // the toolbar (Pan/Click-select/Selection/separator/Outline all above Brush) --
+                    // an 80vh-tall box starting that far down still pushes its bottom edge past the
+                    // viewport on anything but a tall screen. `top: -140px` shifts the whole box
+                    // upward (same fix direction as Color Fill's `bottom: 0` anchor further down
+                    // the toolbar, just the opposite offset since Brush sits near the TOP instead)
+                    // -- combined with the existing maxHeight+scroll, keeps far more of it on-screen
+                    // without needing to measure the button's exact position.
+                    <div style={{ ...dropdownStyle, top: '-140px', minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 8px', maxHeight: '80vh', overflowY: 'auto' }}>
                         <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Brush</span>
+
+                        {/* Presets (ROADMAP ask): 4 starting-point configs + a Restore button for
+                            whichever one is currently active. Switching presets preserves your own
+                            tweaks on each one -- only Restore snaps the active slot back to its
+                            factory config (see selectBrushPreset/restoreBrushPresetDefault). */}
+                        <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap' }}>
+                            {BRUSH_PRESET_NAMES.map((name, i) => (
+                                <Button key={name} size="sm"
+                                    variant={activeBrushPreset === i ? 'primary' : 'outline-secondary'}
+                                    onClick={() => selectBrushPreset(i)}
+                                    style={{ fontSize: '0.68rem', padding: '2px 6px', flex: '1 1 auto' }}>
+                                    {name}
+                                </Button>
+                            ))}
+                        </div>
+                        <hr style={{ margin: '2px 0', opacity: 0.2 }} />
+
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                                 <JoystickSlider
                                     inline
+                                    editable
                                     label="Size"
                                     unit="px"
                                     value={linePenOptions.penScaleX}
@@ -449,9 +568,12 @@ export default function ShapeToolbar({
                                     <input type="range" min="0" max="360" value={linePenOptions.tipAngle}
                                         onChange={e => setLinePenOptions({ ...linePenOptions, tipAngle: Number(e.target.value) })}
                                         style={{ flex: 1, width: 'auto' }} />
-                                    <input type="number" min={0} max={360} value={linePenOptions.tipAngle}
-                                        onChange={e => setLinePenOptions({ ...linePenOptions, tipAngle: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })}
-                                        style={{ fontSize: '0.72rem', width: '3rem', flexShrink: 0, padding: '1px 3px', border: '1px solid #ced4da', borderRadius: '3px' }} />
+                                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexShrink: 0, width: '3.6rem' }}>
+                                        <input type="number" min={0} max={360} value={linePenOptions.tipAngle}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, tipAngle: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })}
+                                            style={{ display: 'block', boxSizing: 'border-box', fontSize: '0.72rem', width: '100%', padding: '1px 2px', paddingRight: '1.1rem', border: '1px solid #ced4da', borderRadius: '3px', textAlign: 'right' }} />
+                                        <span style={{ position: 'absolute', right: '4px', top: '50%', transform: 'translateY(-50%)', fontSize: '0.65rem', color: '#aaa', pointerEvents: 'none' }}>°</span>
+                                    </div>
                                 </div>
 
                                 <div style={{
@@ -464,11 +586,11 @@ export default function ShapeToolbar({
                                         paddingRight: '4px'
                                     }}>
                                         <CompactSliderRow label="Height" unit="%" value={Math.round(linePenOptions.penScaleYPercent)}
-                                            min={10} max={300} step={1}
+                                            min={1} max={300} step={1}
                                             onChange={e => setLinePenOptions({ ...linePenOptions, penScaleYPercent: Number(e.target.value) })} />
 
                                         <CompactSliderRow label="Pressure" value={linePenOptions.pressureDynamics}
-                                            min={0} max={2} step={0.1}
+                                            min={0} max={3} step={0.1}
                                             onChange={e => setLinePenOptions({ ...linePenOptions, pressureDynamics: Number(e.target.value) })} />
 
                                         <CompactSliderRow label="Taper Start" unit="s" value={linePenOptions.taperStart}
@@ -479,22 +601,71 @@ export default function ShapeToolbar({
                                             min={0} max={2} step={0.1}
                                             onChange={e => setLinePenOptions({ ...linePenOptions, taperEnd: Number(e.target.value) })} />
 
-                                        <label style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', cursor: 'pointer' }}>
-                                            <input type="checkbox" checked={linePenOptions.smoothOnCreate}
-                                                onChange={e => setLinePenOptions({ ...linePenOptions, smoothOnCreate: e.target.checked })} />
-                                            <span style={{ fontWeight: 'bold' }}>Smooth</span>
-                                        </label>
+                                        {/* Live time-based low-pass on raw mouse samples, applied as they're captured
+                                            (not a post-process) -- reduces mouse/pen jitter before it ever reaches the
+                                            captured point stream, separate from "Closing" below which fixes up bigger
+                                            real kinks/gaps AFTER the fact via a buffer round-trip. 0 = off. */}
+                                        <CompactSliderRow label="Jitter Filter" unit="ms" value={linePenOptions.jitterFilterMs}
+                                            min={0} max={150} step={5}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, jitterFilterMs: Number(e.target.value) })} />
 
-                                        {linePenOptions.smoothOnCreate && (
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingLeft: '8px', borderLeft: '1px solid #444' }}>
-                                                <CompactSliderRow label="Simplify" unit="%" value={linePenOptions.smoothSimplifyTolerance}
-                                                    min={0} max={25} step={1}
-                                                    onChange={e => setLinePenOptions({ ...linePenOptions, smoothSimplifyTolerance: Number(e.target.value) })} />
-                                                <CompactSliderRow label="Buffer" unit="%" value={linePenOptions.smoothBufferDistance}
-                                                    min={0} max={100} step={1}
-                                                    onChange={e => setLinePenOptions({ ...linePenOptions, smoothBufferDistance: Number(e.target.value) })} />
-                                            </div>
-                                        )}
+                                        {/* Point-count reduction's SHAPE half only (simplifyStrokeForFidelity,
+                                            line-polygon.ts) -- a captured point survives if the direction change
+                                            across it exceeds this many degrees. Exposed directly so curve
+                                            smoothness can be tuned/debugged: too aggressive a value here can
+                                            visibly flatten a real curve into facets. */}
+                                        <CompactSliderRow label="Simplify Angle" unit="°" value={linePenOptions.shapeAngleToleranceDeg}
+                                            min={0} max={15} step={0.5}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, shapeAngleToleranceDeg: Number(e.target.value) })} />
+
+                                        {/* Was labeled "Closing" (a real morphological closing -- positive buffer then
+                                            an equal negative one). Per direct request the underlying operation
+                                            switched to a morphological OPENING (negative buffer then positive --
+                                            `open_geom` in api/py_patterns/geom_helpers/smooth.py), applied per
+                                            path-angle-segment (see splitPathByAngle/CHANGELOG): closing bridges nearby-
+                                            but-separate parts of a stroke (a "U"'s gap, a "P"'s crossing), which opening
+                                            structurally cannot do -- it only ever smooths small outward jaggedness.
+                                            ROADMAP: "every shape shall be smooth" -- the opt-in/opt-out `smoothOnCreate`
+                                            toggle is removed entirely; smoothing always runs (a Closing Radius of 0
+                                            is the equivalent of the old "off" state for anyone who wants raw geometry). */}
+                                        <CompactSliderRow label="Simplify" unit="%" value={linePenOptions.smoothSimplifyTolerance}
+                                            min={0} max={25} step={1}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, smoothSimplifyTolerance: Number(e.target.value) })} />
+
+                                        {/* Recalibrates what the speed->width curve above considers "fast" -- lower
+                                            lets a naturally slow/careful drawing pace still reach the full dynamic
+                                            width range; higher means you need to draw faster than before to reach
+                                            the thin end (for someone who draws fast everywhere and wants THAT to
+                                            read as "medium" rather than always maxed-out thin). 1 = unscaled/default.
+                                            ROADMAP: renamed from "Normal Speed" (clearer name) and moved to the
+                                            bottom of this slider list, per direct request. */}
+                                        <CompactSliderRow label="Drawing Speed" value={linePenOptions.referenceSpeed}
+                                            min={0.1} max={5} step={0.1}
+                                            onChange={e => setLinePenOptions({ ...linePenOptions, referenceSpeed: Number(e.target.value) })} />
+
+                                        <JoystickSlider
+                                            inline
+                                            editable
+                                            label="Morph. Filter"
+                                            unit="%"
+                                            value={linePenOptions.smoothBufferDistance}
+                                            min={0}
+                                            max={100}
+                                            onChange={v => setLinePenOptions({ ...linePenOptions, smoothBufferDistance: v })}
+                                        />
+                                        {/* ROADMAP (brush-corner-cut investigation):
+                                            confirmed live that per-segment splitting causes
+                                            real corner cuts on curved strokes AND isn't even
+                                            needed for avoiding unwanted U/P-shape closing
+                                            (the closing->opening switch alone already
+                                            handles that) -- OFF by default now, kept as an
+                                            explicit experimental opt-in for whoever wants
+                                            sharp-corner preservation despite the known risk. */}
+                                        <label style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.68rem', cursor: 'pointer', color: '#888' }}>
+                                            <input type="checkbox" checked={enableBrushCornerSegmentation}
+                                                onChange={e => setEnableBrushCornerSegmentation(e.target.checked)} />
+                                            <span>Segment for sharp corners (experimental, may cut curves)</span>
+                                        </label>
 
                                         <hr style={{ margin: '4px 0', opacity: 0.2 }} />
                                         <label style={{ margin: 0, fontWeight: 'bold', fontSize: '0.72rem' }}>Line Style</label>
@@ -577,47 +748,72 @@ export default function ShapeToolbar({
                                         )}
                                     </div>
                             </div>
+                        {/* ROADMAP: "move the brush 'restore default' button to the bottom" --
+                            was up near the presets, now the last thing in the menu after every
+                            setting it could reset. */}
+                        <hr style={{ margin: '2px 0', opacity: 0.2 }} />
+                        <Button size="sm" variant="outline-secondary" onClick={restoreBrushPresetDefault}
+                            title={activeBrushPreset !== null ? `Restore "${BRUSH_PRESET_NAMES[activeBrushPreset]}" to its default settings` : 'Restore default brush settings'}
+                            style={{ fontSize: '0.68rem', padding: '2px 6px' }}>
+                            Restore Default
+                        </Button>
                     </div>
                 )}
             </div>
 
-            <ToolBtn tip="Vector Path (1D line)" active={(shapeType === 'vector-path' || shapeType === 'draw-vector-path') && !splitPathMode}
-                onClick={() => { setSplitPathMode(false); setShapeType(vectorPathTool); }} testId="tool-vector-path">
-                <MdShowChart />
+            {/* Vector Path split button -- arrow opens the same kind of inherited-from-Brush
+                config menu as Outline's above (Jitter Filter + Simplify only; no Morph Filter,
+                see reduceCollinearPoints' own doc comment on why an OPEN path doesn't get the
+                backend morphological-closing pipeline Outline's freehand mode uses). */}
+            <div ref={vectorPathMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
+                <OverlayTrigger placement="right" overlay={<Tooltip>Vector Path (1D line)</Tooltip>}>
+                    <Button variant="link"
+                        onClick={() => { setSplitPathMode(false); setShapeType(vectorPathTool); }}
+                        id="tool-vector-path" data-testid="tool-vector-path"
+                        style={{
+                            flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            fontSize: '1.15rem', padding: 0, textDecoration: 'none',
+                            color: (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && !splitPathMode ? '#0d6efd' : '#555',
+                            background: (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && !splitPathMode ? 'rgba(13,110,253,0.12)' : 'transparent',
+                        }}>
+                        <MdShowChart />
+                    </Button>
+                </OverlayTrigger>
+                <button onClick={() => setVectorPathMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                {vectorPathMenuOpen && (
+                    <div style={{ ...dropdownStyle, minWidth: '190px', display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 8px' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Vector Path (inherited from Brush)</span>
+                        {/* Only applies to the DRAW (drag) sub-mode -- click-based Vector Path has
+                            no continuous mouse sampling to filter/reduce. */}
+                        <CompactSliderRow label="Jitter Filter" unit="ms" value={linePenOptions.jitterFilterMs}
+                            min={0} max={150} step={5}
+                            onChange={e => setLinePenOptions({ ...linePenOptions, jitterFilterMs: Number(e.target.value) })} />
+                        <CompactSliderRow label="Simplify" unit="°" value={linePenOptions.shapeAngleToleranceDeg}
+                            min={0} max={15} step={0.5}
+                            onChange={e => setLinePenOptions({ ...linePenOptions, shapeAngleToleranceDeg: Number(e.target.value) })} />
+                    </div>
+                )}
+            </div>
+
+            {/* Join Path (ROADMAP: "close gaps in vector paths... close the shape to create a
+                polygon again") -- click two open-path endpoints (different shapes bridges the gap
+                between them; the same shape's own two ends closes it into a filled polygon). */}
+            <ToolBtn tip="Join Path (click two open-path endpoints)" active={shapeType === 'join-path'}
+                onClick={() => setShapeType('join-path')} testId="tool-join-path">
+                <MdLink />
             </ToolBtn>
 
-            {/* Split Path -- its own dedicated tool (ROADMAP ask), not a modifier you
-                had to separately toggle on top of the Vector Path tool. One click both switches
-                to Vector Path's drawing interaction (respecting the current drag/click mode, same
-                as the plain Vector Path button) AND turns splitPathMode on, so drawing a path
-                immediately splits whatever it crosses -- no second step. Selecting the plain
-                Vector Path button (or any other tool) turns this back off, see the
-                shapeType-driven reset effect in P_Shapes.tsx. */}
-            <ToolBtn tip={`Split Path${splitPathMode ? ' (on)' : ''}`} active={splitPathActive}
-                disabled={!vectorPathActive && !splitPathActive}
-                onClick={() => { setSplitPathMode(true); setShapeType(vectorPathTool); }} testId="tool-split-path">
-                <MdCallSplit />
-            </ToolBtn>
-            {/* Split Path's own sub-mode toggle (ROADMAP: "adjustable into two modes") -- only
-                relevant while Split Path itself is active. Precise (default): inserts a new vertex
-                exactly at the cut. Snap-to-vertices: drops the segment between the nearest
-                existing vertex on either side instead, no new vertices added. */}
-            {splitPathMode && (
-                <ToolBtn
-                    tip={splitPathSnapToVertices ? 'Split Path: snap to nearest vertices (no new vertices)' : 'Split Path: precise cut (inserts a new vertex)'}
-                    active={splitPathSnapToVertices}
-                    onClick={() => setSplitPathSnapToVertices(!splitPathSnapToVertices)}
-                    testId="tool-split-path-snap">
-                    <TbGeometry />
-                </ToolBtn>
-            )}
+            {/* Split Path -- moved to the header, right after Erase (ROADMAP: "the Split Path
+                tool shall be moved to the right of the erase tool in the header"), see
+                CanvasHeaderTools.tsx. */}
 
             {/* Dumb Shape split button */}
             <div ref={dumbShapeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={<Tooltip>{DUMB_SHAPES.find(s => s.kind === dumbShapeType)?.label ?? 'Shape'}</Tooltip>}>
                     <Button variant="link" onClick={() => setShapeType(dumbShapeType)}
                         onContextMenu={e => { e.preventDefault(); setDumbShapeMenuOpen(v => !v); }}
-                        data-testid="tool-dumb-shape" style={{
+                        id="tool-dumb-shape" data-testid="tool-dumb-shape" style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: '1.15rem', padding: 0, textDecoration: 'none',
@@ -630,7 +826,7 @@ export default function ShapeToolbar({
                 <button onClick={() => setDumbShapeMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
                 {dumbShapeMenuOpen && (
                     <div style={{ ...dropdownStyle, minWidth: '120px' }}>
-                        {DUMB_SHAPES.map(({ kind, label, icon }) => (
+                        {DUMB_SHAPES.filter(s => simpleShapeFavorites.has(s.kind)).map(({ kind, label, icon }) => (
                             <button key={kind} onClick={() => { setDumbShapeType(kind); setShapeType(kind); setDumbShapeMenuOpen(false); }}
                                 data-testid={`dumb-shape-${kind}`}
                                 style={menuItemStyle(dumbShapeType === kind)}>
@@ -638,164 +834,46 @@ export default function ShapeToolbar({
                                 {label}
                             </button>
                         ))}
-                        <label style={{ margin: 0, fontSize: '0.72rem' }}>Rotation: {rotationDumb}°</label>
-                        <input type="range" min="0" max="360" step="1" value={rotationDumb}
-                            onChange={e => setRotationDumb(Number(e.target.value))}
-                            style={{ width: '100%' }} />
-                        <label style={{ margin: 0, fontSize: '0.72rem' }}>n Segments: {nSegmentsDump}</label>
-                        <input type="range" min="3" max="200" step="1" value={nSegmentsDump}
-                            onChange={e => setnSegmentsDump(Number(e.target.value))}
-                            style={{ width: '100%' }} />
+                        {/* ROADMAP ("browse option in simple shapes... modal"): opens
+                            BrowseSimpleShapesModal.tsx -- search/tags/favorites over every simple
+                            shape, not just the quick-access subset above. */}
+                        <button onClick={() => { setBrowseSimpleShapesOpen(true); setDumbShapeMenuOpen(false); }}
+                            data-testid="dumb-shape-browse"
+                            style={{ ...menuItemStyle(false), fontStyle: 'italic', color: '#0d6efd' }}>
+                            Browse…
+                        </button>
+                        {/* ROADMAP: "Rotation and n segments shall have input field alternative to
+                            sliders" -- switched to the shared CompactSliderRow (already gives every
+                            other numeric slider in the app a real editable number box alongside
+                            the slider, see the brush-menu ROADMAP item's CHANGELOG entry). */}
+                        <CompactSliderRow label="Rotation" unit="°" value={rotationDumb}
+                            min={0} max={360} step={1}
+                            onChange={e => setRotationDumb(Number(e.target.value))} />
+                        <CompactSliderRow label="n Segments" value={nSegmentsDump}
+                            min={3} max={200} step={1}
+                            onChange={e => setnSegmentsDump(Number(e.target.value))} />
                     </div>
                 )}
             </div>
+            <BrowseSimpleShapesModal
+                show={browseSimpleShapesOpen}
+                onClose={() => setBrowseSimpleShapesOpen(false)}
+                shapes={DUMB_SHAPES}
+                onSelect={kind => { setDumbShapeType(kind); setShapeType(kind); }}
+                onFavoritesChange={setSimpleShapeFavorites}
+            />
 
 
-            {/* Add / Substract / Erase — a single grouped mode control (Erase used to be a fully
-                separate toolbar tool with its own split-button dropdown; grouped here since all
-                three describe what a draw/click gesture does to existing geometry, per your ask).
-                Add/Substract only ever toggle the substractMode flag that the active drawing tool
-                already checks; picking Erase actually switches shapeType to 'eraser'. Picking
-                Add/Substract while erasing also exits eraser mode back to a plain drawing tool
-                (freehand), since neither makes sense while erasing.
-                Split Path used to live here as a 4th stacked modifier toggle -- moved out to its
-                own dedicated ToolBtn next to Vector Path above (ROADMAP: "Split Path as
-                its own dedicated tool ... not a modifier on the Vector Path tool"), since it only
-                ever did anything while ALSO on the Vector Path tool, i.e. it was never really
-                independent of Add/Substract/Erase's "what tool are you even using" question the
-                way those three genuinely are. */}
-            <div style={{ position: 'relative', width: '2.25rem' }}>
-                {/* Stacked vertically (not side-by-side) so the group stays within the same
-                    2.25rem width every other toolbar slot uses — 4 icons in a row would have
-                    overflowed the narrow toolbar column and overlapped the main content area. */}
-                <div style={{ display: 'flex', flexDirection: 'column', border: '1px solid #dee2e6', borderRadius: '4px', overflow: 'hidden' }}>
-                    {/* Add/Substract are pure modifier flags the active DRAW tool's finish handler
-                        consults -- greyed out with no draw tool active (ROADMAP item 10). Erase
-                        below is its own tool switch (like Brush/Outline), not gated the same way,
-                        or the group would grey itself out the instant Erase gets picked, trapping
-                        the user with no way to click back to Add/Substract. */}
-                    <OverlayTrigger placement="right" overlay={<Tooltip>Add</Tooltip>}>
-                        <button data-testid="tool-mode-add"
-                            onClick={() => { if (!isDrawToolActive) return; setSubstractMode(false); if (shapeType === 'eraser') setShapeType('freehand'); }}
-                            style={{
-                                width: '100%', height: '1.1rem', border: 'none', padding: 0,
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
-                                color: (!substractMode && shapeType !== 'eraser') ? '#28a745' : '#888',
-                                background: (!substractMode && shapeType !== 'eraser') ? 'rgba(40,167,69,0.12)' : 'transparent',
-                                opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
-                            }}>
-                            <MdAdd />
-                        </button>
-                    </OverlayTrigger>
-                    <OverlayTrigger placement="right" overlay={<Tooltip>Substract</Tooltip>}>
-                        <button data-testid="tool-mode-substract"
-                            onClick={() => { if (!isDrawToolActive) return; setSubstractMode(true); if (shapeType === 'eraser') setShapeType('freehand'); }}
-                            style={{
-                                width: '100%', height: '1.1rem', border: 'none', padding: 0, borderTop: '1px solid #dee2e6',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
-                                color: (substractMode && shapeType !== 'eraser') ? '#dc3545' : '#888',
-                                background: (substractMode && shapeType !== 'eraser') ? 'rgba(220,53,69,0.12)' : 'transparent',
-                                opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
-                            }}>
-                            <MdRemove />
-                        </button>
-                    </OverlayTrigger>
-                    <OverlayTrigger placement="right" overlay={<Tooltip>Erase ({eraserMode === 'shapes' ? 'Shapes' : 'Vertices'})</Tooltip>}>
-                        <button data-testid="tool-eraser"
-                            onClick={() => setShapeType('eraser')}
-                            style={{
-                                width: '100%', height: '1.1rem', border: 'none', padding: 0, borderTop: '1px solid #dee2e6',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem',
-                                color: shapeType === 'eraser' ? '#0d6efd' : '#888',
-                                background: shapeType === 'eraser' ? 'rgba(13,110,253,0.12)' : 'transparent',
-                            }}>
-                            <MdOutlineAutoDelete />
-                        </button>
-                    </OverlayTrigger>
-                </div>
-                {/* Erase sub-controls — a flyout to the right (same convention as the other
-                    split-button dropdowns), shown whenever Erase is active so the radius is
-                    always visible while it matters, not hidden behind a right-click menu. */}
-                {shapeType === 'eraser' && (
-                    <div style={{ ...dropdownStyle, minWidth: '140px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
-                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Erase</span>
-                        <div style={{ display: 'flex', border: '1px solid #dee2e6', borderRadius: '3px', overflow: 'hidden' }}>
-                            {([
-                                { mode: 'shapes' as const, label: 'Shapes' },
-                                { mode: 'vertices' as const, label: 'Vertices' },
-                            ]).map(({ mode, label }) => (
-                                <button key={mode} data-testid={`tool-eraser-mode-${mode}`}
-                                    onClick={() => setEraserMode(mode)}
-                                    style={{
-                                        flex: 1, border: 'none', padding: '3px 0', fontSize: '0.72rem', cursor: 'pointer',
-                                        background: eraserMode === mode ? '#0d6efd' : '#fff',
-                                        color: eraserMode === mode ? '#fff' : '#555',
-                                    }}>
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
-                        {eraserMode === 'vertices' && (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Radius</label>
-                                <input
-                                    type="range"
-                                    min="5"
-                                    max="100"
-                                    value={vertexRemovalRadius}
-                                    data-testid="tool-eraser-radius"
-                                    onChange={(e) => setVertexRemovalRadius(Number(e.target.value))}
-                                    style={{ width: '100%' }}
-                                />
-                                <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{vertexRemovalRadius}px</div>
-                            </div>
-                        )}
-                    </div>
-                )}
-            </div>
-
-            {/* Auto-merge toggle — only ever consulted by the "add shapes" drawing-tool finish
-                handlers (createShapes' allowAutoMerge param), never substract/erase/paste. Moved
-                up next to Add/Substract/Erase/Split (ROADMAP item 10: all ModeTools grouped in
-                one place, below SimpleShape, greyed out unless a Draw tool is selected). */}
-            <OverlayTrigger placement="right" overlay={<Tooltip>Auto-merge shapes {autoMergeOnDraw ? '(on)' : '(off)'}</Tooltip>}>
-                <button data-testid="tool-auto-merge"
-                    onClick={() => { if (isDrawToolActive) setAutoMergeOnDraw(!autoMergeOnDraw); }}
-                    style={{
-                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
-                        color: autoMergeOnDraw ? '#0d6efd' : '#555',
-                        background: autoMergeOnDraw ? 'rgba(13,110,253,0.12)' : 'transparent',
-                        opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
-                    }}>
-                    <svg viewBox="0 0 16 16" width="1.1em" height="1.1em" style={{ display: 'inline-block' }}>
-                        <circle cx="6" cy="8" r="5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-                        <circle cx="10" cy="8" r="5" fill="currentColor" fillOpacity="0.25" stroke="currentColor" strokeWidth="1.2" />
-                    </svg>
-                </button>
-            </OverlayTrigger>
-
-            {/* Global Drag/Click-mode toggle — controls every tool that supports both
-                interaction styles (currently Outline + Line/Brush; see globalDragMode in
-                P_Shapes.tsx). Replaces the old per-tool right-click submenu toggle. Default is
-                Drag mode. A single icon button (not the two-option DragClickToggle row — that
-                control is sized for a wide dropdown, too cramped for this narrow vertical
-                toolbar) that flips mode on click and shows which mode is active via its icon.
-                Moved up next to Add/Substract/Erase/Split/Auto-merge (ROADMAP item 10). */}
-            <OverlayTrigger placement="right" overlay={<Tooltip>Drawing mode: {globalDragMode ? 'Drag' : 'Click'} (click to switch)</Tooltip>}>
-                <button data-testid="tool-drag-click-mode"
-                    onClick={() => { if (isDrawToolActive) setGlobalDragMode(!globalDragMode); }}
-                    style={{
-                        width: '2.25rem', height: '2.25rem', border: 'none', borderRadius: '4px', padding: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem',
-                        color: '#0d6efd', background: 'rgba(13,110,253,0.12)',
-                        opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
-                    }}>
-                    {globalDragMode ? <FaPaintBrush /> : <RxDrawingPin />}
-                </button>
-            </OverlayTrigger>
+            {/* Add/Substract/Erase, Auto-merge, and the global Drag/Click-mode toggle moved to
+                CanvasHeaderTools.tsx (ROADMAP: "move ... to header, in horizontal layout") -- the
+                canvas-area header bar in P_Shapes.tsx, not this vertical toolbar column. Same
+                state/handlers, just relocated. */}
 
             <ToolSep />
+            
+            <ToolBtn tip="Text" testId="tool-text" active={false} onClick={onOpenTextTool}>
+                <span style={{ fontWeight: 700, fontSize: '1rem', lineHeight: 1, fontFamily: 'serif' }}>T</span>
+            </ToolBtn>
 
             <ToolBtn tip="Smart Shape" testId="tool-smart-shape" active={activeTab=='smart'}
                 onClick={() => { setActiveTab('smart'); setSelectedShapeIds([]); }}>
@@ -807,17 +885,11 @@ export default function ShapeToolbar({
                 <SiJfrogpipelines />
             </ToolBtn>
 
-            <ToolBtn tip="Text" testId="tool-text" active={false} onClick={onOpenTextTool}>
-                <span style={{ fontWeight: 700, fontSize: '1rem', lineHeight: 1, fontFamily: 'serif' }}>T</span>
-            </ToolBtn>
-
-            <ToolSep />
-
             {/* Lattice Element split button (moved to bottom) */}
             <div ref={latticeMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '2.25rem', height: '2.25rem' }}>
                 <OverlayTrigger placement="right" overlay={<Tooltip>{LATTICE_ELEMENTS.find(e => e.kind === latticeElementType)?.label ?? 'Lattice'}</Tooltip>}>
                     <Button variant="link" onClick={() => setActiveTab('lattice')}
-                        data-testid="tool-lattice"
+                        id="tool-lattice" data-testid="tool-lattice"
                         onContextMenu={e => { e.preventDefault(); setLatticeMenuOpen(v => !v); }} style={{
                         flex: 1, height: '2.25rem', borderRadius: '4px 0 0 4px',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -854,12 +926,15 @@ export default function ShapeToolbar({
                 )}
             </div>
 
-            <ToolSep />
-
             <ToolBtn tip="Create Pattern" testId="tool-create-pattern" active={activeTab==='pattern'}
                 onClick={() => setActiveTab('pattern')}>
                 <MdPattern />
             </ToolBtn>
+
+            <ToolSep />
+
+            {/* Color Fill tool moved to CanvasHeaderTools.tsx -- see the comment above the
+                Add/Substract/Erase group's old location. */}
 
         </div>
     );

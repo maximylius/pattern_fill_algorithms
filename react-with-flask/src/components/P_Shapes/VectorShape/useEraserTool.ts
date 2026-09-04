@@ -44,6 +44,33 @@ export function useEraserTool(args: UseEraserToolArgs) {
         let modifications: Array<{ shapeId: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let cursorCircle: any = null;
+        // ROADMAP ("when using the erase vertices tool it would be nice if the vertices... would
+        // become visible (as if they were selected) in a certain radius around the mouse") --
+        // reuses `.selected-vertex`'s own styling (red, r:16px, same class `Selection/svg_points.tsx`
+        // uses for an actually-selected vertex) so it reads as the same visual language, rebuilt
+        // fresh on every cursor move since which vertices fall in range changes constantly.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let highlightGroup: any = null;
+
+        // BUG FIX (found while adding the vertex-highlight feature below): every coordinate
+        // conversion in this file used to do a plain linear interpolation against
+        // `drawingArea.getBoundingClientRect()` + `drawInstance.current!.viewbox()` --
+        // `(clientX - rect.left) / rect.width * vb.width`. That's only correct when the
+        // container's own aspect ratio exactly matches the SVG's viewBox aspect ratio; the SVG's
+        // default `preserveAspectRatio="xMidYMid meet"` letterboxes/pillarboxes otherwise, which
+        // this math doesn't account for at all -- confirmed live via Playwright: hovering exactly
+        // on a shape's real vertex computed the eraser cursor ~430 world-units away from it on a
+        // non-square drawing area. Every other overlay in this codebase (`CutOverlay.tsx`,
+        // `hooks/useCanvasPointPick.ts`, ...) already uses `getScreenCTM().inverse()` instead,
+        // which is exactly correct regardless of aspect ratio/letterboxing -- switched to that.
+        const toSvgPoint = (e: MouseEvent): Point => {
+            const svgEl = drawInstance.current!.node as SVGSVGElement;
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX;
+            pt.y = e.clientY;
+            const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
+            return [svgP.x, svgP.y];
+        };
 
         const handleEraserMouseDown = (e: MouseEvent) => {
             e.preventDefault();
@@ -57,22 +84,14 @@ export function useEraserTool(args: UseEraserToolArgs) {
             modifications = [];
             isErasingRef.current = true;
 
-            const rect = drawingArea.getBoundingClientRect();
-            const vb = drawInstance.current!.viewbox();
-            const x = vb.x + ((e.clientX - rect.left) / rect.width) * vb.width;
-            const y = vb.y + ((e.clientY - rect.top) / rect.height) * vb.height;
-            eraserPath.push([x, y]);
+            eraserPath.push(toSvgPoint(e));
         };
 
         const handleEraserMouseMove = (e: MouseEvent) => {
             if (!isDrawing) return;
             e.stopPropagation();
 
-            const rect = drawingArea.getBoundingClientRect();
-            const vb = drawInstance.current!.viewbox();
-            const x = vb.x + ((e.clientX - rect.left) / rect.width) * vb.width;
-            const y = vb.y + ((e.clientY - rect.top) / rect.height) * vb.height;
-            eraserPath.push([x, y]);
+            eraserPath.push(toSvgPoint(e));
 
             // Real-time deletion for shapes and vertices modes
             if (eraserMode === 'shapes') {
@@ -236,10 +255,7 @@ export function useEraserTool(args: UseEraserToolArgs) {
         const handleCursorMovement = (e: MouseEvent) => {
             // Create or update cursor circle for vertices mode
             if (eraserMode === 'vertices') {
-                const rect = drawingArea.getBoundingClientRect();
-                const vb = drawInstance.current!.viewbox();
-                const x = vb.x + ((e.clientX - rect.left) / rect.width) * vb.width;
-                const y = vb.y + ((e.clientY - rect.top) / rect.height) * vb.height;
+                const [x, y] = toSvgPoint(e);
 
                 if (!cursorCircle) {
                     cursorCircle = drawInstance.current!.circle(vertexRemovalRadius * 2);
@@ -248,10 +264,25 @@ export function useEraserTool(args: UseEraserToolArgs) {
                     cursorCircle.addClass('eraser-cursor');
                 }
                 cursorCircle.center(x, y);
-            } else if (cursorCircle) {
-                // Remove circle if not in vertices mode
-                cursorCircle.remove();
-                cursorCircle = null;
+                cursorCircle.front();
+
+                if (highlightGroup) { highlightGroup.remove(); highlightGroup = null; }
+                highlightGroup = drawInstance.current!.group().addClass('eraser-vertex-highlights');
+                for (const [shapeId, shapeRecord] of Object.entries(shapesRef.current)) {
+                    if (shapeRecord.shapeClass !== 'dumb-shape') continue;
+                    if (isShapeExemptFromSubtractErase(shapeId as ShapeId, shapeRecord)) continue;
+                    for (const ring of shapeRecord.shapeInstance.rings) {
+                        for (const [px, py] of ring.exterior) {
+                            if (Math.hypot(px - x, py - y) <= vertexRemovalRadius) {
+                                highlightGroup.circle(0).center(px, py).addClass('selected-vertex');
+                            }
+                        }
+                    }
+                }
+                highlightGroup.front();
+            } else {
+                if (cursorCircle) { cursorCircle.remove(); cursorCircle = null; }
+                if (highlightGroup) { highlightGroup.remove(); highlightGroup = null; }
             }
         };
 
@@ -259,6 +290,10 @@ export function useEraserTool(args: UseEraserToolArgs) {
             if (cursorCircle) {
                 cursorCircle.remove();
                 cursorCircle = null;
+            }
+            if (highlightGroup) {
+                highlightGroup.remove();
+                highlightGroup = null;
             }
         };
 
@@ -277,6 +312,10 @@ export function useEraserTool(args: UseEraserToolArgs) {
             if (cursorCircle) {
                 cursorCircle.remove();
                 cursorCircle = null;
+            }
+            if (highlightGroup) {
+                highlightGroup.remove();
+                highlightGroup = null;
             }
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- verbatim extraction, matches P_Shapes.tsx's original deps

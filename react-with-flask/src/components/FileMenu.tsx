@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavDropdown, Button, Modal, Form, ListGroup, Spinner, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaSave, FaFolderOpen } from 'react-icons/fa';
+import { MdDeleteForever } from 'react-icons/md';
 import { useEditorStore } from '../stores/editorStore';
 
 /** Top-nav File menu (ROADMAP_DATABASE.md's File-menu ask): New/Open/Save/Save As project, plus
@@ -36,14 +37,31 @@ export default function FileMenu() {
     fileMenuHandlers.onSave();
   };
 
-  const openOpenModal = () => {
-    setOpenModalOpen(true);
+  const refreshProjects = () => {
     setProjectsLoading(true);
     fetch('/api/projects')
       .then(r => r.json())
       .then(data => setProjects(data.projects ?? []))
       .catch(() => setProjects([]))
       .finally(() => setProjectsLoading(false));
+  };
+
+  const openOpenModal = () => {
+    setOpenModalOpen(true);
+    refreshProjects();
+  };
+
+  // ROADMAP: delete button behind each project's date in the Open Project list, same
+  // confirm-before-destructive-action convention as ShapesList's own shape-delete warning.
+  const deleteProject = (id: string, name: string) => {
+    if (!window.confirm(`Are you sure you want to delete Project "${name}"?`)) return;
+    fetch(`/api/projects/${id}`, { method: 'DELETE' })
+      .then(r => r.json().catch(() => ({})).then(data => ({ ok: r.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok) { useEditorStore.getState().setApiError(`Delete failed: ${data?.error ?? 'unknown error'}`); return; }
+        refreshProjects();
+      })
+      .catch(e => useEditorStore.getState().setApiError(`Delete failed: ${String(e)}`));
   };
 
   // Ctrl+N / Ctrl+O / Ctrl+S / Shift+Ctrl+S -- only while the File menu's handlers are actually
@@ -173,7 +191,15 @@ export default function FileMenu() {
                 }}>
                   <div className="d-flex justify-content-between align-items-center">
                     <span>{p.name}</span>
-                    <span className="text-muted small">{p.updated_at}</span>
+                    <span className="d-flex align-items-center gap-2">
+                      <span className="text-muted small">{p.updated_at}</span>
+                      <OverlayTrigger placement="left" overlay={<Tooltip>Delete Project</Tooltip>}>
+                        <Button variant="danger" size="sm" style={{ padding: '1px 4px' }}
+                          onClick={e => { e.stopPropagation(); deleteProject(p.id, p.name); }}>
+                          <MdDeleteForever />
+                        </Button>
+                      </OverlayTrigger>
+                    </span>
                   </div>
                 </ListGroup.Item>
               ))}

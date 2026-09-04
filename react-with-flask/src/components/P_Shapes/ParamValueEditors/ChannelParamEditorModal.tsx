@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
-import { Modal, Button, Form } from 'react-bootstrap';
+import { useState, useEffect, useContext } from 'react';
+import { Modal, Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { MdInfoOutline } from 'react-icons/md';
 import { RandomizerPicker } from '../SmartShape/SmartShapeForm';
 import { ReactivePicker } from './ReactivePicker';
 import { CalcPicker } from './CalcPicker';
-import { defaultReactiveValue, REACTIVE_REL_LABELS, type ReactiveValue, type LayerOption } from '../../../reactiveHelpers';
+import { defaultReactiveValue, REACTIVE_REL_LABELS, ReactiveLayersContext, type ReactiveValue, type LayerOption } from '../../../reactiveHelpers';
 import { defaultCalculationValue, type CalculationValue } from '../../../calcHelpers';
 import { pickBestRandomizer, isChannelBoundValue, type RandomizerValue, type RandomizersData, type ParamInfo, type ChannelBoundValue } from '../../../parameterHelpers';
 import { useEditorStore } from '../../../stores/editorStore';
@@ -61,8 +62,18 @@ export type ChannelParamEditorModalProps = {
 
 export default function ChannelParamEditorModal({
     show, onHide, onCommit, value, randomizersData = {}, paramInfo, paramType, paramDefault,
-    paramName, moduleName, imageLayers = [], shapeLayers = [],
+    paramName, moduleName, imageLayers, shapeLayers,
 }: ChannelParamEditorModalProps) {
+    // Several call sites (SmartShapeForm.tsx's InputWithRandom/DynamicNumberInput -- the "+ Add
+    // Dynamic" affordance on ordinary numeric/tuple params) never passed `imageLayers`/
+    // `shapeLayers` explicitly, so a Reactive/Pixel Image relation always showed "No image
+    // layers" even with real ones loaded -- every OTHER dynamic-value entry point already had
+    // them (either passed directly, or via this same context fallback, see
+    // ListItemEditorModal.tsx's `resolvedImageLayers`). Falling back to `ReactiveLayersContext`
+    // here fixes it at the one shared choke point instead of patching each caller individually.
+    const layersCtx = useContext(ReactiveLayersContext);
+    const resolvedImageLayers = imageLayers && imageLayers.length > 0 ? imageLayers : layersCtx.imageLayers;
+    const resolvedShapeLayers = shapeLayers && shapeLayers.length > 0 ? shapeLayers : layersCtx.shapeLayers;
     const channels = useEditorStore(s => s.channels);
     const addChannel = useEditorStore(s => s.addChannel);
     const channelList = Object.values(channels);
@@ -82,7 +93,7 @@ export default function ChannelParamEditorModal({
     // Bottom half -- this param's own interpretation of whichever channel is selected/created.
     const [startVal, setStartVal] = useState('0');
     const [factor, setFactor] = useState('1');
-    const [easingFun, setEasingFun] = useState('linear');
+    const [easingFun, setEasingFun] = useState('none');
     const [lowerbound, setLowerbound] = useState('0');
     const [upperbound, setUpperbound] = useState('1');
     const [defaultVal, setDefaultVal] = useState('0.5');
@@ -109,7 +120,7 @@ export default function ChannelParamEditorModal({
             if (bestType) setRandDraft({ __type__: bestType });
             setSelectedId('');
             setName('');
-            setStartVal('0'); setFactor('1'); setEasingFun('linear');
+            setStartVal('0'); setFactor('1'); setEasingFun('none');
             setLowerbound('0'); setUpperbound('1'); setDefaultVal('0.5'); setResOrder('1');
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,11 +231,11 @@ export default function ChannelParamEditorModal({
                                 parentParamType={paramType} parentDefaultValue={paramDefault} parentParamName={paramName} />
                         )}
                         {draftKind === 'reactive' && (
-                            <ReactivePicker value={reactiveDraft} onChange={setReactiveDraft} imageLayers={imageLayers} shapeLayers={shapeLayers} />
+                            <ReactivePicker value={reactiveDraft} onChange={setReactiveDraft} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
                         )}
                         {draftKind === 'calc' && (
                             <CalcPicker value={calcDraft} onChange={setCalcDraft} randomizersData={randomizersData} paramInfo={paramInfo}
-                                moduleName={moduleName} imageLayers={imageLayers} shapeLayers={shapeLayers} />
+                                moduleName={moduleName} imageLayers={resolvedImageLayers} shapeLayers={resolvedShapeLayers} />
                         )}
                         {draftKind === 'manual' && (
                             <div className="d-flex gap-2 mb-2">
@@ -235,22 +246,68 @@ export default function ChannelParamEditorModal({
                         )}
                         {draftKind === 'optimizing' && (
                             <div className="mb-2">
+                                {/* ROADMAP: these three (plus Objective expression below) had no
+                                    persistent label -- only a placeholder that vanishes once a
+                                    value is typed, leaving three bare "0 / 1 / 10"-style number
+                                    fields with no way to tell which is which. Labeled the same way
+                                    "How this field reads it" below already does. */}
                                 <div className="d-flex gap-2 mb-1">
-                                    <Form.Control size="sm" type="number" placeholder="min" value={optDraft.lo} onChange={e => setOptDraft(d => ({ ...d, lo: e.target.value }))} />
-                                    <Form.Control size="sm" type="number" placeholder="max" value={optDraft.hi} onChange={e => setOptDraft(d => ({ ...d, hi: e.target.value }))} />
-                                    <Form.Control size="sm" type="number" placeholder="iterations" value={optDraft.maxIter} onChange={e => setOptDraft(d => ({ ...d, maxIter: e.target.value }))} />
+                                    <Form.Group>
+                                        <Form.Label style={{ fontSize: '0.72rem' }} className="mb-0">Min</Form.Label>
+                                        <Form.Control size="sm" type="number" value={optDraft.lo} onChange={e => setOptDraft(d => ({ ...d, lo: e.target.value }))} />
+                                    </Form.Group>
+                                    <Form.Group>
+                                        <Form.Label style={{ fontSize: '0.72rem' }} className="mb-0">Max</Form.Label>
+                                        <Form.Control size="sm" type="number" value={optDraft.hi} onChange={e => setOptDraft(d => ({ ...d, hi: e.target.value }))} />
+                                    </Form.Group>
+                                    <Form.Group>
+                                        <Form.Label style={{ fontSize: '0.72rem' }} className="mb-0">Iterations</Form.Label>
+                                        <Form.Control size="sm" type="number" value={optDraft.maxIter} onChange={e => setOptDraft(d => ({ ...d, maxIter: e.target.value }))} />
+                                    </Form.Group>
                                 </div>
                                 <div className="d-flex gap-2 mb-1">
-                                    <Form.Select size="sm" value={optDraft.mode} onChange={e => setOptDraft(d => ({ ...d, mode: e.target.value as typeof d.mode }))}>
-                                        <option value="minimize">minimize</option>
-                                        <option value="maximize">maximize</option>
-                                        <option value="min_abs_diff">min abs diff to target</option>
-                                    </Form.Select>
+                                    <Form.Group style={{ flex: 1 }}>
+                                        <Form.Label style={{ fontSize: '0.72rem' }} className="mb-0">Mode</Form.Label>
+                                        <Form.Select size="sm" value={optDraft.mode} onChange={e => setOptDraft(d => ({ ...d, mode: e.target.value as typeof d.mode }))}>
+                                            <option value="minimize">minimize</option>
+                                            <option value="maximize">maximize</option>
+                                            <option value="min_abs_diff">min abs diff to target</option>
+                                        </Form.Select>
+                                    </Form.Group>
                                     {optDraft.mode === 'min_abs_diff' && (
-                                        <Form.Control size="sm" type="number" placeholder="target" value={optDraft.target} onChange={e => setOptDraft(d => ({ ...d, target: e.target.value }))} />
+                                        <Form.Group>
+                                            <Form.Label style={{ fontSize: '0.72rem' }} className="mb-0">Target</Form.Label>
+                                            <Form.Control size="sm" type="number" value={optDraft.target} onChange={e => setOptDraft(d => ({ ...d, target: e.target.value }))} />
+                                        </Form.Group>
                                     )}
                                 </div>
-                                <Form.Control size="sm" placeholder="objective expression (e.g. area)" value={optDraft.objective} onChange={e => setOptDraft(d => ({ ...d, objective: e.target.value }))} />
+                                <Form.Group>
+                                    <Form.Label style={{ fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }} className="mb-0">
+                                        Objective expression
+                                        <OverlayTrigger placement="right" overlay={
+                                            <Tooltip style={{ maxWidth: '20rem' }}>
+                                                <div className="text-start">
+                                                    A math expression the search tries to minimize/maximize/match, evaluated
+                                                    against the CANDIDATE geometry each trial produces. Available inside it:
+                                                    <div className="mt-1"><code>area</code>, <code>perimeter</code>,{' '}
+                                                        <code>bbox_w</code>, <code>bbox_h</code></div>
+                                                    <div className="mt-1">Functions: <code>sin</code>, <code>cos</code>,{' '}
+                                                        <code>tan</code>, <code>log</code>, <code>exp</code>, <code>round</code></div>
+                                                    <div className="mt-1" style={{ opacity: 0.8 }}>
+                                                        Comparing against a reference shape (e.g. "distance to this shape's
+                                                        centroid") isn't wired up in this UI yet, even though the field exists
+                                                        on the channel.
+                                                    </div>
+                                                </div>
+                                            </Tooltip>
+                                        }>
+                                            <span style={{ display: 'inline-flex', cursor: 'help' }}>
+                                                <MdInfoOutline size={12} color="#888" />
+                                            </span>
+                                        </OverlayTrigger>
+                                    </Form.Label>
+                                    <Form.Control size="sm" placeholder="e.g. area" value={optDraft.objective} onChange={e => setOptDraft(d => ({ ...d, objective: e.target.value }))} />
+                                </Form.Group>
                             </div>
                         )}
                         <Form.Control size="sm" className="mb-2" placeholder={`Channel name (e.g. "Channel ${draftKind}")`}

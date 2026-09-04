@@ -6,6 +6,7 @@ import { isReactiveValue, type ReactiveValue } from '../../../reactiveHelpers';
 import { perfFetch } from '../../../utils/perf';
 import { extractApiErrorMessage } from '../../../utils/apiError';
 import { useDebouncedFetch } from '../ParamValueEditors/useDebouncedFetch';
+import ColorPicker from '../InputFields/ColorPicker';
 
 /** One entry in the shapes dict sent to /api/create-pattern */
 export type PatternShapeEntry =
@@ -1018,12 +1019,12 @@ export default function CreatePatternPanel({
                                     <option key={l.id} value={l.id}>{l.name}</option>
                                 ))}
                             </Form.Select>
-                            <input
-                                type="color"
+                            <ColorPicker
                                 title="Override color for this output layer"
                                 value={entry.color ? rgbStringToHex(entry.color) : '#888888'}
-                                onChange={e => updateOutputLayerItem(idx, { color: hexToRgbString(e.target.value) })}
-                                style={{ width: 24, height: 22, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer', background: 'none', flexShrink: 0, opacity: entry.color ? 1 : 0.35 }}
+                                onChange={hex => updateOutputLayerItem(idx, { color: hexToRgbString(hex) })}
+                                size={24}
+                                style={{ opacity: entry.color ? 1 : 0.35 }}
                             />
                             <button
                                 title={entry.color ? 'Clear color override' : 'No color override'}
@@ -1095,10 +1096,10 @@ export default function CreatePatternPanel({
                             {/* Background color */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 <span style={{ fontSize: '0.78rem', color: '#555', minWidth: '110px' }}>Background Color</span>
-                                <input type="color"
+                                <ColorPicker
                                     value={rgbStringToHex(fitBgColor)}
-                                    onChange={e => setFitBgColor(hexToRgbString(e.target.value))}
-                                    style={{ width: 28, height: 24, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer' }} />
+                                    onChange={hex => setFitBgColor(hexToRgbString(hex))}
+                                    size={28} />
                             </div>
 
                             {/* Image layer selector */}

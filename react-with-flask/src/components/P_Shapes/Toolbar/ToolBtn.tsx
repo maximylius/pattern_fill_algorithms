@@ -13,7 +13,11 @@ export function ToolBtn({ tip, active, onClick, children, testId, disabled }: {
 }) {
     return (
         <OverlayTrigger placement="right" overlay={<Tooltip>{tip}</Tooltip>}>
-            <Button variant="link" onClick={disabled ? undefined : onClick} data-testid={testId} style={{
+            {/* ROADMAP: every interactable element needs a real `id` (for a future tutorial to
+                highlight specific buttons), not just `data-testid` -- `testId` already follows a
+                readable kebab-case scheme (`tool-text`, `tool-smart-shape`, ...), so reusing it as
+                the real id here retroactively covers every ToolBtn consumer for free. */}
+            <Button variant="link" onClick={disabled ? undefined : onClick} id={testId} data-testid={testId} style={{
                 width: '2.25rem', height: '2.25rem', borderRadius: '4px',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 fontSize: '1.15rem', padding: 0, textDecoration: 'none',

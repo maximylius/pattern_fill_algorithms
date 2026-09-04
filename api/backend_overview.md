@@ -284,6 +284,7 @@ The `ext_*` wrapper functions around Shapely's affine/boolean ops (the sanctione
 | `ext_intersection`/`ext_union`/`ext_difference`/`ext_symmetric_difference` | Pairwise boolean ops. | `SHAPE_OPERATIONS[...]`; `ext_difference` also called directly in `/api/subtract-hole`. |
 | `ext_buffer_steps`/`ext_buffered_envelope_steps` | Buffer (or buffer+envelope) at multiple distances, returning a list. | `SHAPE_OPERATIONS[...]`; imported in `api.py`. |
 | `ext_select_by_index(default_shape, alternative_shapes, index)` | Selects one of `[default, *alternatives]` by index (modulo-wrapped, index may be a `Randomizer`/`ReactiveInput`). | `SHAPE_OPERATIONS['select_by_index']`. |
+| `ext_select_group(geom, indices, invert)` | Structural grouping: selects parts of a `MultiPolygon` by flat 0-based `.geoms` position (NOT semantic ring/element index — that resolution happens one layer up, wherever a shape's `group_keys`, see `smart_shapes/smart_shape_helpers.py::GroupedGeom`, is available; grouping is ALWAYS present for group-capable shapes now, regardless of `meld`). `indices` is an int (modulo-wrapped like `ext_select_by_index`), a list of ints, and/or `{"from","to","step"}` stride-range dicts mixed in; `invert=True` selects the complement. Pure filter — never runs through `unary_union`, so order/count are preserved exactly. | `SHAPE_OPERATIONS['select_group']`. |
 | `ext_MultiPolygon(geoms)` | Builds a flattened `MultiPolygon` (expanding nested `MultiPolygon`s). | `SHAPE_OPERATIONS['ext_MultiPolygon']`; called extensively and directly throughout `api.py`. |
 
 ### `pattern_module.py`
@@ -291,9 +292,11 @@ Defines `PatternModule` — the top-level orchestrator projecting face-element s
 
 | Function | What it does | Used by |
 |---|---|---|
-| `__init__(lattice, face_elements, face_element_repetition, output_layer_assignment, input_layers, proj_meth, args, kwargs, id, label, seed)` | Parses output-layer color config, flattens the lattice into `_cells_flat`, cycles face-element repetition, pre-builds static face elements + caches UV projections, computes the reactive-input hierarchy. | Instantiated in `api.py`'s `/api/create-pattern`. |
+| `__init__(lattice, face_elements, face_element_repetition, output_layer_assignment, input_layers, proj_meth, args, kwargs, id, label, seed)` | Parses output-layer color config, flattens the lattice into `_cells_flat`, cycles face-element repetition, pre-builds static face elements + caches UV projections, computes the reactive-input hierarchy. Also records, per face element, the FLAT CELL INDEX its resolved reference/"home" cell corresponds to (`self._ref_cell_index[fe_id]`, via `_flat_index_for_cell()`) — not just the cell polygon itself — so `build()` can tell whether the current cell IS that home cell without assuming it's always flat index 0. | Instantiated in `api.py`'s `/api/create-pattern`. |
 | `_assign_face_element_paths()` | Writes a unique tree "path" onto each face element (for `exhibit_inputs`/`open_path`). | `__init__`; `group_paths_hierarchical_and_inputs()`. |
-| `_find_ref_cell(geom)` | Finds the lattice cell containing (or nearest to) a geometry's centroid — the UV-projection reference. | `__init__` for static/prebuilt face elements. |
+| `_find_ref_cell(geom)` | Finds the lattice cell that best matches a geometry's "home" position via a tie-break cascade: unique centroid-containment → nearest-centroid (keeping ties) → largest overlap area with the geometry → first cell in iteration order. | `__init__` for static/prebuilt face elements. |
+| `_flat_index_for_cell(cell)` | Best-effort flat index of a cell polygon into `_cells_flat` (identity match, falling back to geometric `.equals()`). | `__init__`, to populate `_ref_cell_index`. |
+| `_ensure_seed_plan()` / `trial_reseed_for_cell(n)` | Lazily builds/caches the deterministic per-cell seed plan (`seed_plan.build_seed_plan`) and looks up the pre-assigned seed for cell `n`. | `build()` (step 1); `channels.resolve_optimizing_channel` and `inputs.OptimizingInput.optimize`, so every optimizing-trial build reseeds to the SAME value regardless of how many trials ran before it. |
 | `_cell_position_for_index(idx)` | (row, col-group, within-group) tuple for a flat cell index. | `_resolve_input_value()` for `rel == 'index'` inputs. |
 | `_input_group_fingerprint(inp)` | Dedup key for grouping same-config `ReactiveInput`s. | `group_paths_hierarchical_and_inputs()`. |
 | `group_paths_hierarchical_and_inputs()` | Scans all face elements for `ReactiveInput`s, groups into a resolution hierarchy ordered by `res_order`. | `__init__`; result consumed by `resolve_all_inputs()`. |
@@ -302,7 +305,7 @@ Defines `PatternModule` — the top-level orchestrator projecting face-element s
 | `_resolve_input_group(react_input, keys, context)` | Resolves a batch of keys sharing one `ReactiveInput` config, handling `OptimizingInput` specially. | `resolve_all_inputs()`. |
 | `_evaluate_color_score(cell, geom, react_input)` | Scores a candidate geometry's color match for `OptimizingInput.optimize`. **Calls `get_pixel_color_score` with a mismatched signature** — see the note under `pixel_transformer.py` above; likely a real, currently-unexercised bug. | `OptimizingInput.optimize()`. |
 | `resolve_all_inputs(context)` | Iterates the input hierarchy, populates `context.input_lookup`. **This is the confirmed root cause (see ROADMAP ❓0.8) of "reactive values fall back to defaults"** — keys only by `(path, input_index)`, no cell index, so cells sharing a face-element template collide. | `build()`, at the start of every pattern build. |
-| `build(format, by_layer)` | Main build: resolves inputs, pre-generates per-cell seeds, builds every cell's face element, projects into cell coords, assembles flat or by-layer (with optional `fit_colors`). | `api.py`'s `/api/create-pattern`. |
+| `build(format, by_layer)` | Main build: computes the deterministic per-cell seed plan (`self._seed_plan`, via `seed_plan.build_seed_plan` — a pure `random.Random(pattern.seed)` pass, NOT sequential draws off the shared global `np.random` stream), resolves inputs, builds every cell's face element (reusing the face element's own natural seed on its resolved home cell — `self._ref_cell_index[fe_id]` — and the plan's seed on every other cell, unless the face element has an explicit user-set seed, which always wins), projects into cell coords, assembles flat or by-layer (with optional `fit_colors`). | `api.py`'s `/api/create-pattern`. |
 
 ### `shape_module.py`
 Defines `ShapeModule` — the recursive operation-chain node (shape/sub-module + operation + args/kwargs), with path-addressing, cell binding, skeleton binding/interpolation, and the core `build()` dispatcher.
@@ -355,17 +358,17 @@ Empty (package marker only).
 ### `circle_rays.py`
 | Function | What it does | Used by |
 |---|---|---|
-| `create_circle_rays(n, radius, rings, width, regularity, anchor_x, anchor_y, vanishing_point_x, vanishing_point_y, concentric_offset_x, concentric_offset_y, clip, wiggle_args, avoid_touch, n_segements, meld, seed, plot)` | Builds a radial-ray polygon/multipolygon: vectorized ray-corner geometry, optional wiggly-edge distortion with iterative anti-overlap "taming", ring-level clipping. Decorated `@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms`, `@apply_linear_cuts`. | Registered as `'Circle Rays'` in `func_interface.get_smart_shapes_function_map()`; instantiated via `SmartShape('Circle Rays', ...)` from `api.py`'s smart-shape generate/reroll/chain/create-pattern routes. |
+| `create_circle_rays(n, radius, rings, width, regularity, anchor_x, anchor_y, vanishing_point_x, vanishing_point_y, concentric_offset_x, concentric_offset_y, clip, wiggle_args, avoid_touch, n_segements, meld, seed, plot, return_groups)` | Builds a radial-ray polygon/multipolygon: vectorized ray-corner geometry, optional wiggly-edge distortion with iterative anti-overlap "taming", ring-level clipping. Decorated `@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms`, `@apply_linear_cuts`. Design correction (post-Phase-4): ALWAYS returns `GroupedGeom(geom, ['ring','element'], group_keys)` (see `smart_shape_helpers.py::assemble_grouped`) now — `meld` only controls whether touching/overlapping parts fuse (compound key), it no longer gates whether grouping exists. `return_groups` is kept only as an accepted-but-ignored legacy no-op param. | Registered as `'Circle Rays'` in `func_interface.get_smart_shapes_function_map()`; instantiated via `SmartShape('Circle Rays', ...)` from `api.py`'s smart-shape generate/reroll/chain/create-pattern routes. |
 
 ### `circle_sectors.py`
 | Function | What it does | Used by |
 |---|---|---|
-| `create_circle_sectors(n, radius, rings, every_nth, keep_nth, regularity, anchor_x, anchor_y, vanishing_point_x, vanishing_point_y, concentric_offset_x, concentric_offset_y, clip, wiggle_args, avoid_touch, n_segements, center_sector, meld, seed, plot)` | Pie-slice sectors with every-nth filtering, ring levels, wiggle distortion, and an explicit `n==1` full-circle edge case. Same decorator stack as `circle_rays`. | Registered as `'Circle Sectors'`; same instantiation pattern as above. |
+| `create_circle_sectors(n, radius, rings, every_nth, keep_nth, regularity, anchor_x, anchor_y, vanishing_point_x, vanishing_point_y, concentric_offset_x, concentric_offset_y, clip, wiggle_args, avoid_touch, n_segements, center_sector, meld, seed, plot, return_groups)` | Pie-slice sectors with every-nth filtering, ring levels, wiggle distortion, and an explicit `n==1` full-circle edge case. Same decorator stack as `circle_rays`. Same always-on grouping as `circle_rays` — `group_by=['ring','element']`; adjacency for meld's fusion pass deliberately excludes the shared center-apex vertex (see `assemble_grouped`'s `_shares_seam`), since every sector/ray shares that one point regardless of angular distance. | Registered as `'Circle Sectors'`; same instantiation pattern as above. |
 
 ### `circle_segments.py`
 | Function | What it does | Used by |
 |---|---|---|
-| `create_circle_segments(radius, rings, cuts, cut_angles, slice_angle, n_segments, concentric_offset_x, concentric_offset_y, anchor_x, anchor_y, clip, meld, seed, plot)` | Radial-ring interpolation combined with its own built-in linear-cut stripe logic (not the shared `apply_linear_cuts` decorator), global slice rotation, anchor offset. Decorated `@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms`. | Registered as `'Circle Segments'`; same instantiation pattern. |
+| `create_circle_segments(radius, rings, cuts, cut_angles, slice_angle, n_segments, concentric_offset_x, concentric_offset_y, anchor_x, anchor_y, clip, meld, seed, plot, return_groups)` | Radial-ring interpolation combined with its own built-in linear-cut stripe logic (not the shared `apply_linear_cuts` decorator), global slice rotation, anchor offset. Decorated `@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms`. Assembly is a pairwise per-(ring[, cut]) loop (was: union all rings, union all cuts, intersect the two unions — order-destroying) so it can ALWAYS return `GroupedGeom(geom, group_by, group_keys)` with `group_by=['ring']` (no active `cuts`) or `['ring','cut']`, via `assemble_grouped`; `meld` only controls fusion of touching/overlapping parts now, not whether grouping exists. | Registered as `'Circle Segments'`; same instantiation pattern. |
 
 ### `ngon.py`
 | Function | What it does | Used by |
@@ -377,8 +380,9 @@ Shared decorators used by every smart-shape generator.
 
 | Function | What it does | Used by |
 |---|---|---|
-| `apply_geom_transforms(func)` | Adds `rotation`, `scale_x`/`scale_y`, `skew_x`/`skew_y`, `buffer`, per-transform origin params; applies skew→scale→rotate→buffer after the wrapped generator runs, skipping any param name already owned by the wrapped function. | Applied to `create_circle_rays`, `create_circle_sectors`, `create_circle_segments`, `create_ngon`. |
-| `apply_linear_cuts(func)` | Adds `cuts`/`cut_angles`/`cut_wiggle`; intersects the wrapped function's geometry with alternating solid/gap stripes using the shape's own bbox half-extent as the radius reference. `cut_wiggle` (a flat scalar dict, fed straight to `make_artistic_curve`) organically distorts the stripe boundary lines, with `avoid_touch` wild/straight collision-blend taming between the two boundary lines of the same stripe. | Applied to `create_circle_rays`, `create_circle_sectors` (not `circle_segments`/`ngon`, which implement cuts — and their own `cut_wiggle` — inline). |
+| `apply_geom_transforms(func)` | Adds `rotation`, `scale_x`/`scale_y`, `skew_x`/`skew_y`, `buffer`, per-transform origin params; applies skew→scale→rotate→buffer after the wrapped generator runs, skipping any param name already owned by the wrapped function. Grouping-aware: affine ops (skew/scale/rotate) go through `_grouped_map_geom` — if the wrapped function returned a `GroupedGeom`, each op is mapped over its `.geom` (never reordering/merging a `MultiPolygon`'s parts) and `group_keys` passes through untouched. `buffer` is NOT affine (can change part topology) and goes through the separate `_buffer_grouped` instead — see `GroupedGeom` row below. | Applied to `create_circle_rays`, `create_circle_sectors`, `create_circle_segments`, `create_ngon`. |
+| `apply_linear_cuts(func)` | Adds `cuts`/`cut_angles`/`cut_wiggle`; intersects the wrapped function's geometry with alternating solid/gap stripes using the shape's own bbox half-extent as the radius reference. `cut_wiggle` (a flat scalar dict, fed straight to `make_artistic_curve`) organically distorts the stripe boundary lines, with `avoid_touch` wild/straight collision-blend taming between the two boundary lines of the same stripe. Grouping-aware — for a `GroupedGeom` input (always the case for these three shapes now), the cut intersection is applied per-part (not once across the whole geometry) so `group_keys` stays aligned, including compound (fused) keys, which just get copied across whichever sub-pieces a cut splits them into. | Applied to `create_circle_rays`, `create_circle_sectors` (not `circle_segments`/`ngon`, which implement cuts — and their own `cut_wiggle` — inline). |
+| `GroupedGeom(geom, group_by, group_keys)` (namedtuple, `__getattr__` proxies to `.geom`) | Structural-grouping return type: `geom` is the assembled `MultiPolygon`; `group_by` names the iterated axes (`['ring','element']` or `['ring']`/`['ring','cut']`); `group_keys` is index-aligned with `geom.geoms` — a singleton key (plain tuple, e.g. `(0,1)`) for an unfused part, or a compound key (tuple of the constituents' original keys, e.g. `((0,0),(0,1))`) for a part `assemble_grouped` fused under `meld=True`. ALWAYS the return type of `create_circle_rays`/`create_circle_sectors`/`create_circle_segments` now (design correction, post-Phase-4) — `return_groups` is kept only as a no-op legacy param, `meld` only controls fusion. `assemble_grouped(parts, group_by, group_keys, meld)` is the single function that builds this: union-find over `_shares_seam` adjacency (area overlap or a positive-length shared boundary — deliberately NOT a single shared point, since circle_sectors/circle_rays parts all share one apex vertex), `unary_union` per >1-member component under a compound key, singleton components pass through byte-identical. `_buffer_grouped` is the buffer-specific analog: buffers each part independently first (keeps `group_keys` aligned regardless of `meld`), then re-runs `assemble_grouped` over the buffered parts so newly-touching buffered parts fuse under `meld=True` the same way originally-touching ones do. | Produced by `create_circle_rays`/`create_circle_sectors`/`create_circle_segments`; consumed by `models/shape_operations.py::resolve_group_selection` (semantic key → flat `.geoms` positions, matching compound keys by any constituent) then fed as plain int positions into `SHAPE_OPERATIONS['select_group']`. |
 
 ## `py_patterns/utils/__init__.py`
 Empty (package marker only).
@@ -449,6 +453,7 @@ section doesn't re-describe that logic, just what each route does and where it h
 | Route | What it does | Calls into |
 |---|---|---|
 | `POST /api/chain/execute` | Evaluates a `ShapeModule` operation chain sent from the frontend's ChainModulesPanel preview/insert flow. A chain resolving to `None` (e.g. a leaf shape id no longer on canvas — a stale live-preview request racing a canvas reset) returns an empty-polygons response rather than a 500. | Module-level `_chain_node_to_module_data` (Python port of the frontend's `chainNodeToShapeModule()`), `_shape_module_data_to_py`, `_eval_chain_node` (this file); `ShapeModule.build()`/`SmartShape.build()`. |
+| `_chain_node_to_module_data`'s multi-`shapes` fold (Phase 3) | When a chain node's `shapes: list[str]` has more than one entry, they fold into binary ops left-to-right — **changed from `union` to `group`** (`SHAPE_OPERATIONS['group']`, an unmelded `ext_MultiPolygon([g1, g2])`), so multiple shapes wired into one input slot now default to an ordered, unmelded `MultiPolygon` instead of being silently unioned together. Explicit `union` remains available as an op the user adds on purpose. No migration path — only test/throwaway projects existed at the time of the change. | Same call sites as `_chain_node_to_module_data` above. |
 | `POST /api/create-pattern` | Builds a `PatternModule` (face elements — simple shapes, `SmartShape`s, or full `ShapeModule` chains — projected into every lattice cell) and returns the full pattern geometry grouped by output layer. Also assembles an optional `main_image` `InputLayer` from a base64 data URL for `fit_colors` color-layer assignment, and best-effort persists the recipe (`pm.id`, face elements, repetition, output-layer assignment, etc.) to SQLite — a persistence failure is logged but never breaks the actual build response. Decorated `@_log_perf('create-pattern')`. Rejects `lattice == 'Background Lattice'` (not yet supported) and empty `face_element_repetition` with 400s. | `PatternModule.__init__`/`build()`; `_chain_node_to_module_data`/`_shape_module_data_to_py` (for `module`-origin face elements); `func_interface.get_smart_shapes_function_map` (for `smart`-origin face elements); `api/db/persistence.py`'s `save_pattern_module`/`save_pattern_dependencies`. |
 | `GET /api/patterns/<pattern_id>` | Reloads a previously-saved `PatternModule` *recipe* (lattice shape id, face elements, repetition, output-layer assignment, etc.) plus its dependency edges — not a rebuilt geometry. Full automatic rebuild-to-geometry is a documented follow-up (needs lattice-generator params threaded through from the frontend, which this route's save side doesn't receive today). | `api/db/persistence.py`'s `get_pattern_module`/`get_dependencies`. |
 
@@ -469,7 +474,7 @@ All twelve routes below are thin CRUD wrappers around `api/db/persistence.py` (S
 | `GET /api/projects` | List all saved projects. | `list_projects`. |
 | `GET /api/projects/<project_id>` | "Open Project" — the full canvas snapshot for one project: every layer and every dumb_shape/lattice/smart_shape/shape_module on it, in z-order. | `get_project`, `get_project_snapshot`. |
 | `POST /api/projects/save` | "Save Project"/"Save Project As" — persists project meta plus every layer and its contents in one request; "Save As" is the same route with a fresh `project_id`. Requires at minimum `{project_id, name}`; an empty project is a valid save. | `save_project_snapshot`. |
-| `DELETE /api/projects/<project_id>` | Delete a project (cascades to soft-delete resources that lose their last project link — see the module-level soft-delete sweep below this section, which later hard-purges those after a recovery window). | `delete_project`. |
+| `DELETE /api/projects/<project_id>` | Delete a project: shared resource tables (`smart_shapes`/`shape_modules`/`pattern_modules`) are unlinked via `project_resources` and only soft-deleted if that was their last remaining link (see the module-level soft-delete sweep below this section, which later hard-purges those after a recovery window); `layers` (+ everything on them) and `channels` are NOT shareable across projects (owned by exactly one project by construction) so both are hard-deleted directly instead of going through that cascade — a project's `channels` rows were missed from this cleanup entirely until the FK-constraint-failed fix below, since `channels.project_id` is `NOT NULL REFERENCES projects(id)` with no `ON DELETE CASCADE`. | `delete_project`. |
 
 ## Notable findings from this pass (worth a look, not acted on here)
 
@@ -524,3 +529,41 @@ All twelve routes below are thin CRUD wrappers around `api/db/persistence.py` (S
   table — all three are now covered in the `api.py` route section below, which also expanded from
   25 to the current 41 routes (the difference is mostly the smart-shapes/shape-modules/presets/
   projects persistence CRUD routes, added since the last time this section was written).
+- **`models/channels.py` (not previously covered by this doc — added since the last pass):** the
+  shared-channel rearchitecture (ROADMAP #41) — `Channel`/`ChannelBinding` with kinds
+  random/reactive/optimizing/manual/calc, plus a Phase-5 addition, `manual_color`
+  (`ManualColorChannel`), for a literal-hex-color channel distinct from the numeric
+  `ManualChannel`. `resolve_group_color_rule(rule, group_by, group_keys, channels_by_id,
+  context=None, previous=None)` resolves a per-group-key `GroupColorRule` (a default color plus
+  optional per-key overrides, each a plain hex string or a `ChannelBinding`) against a shape's
+  `group_keys` — see `api/CLAUDE.md`'s own entry for the full contract (dangling-reference
+  fallback chain, the hue-wheel placeholder for non-color channel kinds). Wired into
+  `POST /api/load-interface/smart-shapes/generate` (an optional `group_color_rule`/
+  `previous_resolved_colors` in the request body produces a `resolvedColors` field in the
+  response) and persisted via two new `smart_shapes` columns
+  (`db/migrations/0008_smart_shape_group_colors.sql`).
+- **Optimizer-engine upgrade (on top of the above):** `resolve_optimizing_channel` (channels.py)
+  and `OptimizingInput.optimize` (inputs.py) no longer do a blind bounded random search — both now
+  call `scipy.optimize.differential_evolution`, with `max_iter` converted to DE's own `maxiter`
+  and DE's own `seed` set from the same per-cell deterministic seed plan used to reseed the
+  ambient RNG per trial (that reseeding logic is untouched). `OptimizingChannel` was split into
+  `OptimizerRange` (search domain/budget — `bounds`, `max_iter`, a new `wall_clock_budget` seconds
+  option honored via a DE callback that stops gracefully once the deadline passes, `mode`) and
+  `PenaltyFun` (a reusable, ID-referenceable scoring term combined via the same safe-eval
+  mechanism `Calculation` uses — several PenaltyFuns can reference each other's own weighted value
+  by name in an `expr`). Old plain `objective_expr` strings still work unchanged; `OptimizingChannel`
+  is kept as an alias of `OptimizerRange` and `resolve_optimizing_channel`'s external signature is
+  unchanged, so no caller needed touching. Also new: `resolve_discrete_assignment(cost_matrix)`
+  (Hungarian algorithm via `scipy.optimize.linear_sum_assignment`), a separate pure entry point for
+  exact N-slot/N-candidate assignment. Tests: `py_patterns/tests/test_optimizer_engine.py`.
+- **`exact_assignment` group-color mode (wires `resolve_discrete_assignment` into
+  `resolve_group_color_rule`):** a `GroupColorRule` with `mode: 'exact_assignment'` carries
+  `candidateColors: list[str]` (hex) and optional `targetColors: {jsonkey: hex}` instead of
+  `perKeyBindings`/`defaultBinding`. The distinct projected sub-keys (per `groupBy`) are the
+  assignment "slots"; `_exact_assignment_cost` builds the NxM cost matrix — real LAB distance
+  (`pixel_transformer.hex_to_lab`) per slot when `targetColors` supplies that slot's target color,
+  else a placeholder index-distance cost (no image/pixel signal reaches this function today, only
+  the rule dict + channel registry — see `api/CLAUDE.md` for exactly what's missing to make this
+  real everywhere). N > M is handled by cycling `candidateColors` (`param_preparation.cycle_list`)
+  up to N before assignment; N < M leaves extra candidates unused (Hungarian handles the
+  rectangular case natively). Tests: `test_group_color_rule.py::TestExactAssignmentMode`.

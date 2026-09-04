@@ -57,6 +57,13 @@ export type ChannelBoundValue = {
     easing_kwargs: { lowerbound: number; upperbound: number };
     default?: number;
     res_order: number;
+    /** Group-color phase only (ShapePropsPanel's GroupColorRuleSection): when this binding drives
+     *  a COLOR (any channel kind other than Static/`manual_color`), the resolved float is mapped
+     *  onto a gradient between these two hex endpoints (`api/py_patterns/models/channels.py`'s
+     *  `_resolve_color_binding_spec`) rather than a numeric param value -- absent/undefined for
+     *  every ordinary numeric ChannelBoundValue use of this same shape. */
+    gradientFrom?: string;
+    gradientTo?: string;
 };
 
 export function isChannelBoundValue(v: unknown): v is ChannelBoundValue {
@@ -158,6 +165,12 @@ export function explodeAndSetListValue(items: unknown[], flatIndex: number, newV
                 const localIdx = flatIndex - consumed;
                 const expanded = num === 1 ? [start] : Array.from({ length: num }, (_, k) =>
                     parseFloat((start + (stop - start) * k / (num - 1)).toPrecision(10)));
+                // ROADMAP: "don't break the sequence when the dragged handle wasn't actually moved
+                // (or moved back to the exact same value)" -- a no-op drag (mousedown+mouseup with
+                // no real movement, or a drag that lands back on the same value) shouldn't explode
+                // a Seq chip into flat literals just because the touched slot was visited; only a
+                // GENUINE value change earns the explosion.
+                if (Math.abs(expanded[localIdx] - newValue) < 1e-9) return items;
                 expanded[localIdx] = newValue;
                 return [...items.slice(0, i), ...expanded, ...items.slice(i + 1)];
             }

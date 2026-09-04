@@ -264,15 +264,6 @@ def rings_list_to_geom(rings_list):
     return polys[0] if len(polys) == 1 else ext_MultiPolygon(polys)
 
 
-def _sample_reactive_dict(d):
-    """Wrap a ``__reactive__`` dict as a ReactiveInput instance."""
-    import inspect
-    from api.py_patterns.models.inputs import ReactiveInput
-    sig = inspect.signature(ReactiveInput.__init__)
-    valid_params = {k for k in sig.parameters if k != 'self'}
-    kwargs = {k: d[k] for k in valid_params if k in d and d[k] is not None}
-    return ReactiveInput(**kwargs)
-
 # ROADMAP item 41 (channels): the project's channel registry for the CURRENT request, set by
 # whichever route received a `channels` dict alongside shape args -- apply_classes below resolves
 # a `{'__channelBinding__': True, 'channelId': ...}` dict against this. Module-level rather than
@@ -286,11 +277,41 @@ def set_current_channels_registry(channels: dict) -> None:
     global _current_channels_registry
     _current_channels_registry = channels or {}
 
+def set_current_penalty_funs_registry_from_request(data: dict) -> None:
+    """Mirrors set_current_channels_registry above, for the optimizer-engine upgrade's
+    PenaltyFun registry (channels.py) -- a request carrying `penalty_funs: {id: PenaltyFun-dict}`
+    alongside `channels` populates channels.py's own module-level registry so an OptimizerRange's
+    `penalty_fun_id` can be resolved by `resolve_optimizing_channel`. No-op (empty registry) for
+    any request that doesn't send one, same as channels."""
+    from api.py_patterns.models.channels import set_current_penalty_funs_registry
+    set_current_penalty_funs_registry(data.get('penalty_funs', {}))
+
+class DanglingChannelReference(Exception):
+    """Raised (and caught one call-frame up, never allowed to reach a route's own bare `except`)
+    when a `ChannelBinding` wire dict names a `channelId` that isn't in the request's own
+    `channels` registry -- e.g. the channel was deleted from the project after a shape's stored
+    `origin.args` last referenced it. Every OTHER channel-consuming path in this codebase degrades
+    gracefully on a dangling reference (`resolve_group_color_rule`/`resolve_hierarchical_color_rule`
+    fall back to `previous`'s last-known value, then flat gray) -- `channel_binding_from_dict`
+    itself has no such fallback (it doesn't know what a sensible default color/number would even
+    be, out of context), so callers that reach it while just CLEANING/building a shape's args (not
+    resolving a value) catch this and drop the one offending param instead, letting the shape
+    function's own default apply -- exactly Python's normal missing-kwarg behavior, just reached
+    via a caught exception instead of the key never being in the dict to begin with. Confirmed live
+    to previously crash the whole `/api/create-pattern` request (a 500, no pattern at all) over a
+    single stale channel reference on one face element's one param."""
+    pass
+
+
 def apply_classes(param):
     if isinstance(param, dict):
         if param.get('__channelBinding__'):
             from api.py_patterns.models.channels import channel_binding_from_dict
-            param = channel_binding_from_dict(param, _current_channels_registry)
+            try:
+                param = channel_binding_from_dict(param, _current_channels_registry)
+            except ValueError as e:
+                print(f"[apply_classes] dropping param -- {e}", flush=True)
+                raise DanglingChannelReference(str(e)) from e
         elif param.get('__reactive__'):
             from api.py_patterns.models.inputs import ReactiveInput
             import inspect
@@ -313,8 +334,13 @@ def apply_classes(param):
             import api.py_patterns.models.randomizer as randomizer
             cls = getattr(randomizer, param['__type__'], None)
             if cls is not None:
-                # 'realization' is a frontend-only field — never a valid Randomizer kwarg
-                kwargs = {k: apply_classes(v) for k, v in param.items() if not k.startswith('_') and k != 'realization' and v is not None and v != ''}
+                # 'realization' and 'size' are frontend-only fields — never valid Randomizer
+                # kwargs. 'size' (a sized list-item randomizer with no stored realization) is
+                # handled one level up, in the list branch below, which expands it into `size`
+                # independent single instances BEFORE this per-item conversion ever runs — by the
+                # time a dict reaches here its own 'size' (if any) is stale and must be dropped,
+                # not passed through (the Randomizer class itself has no such constructor param).
+                kwargs = {k: apply_classes(v) for k, v in param.items() if not k.startswith('_') and k not in ('realization', 'size') and v is not None and v != ''}
                 param = cls(**kwargs)
         elif hasattr(param, 'shapeClass'): # only placeholder code. TODO finish.
             if param['shapeClass'] == 'module-shape':
@@ -334,15 +360,79 @@ def apply_classes(param):
             else:
                 pass
         else:
-            param = {k: apply_classes(v) for k, v in param.items()}
-    elif isinstance(param,list):
-        param = [apply_classes(el) for el in param]
+            # A dangling channel reference nested inside an otherwise-plain dict (e.g. one field
+            # of `edge_wiggle`/`ring_wiggle`) drops just that one key -- same "let the function's
+            # own default fill in" degrade as clean_function_args' top-level loop, just one level
+            # deeper, so one stale reference can't wipe an entire sibling structure.
+            cleaned = {}
+            for k, v in param.items():
+                try:
+                    cleaned[k] = apply_classes(v)
+                except DanglingChannelReference:
+                    continue
+            param = cleaned
+    elif isinstance(param, list):
+        # BUG FIX: a list-typed param's items can be "slot-expanding" wire objects that represent
+        # MULTIPLE real values, not one -- `{"__seq__": true, start, stop, num}` (a Seq chip,
+        # `ListEditor`/`parameterHelpers.ts::flattenListItems` on the frontend) and a sized
+        # Randomizer with no stored realization (`{"__type__": ..., "size": N}`, no `realization`)
+        # both need to become N list entries, not one. The naive 1:1 `apply_classes(el)` mapping
+        # this replaced left an unrecognized `__seq__` dict untouched (no branch above matches it),
+        # passing a raw dict straight into the shape function -- crashed live: circle_sectors.py's
+        # `pts[-1] > 0` on an unresolved `rings` entry, `'>' not supported between instances of
+        # 'dict' and 'int'`, whenever a chain referenced an origin smart shape whose stored
+        # (unflattened) `origin.args` still had a Seq chip in a list param. `SmartShapeForm.tsx`'s
+        # OWN preview requests never hit this, since `prepareArgsForApi` already flattens client-
+        # side there -- but the RAW, unflattened args are what's persisted on `ShapeRecord.origin`
+        # (so re-opening the form still shows the original Seq chip), and that's exactly what a
+        # chain/pattern later references as an origin shape's args, with no flattening in between.
+        # Mirrors `flattenListItems` exactly so both paths agree on what one Seq/sized-item means.
+        expanded = []
+        for el in param:
+            if isinstance(el, dict) and el.get('__seq__'):
+                start, stop, num = el.get('start', 0), el.get('stop', 0), el.get('num', 0)
+                if num <= 0:
+                    continue
+                if num == 1:
+                    expanded.append(start)
+                else:
+                    expanded.extend(round(start + (stop - start) * i / (num - 1), 10) for i in range(num))
+            elif (isinstance(el, dict) and '__type__' in el
+                  and isinstance(el.get('size'), (int, float)) and el['size'] > 0
+                  and el.get('realization') in (None, '')):
+                size = int(el['size'])
+                rest = {k: v for k, v in el.items() if k != 'size'}
+                try:
+                    expanded.extend(apply_classes(rest) for _ in range(size))
+                except DanglingChannelReference:
+                    pass  # drop this slot's copies entirely -- nothing sensible to fall back to
+            else:
+                # A dangling reference on just ONE list entry drops only that entry, not the
+                # whole list -- e.g. `rings: [<good>, <stale channel binding>, <good>]` keeps its
+                # other two real values instead of the whole param reverting to its function
+                # default (which would silently discard perfectly good sibling entries too).
+                try:
+                    expanded.append(apply_classes(el))
+                except DanglingChannelReference:
+                    pass
+        param = expanded
     return param
 
 def clean_function_args(func, args, set_plot_false=True):
     """Clean and validate function arguments, handling randomizers, reactive inputs, and skipping invalid types."""
     sig = inspect.signature(func)
-    clean_args = {k: apply_classes(v) for k, v in args.items() if k in sig.parameters}
+    # A dangling channel reference (DanglingChannelReference, see apply_classes) on one param
+    # drops just that key -- the shape function's own default takes over, same as if the key had
+    # never been in `args` to begin with -- instead of crashing the entire request (found live:
+    # a single stale channelId on one face element's one param 500'd all of /api/create-pattern).
+    clean_args = {}
+    for k, v in args.items():
+        if k not in sig.parameters:
+            continue
+        try:
+            clean_args[k] = apply_classes(v)
+        except DanglingChannelReference:
+            continue
     if set_plot_false and 'plot' in sig.parameters and not 'plot' in clean_args:
         clean_args['plot'] = False
     return clean_args
@@ -799,6 +889,50 @@ def delete_shapes():
     else:
         return jsonify({"error": "Invalid operation"}), 400
 
+@app.route('/api/project-2d-layer/warp', methods=['POST'])
+def project_2d_layer_warp():
+    """The real 3D->2D vector-projection round-trip (Phases B/C collapsed into direct per-vertex
+    raycasting -- see `vector_3d_projection.py`'s module docstring for why). Body:
+      gltfBase64  : the target object's mesh, same as `project_2d_layer_prepare`
+      camera      : {position, rotation, scale} -- the projector/Decal box, same as above
+      patternBounds: {minX, minY, maxX, maxY} -- the source 2D layer's own shape-extent bbox
+                     (must be computed the same way the frontend's `import2DLayer.ts` does, so the
+                     box mapping here matches what the live texture-based Decal preview shows)
+      shapes      : [{id, rings: [{exterior: [[x,y],...], holes: [[[x,y],...],...]}, ...]}, ...]
+      maxSegmentUv: optional edge-subdivision density (box-uv units, default 0.05)
+    Returns {shapes: [{id, rings: [...] | None}, ...]} -- warped rings in mesh-UV space, one entry
+    per input shape (None `rings` for a shape that missed the mesh/box entirely)."""
+    try:
+        from api.py_patterns.vector_3d_projection import load_mesh_from_glb_base64, OrthoDecalCamera, warp_pattern_shapes
+
+        data = request.get_json() or {}
+        gltf_base64 = data.get('gltfBase64')
+        camera_data = data.get('camera') or {}
+        pattern_bounds = data.get('patternBounds')
+        shapes = data.get('shapes')
+        max_segment_uv = data.get('maxSegmentUv', 0.05)
+
+        if not gltf_base64:
+            return jsonify({'error': 'gltfBase64 is required'}), 400
+        if not pattern_bounds:
+            return jsonify({'error': 'patternBounds is required'}), 400
+        if not shapes:
+            return jsonify({'error': 'shapes is required'}), 400
+
+        mesh = load_mesh_from_glb_base64(gltf_base64)
+        camera = OrthoDecalCamera(
+            position=camera_data.get('position', [0, 0, 0]),
+            rotation_euler_xyz=camera_data.get('rotation', [0, 0, 0]),
+            scale=camera_data.get('scale', [1, 1, 1]),
+        )
+
+        result = warp_pattern_shapes(shapes, mesh, camera, pattern_bounds, max_segment_uv)
+        return jsonify({'shapes': result})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/load-interface/progress-easing/defaults', methods=['GET'])
 def get_progress_easing_defaults():
     from api.func_interface import get_default_params_for_funcs_from_progress_easing
@@ -848,6 +982,7 @@ def generate_smart_shape():
         # along whichever channel dicts this shape's args actually reference (not the whole
         # project registry) -- apply_classes' __channelBinding__ branch resolves against this.
         set_current_channels_registry(data.get('channels', {}))
+        set_current_penalty_funs_registry_from_request(data)
 
         func_map = get_smart_shapes_function_map()
         func = func_map.get(shape_name)
@@ -892,18 +1027,132 @@ def generate_smart_shape():
                 resolved_args[k] = v
 
         sm = SmartShape(shape_name, resolved_args, scale_xy)
+        # Structural grouping (design correction, post-Phase-4): grouping is no longer gated
+        # behind `meld=False` -- circle_sectors/circle_rays/circle_segments always compute it, and
+        # SmartShape.build() always picks it up onto sm.group_keys/sm.group_by when the underlying
+        # generator returns one (see smart_shape.py's build() docstring). Nothing to request here
+        # any more -- just build, then check sm.group_keys below like before.
         result = sm.build()
 
         if result is None or result.is_empty:
             return jsonify({'polygons': [], 'realizations': realizations})
         print("result.area", result.area, flush=True)
         coords = scale_coords(geom_to_coords(result))
-        return jsonify({'polygons': coords, 'realizations': realizations})
+        response = {'polygons': coords, 'realizations': realizations}
+        if sm.group_keys is not None:
+            response['grouping'] = {
+                'groupBy': sm.group_by,
+                'groupKeys': [list(k) for k in sm.group_keys],
+            }
+        # ROADMAP (ngon cut-line UI mismatch, first draft): the pre-cut ring-only polygon's real
+        # (possibly asymmetric) bbox + the cut pivot point, so SmartShapeForm.tsx's cut-handle
+        # overlay can replicate ngon.py's exact `h_top = miny + cuts_list[i] * (maxy - miny)`
+        # formula instead of assuming a symmetric circle. Only set on create_ngon builds that
+        # actually have `cuts` -- see smart_shape.py's build().
+        if getattr(sm, 'cut_bbox', None) is not None:
+            minx, miny, maxx, maxy = sm.cut_bbox
+            cx, cy = sm.cut_center
+            response['cutBbox'] = {
+                'minX': minx * SHAPE_SCALE, 'minY': miny * SHAPE_SCALE,
+                'maxX': maxx * SHAPE_SCALE, 'maxY': maxy * SHAPE_SCALE,
+            }
+            response['cutCenter'] = {'x': cx * SHAPE_SCALE, 'y': cy * SHAPE_SCALE}
+        # Phase 5 (per-polygon color/optimization architecture), extended by the "implicit
+        # single-group" fix: if this shape carries a groupColorRule, resolve it -- against the
+        # FRESH group_keys this build just produced when the shape has REAL structural grouping,
+        # or, when it doesn't (`sm.group_keys is None` -- the common case: ngon/rect/etc, or any
+        # group-capable shape with meld collapsing everything to one part), against an IMPLICIT
+        # single-group representation (`group_by=['shape'], group_keys=[[0]]` -- one slot covering
+        # the whole shape) instead of skipping resolution outright. This is what lets an ungrouped
+        # shape use the exact same `resolve_group_color_rule`/`exact_assignment`/live-channel
+        # machinery a real multi-part grouped shape already gets, with zero special-casing inside
+        # that function -- see channels.py's module docstring / api/CLAUDE.md for the full writeup.
+        group_color_rule = data.get('group_color_rule')
+        if group_color_rule:
+            from api.py_patterns.models.channels import resolve_group_color_rule
+            import json as _json
+            effective_group_by = sm.group_by if sm.group_keys is not None else ['shape']
+            effective_group_keys = sm.group_keys if sm.group_keys is not None else [[0]]
+            previous_resolved = data.get('previous_resolved_colors') or {}
+            resolved = resolve_group_color_rule(
+                group_color_rule, effective_group_by, effective_group_keys,
+                _current_channels_registry, previous=previous_resolved,
+            )
+            response['resolvedColors'] = {_json.dumps(list(k), separators=(',', ':')): v for k, v in resolved.items()}
+        return jsonify(response)
     except Exception as e:
         import sys
         print(f"Error in generate_smart_shape for {data.get('shape_name')}: {str(e)}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+
+
+@app.route('/api/resolve-color-binding', methods=['POST'])
+def resolve_color_binding():
+    """Color Fill tool's Dynamic mode -- resolve ONE ChannelBinding (or plain hex, degenerate
+    Static case) to a single hex color, with no shape/grouping involved at all. Reuses
+    `channels.py::_resolve_color_binding_spec` (the exact same per-binding resolution
+    `resolve_group_color_rule` calls per group key -- see that function's docstring for how a
+    non-Static/non-manual_color binding's resolved float becomes a color via its gradient
+    endpoints) rather than duplicating any of that gradient/easing logic here.
+
+    Request: `{"binding": <hex string OR ChannelBinding wire dict>, "channels": {id: dict}}`
+    (`channels` mirrors the same project-scoped registry `/smart-shapes/generate` already takes).
+    Response: `{"color": "#rrggbb"}`, or `{"error": ...}` (400) if resolution raises -- unlike
+    `resolve_group_color_rule`, there's no `previous`/group-key context to fall back to here, so a
+    dangling reference is a real error the caller (Color Fill's click handler) should surface
+    rather than silently swallow."""
+    from api.py_patterns.models.channels import _resolve_color_binding_spec
+    try:
+        data = request.get_json()
+        binding = data.get('binding')
+        set_current_channels_registry(data.get('channels', {}))
+        set_current_penalty_funs_registry_from_request(data)
+        color = _resolve_color_binding_spec(binding, _current_channels_registry)
+        if color is None:
+            return jsonify({'error': 'binding resolved to no color'}), 400
+        return jsonify({'color': color})
+    except Exception as e:
+        traceback.print_exc(file=sys.stderr)
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/resolve-group-color-rule', methods=['POST'])
+def resolve_group_color_rule_route():
+    """Generic `GroupColorRule` resolution with NO shape rebuild -- companion to
+    `/api/load-interface/smart-shapes/generate`'s inline resolution (used when a smart shape's own
+    geometry is being regenerated anyway) for every caller that ISN'T regenerating a smart shape:
+    a dumb shape's Dynamic Color Fill, or an ungrouped smart shape whose geometry hasn't changed
+    and doesn't need a full re-POST just to re-resolve its color. Takes `group_by`/`group_keys`
+    directly instead of deriving them from a shape build -- for an ungrouped shape this is the same
+    implicit single-group representation (`group_by=['shape'], group_keys=[[0]]`) the smart-shape
+    route now falls back to when `grouping` is absent (see that route's own comment), so both paths
+    go through the exact same `resolve_group_color_rule` with zero special-casing.
+
+    Request: `{"group_color_rule": <GroupColorRule wire dict>, "group_by": [...],
+    "group_keys": [[...], ...], "channels": {id: dict}, "penalty_funs": {id: dict} (optional),
+    "previous_resolved_colors": {jsonkey: hex} (optional)}`.
+    Response: `{"resolvedColors": {jsonkey: hex}}`.
+    """
+    from api.py_patterns.models.channels import resolve_group_color_rule
+    import json as _json
+    try:
+        data = request.get_json()
+        group_color_rule = data.get('group_color_rule')
+        group_by = data.get('group_by') or ['shape']
+        group_keys = data.get('group_keys') or [[0]]
+        set_current_channels_registry(data.get('channels', {}))
+        set_current_penalty_funs_registry_from_request(data)
+        previous_resolved = data.get('previous_resolved_colors') or {}
+        resolved = resolve_group_color_rule(
+            group_color_rule, group_by, group_keys,
+            _current_channels_registry, previous=previous_resolved,
+        )
+        resolved_colors = {_json.dumps(list(k), separators=(',', ':')): v for k, v in resolved.items()}
+        return jsonify({'resolvedColors': resolved_colors})
+    except Exception as e:
+        traceback.print_exc(file=sys.stderr)
+        return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/reroll', methods=['POST'])
@@ -928,6 +1177,7 @@ def batch_reroll():
         # Random channel this way re-draws it for every shape bound to it, not just this one,
         # since they all reference the same channel by id).
         set_current_channels_registry(data.get('channels', {}))
+        set_current_penalty_funs_registry_from_request(data)
         shapes_to_reroll = data.get('shapes', [])
         results = []
         for item in shapes_to_reroll:
@@ -1297,14 +1547,37 @@ def line_post_process():
     """
     Clean up a freshly drawn line polygon:
       1. buffer(0) to fix self-intersections
-      2. unary_union to merge any overlapping parts
-      3. optionally smooth_geom (simplify + morphological closing)
+      2. optionally open_geom (simplify + morphological OPENING), applied PER INPUT PART
+      3. unary_union to merge all parts (opened or not) into the final shape
     Body: { rings: list[list[ring]], smooth: bool, simplify_tolerance: float, buffer_distance: float }
     Returns: { polygons: list[polygon_rings] }
+
+    FEATURE ("segment the brush closing function, split when the path's own bilateral turning
+    angle exceeds 45deg"): the frontend now submits a stroke as several SEPARATE per-segment
+    parts (split at sharp turns, see useLineBrushDrawing.ts's finishDrawing and
+    line-polygon.ts's splitPathByAngle) instead of one single whole-stroke polygon whenever
+    smoothing is on. The union step used to run BEFORE smoothing (one closing pass over the
+    whole merged shape) -- moved to run AFTER, so each part's own morphological filtering is
+    independent of its neighbors: a genuinely sharp corner between two segments stays a hard
+    boundary, never smoothed across the join.
+
+    BUG FIX / FOLLOW-UP ("please use morphological filter instead of closing -- it's just to
+    smooth the path, not to close the whole inside of a P or the gap in a U"): switched the
+    per-segment filter from CLOSING (dilate-then-erode -- smooth_geom) to OPENING
+    (erode-then-dilate -- open_geom, geom_helpers/smooth.py). Closing's dilate-first step is
+    exactly what bridges two nearby-but-separate parts of a stroke together -- that's its literal
+    purpose, and per-segment application does NOT prevent it, since each segment still gets
+    buffered outward in every direction and can reach a spatially-close, non-adjacent segment
+    regardless of segmentation (a "P"'s loop crossing its own stem, or a "U"'s two nearly-touching
+    prongs). Opening can only ever SHRINK a shape before growing it back, so it smooths small
+    outward jaggedness along a segment's own boundary but can never newly connect it to anything
+    it wasn't already touching. This also just works correctly for the pre-existing non-segmented
+    (do_smooth=False, or a single-part) case -- filtering zero or one parts before a now-trivial/
+    no-op union is identical to before.
     """
     import traceback as _tb
     try:
-        from py_patterns.geom_helpers.smooth import smooth_geom # TODO maybe replae with shape_operations import
+        from py_patterns.geom_helpers.smooth import open_geom
         data = request.get_json()
         raw_rings        = data.get('rings', [])
         do_smooth        = data.get('smooth', True)
@@ -1324,10 +1597,8 @@ def line_post_process():
 
         # 1. Fix each part
         polys = [p.buffer(0) if not p.is_valid else p for p in polys]
-        # 2. Merge overlapping parts
-        geom = ext_unary_union(polys) if len(polys) > 1 else polys[0]
-        geom = geom.buffer(0) if not geom.is_valid else geom
-        # 3. Optional smooth: scale by y-scale×rotation, buffer, unscale
+
+        # 2. Optional smooth, PER PART: scale by y-scale×rotation, buffer, unscale
         if do_smooth:
             import math as _math
             theta   = _math.radians(tip_angle)
@@ -1341,15 +1612,27 @@ def line_post_process():
                 a = cos_t**2 + sy * sin_t**2
                 b = (1 - sy) * sin_t * cos_t
                 e = sin_t**2 + sy * cos_t**2
-                geom = ext_affine_transform(geom, [a, b, b, e, 0, 0])
-            geom = smooth_geom(geom, simplify_tolerance=simplify_tol, buffer_distance=buffer_dist)
-            if needs_scale:
+                fwd = [a, b, b, e, 0, 0]
                 # Inverse: scale Y by 1/sy in the tip's rotated frame
                 inv_sy  = 1.0 / sy
                 a_inv   = cos_t**2 + inv_sy * sin_t**2
                 b_inv   = (1 - inv_sy) * sin_t * cos_t
                 e_inv   = sin_t**2 + inv_sy * cos_t**2
-                geom = ext_affine_transform(geom, [a_inv, b_inv, b_inv, e_inv, 0, 0])
+                inv = [a_inv, b_inv, b_inv, e_inv, 0, 0]
+
+            def open_one(p):
+                if needs_scale:
+                    p = ext_affine_transform(p, fwd)
+                p = open_geom(p, simplify_tolerance=simplify_tol, buffer_distance=buffer_dist)
+                if needs_scale:
+                    p = ext_affine_transform(p, inv)
+                return p
+
+            polys = [open_one(p) for p in polys]
+
+        # 3. Merge all (closed or not) parts into the final shape
+        geom = ext_unary_union(polys) if len(polys) > 1 else polys[0]
+        geom = geom.buffer(0) if not geom.is_valid else geom
 
         return jsonify({'polygons': geom_to_coords(geom)})
     except Exception as e:
@@ -1679,22 +1962,33 @@ def split_path():
 _OPEN_RING_MERGE_TOLERANCE = 1e-6
 
 
-def _nearest_vertex_distance_along_ring(ring, point):
-    """The along-ring distance of `ring`'s own vertex closest to `point` (used by Split Path's
-    "don't insert new vertices" mode -- ROADMAP: "it would create a gap between the first vertex
-    before and the first after the cut ... we don't add new vertices"). Snapping each crossing to
-    an existing vertex position means `substring` below lands exactly on that vertex instead of
-    interpolating a brand-new point at the precise geometric intersection."""
+def _bracketing_vertex_distances_along_ring(ring, point):
+    """The along-ring distances of the two EXISTING vertices bracketing `point`'s crossing --
+    the one just before it and the one just after it (used by Split Path's "don't insert new
+    vertices" mode -- ROADMAP: "it would create a gap between the first vertex before and the
+    first after the cut ... we don't add new vertices").
+
+    BUG FIX (ROADMAP: "if i cut between vertex 10 and 11, both paths contain vertex 11 and one
+    contains vertex 10 -- what i want instead is that only one path contains vertex 10 and only
+    one contains vertex 11, creating a gap"): this used to return a SINGLE nearest-vertex distance
+    (whichever of the two was geometrically closer), so `_open_ring` cut the ring at that one
+    vertex -- both resulting arcs shared it as their common endpoint, exactly the "vertex 11 in
+    both paths" bug. Returning the (before, after) PAIR instead lets `_open_ring` drop the whole
+    segment between them, so neither vertex is shared -- a real gap, matching the doc comment's
+    own always-stated intent, which the single-nearest-vertex implementation never actually
+    delivered. Degenerates to `(d, d)` when the crossing lands exactly on an existing vertex (nothing
+    to drop, same as before)."""
     coords = list(ring.coords)
-    cum = 0.0
-    best_d, best_dist = 0.0, float('inf')
+    proj = ring.project(point)
+    cum = [0.0]
     for i in range(len(coords) - 1):
-        vx, vy = coords[i]
-        dist = ((vx - point.x) ** 2 + (vy - point.y) ** 2) ** 0.5
-        if dist < best_dist:
-            best_dist, best_d = dist, cum
-        cum += Point(coords[i]).distance(Point(coords[i + 1]))
-    return best_d
+        cum.append(cum[-1] + Point(coords[i]).distance(Point(coords[i + 1])))
+    # cum[i] is vertex i's own along-ring distance; find the segment [cum[i], cum[i+1]]
+    # containing the crossing -- its two endpoints are the bracketing vertices.
+    for i in range(len(cum) - 1):
+        if cum[i] <= proj <= cum[i + 1]:
+            return cum[i], cum[i + 1]
+    return 0.0, cum[-1]
 
 
 def _open_ring(ring, cut_line, snap_to_vertices=False):
@@ -1722,14 +2016,35 @@ def _open_ring(ring, cut_line, snap_to_vertices=False):
         # leave this ring untouched rather than guess.
         return []
 
-    if snap_to_vertices:
-        distances = sorted({_nearest_vertex_distance_along_ring(ring, p) for p in pts})
-    else:
-        tol = _OPEN_RING_MERGE_TOLERANCE
-        distances = sorted({round(ring.project(p) / tol) * tol for p in pts})
     ring_length = ring.length
-
     arcs = []
+
+    if snap_to_vertices:
+        # Each crossing drops the whole segment between its two bracketing vertices (see
+        # `_bracketing_vertex_distances_along_ring`'s own doc comment for the bug this fixes) --
+        # an arc runs from one drop's "after" bound to the NEXT drop's "before" bound, not between
+        # two single shared points, so no vertex is ever a member of both resulting arcs.
+        pairs = sorted({_bracketing_vertex_distances_along_ring(ring, p) for p in pts})
+        n = len(pairs)
+        for i in range(n):
+            d0 = pairs[i][1]  # end of this crossing's dropped segment
+            d1 = pairs[(i + 1) % n][0]  # start of the next crossing's dropped segment
+            if d1 > d0:
+                arc = substring(ring, d0, d1)
+            elif d1 < d0:
+                # Wraps past the ring's own start/end seam.
+                tail = substring(ring, d0, ring_length)
+                head = substring(ring, 0, d1)
+                arc = linemerge([tail, head]) if d1 > 0 else tail
+            else:
+                continue  # d0 == d1: adjacent crossings left nothing between them
+            if arc.is_empty or arc.length < 1e-9:
+                continue
+            arcs.append(arc)
+        return arcs
+
+    tol = _OPEN_RING_MERGE_TOLERANCE
+    distances = sorted({round(ring.project(p) / tol) * tol for p in pts})
     for i in range(len(distances)):
         d0 = distances[i]
         d1 = distances[(i + 1) % len(distances)]
@@ -2004,11 +2319,15 @@ def _chain_node_to_module_data(node):
     elif len(shapes) == 1:
         current = shapes[0]           # bare string label
     else:
-        # Multiple inputs in the same field → fold into binary unions
-        # union(s1, s2, s3) = union(union(s1, s2), s3)
+        # Multiple inputs in the same field → fold into an ordered, unmelded MultiPolygon by
+        # default (Phase 3: structural grouping) instead of implicitly unioning them away.
+        # group(s1, s2, s3) = group(group(s1, s2), s3). Explicit `union` is still available as an
+        # op the user adds on purpose. No migration path needed -- only test/throwaway projects
+        # exist right now, so old saved chains relying on the previous implicit-union default are
+        # not a backward-compat concern.
         current = shapes[0]
         for label in shapes[1:]:
-            current = {'shape': current, 'operation': 'union', 'args': [label], 'kwargs': {}, 'skeleton': None, 'shapeClass': 'ShapeModule'}
+            current = {'shape': current, 'operation': 'group', 'args': [label], 'kwargs': {}, 'skeleton': None, 'shapeClass': 'ShapeModule'}
 
     for op in ops:
         operation = op.get('operation')
@@ -2055,8 +2374,10 @@ def _shape_module_data_to_py(module_data, shapes_data, origin_shapes=None):
 
     Leaf nodes (operation=None or bare string id) are resolved to shapely
     geometries or SmartShape objects.  Non-leaf nodes become ShapeModule instances.
-    RandomizerValue dicts ({__type__}) become Randomizer instances.
-    ReactiveValue dicts ({__reactive__}) become ReactiveInput instances.
+    Every kwarg/positional-arg wire value (RandomizerValue `{__type__}`, ReactiveValue
+    `{__reactive__}`, ChannelBinding `{__channelBinding__}`, Calculation `{__calculation__}`, plain
+    lists/dicts of any of those) goes through `apply_classes` uniformly -- see that function's own
+    docstring/comments for the full dispatch and the Seq-chip/sized-randomizer list expansion.
     """
     from api.py_patterns.models.smart_shape import SmartShape
     from api.py_patterns.models.shape_module import ShapeModule
@@ -2098,38 +2419,67 @@ def _shape_module_data_to_py(module_data, shapes_data, origin_shapes=None):
         return None
 
     # ── Resolve kwargs ────────────────────────────────────────────────────────
-    resolved_kwargs  = {}
-    reactive_inputs  = []
+    # BUG FIX: this used to hand-check only `__reactive__`/`__type__` dicts, silently passing a
+    # `__channelBinding__` (channel-bound) or `__calculation__` (Calc) chain-op kwarg straight
+    # through as its raw wire dict -- e.g. a Buffer distance bound to a channel would reach
+    # `SHAPE_OPERATIONS['buffer'](geom, distance=<raw dict>)` unresolved. `apply_classes` (this
+    # module) already handles every wire shape uniformly (channel/reactive/calc/randomizer,
+    # recursing into lists/dicts, including the Seq-chip and sized-randomizer list expansion and
+    # the dangling-channel-reference graceful degrade) -- reusing it here closes the gap instead of
+    # hand-rolling a second, incomplete copy of the same dispatch.
+    resolved_kwargs = {}
     for k, v in module_data.get('kwargs', {}).items():
-        if isinstance(v, dict) and v.get('__reactive__'):
-            ri = _sample_reactive_dict(v)
-            resolved_kwargs[k] = ri
-            reactive_inputs.append(ri)
-        elif isinstance(v, dict) and '__type__' in v:
-            resolved_kwargs[k] = _build_randomizer_instance(v)
-        else:
-            resolved_kwargs[k] = v
+        try:
+            resolved_kwargs[k] = apply_classes(v)
+        except DanglingChannelReference:
+            continue
 
     # ── Resolve args (may contain nested ShapeModuleData or bare ids) ─────────
     resolved_args = []
     for a in module_data.get('args', []):
         if isinstance(a, dict) and 'operation' in a and 'shape' in a:
             resolved_args.append(_shape_module_data_to_py(a, shapes_data, origin_shapes))
-        elif isinstance(a, dict) and a.get('__reactive__'):
-            ri = _sample_reactive_dict(a)
-            resolved_args.append(ri)
-            reactive_inputs.append(ri)
-        elif isinstance(a, dict) and '__type__' in a:
-            resolved_args.append(_build_randomizer_instance(a))
         elif isinstance(a, str):
             resolved_args.append(_resolve_leaf(a))
         else:
-            resolved_args.append(a)
+            try:
+                resolved_args.append(apply_classes(a))
+            except DanglingChannelReference:
+                resolved_args.append(a)
 
     # Normalise parameter names for operations whose frontend names differ from
     # the underlying ext_* function signatures.
     if operation == 'buffer' and 'quad_segs' in resolved_kwargs:
         resolved_kwargs['resolution'] = resolved_kwargs.pop('quad_segs')
+
+    # Phase 4 (per-polygon color/optimization architecture): `select_group` may carry a semantic
+    # `groupSelection` ({"groupBy": [...], "keys": [...]}) instead of (or alongside) raw flat
+    # `indices` -- this is the additive glue between structural grouping and Phase 2's
+    # `select_group` op. Only resolvable when the primary input is a bare (unbuilt) SmartShape --
+    # a shape module chain has no group_keys to resolve against, so `groupSelection` is silently
+    # ignored there (falls back to `indices` if also given, else selects nothing -- same as an
+    # empty `indices` list). Design correction (post-Phase-4): grouping is no longer gated behind
+    # `meld=False` -- circle_sectors/circle_rays/circle_segments always compute group_keys now, so
+    # "a shape not built with meld=False has no group_keys to resolve" is no longer true; any
+    # group-capable shape resolves here regardless of its `meld` setting (compound/fused keys from
+    # meld=True are matched by resolve_group_selection same as plain ones).
+    # NOTE (flag for next phase): this eagerly builds `primary` right here, with a throwaway
+    # Context, purely to read off `.group_keys` -- then reuses that concrete geometry instead of
+    # re-building later. For a deterministic (non-random/non-reactive) shape this is exactly
+    # equivalent to building it once inside the real chain Context; for a shape with Randomizer/
+    # ReactiveInput args it means this resolution happens independently of the chain's real
+    # Context/seed sequencing. Not a correctness issue for the common "Explode a concrete shape"
+    # case this phase targets, but worth revisiting if grouped shapes upstream of `select_group`
+    # need to stay reactive/random.
+    group_selection = resolved_kwargs.pop('groupSelection', None)
+    if operation == 'select_group' and group_selection and isinstance(primary, SmartShape):
+        built = primary.build()
+        if primary.group_keys is not None:
+            from api.py_patterns.models.shape_operations import resolve_group_selection
+            resolved_kwargs['indices'] = resolve_group_selection(
+                primary.group_keys, primary.group_by, group_selection
+            )
+        primary = built
 
     return ShapeModule(
         shape=primary,
@@ -2181,6 +2531,7 @@ def execute_chain():
     # ROADMAP item 41: same channels-registry contract as the other channel-aware routes -- a
     # chain node's own args (leaf shape params, buffer/scale/etc. kwargs) can be channel-bound too.
     set_current_channels_registry(data.get('channels', {}))
+    set_current_penalty_funs_registry_from_request(data)
     chain        = data.get('chain', {})
     shapes_full  = data.get('shapes', {})
     # Split into geometry data ({id: rings}) and origin data ({id: entry_with_origin})
@@ -2242,6 +2593,7 @@ def create_pattern():
         # a face element's own params can be channel-bound (this is also the route an Optimizing
         # channel resolves through, since it needs a real PatternModule cell context).
         set_current_channels_registry(data.get('channels', {}))
+        set_current_penalty_funs_registry_from_request(data)
         lattice_key = data.get('lattice', 'Background Lattice')
         repetition_ids = data.get('face_element_repetition', [])
         proj_meth = data.get('proj_meth', 'auto')

@@ -36,7 +36,7 @@ function summarize(channel: AnyChannel): string {
     return `${c.mode} [${c.bounds[0]}, ${c.bounds[1]}]`;
 }
 
-const KIND_COLOR: Record<AnyChannel['kind'], string> = {
+export const KIND_COLOR: Record<AnyChannel['kind'], string> = {
     random: '#7c3aed', reactive: '#0f766e', manual: '#be185d', optimizing: '#b45309', calc: '#495057',
 };
 

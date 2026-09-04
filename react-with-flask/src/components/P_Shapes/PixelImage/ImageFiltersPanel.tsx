@@ -6,6 +6,7 @@ import {
   applyBlur, applyEdgeDetection, applyPixelToDiscrete, applyResize, guessDiscreteCategories,
   type Category, type ImageLayer, uid,
 } from './useImageLayers';
+import ColorPicker from '../InputFields/ColorPicker';
 
 /** "Filters" tab of the image-layer editor -- pixel-transform operations (point-wise,
  * brightness/contrast, spatial, resize, pixel-to-discrete). Loading an image and its
@@ -119,10 +120,10 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
       {sec('Pixel to Discrete')}
       {categories.map(cat => (
         <div key={cat.id} className="d-flex align-items-center gap-1 mb-1">
-          <input type="color"
+          <ColorPicker
             value={rgbToHex(cat.color)}
-            onChange={e => updateCategory(cat.id, { color: hexToRgb(e.target.value) })}
-            style={{ width: '1.5rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px', flexShrink: 0 }} />
+            onChange={hex => updateCategory(cat.id, { color: hexToRgb(hex) })}
+            size={22} />
           <Form.Control size="sm" value={cat.name}
             onChange={e => updateCategory(cat.id, { name: e.target.value })}
             style={{ fontSize: '0.72rem' }} />

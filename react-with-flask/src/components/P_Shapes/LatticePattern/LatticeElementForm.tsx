@@ -41,6 +41,9 @@ type LatticeElementFormProps = {
      *  canvas units already (no radius-factor scaling, unlike the smart-shape offset triples),
      *  so a clicked point maps straight through with no conversion. */
     onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
+    /** Clicking "Pick"/"picking…" a second time cancels pick mode instead of silently re-arming
+     *  an equivalent listener. */
+    onCancelAnchorPick?: () => void;
     /** External request to select a lattice type (+ optional pre-filled args), e.g. from Detect
      *  Pattern's "Use this candidate" action. Applied once when it changes to a non-null value
      *  (matched against `latticesData`'s keys), then `onExternalSelectionApplied` fires so the
@@ -86,12 +89,19 @@ function lsGetLEF(): Record<string, unknown> {
 function buildLatticeDefaultArgs(params: LatticeParams): Record<string, unknown> {
     const defaultArgs: Record<string, unknown> = {};
     params.forEach(p => {
-        defaultArgs[p.name] = p.name === 'seed' && p.default == null ? 1 : p.default;
+        // shading_mode's own backend default is 'add' (shading ON) -- fine for direct Python/
+        // notebook usage, but the UI's Shading toggle (ROADMAP: "should be false by default")
+        // should start OFF for a freshly-selected lattice, matching the same off-by-default
+        // convention already applied to vertex_permute_iters. Only the UI-seeded default changes
+        // here; the backend function's own signature default is untouched.
+        defaultArgs[p.name] = p.name === 'seed' && p.default == null ? 1
+            : p.name === 'shading_mode' ? 'none'
+            : p.default;
     });
     return defaultArgs;
 }
 
-export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
+export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterElement, onInsertLattice, preloadedLatticesData, onCurvatureHandleChange, onStartAnchorPick, onCancelAnchorPick, externalSelection, onExternalSelectionApplied }: LatticeElementFormProps) {
     const [anchorPickPending, setAnchorPickPending] = useState(false);
     const [latticesData, setLatticesData] = useState<LatticesData>({});
     const [search, setSearch] = useState('');
@@ -639,6 +649,13 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                             {onStartAnchorPick && (
                                 <button
                                     onClick={() => {
+                                        // Clicking again while pick is already pending cancels it instead of
+                                        // silently re-arming an equivalent listener.
+                                        if (anchorPickPending) {
+                                            onCancelAnchorPick?.();
+                                            setAnchorPickPending(false);
+                                            return;
+                                        }
                                         setAnchorPickPending(true);
                                         onStartAnchorPick((x, y) => {
                                             setAnchorPickPending(false);
@@ -651,7 +668,7 @@ export default function LatticeElementForm({ onClose, onUpdate, onInsertCenterEl
                                         borderColor: anchorPickPending ? '#3b82f6' : '#dee2e6',
                                         color: anchorPickPending ? '#1d4ed8' : '#555',
                                     }}
-                                    title="Click on the canvas to set this offset">
+                                    title={anchorPickPending ? 'Click on the canvas, or click again to cancel' : 'Click on the canvas to set this offset'}>
                                     {anchorPickPending ? '⊕ picking…' : '⊕ Pick'}
                                 </button>
                             )}

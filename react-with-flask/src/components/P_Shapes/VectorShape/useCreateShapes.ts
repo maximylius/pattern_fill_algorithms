@@ -4,7 +4,7 @@ import { nextShapeLabel, toDefaultLabel } from '../../../utils/shapeLabels';
 import { useEditorStore } from '../../../stores/editorStore';
 import type {
     Point, ShapeId, ShapeOriginData, ShapeObjItem, ShapesDict, SvgShape, SvgPolygon, OriginType,
-    ShapeStyleOverride,
+    ShapeStyleOverride, ShapeGrouping, GroupColorRule,
 } from '../../../types';
 
 // Module-level counter, not per-call -- `Date.now()` alone collides whenever more than one
@@ -90,10 +90,10 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
             // Phase 1: All DOM mutations and side effects BEFORE setShapes.
             // React StrictMode double-invokes state setter callbacks in development,
             // so createSvgShape/addHoverListeners must NOT run inside setShapes.
-            type PreparedShape = { finalInstance: SvgShape; shapeClass: string; id: ShapeId; label: string; origin?: ShapeOriginData; skeleton?: { path: Point[]; timestamps: number[] }; styleOverride?: ShapeStyleOverride; isBackground?: boolean };
+            type PreparedShape = { finalInstance: SvgShape; shapeClass: string; id: ShapeId; label: string; origin?: ShapeOriginData; skeleton?: { path: Point[]; timestamps: number[] }; styleOverride?: ShapeStyleOverride; isBackground?: boolean; grouping?: ShapeGrouping; groupColorRule?: GroupColorRule; resolvedColors?: Record<string, string>; positionOffset?: { x: number; y: number } };
             const preparedShapes: PreparedShape[] = [];
             const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-            for (const { shapeInstance, shapeClass, id, label, labelBase, origin, skeleton, styleOverride, isBackground } of shapeObjArr) {
+            for (const { shapeInstance, shapeClass, id, label, labelBase, origin, skeleton, styleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset } of shapeObjArr) {
                 if (!shapeInstance) continue;
                 let finalInstance: SvgShape;
                 if (typeof (shapeInstance as SvgPolygon).draw === 'function') {
@@ -128,18 +128,36 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
                 // set the same key.
                 const bucket = styleDefaultBucket(shapeClass);
                 const classDefault = bucket ? defaultStyleByClassRef.current[bucket] : undefined;
+                // ROADMAP ("the color fill tool shall be reused... any drawing tool and shape
+                // insertion shall receive the color fill while that toggle is on"): same
+                // "fills in only where the caller/class-default didn't already set a value"
+                // priority as the class default above, but keyed off `colorFillStickyMode`
+                // instead of shape class, and applies across EVERY shape class (not bucketed).
+                // Only the STATIC (plain hex / 'transparent') half of `colorFillConfig` can be
+                // applied synchronously here -- a Dynamic (channel-bound) Fill/Border needs an
+                // async resolve (`useColorFillApply.ts`'s existing `applyColorFill`) against a
+                // shape that's already committed to `shapes` state, which this creation choke
+                // point runs before; skipped here rather than guessed at (a real, separate gap,
+                // not silently faked).
+                const colorFillSticky = useEditorStore.getState().colorFillStickyMode
+                    ? useEditorStore.getState().colorFillConfig : undefined;
+                const colorFillStyleOverride: ShapeStyleOverride | undefined = colorFillSticky ? {
+                    ...(typeof colorFillSticky.color === 'string' ? { color: colorFillSticky.color } : {}),
+                    ...(typeof colorFillSticky.edgecolor === 'string' ? { edgecolor: colorFillSticky.edgecolor } : {}),
+                } : undefined;
                 const effectiveStyleOverride: ShapeStyleOverride | undefined =
-                    (classDefault && Object.keys(classDefault).length > 0) || styleOverride
-                        ? { ...classDefault, ...styleOverride }
+                    (classDefault && Object.keys(classDefault).length > 0) ||
+                    (colorFillStyleOverride && Object.keys(colorFillStyleOverride).length > 0) || styleOverride
+                        ? { ...classDefault, ...colorFillStyleOverride, ...styleOverride }
                         : undefined;
                 if (effectiveStyleOverride) applyShapeStyleOverride(finalInstance.node as SVGElement, effectiveStyleOverride);
-                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton, styleOverride: effectiveStyleOverride, isBackground });
+                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton, styleOverride: effectiveStyleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset });
             }
             sendSvgToBackend(preparedShapes.map(({ finalInstance, shapeClass, id, label }) => ({ shapeInstance: finalInstance, shapeClass, id, label })));
             // Phase 2: Pure state update — no DOM mutations or side effects.
             setShapes(prev => {
                 const updatedShapes = { ...prev };
-                for (const { finalInstance, shapeClass, id, label, origin, skeleton, styleOverride, isBackground } of preparedShapes) {
+                for (const { finalInstance, shapeClass, id, label, origin, skeleton, styleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset } of preparedShapes) {
                     updatedShapes[id] = {
                         id,
                         shapeClass,
@@ -150,6 +168,10 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
                         ...(skeleton ? { skeleton } : {}),
                         ...(styleOverride ? { styleOverride } : {}),
                         ...(isBackground ? { isBackground } : {}),
+                        ...(grouping ? { grouping } : {}),
+                        ...(groupColorRule ? { groupColorRule } : {}),
+                        ...(resolvedColors ? { resolvedColors } : {}),
+                        ...(positionOffset ? { positionOffset } : {}),
                         // ROADMAP: shape creation-date tracking -- this is the one real choke
                         // point every new shape passes through (dumb, smart, chain), so it's set
                         // here rather than scattered across each drawing tool's own commit path.
@@ -163,8 +185,8 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
                 // Push preparedShapes (real generated ids + finalized instances), not the raw
                 // input shapeObjArr — new shapes are created with id: '' and only get their
                 // real id assigned above, so pushing the input verbatim breaks undo/redo lookup.
-                const finalizedShapeObjArr: ShapeObjItem[] = preparedShapes.map(({ finalInstance, shapeClass, id, label, origin, skeleton, isBackground }) => ({
-                    shapeInstance: finalInstance, shapeClass, id, label, origin, skeleton, isBackground,
+                const finalizedShapeObjArr: ShapeObjItem[] = preparedShapes.map(({ finalInstance, shapeClass, id, label, origin, skeleton, isBackground, grouping, groupColorRule, resolvedColors, positionOffset }) => ({
+                    shapeInstance: finalInstance, shapeClass, id, label, origin, skeleton, isBackground, grouping, groupColorRule, resolvedColors, positionOffset,
                 }));
                 useEditorStore.getState().pushUndoableAction({
                     label: 'CREATE_SHAPES',

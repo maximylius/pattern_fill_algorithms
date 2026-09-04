@@ -11,6 +11,17 @@ interface Props {
   isImageMode: boolean;
   onSelectLayer: (id: string) => void;
   onMoveLayer: (id: string, svgX: number, svgY: number) => void;
+  /** ROADMAP: "dragging a bbox handle creates many individual undo actions -- collapse to one
+   *  per whole drag." `onMoveLayer`/`onResizeLayer`/`onRotateLayer`/`onSkewLayer` above stay the
+   *  LIVE per-mousemove-tick updates (no undo entry); each of these Commit variants fires exactly
+   *  ONCE at drag end with the true pre-drag prev props (captured at mousedown) and the final
+   *  values, so exactly one undo entry represents the whole drag. Optional so a caller not
+   *  wired up yet degrades to "no undo entry at all for this drag" rather than a crash — still
+   *  strictly better than "many entries," never worse. */
+  onMoveLayerCommit?: (id: string, prevX: number, prevY: number, nextX: number, nextY: number) => void;
+  onResizeLayerCommit?: (id: string, prev: { x: number; y: number; w: number; h: number }, next: { x: number; y: number; w: number; h: number }) => void;
+  onRotateLayerCommit?: (id: string, prevRotation: number, nextRotation: number) => void;
+  onSkewLayerCommit?: (id: string, prevSkewX: number, nextSkewX: number) => void;
   /** Corner-drag resize — called continuously during the drag with the new bbox. */
   onResizeLayer?: (id: string, svgX: number, svgY: number, svgW: number, svgH: number) => void;
   /** Rotate-handle drag — called continuously during the drag with the new rotation (degrees). */
@@ -34,7 +45,7 @@ function rotatePoint(px: number, py: number, cx: number, cy: number, deg: number
 
 export default function SvgImageLayers({
   svgRef, layers, selectedId, isImageMode, onSelectLayer, onMoveLayer, onResizeLayer, onRotateLayer,
-  onSkewLayer,
+  onSkewLayer, onMoveLayerCommit, onResizeLayerCommit, onRotateLayerCommit, onSkewLayerCommit,
 }: Props) {
   // ROADMAP: Detail Map painted directly on the main canvas -- image drag/resize/rotate/skew
   // handles must go inert while actively painting, or a stray drag mid-stroke would move/resize
@@ -77,6 +88,8 @@ export default function SvgImageLayers({
       y: corner.includes('n') ? layer.svgY + layer.svgH : layer.svgY,
     };
     const fixedWorld = rotatePoint(oppositeLocal.x, oppositeLocal.y, cx, cy, rotation);
+    const prevRect = { x: layer.svgX, y: layer.svgY, w: layer.svgW, h: layer.svgH };
+    let lastRect = prevRect;
     resizeRef.current = { id: layer.id, corner, rotation, fixedWorld };
 
     const onMove = (ev: MouseEvent) => {
@@ -93,12 +106,14 @@ export default function SvgImageLayers({
       const x1 = Math.max(localDrag.x, r.fixedWorld.x);
       const y0 = Math.min(localDrag.y, r.fixedWorld.y);
       const y1 = Math.max(localDrag.y, r.fixedWorld.y);
-      onResizeLayer(r.id, x0, y0, Math.max(x1 - x0, 1), Math.max(y1 - y0, 1));
+      lastRect = { x: x0, y: y0, w: Math.max(x1 - x0, 1), h: Math.max(y1 - y0, 1) };
+      onResizeLayer(r.id, lastRect.x, lastRect.y, lastRect.w, lastRect.h);
     };
     const onUp = () => {
       resizeRef.current = null;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (lastRect !== prevRect) onResizeLayerCommit?.(layer.id, prevRect, lastRect);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -110,19 +125,23 @@ export default function SvgImageLayers({
     const cx = layer.svgX + layer.svgW / 2, cy = layer.svgY + layer.svgH / 2;
     const startPt = toSvgPt(e.clientX, e.clientY);
     const startAngle = Math.atan2(startPt.y - cy, startPt.x - cx) * 180 / Math.PI;
-    rotateRef.current = { id: layer.id, cx, cy, startAngle, startRotation: layer.rotation ?? 0 };
+    const prevRotation = layer.rotation ?? 0;
+    let lastRotation = prevRotation;
+    rotateRef.current = { id: layer.id, cx, cy, startAngle, startRotation: prevRotation };
 
     const onMove = (ev: MouseEvent) => {
       const r = rotateRef.current;
       if (!r || !onRotateLayer) return;
       const pt = toSvgPt(ev.clientX, ev.clientY);
       const angle = Math.atan2(pt.y - r.cy, pt.x - r.cx) * 180 / Math.PI;
-      onRotateLayer(r.id, r.startRotation + (angle - r.startAngle));
+      lastRotation = r.startRotation + (angle - r.startAngle);
+      onRotateLayer(r.id, lastRotation);
     };
     const onUp = () => {
       rotateRef.current = null;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (lastRotation !== prevRotation) onRotateLayerCommit?.(layer.id, prevRotation, lastRotation);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -132,6 +151,8 @@ export default function SvgImageLayers({
     if (!onSkewLayer) return;
     e.preventDefault(); e.stopPropagation();
     const cx = layer.svgX + layer.svgW / 2, cy = layer.svgY + layer.svgH / 2;
+    const prevSkewX = layer.skewX ?? 0;
+    let lastSkewX = prevSkewX;
     skewRef.current = { id: layer.id, cx, cy };
 
     const onMove = (ev: MouseEvent) => {
@@ -147,12 +168,14 @@ export default function SvgImageLayers({
       // so the angle is measured from that "straight down" direction (atan2(dx, dy), not the more
       // usual atan2(dy, dx)) -- dx=0 (cursor directly below the pivot) is skewDeg=0.
       const skewDeg = Math.max(-80, Math.min(80, (Math.atan2(pt.x - s.cx, pt.y - s.cy) * 180) / Math.PI));
+      lastSkewX = skewDeg;
       onSkewLayer(s.id, skewDeg);
     };
     const onUp = () => {
       skewRef.current = null;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (lastSkewX !== prevSkewX) onSkewLayerCommit?.(layer.id, prevSkewX, lastSkewX);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -166,22 +189,23 @@ export default function SvgImageLayers({
     pt.x = e.clientX; pt.y = e.clientY;
     const svgPt = pt.matrixTransform(svgRef.getScreenCTM()!.inverse());
     dragRef.current = { id: layer.id, startX: svgPt.x, startY: svgPt.y, origX: layer.svgX, origY: layer.svgY };
+    const prevX = layer.svgX, prevY = layer.svgY;
+    let lastX = prevX, lastY = prevY;
 
     const onMove = (ev: MouseEvent) => {
       if (!dragRef.current) return;
       const mp = svgRef.createSVGPoint();
       mp.x = ev.clientX; mp.y = ev.clientY;
       const sp = mp.matrixTransform(svgRef.getScreenCTM()!.inverse());
-      onMoveLayer(
-        dragRef.current.id,
-        dragRef.current.origX + (sp.x - dragRef.current.startX),
-        dragRef.current.origY + (sp.y - dragRef.current.startY),
-      );
+      lastX = dragRef.current.origX + (sp.x - dragRef.current.startX);
+      lastY = dragRef.current.origY + (sp.y - dragRef.current.startY);
+      onMoveLayer(dragRef.current.id, lastX, lastY);
     };
     const onUp = () => {
       dragRef.current = null;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (lastX !== prevX || lastY !== prevY) onMoveLayerCommit?.(layer.id, prevX, prevY, lastX, lastY);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);

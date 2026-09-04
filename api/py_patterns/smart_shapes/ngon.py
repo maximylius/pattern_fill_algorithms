@@ -14,6 +14,14 @@ from shapely.affinity import rotate
 from shapely.ops import unary_union
 import numpy as np
 
+# ROADMAP (ngon cut-line UI mismatch): first-draft side channel carrying the pre-cut polygon's
+# real bbox + cut pivot out of `create_ngon` to `SmartShape.build()`/api.py's generate route,
+# without disturbing `apply_geom_transforms`'s existing Polygon/GroupedGeom-only return contract.
+# Module-level rather than a return value on purpose -- see the call site's comment. Not
+# concurrency-safe against overlapping requests; acceptable for a single-worker dev Flask process,
+# flagged here if this ever needs to survive multi-worker/threaded serving.
+_last_cut_meta: dict = {}
+
 @apply_on_params(resolveRandomizer)
 @apply_geom_transforms
 # @validate_input
@@ -54,6 +62,13 @@ def create_ngon(
     ring_wiggle = ring_wiggle if isinstance(ring_wiggle, dict) else {}
     cut_wiggle = cut_wiggle if isinstance(cut_wiggle, dict) else {}
     center = (anchor_x * scale, anchor_y * scale)
+    # ROADMAP (ngon cut-line UI mismatch, "recommended path (a)"): SmartShapeForm.tsx's cut-handle
+    # overlay used to assume the cut axis spans a symmetric [-rTrue, rTrue] range around center, but
+    # the real cut math below (`h_top = miny + cuts_list[i] * (maxy - miny)`) uses the pre-cut
+    # polygon's OWN, possibly-asymmetric bbox. Stashed here (module-level, first-draft side channel
+    # -- see smart_shape.py's build() and api.py's generate route for how this reaches the response)
+    # so the frontend can replicate the exact same asymmetric formula instead of guessing a circle.
+    _last_cut_meta.clear()
     levels = sorted(np.atleast_1d(rings).flatten().tolist(), reverse=True)
     # ROADMAP: outer ring is included by default; only suppressed when the caller explicitly
     # includes 1.0 in `rings` (an explicit check here, not the old accidental parity-drift from
@@ -280,6 +295,7 @@ def create_ngon(
         
         minx, miny, maxx, maxy = poly.bounds
         diag = math.sqrt((maxx-minx)**2 + (maxy-miny)**2) * 2
+        _last_cut_meta.update(bbox=(minx, miny, maxx, maxy), center=center)
         
         if cuts_list[0] < 1.0: cuts_list.insert(0, 1.0)
         if cuts_list[-1] > 0.0: cuts_list.append(0.0)

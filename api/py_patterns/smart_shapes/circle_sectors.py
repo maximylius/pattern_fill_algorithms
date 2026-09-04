@@ -3,7 +3,7 @@ from math import pi, sin, cos, ceil
 from ..models.randomizer import Randomizer, resolveRandomizer
 from ..geom_helpers.curve_modifications import make_artistic_curve_param_variants, make_artistic_curve
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
-from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts
+from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts, GroupedGeom, assemble_grouped
 import numpy as np
 
 import shapely
@@ -40,6 +40,7 @@ def create_circle_sectors(
     meld: Annotated[bool, "Whether to merge geometries"] = True,
     seed: Annotated[int, "Set seed to always realize the same geometry"] = None,
     plot: Annotated[bool, "Show preview plot"] = False,
+    return_groups: Annotated[bool, "Deprecated / no-op: grouping is now always computed and returned regardless of this flag (see assemble_grouped in smart_shape_helpers.py). Kept only so old callers passing it explicitly don't hit a TypeError."] = False,
 ) -> "Polygon | MultiPolygon":
     if isinstance(seed, (float,int)):
         np.random.seed(int(seed))
@@ -179,6 +180,7 @@ def create_circle_sectors(
 
     # 4. Final Clipping (The "Ring-Shredder" logic with Seamless Wiggle)
     total_result = []
+    group_keys = []  # parallel to total_result: (ring_idx, element_idx)
     boundary_angles = np.linspace(0, 2 * pi, n_segements)
     sin_b, cos_b = np.sin(boundary_angles), np.cos(boundary_angles)
 
@@ -228,20 +230,30 @@ def create_circle_sectors(
     # Outer boundary (s = 1.0, index 0 remains un-deformed)
     outer_boundary = _ring_poly(0)
 
-    for seg in geoms:
+    for element_idx, seg in enumerate(geoms):
         seg_clipped = shapely.intersection(seg, outer_boundary) if clip else seg
         for i in range(len(pts) - 1):
             if i % 2 == 0: # Solid rings processing
+                ring_idx = i // 2
                 ring = _ring_poly(i)
                 if pts[i + 1] > 0:
                     ring = ring.difference(_ring_poly(i + 1))
 
                 final_part = shapely.intersection(seg_clipped, ring)
                 if not final_part.is_empty:
-                    total_result.append(final_part)
+                    if hasattr(final_part, 'geoms'):
+                        for sub in final_part.geoms:
+                            if not sub.is_empty:
+                                total_result.append(sub)
+                                group_keys.append((ring_idx, element_idx))
+                    else:
+                        total_result.append(final_part)
+                        group_keys.append((ring_idx, element_idx))
 
-    # 5. Output
-    res = unary_union(total_result) if meld else MultiPolygon([g for g in total_result if not g.is_empty])
-    if plot: 
-        GeoSeries([res]).plot(cmap='viridis', alpha=.5)
+    # 5. Output -- grouping is always computed; `meld` only controls whether touching/overlapping
+    # parts get fused (see assemble_grouped's docstring).
+    kept = [(g, k) for g, k in zip(total_result, group_keys) if not g.is_empty]
+    res = assemble_grouped([g for g, _ in kept], ['ring', 'element'], [k for _, k in kept], meld)
+    if plot:
+        GeoSeries([res if not isinstance(res, GroupedGeom) else res.geom]).plot(cmap='viridis', alpha=.5)
     return res

@@ -19,12 +19,25 @@ interface JoystickSliderProps {
      *  stacked label-above/value-below -- opt-in so the one other caller (ShapePropsPanel's
      *  "Edit Line" section) keeps its existing stacked layout untouched. */
     inline?: boolean;
+    /** ROADMAP: "joystick sliders with the alternative option to input the number directly" --
+     *  opt-in (inline layout only) so the existing read-only value label stays unchanged for
+     *  callers that don't need this. Renders the value as a real number input instead of a plain
+     *  span; typing a value calls both `onChange` and `onCommit` (a direct edit is a complete,
+     *  committable action, same as releasing the joystick back to center). */
+    editable?: boolean;
+    /** Units/sec at full joystick deflection, ADDITIVE (`value + t*rate*dt`) instead of the
+     *  default multiplicative `value *= 2^(t*maxDoublingsPerSec*dt)` scaling. Required for any
+     *  value that can legitimately be 0 or negative (e.g. letter-spacing) -- multiplicative
+     *  scaling can never move a value away from exactly 0 (`0 * factor` stays 0 forever), so it
+     *  only makes sense for a strictly-positive magnitude like font size. */
+    additiveRatePerSec?: number;
 }
 
 const JOYSTICK_RANGE = 50;
 
 export const JoystickSlider = memo(function JoystickSlider({
     value, onChange, onCommit, min, max, maxDoublingsPerSec = 2, label, unit = '', inline = false,
+    editable = false, additiveRatePerSec,
 }: JoystickSliderProps) {
     const [joystickValue, setJoystickValue] = useState(0);
     const joystickValueRef = useRef(0);
@@ -47,13 +60,15 @@ export const JoystickSlider = memo(function JoystickSlider({
             const dt = (time - lastTimeRef.current) / 1000;
             const t = joystickValueRef.current / JOYSTICK_RANGE; // -1..1
             if (t !== 0) {
-                const factor = Math.pow(2, t * maxDoublingsPerSec * dt);
-                onChange(Math.max(min, Math.min(max, valueRef.current * factor)));
+                const next = additiveRatePerSec != null
+                    ? valueRef.current + t * additiveRatePerSec * dt
+                    : valueRef.current * Math.pow(2, t * maxDoublingsPerSec * dt);
+                onChange(Math.max(min, Math.min(max, next)));
             }
         }
         lastTimeRef.current = time;
         rafRef.current = requestAnimationFrame(tickRef.current);
-    }, [onChange, min, max, maxDoublingsPerSec]);
+    }, [onChange, min, max, maxDoublingsPerSec, additiveRatePerSec]);
 
     useEffect(() => { tickRef.current = tick; }, [tick]);
     useEffect(() => stopLoop, [stopLoop]);
@@ -110,7 +125,19 @@ export const JoystickSlider = memo(function JoystickSlider({
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 {label && <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0, flexShrink: 0 }}>{label}</label>}
                 <div style={{ flex: 1 }}>{track}</div>
-                <span style={{ fontSize: '0.72rem', flexShrink: 0, minWidth: '2.6rem', textAlign: 'right' }}>{value.toFixed(value < 10 ? 2 : 0)}{unit}</span>
+                {editable ? (
+                    <input
+                        type="number"
+                        value={value}
+                        onChange={e => {
+                            const n = parseFloat(e.target.value);
+                            if (!isNaN(n)) { onChange(Math.max(min, Math.min(max, n))); onCommit?.(); }
+                        }}
+                        style={{ fontSize: '0.72rem', flexShrink: 0, width: '3.6rem', padding: '0 2px' }}
+                    />
+                ) : (
+                    <span style={{ fontSize: '0.72rem', flexShrink: 0, minWidth: '2.6rem', textAlign: 'right' }}>{value.toFixed(value < 10 ? 2 : 0)}{unit}</span>
+                )}
             </div>
         );
     }

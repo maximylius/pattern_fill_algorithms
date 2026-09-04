@@ -14,7 +14,7 @@ from ..param_preparation import validate_input, apply_on_params, cycle_list, str
 from typing import Annotated, List, Tuple, Union, Literal
 from annotated_types import Gt, Ge, Interval, Len
 import shapely
-from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts
+from .smart_shape_helpers import apply_geom_transforms, apply_linear_cuts, GroupedGeom, assemble_grouped
 
 @apply_on_params(resolveRandomizer)
 @apply_geom_transforms
@@ -39,6 +39,7 @@ def create_circle_rays(
     meld: Annotated[bool, "Merge all rays into a single unioned shape instead of a MultiPolygon"] = True,
     seed: Annotated[int, "Random seed for wiggle/regularity randomization"] = None,
     plot: Annotated[bool, "Show a debug matplotlib plot of the result"] = False,
+    return_groups: Annotated[bool, "Deprecated / no-op: grouping is now always computed and returned regardless of this flag (see assemble_grouped in smart_shape_helpers.py). Kept only so old callers passing it explicitly don't hit a TypeError."] = False,
 ) -> "Polygon | MultiPolygon":
     if isinstance(seed, (float, int)):
         np.random.seed(int(seed))
@@ -250,13 +251,30 @@ def create_circle_rays(
         
     # Broadcast intersection of all rays against all rings down at the C++ GEOS layer
     grid_intersections = shapely.intersection(rays_arr[:, np.newaxis], np.array(rings_list, dtype=object))
-    
-    # Flatten the grid result array and strip empty geometries instantly
-    final_parts = grid_intersections.ravel()
-    final_parts = final_parts[~shapely.is_empty(final_parts)].tolist()
-    
-    # 8. Output
-    res = unary_union(final_parts) if meld else MultiPolygon([p for p in final_parts if not p.is_empty])
+
+    # Flatten the grid result array (row-major: ray/element_idx varies slowest, ring_idx
+    # fastest -- matches grid_intersections' (n_rays, n_rings) shape) and build the parallel
+    # (ring_idx, element_idx) key list in the same pass so it never drifts from the geometry list.
+    n_rings = len(rings_list)
+    flat = grid_intersections.ravel()
+    keep_mask = ~shapely.is_empty(flat)
+    final_parts = []
+    group_keys = []
+    for flat_idx in np.nonzero(keep_mask)[0]:
+        element_idx, ring_idx = divmod(int(flat_idx), n_rings)
+        part = flat[flat_idx]
+        if hasattr(part, 'geoms'):
+            for sub in part.geoms:
+                if not sub.is_empty:
+                    final_parts.append(sub)
+                    group_keys.append((ring_idx, element_idx))
+        else:
+            final_parts.append(part)
+            group_keys.append((ring_idx, element_idx))
+
+    # 8. Output -- grouping is always computed; `meld` only controls whether touching/overlapping
+    # parts get fused (see assemble_grouped's docstring).
+    res = assemble_grouped(final_parts, ['ring', 'element'], group_keys, meld)
     if plot:
-        GeoSeries([res]).plot(cmap='viridis', alpha=.5, aspect='equal')
+        GeoSeries([res if not isinstance(res, GroupedGeom) else res.geom]).plot(cmap='viridis', alpha=.5, aspect='equal')
     return res

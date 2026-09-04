@@ -79,8 +79,11 @@ export const REACTIVE_REL_LABELS: Record<string, string> = {
 
 export const SUBTYPE_LABELS = {
     pixel: {
-        unit: 'Unit Values',
-        rgb: 'RGB Values',
+        // Wire values ('unit'/'rgb') kept as-is (persisted projects reference them literally) --
+        // only the UI labels changed to reflect what these subtypes actually compute, see
+        // PIXEL_SUBTYPE_INFO below and `_resolve_pixel_input` (pattern_module.py).
+        unit: 'Brightness',
+        rgb: 'Color Distance',
     },
     index: {
         row_col_index: 'Row & Column Index',
@@ -113,6 +116,44 @@ export const ReactiveLayersContext = createContext<{ imageLayers: LayerOption[];
     imageLayers: [],
     shapeLayers: [],
 });
+
+/** "Pixel Image" relation's two subtypes both resolve to a single scalar in a KNOWN, fixed range
+ *  (`models/pattern_module.py::_resolve_pixel_input`) -- shown as a tooltip next to the subtype
+ *  picker, and used to pre-fill the easing section's lowerbound/upperbound whenever the subtype
+ *  changes (same "reseed dependent fields on a type-changing selector" convention `EasingSection`'s
+ *  own `setEasing` already uses for its extra params).
+ *
+ *  "Brightness" (wire subtype `'unit'`) and "Color Distance" (wire subtype `'rgb'`) are genuinely
+ *  different measurements, not two views of the same number: Brightness is ITU BT.601 perceptual
+ *  luminance (no color input at all -- purely how light/dark the sampled area is); Color Distance
+ *  is a real LAB-space distance between the sampled area's actual color and a target `color`
+ *  (default white), normalized against the fixed black<->white LAB distance so the same real color
+ *  difference always maps to the same number regardless of what else is in the picture -- 0 = the
+ *  sampled color exactly matches the target, 1 = the largest distance this scale recognizes.
+ *  (Earlier design had "RGB Values" bypass the image entirely whenever a debug `color` was set,
+ *  returning that color directly -- removed once the original intent turned out to always have
+ *  been a real distance metric, not a bypass.) */
+export const PIXEL_SUBTYPE_INFO: Record<string, { range: [number, number]; description: string; usesColor: boolean }> = {
+    unit: {
+        range: [0, 1],
+        usesColor: false,
+        description: 'Perceptual grayscale brightness of the sampled area (ITU BT.601 luminance: '
+            + '0.299·R + 0.587·G + 0.114·B, averaged over every covered pixel) -- weighted toward '
+            + 'green to match how the eye perceives brightness. Does not use a target color. '
+            + '0 = black, 1 = white.',
+    },
+    rgb: {
+        range: [0, 1],
+        usesColor: true,
+        description: 'How different the sampled area\'s actual color is from the target Color '
+            + 'below (LAB-space distance, normalized against the black-white distance so the '
+            + 'scale never depends on what else is in the picture). 0 = matches the target color '
+            + 'exactly, 1 = as different as this scale gets. Use the Distance Exponent to reshape '
+            + 'the curve if it saturates near 1 too quickly: greater than 1 dampens it (needs a '
+            + 'bigger real difference before the number climbs), less than 1 sharpens it '
+            + '(reaches near 1 sooner).',
+    },
+};
 
 export function defaultReactiveValue(op: ReactiveOp): ReactiveValue {
     const base = {

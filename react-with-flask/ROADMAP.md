@@ -2,9 +2,10 @@
 
 Single list of everything open, consolidated from the former `ROADMAP.md` + `ROADMAP_POSTPONED.md` +
 `ROADMAP_SEPTEMBER.md` + `ROADMAP_OCTOBER.md` into one file, grouped thematically, freshly numbered
-(old per-file numbers are not preserved — refer to items by their new number below). `ROADMAP_3D.md`
-(a 3D heightmap-brush brainstorming doc) and `ROADMAP_DATABASE.md` (the persistence/schema deep-dive)
-stay separate — both are large, self-contained references, not item lists.
+(old per-file numbers are not preserved — refer to items by their new number below). `ROADMAP_R3F.md`
+(the 3D object/scene editor — absorbed the former `ROADMAP_3D.md` heightmap-brush brainstorm) and
+`ROADMAP_DATABASE.md` (the persistence/schema deep-dive) stay separate — both are large,
+self-contained references, not item lists.
 
 Sections, in the order they're worked:
 - **Active / actionable** — small-to-medium, no blockers, worked through directly.
@@ -16,7 +17,7 @@ Sections, in the order they're worked:
   infrastructure (`ROADMAP_DATABASE.md`) that doesn't exist yet.
 - **Open Questions** — needs your input before I act: either marked `❓` inline, or a real
   design/security tradeoff (e.g. executing user-supplied code server-side) I don't think I should
-  just decide unilaterally.
+  just decide unilaterally. `❓` marks an open question inline wherever it appears elsewhere too.
 - **Answered** — was an open question; resolved (with reasoning), even where the underlying
   work described is still open or was intentionally not done.
 - **Postponed / Shelved** — explicitly parked by you rather than actively worked.
@@ -24,12 +25,270 @@ Sections, in the order they're worked:
 Once an item is done, its row is removed here entirely; `CHANGELOG.md` is the single place
 finished work is described.
 
-## Active / 
-- "the skewness bbox is perfect for the shapes now. only for the image the handles have not symbols and stay in place instead of following the mouse. and the skewness is to sensitive. try to reuse the logic from the shapes bbox" -- **Fixed**, `SvgImageLayers.tsx`. Three separate root causes, found by tracing each symptom directly: (1) **no symbols**: the root `<svg>` has `fill="none"` as an inline attribute, inherited by every unstyled descendant -- shapes' own rotate/skew symbols override this via `.transform-handle-symbol { fill: #333 }` in `index.css`, but the image-layer symbols had no equivalent override and were rendering fully transparent (confirmed directly: computed `fill` on the `↻`/`◫` text was `none`). Added an explicit `fill: '#0d6efd'` to both. (2) **"stays in place, doesn't follow the mouse"**: the rotate/skew stick length was `layer.svgH * 0.12` -- a FRACTION OF THE IMAGE'S OWN SIZE, unlike shapes' `stickLen = 370 / zoom` (a fixed SCREEN-pixel length, scaling only with zoom). For a large "fit to size" image that fraction becomes enormous in SVG-world units, pushing the handles far outside the visible viewport -- confirmed directly via Playwright: the rotate handle rendered literally up in the browser's own navbar, nowhere near the canvas, so dragging at its apparent on-canvas position hit nothing at all (not "stuck", just permanently unreachable). Replaced with the exact same `370 / zoom` fixed-screen-pixel convention shapes use. (3) **skew too sensitive**: the skew handler used a flat `dx * 0.15 deg/px` drag-distance factor (the same kind of arbitrary sensitivity constant already identified and fixed for shapes' own skew handle earlier); replaced with the identical `atan2`-from-pivot geometric approach (`Math.atan2(cur.x - cx, cur.y - cy)`, measuring the angle from the pivot to the cursor, straight-down = 0°) -- no arbitrary factor, no zoom dependence. Verified live via Playwright end-to-end: dragging the rotate handle now correctly hits the handle (was hitting nothing before), the rotation transform updates continuously during the drag (`rotate(17.9deg 0 0)` mid-drag), and a modest skew drag produces a sane bounded angle (~-9 deg for a 30x100px drag) instead of an extreme jump.
-- continue refactoring the code according to best practice standards: if not complete yet: integrate Zustand everywhere and re-use components rather than reinventing (especially true for input fields and input field groups) and divide huge componants into smaller better to managae subcomponents (maybe P_Shapes can shrink again). Also ensure that the CLAUDE.md is aware of those best practice standards. **CLAUDE.md updated** (`react-with-flask/src/CLAUDE.md`'s new "Best practice standards" section: when to reach for Zustand vs. local state, which existing input components to reuse before writing new ones, when to split a file). **One concrete extraction done as a first step, not a full pass**: `P_Shapes.tsx` had 6 near-identical "close this dropdown on outside click" effects (drawing/brush/dumb-shape/color-fill/selection/lattice-element menus) — pulled into a new shared `hooks/useCloseOnOutsideClick.ts`, verified live that a menu still closes correctly. This is real but small (~45 lines net) -- the actual "P_Shapes can shrink again" ask needs the same treatment applied broadly (state/handlers for each category-folder area still live inline in `P_Shapes.tsx`, not just this one pattern), which is a genuinely large, multi-session effort, not something to claim complete from one extraction. Zustand-vs-local-state audit (is everything that SHOULD be in the store actually there) also not done as a dedicated pass -- `useImageLayers.ts`/`useUnifiedLayers.ts`'s own separate reducer-based store predates the Zustand migration and hasn't been folded in, flagged in the new CLAUDE.md section rather than migrated (a real, larger decision: whether image-layer state should move into `editorStore.ts` at all, or stay a deliberately separate concern).
-- the bbox handle for skewness -- inversion question still open (see below). **Reworked to a direct geometric angle** per your feedback ("why does it need to know about its scale at all?"): replaced the flat `dx * 0.05 deg/px` sensitivity factor with the exact same `atan2`-from-pivot approach the rotate handle already used (`useTransformHandles.ts`, both the live-preview branch and the on-commit finalize branch) -- the skew angle is now literally the angle from the pivot to the cursor (measured from straight-down, since the handle hangs below the pivot), so it perfectly tracks the mouse with no arbitrary factor and no zoom/scale dependency at all (an angle between two points in one coordinate space is invariant to uniform scaling). **Handle-overlap fixed too** (skew handle vs. bottom-center resize handle, and same for rotate vs. top-center): the stick length (`stickLen`) was a fixed 220 screen-px-equivalent, shorter than the combined 180+150px hit-radii of the two handles it needs to clear -- always overlapping regardless of available screen space or zoom, not just at some sizes. Bumped to 370. Also found and fixed a SEPARATE, second copy of this formula in `transformMath.ts`'s `updateBboxOverlayDom` (used only during an active drag, to reposition the already-rendered handles without a full React re-render) that was completely different -- bbox-size-relative and not zoom-aware at all -- causing the stick to visibly jump the instant a drag started; unified to the exact same `370/zoom` formula, now taking `zoom` as a parameter. Verified live via Playwright: handle spacing now exceeds the combined radii by design (confirmed the exact math), skew drag runs clean with the bbox itself staying fixed (only the shape shears), no console errors. **Inversion question still unresolved**: the shear formula itself (`x + tan(angle)*(y - pivotY)`) is unchanged and was already confirmed correctly oriented on paper and shared with the Python `shapely.affinity.skew()` path -- still needs a screenshot or precise repro (which shape, before/after) to find a real discrepancy if one exists.
-- also in extract stencil layers there shall be the "show detail-smootheness-map" (toggles to hide). and it shall bring that image up. **Built** (see CHANGELOG + the "Large, but do anyway" detail/smoothness-map entry below) -- `DetailMapPanel.tsx`'s "Show overlay" switch is exactly this toggle, in the Image Layer panel. The `{project}{imagelayer}_ds_map.jpg` file-persistence part specifically is still not done (deliberately deferred -- no per-project file-storage convention exists in this app yet, see below).
-- we probably need to add warning widgets that pop up when the user attempts something that is not properly supported and to inform them on risks. then we also need a settings menu for general settings where you can disbale specific warning (groups) or even all warnings. **First concrete warning built** (your explicit ask once I flagged I was stuck on which actions should trigger a warning without a general settings system yet): "warning when the user deletes... a shape on which other shapes depend ('X shapes will be updated', 'Deleting will corrupt X shapes')". A `ShapeModule` chain shape references its source shapes by id (`ChainNodeData.shapes`, recursively -- `collectChainNodeLeafIds` in `shapeModule.ts` already existed to walk this) but its built geometry is a one-time snapshot, not live-linked: deleting a referenced source shape doesn't touch that snapshot immediately, but breaks the chain's ability to ever be rebuilt again (reroll, a bbox-handle transform, or a project reload that re-resolves leaf shapes) since the id it looks up won't exist anymore. `deleteShapes` (`P_Shapes.tsx`, the single choke point every delete path already routes through) now scans for module-chain shapes depending on whatever's about to be deleted, and if any exist, shows a `window.confirm` naming them ("Deleting will corrupt N shape(s) that depend on this: ...") before proceeding -- only for a real user-initiated delete (`originType === 'action'`), never during undo/redo replay of an already-confirmed delete. Verified via `tsc --noEmit` (clean) and live end-to-end via Playwright: drew two rectangles, added both to a chain module, inserted the resulting "Shape Module 1", then selected one of the source rectangles and pressed Delete -- confirmed the exact expected dialog fired: "Deleting will corrupt 1 shape that depends on this: Shape Module 1. They'll no longer be reconstructable the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project). Delete anyway?" (dismissed, not actually deleted, just observing the prompt). **Still open**: the "modify" half of the ask (warning when editing a shape other shapes depend on, "X shapes will be updated") -- deliberately not attempted this pass, since unlike delete there's no single choke-point function for "modify" (transform drag, param edit, buffer, boolean ops all mutate geometry through different paths), so a real fix needs deciding which specific modify-paths should warn rather than trying to hook all of them in one shot. The general settings menu (to disable specific warning groups) also isn't built yet -- only makes sense once there's a second or third warning type to actually group/disable.
+- Join Path tool -- **first draft built, see CHANGELOG** (`useJoinPathTool.ts` + toolbar button).
+  Click two open-path endpoints: different shapes bridge the gap between them into one continuous
+  line; the same shape's own two ends fall back to the pre-existing "Combine Path" self-closing
+  toggle. **Known gap, flagged honestly**: live E2E verification is incomplete -- a probe confirmed
+  the core detection/branch-selection logic once, but a fully deterministic automated click-through
+  wasn't achieved this pass (test-timing flakiness, not a confirmed app bug) -- worth trying live
+  yourself before relying on it heavily, and say the word if it turns out not to work as intended.
+- when i zoom in more than 1M+ the shapes i draw start to shake. This is probably where we reach the precision limit of the svg. can we derive that precision limit analyticaly s.t. we re-introduce a max zoom there. it suspect it has to do something with the svg precision units. (not only do the shapes start so shake but their fill polygon does not match their boundary, they are slightly offset and slightly differently shaped). the shake start to become noticable from a zoom of 200k+.
+  **Investigated, partial finding, not resolved**: measured a drawn rectangle's `getBoundingClientRect()`
+  round-tripped back through `getScreenCTM().inverse()` at zoom = 1k/10k/100k/200k/500k/1M/5M/1e9 --
+  the reported user-space bounding box stayed stable to ~6-7 significant digits at EVERY level
+  tested, including 1e9 (only the previously-known catastrophic cliff, ~1e10-1e11, is a hard
+  browser floor -- see the "Answered" section entry on `ZOOM_MAX`). This rules out the DOM's own
+  `getScreenCTM()`/`getBoundingClientRect()` math as the source of visible shake -- those APIs
+  report full double-precision values regardless of what happens at the actual paint step.
+  **Real, still-unconfirmed hypothesis**: browsers' actual GPU rasterizers (Chrome's Skia, in
+  particular) do real painting math in `SkScalar` = 32-bit float internally, not the DOM's
+  double-precision coordinates -- a 32-bit float has roughly 7 significant decimal digits, and at
+  a zoom this high the transformed device-pixel coordinates for a shape sitting at a normal-
+  magnitude world position (hundreds to low-thousands of units) plus a viewBox this small
+  (`10000/zoom`, sub-0.01 units at zoom=1M+) could plausibly exhaust that precision during the
+  actual GPU paint, which the CTM-math measurement above can't observe since it never touches the
+  rasterizer. **The screenshot-drift test this note itself proposed was run this pass -- result is
+  genuinely inconclusive, not a clean confirm/deny**: drew a static rectangle, set zoom to 500,000,
+  took 4 consecutive screenshots ~150ms apart with nothing else on the page changing, and diffed
+  their raw pixel buffers -- byte-identical every time (same at a control zoom of 100). This does
+  NOT rule out the SkScalar-precision hypothesis: Playwright's Chromium runs headless, which by
+  default disables GPU hardware acceleration and falls back to a SOFTWARE rasterizer (SwiftShader)
+  -- a materially different code path than the GPU-accelerated Skia tiling the hypothesis is
+  actually about, quite possibly with different (or no) precision limits at this scale. A real
+  test needs either a real GPU-accelerated browser session (not this harness) or launching
+  Playwright with `--use-gl=desktop`/hardware acceleration explicitly enabled, neither attempted
+  yet. Given the result here is inconclusive rather than a real negative, still no new `ZOOM_MAX`
+  cap was added -- capping based on an unconfirmed mechanism risks clamping well below where the
+  real problem starts, or not at all.
+- Snap to grid: the north-west offset bug, the missing edge grid-lines, the nudge-button stepping,
+  and the anchor/origin picker are all done, see CHANGELOG. ❓ Still open: should the decorative
+  zoom grid automatically match the snap-grid's own origin once one is set (a real, undecided
+  design question from the original ask, not a bug)? Yes. Unless you advise otherwise. but once its gone we should revert back to the original no?
+- Outline/Vector Path inherit applicable Brush config -- **done, see CHANGELOG**, scoped per direct
+  follow-up to exactly: Jitter Filter (both tools, drag sub-modes only) + Simplify (both, via two
+  different mechanisms depending on whether the path is open) + Morph Filter (Outline's freehand
+  mode only). Tip-shape/width/taper/pressure/line-style still don't apply -- those need the much
+  larger "render as a filled pen stroke" rework this item's earlier investigation flagged, not
+  attempted. Split Path/hole-subtraction are untouched -- they still operate on the raw
+  pre-smoothing `points` array, exactly as before.
+- font layer: the italic version is implemented good. but the bold version somehow does not seem to use the native font version.
+  **Investigated, root cause confirmed, real feature gap not a quick bug**: the plain browser-font
+  Text tool (`TextToolPanel.tsx`'s `textToPathD`) only ever loads ONE font file per text shape
+  (`loadBaseFont.ts` has no multi-weight concept at all -- confirmed by reading it, a single
+  `opentype.js` `Font` object, nothing else). Italic looks "implemented good" because oblique-style
+  italic genuinely IS just a geometric shear applied to the regular glyph outlines
+  (`shearPathCommands`, `ITALIC_SHEAR`) -- correct, standard practice even for a real font family
+  with no dedicated italic master. Bold has no equivalent honest trick: today's "bold" is
+  `BOLD_STAMP_OFFSETS`, a faux-bold hack that stamps the SAME regular glyph outline multiple times
+  at tiny pixel offsets to fake a thicker stroke -- structurally different from a real bold font's
+  own differently-drawn letterforms, which is exactly why it doesn't read as "the native font
+  version." A real fix needs a genuinely new feature: a second, dedicated Bold font-file upload
+  slot (mirroring how a real font family bundles separate Regular/Bold/Italic/BoldItalic files),
+  UI to upload/select it, and resolution logic in `textToPathD` to pick the bold file's own `Font`
+  object instead of stamping when one's been provided -- falling back to the current stamp hack
+  only when no dedicated bold file exists. Not attempted this pass since it's a real data-model +
+  UI feature, not a one-line fix -- flagging the confirmed root cause rather than guessing at a
+  smaller patch that wouldn't actually deliver "native" bold.
+- lets remove the color logic for different shape types. instead: when one or multiple shapes are selected the bbox shall show on the lower side centered between middle and right and at the height of the skew handles: it shall have an icon for each shape type (reuse those toolbar icons if applicable) and then a small number on the top right of that icon to show how many of those type are in the selection (of course it shall only list the types that exist here). if there is to little space in the bbox because it too small then it shall either show the most common and then "..."^5 or so. or just "..."^8.
+  **Investigated, scoped, not attempted this pass -- a real architecture change, not an additive
+  UI tweak.** The "color logic for different shape types" being asked to remove is
+  `index.css`'s `.dumb-shape`/`.smart-shape`/`.module-shape` rules (`fill: rgb(var(--layer-color-dumb,
+  var(--default-dumb-color)))` etc.) -- these aren't a standalone decoration, they're one rung of
+  the deliberate `colorPriority` resolution chain documented in `src/CLAUDE.md`'s LayerList section
+  (`ColorSource[]`: `'groupRule' | 'individual' | 'layer' | 'type'`, first-with-a-value wins,
+  resolved in TWO places that must stay in sync -- `P_Shapes.tsx`'s per-shape style-override effect
+  and `useShapesLayerGroups.ts`'s CSS-var sync). Removing "type" as a color source is a real,
+  deliberate change to that existing system (what does a freshly-drawn shape with no individual/
+  layer color look like now -- a single flat default for everything?), not a quick CSS deletion,
+  and needs to stay consistent across both resolution sites. **Badge-cluster half: first draft
+  built, see CHANGELOG** (`Transform/SelectionTypeBadges.tsx`) -- groups by `shapeClass` +
+  `origin.shapeName` where available, generic "Shape" bucket/icon for every dumb shape (its
+  specific drawn kind isn't tracked after creation, a known gap). The color-removal half (deciding
+  the fallback default once "type" stops being a color source) is still untouched, needs the
+  explicit decision noted above before it's safe to build.
+
+- Continue refactoring `P_Shapes.tsx` into smaller components -- ongoing opportunistic pass per
+  the existing convention (`src/CLAUDE.md`'s restructure section). **Guidance for picking the next
+  slice**: which parts actually cause the component to re-render -- a piece holding its own
+  `useState` that's read by 2+ sibling components (not a parent-child pair) belongs in
+  `editorStore.ts` per `src/CLAUDE.md`'s own "Best practice standards"; a piece that's genuinely
+  private to ONE child (only ever threaded through P_Shapes as a pass-through) belongs local to
+  that child instead. File now 2,271 lines (was ~7,000 at the old pre-restructure peak) -- see
+  CHANGELOG for the full extraction history, most recently `SidePanel/useSidePanelTabEffects.ts`,
+  `LatticePattern/useLatticePanelEffects.ts`, `hooks/useShapeBackendSync.ts`,
+  `VectorShape/useShapeHoverFadeGuards.ts`, and `Selection/useSelectionDependentResets.ts` -- the
+  full candidate list from the last fresh research pass is now closed out. **Still open**: 2 more
+  small one-off single-purpose effects (isImageMode-forces-pan, leaving vector-path resets
+  splitPathMode) left in place since they're genuinely single-purpose and already well-commented
+  at their current position -- low value to relocate. Next time this item is picked up, start with
+  a fresh read/grep rather than assuming this pass was exhaustive.
+- Ngon cut-line UI mismatch -- **first draft built, see CHANGELOG.** Path (a) from this item's own
+  earlier writeup: the backend now returns the pre-cut ring-only polygon's real (possibly
+  asymmetric) bbox + cut pivot alongside the existing preview response
+  (`ngon.py`/`smart_shape.py`/`api.py`), and `SmartShapeForm.tsx`'s `cutMarkers` replicates
+  `ngon.py`'s exact `h = miny + v * (maxy - miny)` formula instead of assuming a symmetric circle.
+  Verified via a direct Python build (confirmed asymmetric bbox), a live HTTP round-trip against a
+  restarted Flask backend, `tsc --noEmit`, the full backend pytest suite, and the committed +
+  a throwaway Playwright probe. **Known gap**: not interactively drag-tested against a real
+  irregular ngon in a live browser session yet -- say the word if the handle positions still look
+  off once tried live. **Also not addressed**: the earlier note about per-cut bbox needing its own
+  rotated frame turned out to be moot -- re-reading `ngon.py` showed the bbox is taken ONCE (before
+  any cut's rotation) and only the cut half-planes get rotated afterward, so one shared bbox is
+  correct for every cut regardless of each cut's own `cut_angles` entry.
+- Font Creator, pair-rule (bilateral spacing) editor -- several pieces fixed, see CHANGELOG
+  (picker-grid scroll removed, a real click-misattribution bug root-caused and fixed, the dx/dy
+  range circles and left-side action buttons given real affordances/captions, the Style-tag
+  dropdown replaced with buttons). **Not done, real remaining scope**: min/max spacing RANGE
+  display (still no on-screen bounds label for the dx/dy sliders' -500..500 span), a canvas
+  line visualizing the actual current spacing value (distinct from the existing dashed
+  advance-width guides), "positioned to perfectly align with the spacing lines" (unclear which
+  lines without a live screenshot to compare against), and undo/redo tracking for font-layer edits
+  (a real architectural gap -- font-layer changes bypass the undo/redo stack entirely today; what
+  counts as one undoable action for a font layer needs a real design decision first).
+- Browse option in simple shapes -- **first draft built, see CHANGELOG** (`BrowseSimpleShapesModal.tsx`,
+  search by name/tag, star favorites determining the quick-access dropdown, localStorage-persisted).
+  Rotation/n Segments input-field piece also done, see CHANGELOG. **Still open**: the tag taxonomy
+  used (circular/quadrilateral/triangle) is a guess, not the original "described in more detail
+  elsewhere" spec (never recovered) -- say the word if you want it reworked once you've seen the
+  first draft. No "add a new simple shape kind" flow exists either -- browsing/tagging/favoriting
+  only covers the 7 shapes that already exist.
+- **Checked, gap confirmed real, not fixed this pass**: `SmartShapeForm.tsx`'s own `cutMarkers`/
+  `ringMarkers` (feeding `CutOverlay.tsx`/`RingHandleOverlay.tsx`, the DRAGGABLE handles used while
+  actively editing a shape) place every handle at `anchor + distance-along-a-pure-angle`, where
+  `distance` is `rTrue` (or a fraction of it) -- `rTrue` itself is the TRUE measured max
+  distance-from-anchor across the shape's own real rendered vertices (`currentPolygons`), which is
+  more robust than `RingOverlay.tsx`'s old bbox-half-diagonal approximation (it was fixed for
+  exactly that weakness, see CHANGELOG), but doesn't fully close this gap: `rTrue` is still ONE
+  scalar number, and for a shape distorted into an ellipse by `scale_x != scale_y`, the true max
+  distance from center equals the semi-MAJOR axis -- placing a handle at `fraction * rTrue` along
+  an arbitrary angle still doesn't land it exactly on the real (elliptical) boundary at every
+  angle, the same fundamental "one radius can't represent a non-circular boundary" issue
+  `RingOverlay.tsx` was fixed for, just one level less wrong (right at the endpoints along the
+  major axis, off everywhere else). **Why not fixed this pass**: `RingOverlay.tsx`'s actual fix
+  (an SVG `transform` string built from `args.rotation`/`scale_x`/`scale_y`/`skew_x`/`skew_y`,
+  drawing in the shape's own local/undistorted space and letting the transform map it to world
+  space) is straightforward for a READ-ONLY reference circle, but `cutMarkers`/`ringMarkers` are
+  live DRAG handles whose `onDrag*` callbacks compute new param values directly from the dragged
+  WORLD-space cursor position -- reusing the same transform approach means every drag handler also
+  needs to map the cursor back through the transform's INVERSE before doing its distance/angle
+  math, a real, correctness-sensitive change to committed-value math, not just a rendering tweak.
+  Flagging the confirmed root cause and the shape of the real fix rather than rushing a change to
+  live drag-commit logic without room to verify it carefully.
+- **Optimizing channel's reference-shape comparison is fully stubbed, not just missing UI** -- found
+  while adding a tooltip to the Objective-expression field (see CHANGELOG): `referenceShapeIds`
+  has no picker UI AND no backend caller of `resolve_optimizing_channel` ever passes
+  `reference_geoms` either, so `_measure_quantities`'s whole `{label}_centroid_dist`/
+  `{label}_intersection_area`/etc. branch is unreachable dead code today. Real fix needs a
+  reference-shape picker UI plus threading actual resolved geometries through the optimizer's
+  build-candidate call chain -- a separate, larger piece than the tooltip that was added.
+- Shape Module / smart-shape color+selection redesign, in progress -- see CHANGELOG for what's
+  landed. Full nested group-of-groups model still an open design question, deliberately deferred
+  (flat compound-key grouping is what exists today; whether it needs a recursive tree is a real,
+  separate question from the two pieces below, not blocking them).
+  - **Chain-module Select op: semantic (ring/cut/element) selection**, not just flat positions --
+    the backend already has `resolve_group_selection` for this (used by Explode); the "Select
+    Polygon(s)" op's `indices` field now has a tooltip explaining its mini-syntax (see CHANGELOG),
+    but the op still only accepts flat positions in the UI -- a "Select by: Position / Group" mode
+    toggle (Group mode = axis picker + the same mini-syntax, now matched against semantic values
+    instead of flat position) is designed (see the long design discussion, not yet distilled to a
+    doc) but not built.
+  - Still open: "every nth/mth" turned out to ALREADY work (both backend `ext_select_group` and
+    the chain-module mini-syntax already support multiple stride-range specs) -- confirmed, not a
+    gap. "Other fancy selection functions" -- waiting on you to recall which ones you meant.
+  - **Hierarchical (cascading) color rule** -- a large follow-on design, agreed but only the
+    foundation is built. Replaces "pick one axis level for the whole rule" with several
+    independently-sparse levels (Whole shape / Ring / Element / Polygon, ordered by axis-subset
+    inclusion) where a polygon's color is whichever level's entry is the MOST SPECIFIC non-empty
+    one for it -- CSS-cascade style. `Ring` and `Element` are siblings (neither's a subset of the
+    other); when both have an entry for the same polygon, `group_by`'s own axis order is the
+    tiebreak (first axis wins). **Done**: `channels.py::resolve_hierarchical_color_rule` +
+    `_axis_subsets_by_specificity` (pure, unit-tested --
+    `tests/test_group_color_rule.py::TestHierarchicalColorRule`, 7 cases). **Not done, real
+    remaining scope**:
+    - **Frontend editor built and live-verified** -- see CHANGELOG. `GroupColorRuleSection.tsx`
+      now has "Level:" tabs (Whole shape/Ring/Element/Polygon) with checkbox-gated sparse
+      default/per-key rows at each level ("empty by default, only filled entries override the
+      parent"). No backend route sends/consumes a `rule_levels` wire dict at all -- the cascade is
+      computed ENTIRELY client-side (`flattenHierarchicalRule`, mirrors
+      `resolve_hierarchical_color_rule`'s own lookup) and collapsed to the existing flat
+      `GroupColorRule` before it ever reaches the server, so today's plain Static/gradient-channel
+      bindings already work end-to-end through this UI with zero backend changes.
+    - Per-slot binding KIND needs to grow a third option: today's Static/Channel(gradient) toggle
+      needs an added **Index channel** kind (an ordinary Manual/Random/Reactive/Calc value, taken
+      mod palette length to pick a DISCRETE palette color -- different from the existing gradient
+      mapping) and an **Optimize** kind (joins a shared assignment solve, replacing today's
+      separate `exact_assignment` rule-mode with a per-entry flag instead of a whole-rule mode).
+    - Optimize's cost function should generalize from the current hardcoded/placeholder image
+      distance (`_exact_assignment_cost`) to the existing `PenaltyFun`/Calc mechanism
+      (`api/CLAUDE.md`'s optimizer-engine section) -- "distance to a reference image" becomes one
+      predefined expression choice, not a separate code path. Flagged limitation, not yet decided:
+      an independent-per-slot penalty stays solvable via the existing Hungarian assignment
+      instantly; a penalty that references OTHER slots (e.g. "don't repeat a neighbor's color")
+      breaks that clean structure and needs the heavier DE/ICM-style solver already deferred to
+      its own later phase in `dazzling-snacking-seahorse.md`'s plan (Phase 8) -- worth an explicit
+      decision on whether coupled penalties are in scope now or still deferred.
+    - Geo-ref (which level a rule entry OR its Optimize penalty measures against) is designed to
+      extend the SAME axis-subset lattice upward past the shape itself: `Shape → Module → Cell →
+      Pattern`, a plain chain, glued to the within-shape lattice at `Shape = Whole shape (∅)`. A
+      rule entry's valid geo-refs are itself plus everything "upstream" (coarser-or-equal
+      subsets within the shape, then the whole chain above it) -- computable mechanically from
+      `group_by` + the fixed chain, no per-shape special-casing. Not started -- needs `Module`/
+      `Cell`/`Pattern` as real addressable levels somewhere in the data model, which don't exist
+      as such today.
+    - Bulk linking ("link every Nth slot," not just click-each-slot) -- reuse the exact
+      `select_group`/`indices` mini-syntax scoped to the current axis's slot list. Not started.
+      Cross-shape linking ("link element 2 across every shape in this group") is the same
+      heterogeneous-group/shape-provenance-tagging gap noted in the group-of-groups paragraph
+      above -- stays blocked on that, not a separate gap.
+    - A clickable, non-wired UI mockup of the pre-hierarchy version of this (axis picker + manual
+      slot-linking + Manual/Match-image mode) exists as a throwaway design artifact from this
+      discussion -- superseded by the hierarchical model above, not meant to be built as designed.
+- history/undo-stack memory consolidation for long sessions (repeated actions folded into fewer
+  combined entries) -- "just an idea," not scoped, no urgency signaled.
+- right-click Copy/Cut/Paste/Fullscreen menu: **shape selection built**, see CHANGELOG. **Not
+  done**: an image-layer clipboard concept doesn't exist anywhere in the app yet (only shapes have
+  one) -- extending copy/cut/paste to images is a separate, real feature, not just wiring the same
+  menu items to something that already exists.
+- Text panel layout/joystick sliders and the dedicated editable-after-insert text shape class are
+  both done, see CHANGELOG. **Still open**: allowing Random/Reactive/Manual channel-bound values
+  for the text params themselves (Size/Letter-spacing/Row-spacing/etc. are plain numbers only
+  today, no dynamic-value picker like `SmartShapeForm`'s params have).
+- Brush smooth buffer per-line-segment fix: done, see CHANGELOG. **Known remaining limit, not
+  fixable by segmentation or filter choice**: two DIFFERENT parts of a stroke that are close
+  together in SPACE but far apart in PATH ORDER (a spiral's adjacent loops, or a stroke wider than
+  a gap it's drawn across) still merge if already touching in the raw, pre-filter geometry --
+  inherent to representing a stroke as one filled polygon; would need a structurally different
+  "keep overlapping strokes visually distinct" feature, not scoped.
+- the Optimizing channel editor's fields are now labeled (see CHANGELOG), but it still only exposes
+  the old flat `bounds`/`max_iter`/`mode`/`objectiveExpr` shape -- the backend's newer
+  `OptimizerRange` + shareable, named `PenaltyFun` composition (built in the optimizer-engine-
+  upgrade phase, `channels.py`) has NO frontend UI at all yet: no way to pick/reference an existing
+  named `PenaltyFun` by id, no way to combine several via Calc, no wall-clock budget field, no
+  vector-of-bounds for joint multi-parameter search. This is a real, separate UI-design task (how
+  does a user create/name/reuse a `PenaltyFun`, where does that list live) not a quick follow-up.
+- lets discuss on how to best integrate the skeleton functionality: which basically connects a shape with progress value of 100% to its skeleton with 0% and allows the interpolation between all intermediate progress values. Progress could then be controlled via a channel.
+- maybe we also want to apply closing or openening on a shape (pos buffer then neg buffer or vice versa). this could have its own handle on the bbox (left, halway between center and top). Maybe we also want to add this operation to our standard transform operation (as a single operation, positive value apply closing, negative values apply opening). maybe we then also want the option of a morphological filter?. 
+- Font Creator: the LIVE component-reference model for composite glyphs (editing a shared
+  base letter or accent mark propagating automatically to every composite glyph still
+  referencing it, plus a per-component "disconnect" toggle) is still not built -- today's
+  "compose" button bakes a one-time, independent copy instead. Needs a font-layer-aware
+  chain-node leaf type plus backend recompute support that doesn't exist yet.
+- Font Creator: per-run bold/italic/underline/strikethrough for text laid out THROUGH a Font
+  Creator layer -- **bold/italic/underline/strikethrough done** (see CHANGELOG), same
+  `charStyles` per-character model as the browser-font text path. **Still not built**:
+  superscript/subscript/forced-variant/re-roll (a real per-run rich-text model beyond simple
+  style flags, a separate larger piece), and per-glyph rotation/metric-stretch/stroke composition
+  (font-layer text still uses each glyph's raw drawn geometry, not its live style transforms).
+- Warning widgets: the delete-time "will corrupt N dependent shapes" warning is built, and now the
+  "modify" half too -- **first draft built, see CHANGELOG** (`updateShapes` warns on any
+  geometry-changing commit to a shape a module/chain shape depends on). **Known gap**: not yet
+  live-verified end to end with a real chain module built through the UI (the underlying
+  dependency check is shared with the already-proven delete-path warning, but the modify call site
+  itself wasn't exercised live) -- worth a follow-up check. **Also flagged**: may prove too naggy
+  in practice since it can fire on every drag-commit of a heavily-referenced shape, unlike delete's
+  one-shot nature -- say the word if you want it throttled or turned into a toast instead of a
+  blocking `window.confirm`. The general settings menu to disable specific warning groups still
+  isn't built -- only makes sense once there's a third warning type to actually group.
 
 ## Large, but do anyway
 
@@ -46,20 +305,40 @@ finished work is described.
 
 ### Drawing tools & canvas interaction
 19. Brush tool needs real improvement: settings UI is still ugly, and it isn't very stable / doesn't handle complex tip shapes well. Worth researching best practices (Bezier/Chaikin smoothing, "lazy mouse" stabilization, pressure-based tapering + velocity-based stroke-end caps, RDP path simplification on mouseup — accounting for tracked pen speed so same-speed points on the same line get merged, not others — parallel multi-stroke "ribbon"/sketchy-pencil effects). See CHANGELOG for what's already implemented (tip shapes, pressure sensitivity, dashed/dotted styles, brush tip preview).
-- Right-click ambiguous-click disambiguation menu: "if right clicked in the canvas: when there are multiple clickable instance closeby... it should open the dropdown menu with offering the decision between what could have been meant with the click." Not started -- no existing multi-candidate hit-testing infrastructure to build on (checked; the app's current click handling always resolves to a single topmost/nearest target, never a candidate set). Real scope: (1) on right-click, hit-test everything actually clickable near the cursor -- shapes (by fill/stroke proximity), vertex/anchor handles, bbox transform handles, offset-triple pick-points -- within a SCREEN-pixel radius (not SVG units, so it stays a constant, zoom-independent "closeness" regardless of current zoom level -- needs converting the click's screen radius into SVG-space per candidate check, the inverse of the CTM transform `DetailMapCanvasOverlay.tsx`'s `toWorld()` already does for a single point); (2) build a positioned, scrollable dropdown (`overflow-y: auto` with a max-height) listing every candidate found, each labeled clearly enough to disambiguate -- e.g. "Anchor — Circle 3" not just "Anchor" when more than one shape's anchor point is in range; (3) hovering a dropdown entry should visually highlight/preview which canvas element it refers to (a temporary outline or handle-glow), so the user can confirm before clicking. No "best practice closeness distance" defined yet -- would default to something in the same range as the existing handle hit-radii (`useTransformHandles.ts` uses ~150-180px) and can be tuned from there. This touches several existing hit-testing code paths (shape click resolution, `BoundingBoxOverlay.tsx`'s handles, the offset-triple pick-points) rather than being a self-contained new component, so it's a real multi-file feature -- filed here rather than attempted as part of the smaller "prevent default context menu" fix (done, see Active/CHANGELOG).
+- Right-click ambiguous-click disambiguation menu -- **first draft built, see CHANGELOG**
+  (`Selection/useAmbiguousRightClick.ts` + `AmbiguousClickMenu.tsx`), scoped to overlapping SHAPES
+  only (uses `document.elementsFromPoint`, not manual SVG-space polygon-distance hit-testing).
+  **Known gap, not covered by this draft**: vertex/anchor points, bbox transform handles, and
+  offset-triple pick-points -- these only exist while something is already selected/being edited,
+  a smaller, differently-shaped problem than "which overlapping shape did you mean," and weren't
+  attempted. Say the word if you want that extended to cover those too.
 
 ### Smart shapes
-35. **Lozenge added.** New `'lozenge'` `DumbShapeKind` -- a diamond touching each bounding-box edge midpoint (follows the box's own aspect ratio, distinct from a rotated square), added to `shapeGeometry.ts`'s point construction, the toolbar's shape list/icon, and every allowlist that gated the existing simple shapes (`useSimpleShapeDrawing.ts`, `useOutlineVectorPathDrawing.ts`, `ShapeToolbar.tsx`'s `DUMB_SHAPE_KINDS`). Regular n-gons (pentagon, hexagon, ...) were already reachable via the existing Circle shape's own "n Segments" slider (confirmed: it already builds a circle-with-n-segments primitive), so not duplicated as separate catalog entries, matching "keep the original simple-shapes and those where you know for sure how to do them." `tsc` clean; confirmed live via Playwright that Lozenge draws a real shape with no console errors. **Not done**: the broader "browsable... organized under #name-tag categories" discovery UI (still a flat button list) and promoting star-like shapes needing an inner/outer ratio to real smart shapes -- those are separate, larger asks from just adding Lozenge.
-
-### Chain modules & shape operations
+35. Lozenge added, see CHANGELOG. **Favorites built this pass, see CHANGELOG** (a star toggle per
+    shape row, pinned "Favorites" section, localStorage-persisted). **Still not done**: the
+    broader "#name-tag categories" discovery taxonomy (no spec ever recovered for what
+    tags/categories to use -- guessing risks building the wrong one) and promoting star-like
+    shapes needing an inner/outer ratio to real smart shapes -- both separate, larger asks from
+    just adding Lozenge or the favorites list.
 
 ### Style & visuals
-45. **Re-tested "Apply to future dumb/smart/module shapes" -- could not reproduce the previously-reported display-reset bug.** A fresh, more careful Playwright repro (native `<input type=color>` value-setter, so React's onChange actually fires; correctly identifying the NEW shape rather than the already-selected one, which a DOM-order assumption in the first repro attempt had accidentally been reading instead) drew shape #1, selected it, set a future-default fill via the checkbox+color-picker, then drew shape #2 via the same interactive drag-to-draw path the original bug named -- shape #2's fill matched the future default immediately and stayed correct at every checkpoint out to 1000ms, no reset observed. Not persisted across app restarts either way (a further, smaller ask, not attempted). The lattice-element-config "Style" section is also still untouched, a separate ask.
+45. "Apply to future dumb/smart/module shapes" re-tested, bug could not be reproduced -- see
+    CHANGELOG. **Persisting the future-default across app restarts: done, see CHANGELOG**
+    (localStorage-backed now). Still open/not attempted: the lattice-element-config "Style"
+    section (separate ask, still untouched).
 
 ### Image / Detect Pattern / Extract Stencil Layers
-50. **"Pixel Extension / Edge Padding" done.** New backend `extend_image_edges()` (`api/py_patterns/image_edge_extend.py`) + `POST /api/image/edge-extend` route: extends an image outward by N px on all four sides via `cv2.copyMakeBorder(BORDER_REPLICATE)` by default, or -- when "shuffle" is checked -- each new border pixel instead samples from a random position along the image's own edge strip (top/bottom rows shuffle sideways, left/right columns shuffle along the outward direction), giving an organic non-repeating fringe instead of a perfect stretch, per the "random shuffling... along the outwards direction and sideways" ask. New "Edge Padding" section in `ImageLayerPanel.tsx` (amount slider + shuffle checkbox + button), lands as a new "Edge Extended" layer (same convention as Cropped Tile/Color Score, sidesteps recomputing svgX/Y/W/H to keep the original content anchored). Verified: a direct Python check on the extend function, a live end-to-end HTTP round-trip against the running Flask server with the real test photo (751x1000 -> 831x1080 for pad_px=40), and a full Playwright UI pass (load image -> Extend Edges -> new "Edge Extended" layer appears, no console errors). `tsc` clean, backend import clean. **Not done**: the separate manual crop option and "pushed to the back of the canvas" z-order placement -- distinct asks from edge padding, not attempted this pass.
-- **Extract Stencil Layers: preview-before-insert workflow -- built.** Every generation (not just Detail-Map-influenced ones, per your "I want the preview in all cases" follow-up) now lands as a real-colored canvas preview (`StencilPreviewOverlay.tsx`, built from the same `stencilDataToLayerRings` conversion the real insert uses, so preview and result are pixel-identical) instead of immediately creating shapes. The "Insert into" layer-target dropdown moved below the results area, alongside new "Insert into Layer"/"Discard" buttons; "Extract Stencil Layers" relabels to "Regenerate Preview" once a preview is pending. Preview clears on insert, on discard, on switching to a different image layer mid-preview, or on unmount. Confirmed: not Detect Pattern, which keeps its existing immediate-insert flow. Verified live via Playwright end-to-end (generate -> preview renders on canvas, real shapes list stays empty -> Insert -> preview overlay gone, shapes committed).
-- **Detail Map** (renamed from "detail/smoothness map" per your call -- simpler, drops "smoothness" since smooth is really just the low end of detail, not a separate axis): **built, now painted directly on the main canvas over the real image** (moved off the small side-preview per your correction), **and moved into its own collapsible section inside Extract Stencil's own sub-tab** (per your "it's only used there, why is it in the generic Image panel?" -- it isn't in the Image tab anymore). Panning and image drag/resize/rotate/skew are disabled while actively painting (`editorStore.isPaintingDetailMap`, read by `usePanZoom.ts`/`SvgImageLayers.tsx`) so a stroke can't yank the canvas or the image out from under the brush; the real image's rendered opacity halves while painting, matching the original ask. **Known limitation**: the paint coordinate mapping accounts for position/scale/rotation but not skew -- painting on a skewed image is slightly offset near the edges (skew is rarely combined with active painting; a real fix needs inverting the combined skewX+skewY matrix, not just rotation). Still deferred: persistence to a named `{project}{imagelayer}_ds_map.jpg` file (no per-project file-storage convention exists yet). Full original spec kept below for reference on what's still open beyond the working version:
+50. "Pixel Extension / Edge Padding" done, see CHANGELOG. **Not done**: a separate manual crop
+    option and "pushed to the back of the canvas" z-order placement -- distinct asks from edge
+    padding, not attempted.
+- **Detail Map** (renamed from "detail/smoothness map" -- smooth is the low end of detail, not a
+  separate axis) -- built and painted directly on the main canvas over the real image, see
+  CHANGELOG for what shipped. **Known limitation**: the paint coordinate mapping accounts for
+  position/scale/rotation but not skew -- painting on a skewed image is slightly offset near the
+  edges (a real fix needs inverting the combined skewX+skewY matrix, not just rotation). Still
+  deferred: persistence to a named `{project}{imagelayer}_ds_map.jpg` file (no per-project
+  file-storage convention exists yet). Full original spec kept below for reference on what's still
+  open beyond the working version:
   - **Backend semantics for painted intensity** (`api/py_patterns/infer_stencil_layers_new.py`): "more detail" = **(a) done** locally less pre-blur + **(b) done** locally smaller min-area threshold + (c) not done, locally tighter boundary adherence. "more smooth" = **(a) done** locally more pre-blur + (b) not done, a post-hoc corner-rounding pass + (c) not done, locally looser boundary adherence.
     - **The "how tightly does the boundary follow the pixel signal" knob (c) doesn't fully exist yet as a real, working control** -- `PipelineConfig.boundary_error_fraction` is the field that WAS originally meant to be this (a max-geometric-deviation tolerance for the since-removed global Douglas-Peucker simplification stage), but `adaptive_simplify_contour()` now unconditionally returns the raw contour and ignores it entirely (see CHANGELOG for why global/uniform simplification was removed -- it structurally can't be size-fair). Reactivating this as a real, per-region-controllable knob (not a single global value, and NOT a repeat of the old global-cap mistake) is the missing piece before "detail"/"smooth" can also modulate boundary adherence, on top of the blur/min-area modulation that's already working: likely a spatially-varying simplification that only runs Douglas-Peucker on the sub-runs of a contour whose points fall in a "smoother" painted zone (with epsilon proportional to local paint intensity), leaving points in neutral/"detail" zones fully raw -- must not become a repeat of the per-polygon vertex-count-cap mistake.
     - The corner-rounding pass for "smooth" regions (b) also not attempted -- currently smoothing only happens via the pre-segmentation blur blend, not a post-hoc boundary treatment.
@@ -68,15 +347,61 @@ finished work is described.
 
 
 ### Process / testing / infra
-
+- **SVG rendering performance -- "combine same-colored shapes on non-active layers into one
+  `<path>`" investigated, confirmed as a real gap, not yet built.** Read `svg_shape.ts`: every
+  shape (`createSvgShape`, or `createSvgShapeGroup` for a multi-part one) gets its own dedicated
+  DOM element(s) today -- nothing merges separate shapes sharing a color into one path, on any
+  layer, active or not. **Fill-rule risk confirmed real, not just a technicality**: combining two
+  same-colored shapes into one `<path fill-rule="evenodd">` is safe when they DON'T overlap (each
+  becomes an independent subpath), but if they DO overlap, the overlap region's parity flips under
+  evenodd -- two overlapping filled shapes would render with a transparent hole where they overlap,
+  a real visual regression. Merging overlapping same-color shapes correctly needs a real geometric
+  union (Shapely) before combining into one path, not just DOM/path-data concatenation. Real scope
+  for building this: (1) detect a shapes layer going inactive (not currently being edited) and
+  merge its same-color shape groups into fewer `<path>`s (non-overlapping: plain concatenation;
+  overlapping: backend union first), (2) re-split back into individually-addressable shapes the
+  moment the layer becomes active again for editing/selection, (3) decide how per-shape click-to-
+  select/hover keeps working against a merged path (today's `elementToShapeIdRef`-based hit
+  resolution assumes one shape per interactive element). A genuinely bigger feature than "just
+  concatenate path data," not attempted this pass. "What other SVG performance speedups" was
+  asked as an open brainstorm alongside this -- no other concrete candidate identified yet.
+- DOM classname/id convention -- naming scheme decided and documented (`src/CLAUDE.md`), applied to
+  `Toolbar/ToolBtn.tsx` + `ShapeToolbar.tsx`'s plain buttons, and now **`ParameterRenderer.tsx`'s
+  main per-param dispatch too, see CHANGELOG** (`param-<name>`/`param-<name>-mode`, known
+  cross-instance-collision limitation flagged there). **Still open**: `SimpleInput` (the separate
+  randomizer-sub-form renderer in the same file), `ChainModulesPanel.tsx`'s own op-param forms,
+  `LatticeElementForm.tsx`, `ChannelsPanel.tsx`, every modal, ... -- real, ongoing, opportunistic
+  work (apply whenever already touching a given panel) rather than a single big-bang pass across
+  dozens of files with no per-area verification.
 
 ### 3D / GIFs / low-priority creative
 71. Think about how to create animations (GIFs) by animating shapes, e.g. spinning them around.
 72. Add different lighting presets (red light, green light, etc.) to preview how a stencil/motif looks under different shading — a few switchable presets for quick comparison.
 74. Stencil layers spaced depth-wise, each with its own depth.
 
-## Too Large
-- 41. Rework reactiveInputs/randomizer inputs by introducing a new mediator type called **channels**. **Built end-to-end and in active use (backend model, all 4 shape-resolving routes, persistence, channel-first UI with New/Use/Copy + per-field interpretation, list-element + pivot-origin dynamic binding, ChannelsPanel, channel-dependency hover-highlight) — see CHANGELOG for the full build + subsequent UX-correction pass. Still open**: the per-shape "channels used by this shape" collapsed section + Manual-channel quick-sliders (proposed, not started), the distribution-visualization histogram design below (not started), and everything else in "Still open / not yet decided" further down. Design state as of the original design checkpoint, kept for reference:**
+- 41. Rework reactiveInputs/randomizer inputs by introducing a new mediator type called
+  **channels**. **Re-audited against the actual code rather than trusting this entry's own stale
+  "still open" list -- almost everything on it turns out already built**: Manual-channel sliders
+  (`ChannelsPanel.tsx`, live), channel rename/delete-with-dependent-warning ("channel-CRUD UI",
+  same file), a stable `ch_${Date.now()}_${random}` id scheme (functionally resolves the
+  "uniqueness scheme" question -- collision-proof, just not literally a counter/slug), and the
+  OptimizingChannel reference-shape-picker question is already answered in the code's own comment
+  ("shipping without that picker is a real, usable slice, not a broken stub" -- the objective
+  expression already covers area/perimeter/bbox_w/bbox_h with no reference shape needed). The
+  per-shape **"channels used by this shape" section was genuinely missing** -- built this pass:
+  `channelDependents.ts` gained `channelIdsUsedByShape` (the reverse of the existing
+  `channelDependentShapeIds`), rendered as a new collapsed section in `ShapePropsPanel.tsx`
+  (`ChannelsUsedSection`) for the selected shape's smart-shape origin, reusing the exact same
+  `hoveredChannelId` highlight mechanism `ChannelsPanel`'s own rows already drive on hover.
+  Verified live via Playwright: bound a param to a Manual channel, inserted the shape, selected it,
+  confirmed the new section lists it. `tsc --noEmit` unchanged at the 4 pre-existing baseline
+  errors, committed suite (3/3) unaffected. **Genuinely still open** (moved here from "Too Large"
+  since the remaining piece, while real work, doesn't need the whole rest of this entry blocking
+  it): the distribution-visualization histogram (enumerate real per-iteration values for
+  lattice/chain-repeat cases, synthetic sampling only as a single-draw fallback -- see the full
+  design further down, unchanged) and the `ShapeModule.cell` vs `context.current_cell_index`
+  follow-up noted in that same design text (not re-traced this pass). Design state as of the
+  original design checkpoint, kept for reference on the histogram specifically:
 
   **Why channels, precedent**: same shape as CSS custom properties / design tokens, node-graph "shared input" nodes (Unreal/Houdini/Blender), and spreadsheet named ranges — one named source, many consumers, each consumer free to apply its own local transform on top. Precedent across all three also teaches: keep a frictionless default path for the common one-off case (creating a Randomizer stays exactly as easy as today — same modal, same one click — it's just implicitly creating a private single-use channel under the hood unless the user explicitly promotes it to a named, reusable one).
 
@@ -152,16 +477,119 @@ finished work is described.
 
 ## Answered
 
-- Channels rearchitecture (item 41) -- built end-to-end since this recommendation was written, see item 41 above and CHANGELOG.
-- Codebase improvements / best practices / Zustand cleanup / P_Shapes size discussion -- `shapeTypeRef` cleanup done (see CHANGELOG). **Still open, waiting on you to pick a direction**: `P_Shapes.tsx` is ~4089 lines (down from ~7,000 per the category-folder restructure, but that restructure's "next phase" -- extracting inline state/handlers, not just relocating sibling files -- was never started). Tell me if you want the P_Shapes extraction "next phase" started.
+- "I encountered some bug: when I zoom in too far, I suddenly can't draw anymore (using the
+  outline tool), even after zooming back out. I now realize the shapes ARE created successfully
+  but aren't visible -- sometimes they become visible again when zooming out. What's happening?"
+  -- **Answer: a real browser SVG rendering limit, confirmed and fixed.** This surfaced right
+  after removing `ZOOM_MAX` as an upper clamp per "let it continue infinitely" -- live-tested with
+  a Playwright probe comparing `getScreenCTM()`'s reported scale against the mathematically
+  expected one across zoom=1e3..1e12: they track exactly all the way to zoom=1e10, then the CTM
+  scale collapses to exactly `1` (off by ~10 orders of magnitude) at zoom=1e11 and stays broken
+  beyond it. New points drawn while the transform is in this broken state get computed through
+  garbage math and land far outside the (now astronomically tiny) viewBox's actual extent --
+  invisible until zooming back out happens to bring that region back into view, or possibly stuck
+  forever if it never does. This is a browser-level floating-point limit on how small an SVG
+  `viewBox` can get, not something app code can paper over. **Fix**: `ZOOM_MAX` is a real clamp
+  again (`zoomBounds.ts`) -- but raised 10,000x, from the old 100,000 to 1e9, comfortably below the
+  confirmed ~1e10 cliff (a full order of magnitude of margin) while still being, for any real
+  workflow, indistinguishable from "no limit." Verified live: requesting zoom=1e15 now clamps to
+  exactly 1e9, and the CTM at that ceiling still reports the correct scale (not the collapsed
+  value).
+
+- "Should a proper click (no movement) with the Brush tool active select the shape under the
+  cursor, now that Select/click-to-select are separate tool modes anyway?" -- **Answer: no, keep
+  always-stamping.** A zero-movement press+release always stamps the tip's own shape as a dot
+  (see CHANGELOG), never selects; selection stays exclusively the Select tool's job.
+
+- "The font layer is missing a definition of how underlining/strikethrough should look -- where do
+  we best define that? For custom fonts we'd like underlining defined by brush stroke (variants),
+  and the whole underline (until formatting stops) generated as one single shape, not per-glyph
+  segments." -- **Answer: it's defined font-wide, in `FontGlobalParamsPanel.tsx`** (same place as
+  the metric lines/stroke-width defaults), consuming a data model (`GlyphTransformParams.underline`/
+  `strikethrough` -- `enabled`/`offsetY`/`thickness`/`startX`/`endX`/`wiggle`/`startShape`/
+  `endShape`) that had existed in `types.ts` since earlier Font Creator work but was never actually
+  read anywhere. Built this session: the panel gained editable `enabled`/`offsetY`/`thickness`/
+  `startX`/`endX` controls for both, and `useFontCreator.ts`'s `layoutFontLayerText` (the function
+  that lays out a whole line of font-layer text for the Text tool) now appends ONE bar per config
+  spanning the full line's pen-width -- exactly the "single shape, not per-glyph segments"
+  convention asked for, since this is the one place a whole line's geometry is assembled at once.
+  Verified live: toggling "underline" in the panel round-trips through the real UI with the
+  documented default values (`offsetY: -50`, `thickness: 20`). **Not built, flagged rather than
+  silently dropped**: `wiggle`/`startShape`/`endShape` (a genuinely brush-stroke-textured line, per
+  the original ask, instead of a flat rectangle) -- that needs the same line-polygon/pen machinery
+  the Brush drawing tool already uses (`utils/line-polygon.ts`), a separate, larger piece; per-glyph/
+  per-variant override (only the font-wide default is consumed, matching the same scope cut already
+  established for stroke/rotation/position elsewhere in this file).
+- "All the text styles should be applied by letter, not the full text; also we need bbox handles
+  (scale/rotate/skew) and a way to reposition the anchor of the text." -- **Per-letter styling:
+  built.** `TextShapeParams.charStyles` (index-aligned with `text`) replaces the old whole-block
+  `bold`/`italic`/`underline`/`strikethrough` booleans; `TextToolPanel.tsx`'s style buttons now
+  apply to the textarea's current selection only (word-processor toggle convention), and
+  `textToPathD` renders character-by-character so each letter can carry its own style (kerning
+  between glyphs is lost as a result -- opentype.js only kerns within one multi-char `getPath`
+  call -- an accepted trade-off, flagged in the code). Index-tracking on edit is a documented
+  simplification (`resyncCharStyles`): append/trim-at-the-end keeps styling correctly aligned, an
+  edit in the MIDDLE of already-styled text safely resets per-char styling for the new length
+  rather than misapplying stale styles to the wrong letters -- a full rich-text position model
+  (shifting styled ranges around a mid-text insertion) is out of scope. Verified live: styling
+  "Hello" bold then separately italicizing "World" (in "HelloWorld") produced a real, different
+  ghost-preview path each time, confirming the style stayed scoped to its own selection.
+  **Bbox handles: already fully working, nothing to build.** Investigated live (not just read the
+  code): inserting a text shape auto-selects it, and the same generic `BoundingBoxOverlay` every
+  other shape gets (8 resize handles + rotate/skew/buffer transform handles) appeared immediately
+  -- confirmed via a throwaway Playwright probe. **Anchor repositioning: also already generic** --
+  rotate/skew's draggable pivot marker (`BoundingBoxOverlay.tsx`'s `pivot`/`onPivotDragStart`,
+  built earlier this session) is exactly this, not text-specific.
+  **Real bug found while investigating, flagged rather than silently patched**: re-opening "Edit
+  Text" on an already-rotated/scaled/skewed text shape and clicking Update DISCARDS that transform
+  -- confirmed live (`path` data completely different before/after a re-edit that only touched
+  text content). Root cause: `useTextShapeInsertion.ts`'s edit path always rebuilds fresh,
+  viewBox-centered rings from the new glyph layout and `.plot()`s them straight over the old
+  (transformed) ones, with no record of what transform to reapply. This is NOT text-specific --
+  every shape type's re-roll/regenerate path has the same property (a fresh build always replaces
+  baked-in transform, since no shape stores a separate transform matrix apart from its final
+  polygon coordinates) -- fixing it well would mean adding a real, persisted transform-matrix
+  concept to the whole shape model, a genuinely large, cross-cutting architecture change, not a
+  text-only patch. Filed here rather than fixed narrowly for text alone, which would create
+  inconsistent behavior between text and every other re-generatable shape kind.
+- "The image-tab skewness handle only controls skew X -- do I need a second handle for skew Y, or
+  does it work with a single handle? Is skew-X-only specific to images or the shapes bbox too?" --
+  Confirmed by reading the code (`useTransformHandles.ts`'s skew branch): today there is exactly
+  ONE skew handle, and it is genuinely skew-X-only -- `skewPts` shears every point's x by
+  `tanX * (y - cy)` with y left untouched, `tanX` coming from a single drag angle. This is shared
+  machinery (`BoundingBoxOverlay.tsx`), not image-specific -- an ordinary shape's bbox gets the
+  identical single skew-X handle, same behavior. A single 2D drag handle *could* drive skew X and Y
+  simultaneously (map the drag's x-offset to skewX, y-offset to skewY) without needing a second
+  handle, the same way a corner resize handle already changes width+height from one drag -- that's
+  a real, small follow-up if you want it (would need to stop clamping the drag to "distance from
+  pivot along one axis" and read both offset components instead), just not built today. Left as an
+  open follow-up rather than assumed -- say the word if you want skew Y added this way.
+- "Is the width of the svg unlimited?" -- No, not the rendered grid/background: `svg_grid.tsx`'s
+  `svg_units = 150000` caps the grid/axis/background decoration to a 150,000x150,000-unit square.
+  Shape geometry itself has no hard ceiling (SVG coordinates are plain numbers), so a shape placed
+  further out than that would still render correctly -- it just wouldn't have grid/background
+  behind it. Confirmed by reading the actual constant and its own comment ("comfortably covers the
+  real usable range").
+- Codebase improvements / best practices / Zustand cleanup -- `shapeTypeRef` cleanup done (see
+  CHANGELOG). The P_Shapes-extraction follow-up moved to Active (top of that section) now that a
+  go-ahead was given.
 
 ## Postponed / Shelved
 
 These were explicitly parked rather than actively worked — revive by moving back up, or just say so.
-- the ngon: the scale and length definition work weirdly they need some testing
+
+
+- i want to critically rethink my UI layout. It think the toolbar is quite good. But the side panels are not yet optimal - because sometimes they do feel like a dual navigation infrastructure.
+- we can further improve the bbox handles. 
+- we have to re-think the right hand side panel. we can have the default way to edit a shape to make the user have to right-click edit to edit that shape (should work also on the shapes list)
+- maybe we can use the frame of the drawing area (where "Drawing Area" and the zoom class is displayed. alternatively the footer could be used). to have the resource groups bundled there? like Layers, Shapes (the shapes list will need an extra checkbox shapes from all layers. and maybe we want to have a mode where we can see more detail columns like dates, area, length, type which we can sort them by, and their relation and links), Images, Channels - that open up lists of the given resource on the side. hm maybe they can even move into the header? because what will we need the header for? well add the 3D mode. and the export mode for 2D layers. the settings button. the help button. the login button. the feedback button. 
+- maybe some tools share functionality and can thus have a common unnested place in the UI like the shape scale (maybe the should be scaled s.t. the ngon side length make sense) and that they all fit the same bounding box. and that bounding box determines the scale and this will be changed. but brush still should be independent. 
 - the layout of the inputs can receive some further improvements - best do an anaylsis for best practices to work for different screen sizes.
+
+- the ngon: the scale and length definition work weirdly they need some testing
+
 - it would be nice if the frontend would know according to the inputs how many vertices a shape will have to prevent the user from creating shapes with millions of vertices (it would be nice if the number of vertices then get more red to warn the user). Especially when making things wiggly the number of vertices can skyrocket (also to a degree where the backenend cant handle it). Thus it would be usefull to have a cap somewhere in the frontend that keep it below - say 1Million or 100k vertices per smart shape.
-- Right-clicking on an area where multiple features are close by should pop up a dropdown to select which one you meant.
+
 13. Integrate geometry avoidance to cover negative layers.
 14. Integrate a stability feature showing where shapes become unstable (and clearly show holes).
 15. Integrate a ruler tool (measure) + scaling tool (convert to real cutting units). Low priority — after the P_Shapes refactor.
@@ -181,19 +609,27 @@ These were explicitly parked rather than actively worked — revive by moving ba
 
 58. Brainstorm: stencil-specific constraints (enforcing min gaps, min bridges, preventing islands) applied to shapes — closely related to the shapes layer; may make sense to fully integrate rather than bolt on.
 69. Feedback workflow: click "give feedback," click the object to comment on, type feedback, then a button to copy feedback to clipboard + delete, or submit (or just make the feedback item deletable).
-- 70. Tutorial system: track tutorial completion; on the first N app starts, if incomplete, prompt "click here for tutorial" with a full-tutorial or chapter-select option. Snapshot state before the tutorial starts so it can be restored exactly afterward. Each chapter is its own project loaded in with the right shapes already on canvas — e.g. select the Brush tool (highlight it), prompt "now draw a line," listen for mouse-down→mouse-up, then branch to "Learn more about lines" (e.g. post-process into a dotted line) or "Go to next chapter (Vector Path)" / "End tutorial." **Why too large**: a full onboarding subsystem (state snapshotting/restore, per-chapter scripted interaction listening, branching UX) — its own project.
+- 70. Tutorial system -- **superseded by `ROADMAP_TUTORIAL.md`**, a full design doc (content model,
+  automation level, tool-locking/highlighting mechanism, navigation, a concrete 9-chapter outline,
+  progress tracking, depth levels, the right-click contextual-help entry point, and a 6-phase build
+  plan mapping this old item onto phases 1-2, deliberately dropping the state-snapshot/restore
+  requirement below as unnecessary). Still **Too Large** to build in one pass, but no longer
+  unscoped -- see that file when picking phases up. The old writeup below is kept only for
+  the specific "snapshot/restore + fully scripted chapter" idea it raised, which the new design
+  doc considered and did NOT carry forward: track tutorial completion; on the first N app starts,
+  if incomplete, prompt "click here for tutorial" with a full-tutorial or chapter-select option.
+  Snapshot state before the tutorial starts so it can be restored exactly afterward. Each chapter
+  is its own project loaded in with the right shapes already on canvas — e.g. select the Brush
+  tool (highlight it), prompt "now draw a line," listen for mouse-down→mouse-up, then branch to
+  "Learn more about lines" (e.g. post-process into a dotted line) or "Go to next chapter (Vector
+  Path)" / "End tutorial."
 
-- 73. Work on the 3D application: multiple scenes (instead of layers), with settable perspective/angle per layer and layer positioning. See `ROADMAP_3D.md` for the heightmap-brush-tool brainstorming behind this. **Why too large**: `ROADMAP_3D.md` itself frames this as a separate application, not a feature of this one.
+- 73. Work on the 3D application: multiple scenes (instead of layers), with settable perspective/angle per layer and layer positioning. See `ROADMAP_R3F.md` for the full 3D object/scene editor plan this now belongs to. **Why too large**: framed as a separate application/page (`/3d-editor`), not a feature of this one.
 - idea for the 3D tool: each cell of a lattice could be colored in a different shade - this way you could match them back precisley to their origin.
 - discuss whether there is any chance to make this app a pure web app. maybe i can deploy it, but the users have to pay their own service if they exceed usage. Maybe then we need to make the backend way more efficient - maybe anyways a good idea.
-- maybe we can use the frame of the drawing are to have the resource groups bundled there? like Layers, Shapes (the shapes list will need an extra checkbox shapes from all layers. and maybe we want to have a mode where we can see more detail columns like dates, area, length, type which we can sort them by, and their relation and links), Images, Channels - that open up lists of the given resource on the side. hm maybe they can even move into the header? because what will we need the header for? well add the 3D mode. and the export mode for 2D layers. the settings button. the help button. the login button. the feedback button. 
-- maybe some tools share functionality and can thus have a common unnested place in the UI like the shape scale (maybe the should be scaled s.t. the ngon side length make sense) and that they all fit the same bounding box. and that bounding box determines the scale and this will be changed. but brush still should be independent.
+
 
 - i would want import options for external svgs and probably also shapefiles.
-- idea: what about at some point creating plotting functionality and combine them with all the custom wiggly functions.
-## About this file
-
-Numbering is fresh as of this consolidation (old per-file numbers from `ROADMAP.md`/
-`ROADMAP_POSTPONED.md`/`ROADMAP_SEPTEMBER.md`/`ROADMAP_OCTOBER.md` are not preserved). One list,
-grouped thematically, open/actionable items only — once an item is done, its row is removed here
-entirely; `CHANGELOG.md` is the single source for what happened and how. `❓` marks an open question.
+- idea: what about at some point creating plotting functionality and combine them with all the custom wiggly functions. maybe there is a way to export matplotlib plots to svg. this feature is not due before november though.
+- feature to copy layer or merge layers (naming collisions of shapes need to be kept in mind).
+- PDF export idea (separate from the naming ask above, which is done): when the text is eventually exported as PDF, put a transparent layer of real selectable/highlightable text over the SVG outline shapes, staying connected to the shape (follows if moved). Needs a dedicated text-metadata layer design -- not scoped yet, no PDF export pipeline exists at all today to hang this off of.

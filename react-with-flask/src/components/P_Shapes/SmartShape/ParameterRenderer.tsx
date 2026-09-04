@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useId } from 'react';
-import { Form, Badge, OverlayTrigger, Tooltip, InputGroup, Button } from 'react-bootstrap';
+import { Form, Badge, OverlayTrigger, Tooltip, Button } from 'react-bootstrap';
 import ListItemEditorModal, { type ListItemTab } from '../ParamValueEditors/ListItemEditorModal';
 import ChannelParamEditorModal from '../ParamValueEditors/ChannelParamEditorModal';
 import { type ReactiveValue, isReactiveValue } from '../../../reactiveHelpers';
@@ -92,9 +92,9 @@ export function SimpleInput({ info, val, onChange }: { info: ParamInfo; val: unk
         onChange={e => onChange(e.target.value)} />;
 }
 
-export function ModeSelect({ mode, onChange }: { mode: ParamMode; onChange: (m: ParamMode) => void }) {
+export function ModeSelect({ mode, onChange, id }: { mode: ParamMode; onChange: (m: ParamMode) => void; id?: string }) {
     return (
-        <select value={mode} onChange={e => onChange(e.target.value as ParamMode)}
+        <select id={id} data-testid={id} value={mode} onChange={e => onChange(e.target.value as ParamMode)}
             style={{ fontSize: '0.65rem', border: '1px solid #dee2e6', borderRadius: '3px', padding: '1px 2px', background: '#f8f9fa', color: '#666', cursor: 'pointer', flexShrink: 0 }}>
             <option value="static">Static</option>
             <option value="random">Random</option>
@@ -107,6 +107,11 @@ export function ModeSelect({ mode, onChange }: { mode: ParamMode; onChange: (m: 
 // ---------------------------------------------------------------------------
 // ListEditor — chip list with optional constrained options + sequence support
 // ---------------------------------------------------------------------------
+
+/** Custom MIME type carrying one list item's JSON payload across ListEditor instances (drag from
+ *  one input field's chip row into a different field's -- ROADMAP, "especially useful for Shape
+ *  Module inputs"). */
+const LIST_ITEM_MIME = 'application/x-pf-list-item';
 
 export function ListEditor({ value, onChange, elementOptions, paramDefault, elementType, randomizersData, moduleName, paramName }: {
     value: unknown;
@@ -129,8 +134,26 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
     const [open, setOpen] = useState(false);
     const [draft, setDraft] = useState('');
     const [dragIdx, setDragIdx] = useState<number | null>(null);
+    // ROADMAP: drag a list item from one input field into ANOTHER field entirely (e.g. Shape
+    // Module inputs). Cross-field transfer rides the native HTML5 DataTransfer payload (each
+    // ListEditor instance has no other way to know about a different instance's drag) --
+    // `dragOriginIdxRef` remembers which index this drag started at (for removal on a successful
+    // move elsewhere), `reorderedRef` tracks whether a SAME-list reorder actually happened during
+    // this drag (via the existing onDragOver splice logic below) so the container's own onDrop
+    // doesn't ALSO append a duplicate for an already-handled same-list reorder.
+    const dragOriginIdxRef = useRef<number | null>(null);
+    const reorderedRef = useRef(false);
+    // ROADMAP: a long list's chip row should collapse to ~2 lines (overflow hidden) until the
+    // user is actually interacting with it -- expanded on focus/click/drag of any chip or the
+    // draft input, collapsed again once focus/interaction leaves the whole control (same
+    // outside-click boundary the floating dropdown's own close effect already uses).
+    const [expanded, setExpanded] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+    // ROADMAP: Ctrl+A select-all + delete/replace/copy/cut/paste for list inputs. Only
+    // "select all, or nothing" is supported (no partial/range selection) -- matches exactly what
+    // was asked for, and avoids the much larger job of a real click-to-select/shift-range model.
+    const [allSelected, setAllSelected] = useState(false);
 
     // Modal state
     const [modalShow, setModalShow] = useState(false);
@@ -148,12 +171,40 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
 
     useEffect(() => {
         const handler = (e: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(e.target as Node))
+            if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
                 setOpen(false);
+                setExpanded(false);
+                setAllSelected(false);
+            }
         };
         document.addEventListener('mousedown', handler);
         return () => document.removeEventListener('mousedown', handler);
     }, []);
+
+    // Copy/cut/paste payload: a recognizable JSON wrapper so a paste elsewhere in THIS app
+    // reconstructs Seq/Randomizer/Reactive/Channel entries intact (not just their string
+    // representation); a plain-text paste from anywhere else still works via the same
+    // comma-separated parse `commitDraft` already uses. Cut deliberately behaves exactly like
+    // Copy -- never deletes -- per explicit ask ("ensure that cutting them wont delete them s.t.
+    // the pasted input doesnt cause an error" if the paste side never happens).
+    const copySelectionToClipboard = async () => {
+        try { await navigator.clipboard.writeText(JSON.stringify({ __pfListItems: true, items })); } catch { /* clipboard denied/unavailable -- no-op */ }
+    };
+    const pasteItemsFromClipboard = async (): Promise<unknown[] | null> => {
+        try {
+            const text = await navigator.clipboard.readText();
+            if (!text) return null;
+            try {
+                const parsed = JSON.parse(text);
+                if (parsed && parsed.__pfListItems === true && Array.isArray(parsed.items)) return parsed.items;
+            } catch { /* not a recognized JSON payload -- fall through to plain-text parse */ }
+            const tokens = text.split(',').map(s => s.trim()).filter(Boolean);
+            if (tokens.length === 0) return null;
+            return elementType === 'bool'
+                ? tokens.map(t => t === '1' || t.toLowerCase() === 'true')
+                : tokens.map(parseToken);
+        } catch { return null; }
+    };
 
     const addValue = (v: unknown) => onChange([...items, v]);
     // A visually-empty list is a legitimate UI state (per explicit feedback: don't force it back
@@ -211,7 +262,7 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
     };
 
     const chipStyle = (i: number): React.CSSProperties => ({
-        background: dragIdx === i ? '#d4e4ff' : '#e9ecef',
+        background: (dragIdx === i || allSelected) ? '#d4e4ff' : '#e9ecef',
         borderRadius: '3px', padding: '0 4px',
         fontSize: '0.75rem', fontFamily: 'monospace',
         lineHeight: '1.5', display: 'flex', alignItems: 'center', gap: '2px',
@@ -229,13 +280,78 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
             {/* Input area */}
             <div
                 className="d-flex align-items-center flex-wrap gap-1 border rounded px-1 py-1"
-                style={{ minHeight: '1.8rem', background: '#fff', cursor: elementOptions ? 'pointer' : 'text' }}
-                onClick={() => { setOpen(true); if (!elementOptions) inputRef.current?.focus(); }}
+                style={{
+                    minHeight: '1.8rem', background: '#fff', cursor: elementOptions ? 'pointer' : 'text',
+                    maxHeight: expanded ? 'none' : '3.6rem', overflow: expanded ? 'visible' : 'hidden',
+                }}
+                onClick={() => { setOpen(true); setExpanded(true); if (!elementOptions) inputRef.current?.focus(); }}
+                onFocusCapture={() => setExpanded(true)}
+                tabIndex={-1}
+                onKeyDown={e => {
+                    // A bare modifier keydown (Control/Meta/Shift/Alt) fires its OWN event before
+                    // the actual combo key (e.g. pressing Ctrl+C dispatches a "Control" keydown,
+                    // THEN a "c" keydown) -- must not fall through to the catch-all "any other key
+                    // clears the selection" branch below, or it wipes `allSelected` a tick before
+                    // the real combo key (c/x/v) ever arrives.
+                    if (e.key === 'Control' || e.key === 'Meta' || e.key === 'Shift' || e.key === 'Alt') return;
+                    const mod = e.ctrlKey || e.metaKey;
+                    if (mod && e.key.toLowerCase() === 'a') {
+                        e.preventDefault();
+                        if (items.length > 0) setAllSelected(true);
+                        return;
+                    }
+                    if (mod && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x')) {
+                        if (allSelected && items.length > 0) { e.preventDefault(); void copySelectionToClipboard(); }
+                        return;
+                    }
+                    if (mod && e.key.toLowerCase() === 'v') {
+                        e.preventDefault();
+                        void pasteItemsFromClipboard().then(parsedItems => {
+                            if (!parsedItems || parsedItems.length === 0) return;
+                            onChange(allSelected ? parsedItems : [...items, ...parsedItems]);
+                            setAllSelected(false);
+                        });
+                        return;
+                    }
+                    if (allSelected && (e.key === 'Delete' || e.key === 'Backspace')) {
+                        e.preventDefault();
+                        onChange([]);
+                        setAllSelected(false);
+                        return;
+                    }
+                    if (allSelected && e.key.length === 1 && !mod) {
+                        // "replace all selected inputs with the single newly typed input" -- clear
+                        // the list and let the keystroke fall through into the draft input
+                        // naturally, starting a fresh value instead of appending to the old list.
+                        onChange([]);
+                        setAllSelected(false);
+                        return;
+                    }
+                    if (allSelected) setAllSelected(false);
+                }}
+                onDragOver={e => { if (dragIdx === null && e.dataTransfer.types.includes(LIST_ITEM_MIME)) e.preventDefault(); }}
+                onDrop={e => {
+                    // dragIdx !== null means the currently-dragging chip originated in THIS same
+                    // instance -- that drag is already fully handled by the chip-level
+                    // onDragOver/onDragEnd above (either a same-list reorder, or a no-op cancel),
+                    // so skip here to avoid double-appending the same item.
+                    if (dragIdx !== null) return;
+                    const raw = e.dataTransfer.getData(LIST_ITEM_MIME);
+                    if (!raw) return;
+                    e.preventDefault();
+                    try { onChange([...items, JSON.parse(raw)]); } catch { /* malformed payload -- ignore */ }
+                }}
             >
                 {items.map((item, i) => (
                     <span key={i}
                         draggable
-                        onDragStart={e => { setDragIdx(i); e.dataTransfer.effectAllowed = 'move'; }}
+                        onDragStart={e => {
+                            setDragIdx(i); setExpanded(true);
+                            dragOriginIdxRef.current = i;
+                            reorderedRef.current = false;
+                            e.dataTransfer.effectAllowed = 'move';
+                            try { e.dataTransfer.setData(LIST_ITEM_MIME, JSON.stringify(item)); } catch { /* non-serializable item -- cross-field drop just won't offer this one */ }
+                        }}
                         onDragOver={e => {
                             e.preventDefault();
                             if (dragIdx === null || dragIdx === i) return;
@@ -243,9 +359,21 @@ export function ListEditor({ value, onChange, elementOptions, paramDefault, elem
                             const moved = next.splice(dragIdx, 1)[0];
                             next.splice(i, 0, moved);
                             setDragIdx(i);
+                            reorderedRef.current = true;
                             onChange(next);
                         }}
-                        onDragEnd={() => setDragIdx(null)}
+                        onDragEnd={e => {
+                            // A same-LIST reorder already fully handled itself via onDragOver's
+                            // live splice above -- only remove here when this item was actually
+                            // consumed by a DIFFERENT field's drop (reorderedRef never set, and
+                            // the browser reports a real 'move', not a cancelled/no-op drag).
+                            if (!reorderedRef.current && e.dataTransfer.dropEffect === 'move' && dragOriginIdxRef.current !== null) {
+                                onChange(items.filter((_, idx) => idx !== dragOriginIdxRef.current));
+                            }
+                            setDragIdx(null);
+                            dragOriginIdxRef.current = null;
+                            reorderedRef.current = false;
+                        }}
                         style={chipStyle(i)}
                     >
                         {isChannelBoundValue(item)
@@ -463,6 +591,7 @@ export function NumericInput({
     step,
     disabled,
     allowNull,
+    id,
 }: {
     value: unknown;
     onChange: (v: number | null) => void;
@@ -473,6 +602,10 @@ export function NumericInput({
     step?: number | string;
     disabled?: boolean;
     allowNull?: boolean;
+    /** ROADMAP ("every interactable item needs a real id"): stable, kebab-case, e.g.
+     *  `param-n-segments` -- optional since this component is also used for context-free callers
+     *  (list-item editors, randomizer sub-forms) that don't have one real param name to key off. */
+    id?: string;
 }) {
     const parse = (s: string): number | null => {
         // Accept both '.' and ',' as decimal separator
@@ -564,9 +697,16 @@ export function NumericInput({
     const atMin = min !== undefined && lastValidRef.current !== null && lastValidRef.current <= min;
     const atMax = max !== undefined && lastValidRef.current !== null && lastValidRef.current >= max;
 
+    // Arrows overlaid INSIDE the input's own box (like a native number spinner) rather than as a
+    // separate bordered button segment appended after it (the previous InputGroup layout) --
+    // user feedback: the button-after-the-field look read as a separate control, not part of the
+    // input. `position: relative` wrapper + absolutely-positioned arrow column on the input's
+    // right edge; the input gets right-padding so typed text never runs under the arrows.
     return (
-        <InputGroup size="sm">
+        <div style={{ position: 'relative', display: 'inline-block', width: '100%' }}>
             <Form.Control
+                id={id}
+                data-testid={id}
                 size="sm"
                 type="text"
                 inputMode={isFloat ? 'decimal' : 'numeric'}
@@ -578,17 +718,28 @@ export function NumericInput({
                 max={max}
                 step={step}
                 disabled={disabled}
-                style={{ borderColor: invalid ? '#dc3545' : undefined, fontFamily: 'monospace', fontSize: '0.75rem' }}
+                style={{
+                    borderColor: invalid ? '#dc3545' : undefined,
+                    fontFamily: 'monospace', fontSize: '0.75rem',
+                    paddingRight: '1.1rem',
+                }}
             />
-            <div className="d-flex flex-column" style={{ width: '1.1rem', flexShrink: 0 }}>
-                <Button variant="outline-secondary" disabled={disabled || atMax} onClick={() => bump(1)}
-                    style={{ flex: 1, padding: 0, fontSize: '0.5rem', lineHeight: 1, borderBottom: 'none', borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+            <div className="d-flex flex-column"
+                style={{ position: 'absolute', top: 1, bottom: 1, right: 1, width: '1rem' }}>
+                <Button variant="link" disabled={disabled || atMax} onClick={() => bump(1)}
+                    style={{
+                        flex: 1, padding: 0, border: 'none', textDecoration: 'none',
+                        fontSize: '0.5rem', lineHeight: 1, color: '#6c757d',
+                    }}
                     tabIndex={-1} title="Increase">▲</Button>
-                <Button variant="outline-secondary" disabled={disabled || atMin} onClick={() => bump(-1)}
-                    style={{ flex: 1, padding: 0, fontSize: '0.5rem', lineHeight: 1, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 0 }}
+                <Button variant="link" disabled={disabled || atMin} onClick={() => bump(-1)}
+                    style={{
+                        flex: 1, padding: 0, border: 'none', textDecoration: 'none',
+                        fontSize: '0.5rem', lineHeight: 1, color: '#6c757d',
+                    }}
                     tabIndex={-1} title="Decrease">▼</Button>
             </div>
-        </InputGroup>
+        </div>
     );
 }
 
@@ -610,11 +761,15 @@ function renderInputControl(
     // A scalar Literal[...] param (e.g. quad_lattice's shading_mode) — render as a dropdown of
     // its exact allowed values instead of a free-text input that could be typo'd into an invalid
     // choice the backend would silently fall back away from.
+    // ROADMAP ("every interactable item needs a real id"): kebab-case, `param-<name>` -- the
+    // param's own name is already kebab/snake-ish (backend arg names), so a plain prefix is
+    // enough to make it stable and human-readable without a per-type naming scheme.
+    const paramId = `param-${param.name.replace(/_/g, '-')}`;
     if ((param.element_options?.length ?? 0) > 0) {
         const opts = param.element_options as (string | number)[];
         const current = (val ?? param.default) as string | number;
         return (
-            <Form.Select size="sm" value={String(current)} disabled={disabled}
+            <Form.Select id={paramId} data-testid={paramId} size="sm" value={String(current)} disabled={disabled}
                 onChange={e => {
                     const raw = e.target.value;
                     const matched = opts.find(o => String(o) === raw);
@@ -625,7 +780,7 @@ function renderInputControl(
         );
     }
     if (param.type === 'bool') {
-        return <Form.Check type="switch" id={`param-${param.name}`} checked={!!val}
+        return <Form.Check type="switch" id={paramId} data-testid={paramId} checked={!!val}
             onChange={e => onChange(e.target.checked)} disabled={disabled} />;
     }
     const defaultNum = typeof param.default === 'number' ? param.default : null;
@@ -634,14 +789,14 @@ function renderInputControl(
     if (param.type === 'int') {
         return <NumericInput value={val} onChange={v => onChange(v)} isFloat={false}
             defaultValue={defaultNum} min={config?.min} max={config?.max}
-            step={config?.step ?? 1} disabled={disabled} allowNull={nullable} />;
+            step={config?.step ?? 1} disabled={disabled} allowNull={nullable} id={paramId} />;
     }
     if (param.type === 'float') {
         return <NumericInput value={val} onChange={v => onChange(v)} isFloat={true}
             defaultValue={defaultNum} min={config?.min} max={config?.max}
-            step={config?.step ?? 'any'} disabled={disabled} allowNull={nullable} />;
+            step={config?.step ?? 'any'} disabled={disabled} allowNull={nullable} id={paramId} />;
     }
-    return <Form.Control size="sm" type="text" value={val as string ?? ''}
+    return <Form.Control id={paramId} data-testid={paramId} size="sm" type="text" value={val as string ?? ''}
         onChange={e => onChange(e.target.value)} disabled={disabled} />;
 }
 
@@ -676,7 +831,7 @@ export function ParameterRenderer({
         <div className="d-flex align-items-center gap-2 mb-2">
             {labelContent}
             {showMode && onModeChange && (
-                <ModeSelect mode={mode} onChange={onModeChange} />
+                <ModeSelect mode={mode} onChange={onModeChange} id={`param-${param.name.replace(/_/g, '-')}-mode`} />
             )}
             <div style={{ flex: 1, opacity: disabled ? 0.5 : 1, pointerEvents: disabled ? 'none' : undefined }}>
                 {renderInputControl(param, value ?? param.default, onChange, disabled, config, moduleName)}

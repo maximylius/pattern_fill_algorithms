@@ -2,36 +2,31 @@ import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import { useEditorStore } from '../../../stores/editorStore';
+import { ZOOM_MIN, ZOOM_MAX, roundZoomSigFigs } from './zoomBounds';
 
 /** Wires middle-drag/`pan`-tool panning and wheel-zoom on the drawing area onto the shared
- *  editor store (zoom, viewBoxCenter, isPanning) -- extracted verbatim from P_Shapes.tsx's
+ *  editor store (viewBoxCenter via setters, isPanning) -- extracted verbatim from P_Shapes.tsx's
  *  former inline "Pan and zoom" effect. Reads shapeType from the store directly rather than
  *  taking it as a param, since it's already store-backed and this hook has no other reason to
- *  need a prop from its caller. */
+ *  need a prop from its caller.
+ *
+ *  BUG FIX ("move that logic outside of P_Shapes" -- a captured performance trace showed the
+ *  zoom-joystick's ~200-300ms-per-frame stalls were pure React render/commit cost, not any real
+ *  work): this hook is called directly inside `P_Shapes.tsx`'s own function body, not from a
+ *  separate component -- a hook has no render scope of its own, so subscribing to `zoom`/
+ *  `viewBoxCenter` HERE forced the entire ~4,400-line `P_Shapes.tsx` tree to re-render on every
+ *  60Hz zoom tick, same as if the subscription had been written directly in `P_Shapes.tsx`. The
+ *  only consumer of those two values was the SVG-viewbox-sync effect below (every other handler
+ *  in this file reads `drawInstance.current.viewbox()` imperatively, never the closure values) --
+ *  moved out into `SvgViewboxSync.tsx`, a tiny real component with its own subscription, rendered
+ *  once from `P_Shapes.tsx`'s JSX instead of called as a hook from its body. */
 export function usePanZoom(drawingAreaRef: RefObject<HTMLDivElement | null>, drawInstance: RefObject<Svg | null>) {
-    const zoom = useEditorStore(s => s.zoom);
-    const viewBoxCenter = useEditorStore(s => s.viewBoxCenter);
     const isPanning = useEditorStore(s => s.isPanning);
     const setIsPanning = useEditorStore(s => s.setIsPanning);
     const setViewBoxCenter = useEditorStore(s => s.setViewBoxCenter);
     const setZoom = useEditorStore(s => s.setZoom);
     const shapeType = useEditorStore(s => s.shapeType);
     const panStartRef = useRef<{ x: number; y: number } | null>(null);
-
-    // Keeps the SVG's actual viewbox in sync with the store's zoom/viewBoxCenter -- the single
-    // source of truth every other zoom/pan consumer (this hook's own handlers, the zoom slider,
-    // fit-to-shapes, ...) writes to instead of touching the viewbox imperatively themselves.
-    useEffect(() => {
-        if (drawInstance.current) {
-            const vbSize = 10000 / zoom;
-            drawInstance.current.viewbox(
-                viewBoxCenter.x - vbSize / 2,
-                viewBoxCenter.y - vbSize / 2,
-                vbSize,
-                vbSize,
-            );
-        }
-    }, [zoom, viewBoxCenter, drawInstance]);
 
     useEffect(() => {
         const drawingArea = drawingAreaRef.current;
@@ -77,10 +72,17 @@ export function usePanZoom(drawingAreaRef: RefObject<HTMLDivElement | null>, dra
             // used everywhere else) rather than the --zoom CSS var, so this stays correct even if
             // a render hasn't flushed the CSS var write yet.
             const currentZoom = 10000 / vb.width;
-            // Bounds match ZoomInput.tsx's ZOOM_MIN/ZOOM_MAX (0.01/1000) -- this used to clamp to
-            // a much lower 20 here, an inconsistency where the scroll wheel couldn't even reach
-            // the manual zoom input's own max.
-            const newZoom = Math.max(0.01, Math.min(1000, currentZoom * factor));
+            // BUG FIX ("max zoom is still 1k not 100k... there should be one single JS constant
+            // that informs both the CSS and the zoom controls"): this used to hardcode its OWN
+            // separate copy of the bounds (0.01/1000), stale ever since ZoomInput.tsx's own
+            // ZOOM_MIN/ZOOM_MAX had already moved past those values -- the scroll wheel silently
+            // couldn't reach the manual zoom input's own max. Now imports the shared
+            // `zoomBounds.ts` constants directly, the only real fix for "one single source of
+            // truth" (a comment claiming they "match" isn't the same as actually sharing one
+            // constant -- this file's copy had already drifted out of sync once before this fix).
+            // BUG FIX/REVERT: see zoomBounds.ts's own comment -- ZOOM_MAX is a real clamp again
+            // (raised to 1e9, not removed).
+            const newZoom = roundZoomSigFigs(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, currentZoom * factor)));
             const newVbSize = 10000 / newZoom;
             const mouseX = e.clientX - rect.left;
             const mouseY = e.clientY - rect.top;

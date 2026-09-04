@@ -3,6 +3,7 @@ import { createSvgShape } from '../VectorShape/svg_shape';
 import { prepareArgsForApi } from '../../../parameterHelpers';
 import { extractApiErrorMessage } from '../../../utils/apiError';
 import { useEditorStore } from '../../../stores/editorStore';
+import { recomputeGroupMembers, recomputeGroupColorRule } from './useGroupExplode';
 import type {
     Point, ShapeId, ShapeRecord, ShapesDict, SvgShape,
 } from '../../../types';
@@ -44,6 +45,11 @@ export function useRerollSmartShape(args: UseRerollSmartShapeArgs) {
             const res = await fetch('/api/load-interface/smart-shapes/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                // The backend decides on its own whether to ask the generator for `return_groups`
+                // (whenever this shape's own `meld` arg is false, see api.py's
+                // generate_smart_shape) -- no request flag needed. When it does, the response
+                // carries `grouping`, which lets a re-roll of a shape with exploded leaves
+                // recompute them below.
                 body: JSON.stringify({ shape_name: shapeName, args: prepareArgsForApi(shapeArgs as Record<string, unknown>) }),
             });
             if (!res.ok) { useEditorStore.getState().setApiError(`Re-roll failed: ${await extractApiErrorMessage(res)}`); return; }
@@ -52,9 +58,13 @@ export function useRerollSmartShape(args: UseRerollSmartShapeArgs) {
             if (!data.polygons?.length) return;
             const polygons: number[][][][] = data.polygons;
             const cls = shape.shapeClass;
+            // REAPPLY the shape's own existing positionOffset (don't recompute it) so a re-roll
+            // doesn't silently snap the shape back to world origin -- see positionOffset's own
+            // doc comment in types.ts.
+            const off = shape.positionOffset ?? { x: 0, y: 0 };
             const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
-                exterior: exterior.map(([x, y]: number[]) => [x, y] as Point),
-                holes: holes.map(hole => hole.map(([x, y]: number[]) => [x, y] as Point)),
+                exterior: exterior.map(([x, y]: number[]) => [x + off.x, y + off.y] as Point),
+                holes: holes.map(hole => hole.map(([x, y]: number[]) => [x + off.x, y + off.y] as Point)),
             }));
             shape.shapeInstance.hide();
             const newId = Date.now().toString();
@@ -66,6 +76,11 @@ export function useRerollSmartShape(args: UseRerollSmartShapeArgs) {
                 shapeInstance: newInst,
                 label: shape.label,
                 origin: { type: 'smart', shapeName, args: shapeArgs },
+                grouping: data.grouping,
+                ...(shape.positionOffset ? { positionOffset: shape.positionOffset } : {}),
+                // Phase 5: carry the old shape's color rule/cache forward onto the reroll's
+                // replacement, pruned against the fresh grouping -- see recomputeGroupColorRule.
+                ...recomputeGroupColorRule(shape, data.grouping),
             };
             useEditorStore.getState().pushUndoableAction({
                 label: 'UNION_SHAPES',
@@ -93,6 +108,12 @@ export function useRerollSmartShape(args: UseRerollSmartShapeArgs) {
             });
             setShapes(prev => { const next = { ...prev, [newId]: newRecord }; delete next[id]; return next; });
             useEditorStore.getState().setSelectedShapeIds([[newId, [], []]]);
+            // Phase 4: any exploded leaves pointing at the OLD id (the old shape is deleted above,
+            // not just hidden) get re-pointed at the new id and recomputed against the fresh
+            // grouping/rings in the same pass -- deleting any whose key vanished.
+            if (newRecord.grouping) {
+                recomputeGroupMembers(id, newId, newRecord.grouping, newInst.rings, setShapes);
+            }
         } catch (e) {
             console.error('Re-roll failed:', e);
             useEditorStore.getState().setApiError(`Re-roll failed: ${e}`);

@@ -1,8 +1,17 @@
 import { useState, useRef } from 'react';
 import { Button, Form, Modal } from 'react-bootstrap';
 import { FaEye, FaEyeSlash, FaTrash, FaCopy, FaArrowUp, FaArrowDown } from 'react-icons/fa';
-import { TbPhoto, TbVectorTriangle } from 'react-icons/tb';
-import type { UnifiedLayer, ImageLayerEntry, ShapesLayerMeta } from './useUnifiedLayers';
+import { TbPhoto, TbVectorTriangle, TbTypography } from 'react-icons/tb';
+import type { UnifiedLayer, ImageLayerEntry, ShapesLayerMeta, ColorSource } from './useUnifiedLayers';
+import { DEFAULT_COLOR_PRIORITY } from './useUnifiedLayers';
+import ColorPicker from '../InputFields/ColorPicker';
+
+const COLOR_SOURCE_LABEL: Record<ColorSource, string> = {
+  groupRule: "This shape's own group color rule",
+  individual: 'Individual shape color',
+  layer: "This layer's color",
+  type: 'Default shape-type color',
+};
 
 function hexToRgbString(hex: string): string {
   const r = parseInt(hex.slice(1, 3), 16);
@@ -28,6 +37,7 @@ interface Props {
   onSetActive: (id: string) => void;
   onAddShapesLayer: () => void;
   onAddImageLayer: () => void;
+  onAddFontLayer: () => void;
   onRemoveLayer: (id: string) => void;
   onDuplicateLayer: (id: string) => void;
   onToggleAllVisibility: () => void;
@@ -40,7 +50,7 @@ interface Props {
 
 export default function UnifiedLayersPanel({
   layers, shapeCountByLayerId, activeId, othersHidden,
-  onSetActive, onAddShapesLayer, onAddImageLayer,
+  onSetActive, onAddShapesLayer, onAddImageLayer, onAddFontLayer,
   onRemoveLayer, onDuplicateLayer, onToggleAllVisibility,
   onUpdateLayerProps, onExportLayer, onExportCombinedLayers, onMoveLayer,
 }: Props) {
@@ -56,6 +66,7 @@ export default function UnifiedLayersPanel({
   // color, edge color, and which of individual/layer/type-default wins now all live here instead
   // of scattered across the layer row.
   const [colorModalLayerId, setColorModalLayerId] = useState<string | null>(null);
+  const [priorityDragIdx, setPriorityDragIdx] = useState<number | null>(null);
 
   // Displayed order: reversed (top layer = foreground = last in array)
   const displayed = [...layers].reverse();
@@ -93,6 +104,11 @@ export default function UnifiedLayersPanel({
                   style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '5px 12px', border: 'none', background: 'none', cursor: 'pointer', fontSize: '0.8rem' }}
                   onClick={() => { onAddImageLayer(); setAddMenuOpen(false); }}>
                   <TbPhoto /> Image Layer
+                </button>
+                <button
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '5px 12px', border: 'none', background: 'none', cursor: 'pointer', fontSize: '0.8rem' }}
+                  onClick={() => { onAddFontLayer(); setAddMenuOpen(false); }}>
+                  <TbTypography /> Font Layer
                 </button>
               </div>
             )}
@@ -155,6 +171,8 @@ export default function UnifiedLayersPanel({
         {displayed.map((layer, displayIdx) => {
           const isActive = activeId === layer.id;
           const isImg = layer.kind === 'image';
+          const isFont = layer.kind === 'font';
+          const isShapes = layer.kind === 'shapes';
           // Index in the original (non-reversed) array
           const origIdx = layers.length - 1 - displayIdx;
           const canMoveUp   = origIdx < layers.length - 1;  // up in z-order = higher index = up in display
@@ -170,8 +188,8 @@ export default function UnifiedLayersPanel({
               <div className="d-flex align-items-center gap-1 px-1 py-1" style={{ minWidth: 0 }}>
 
                 {/* Kind icon */}
-                <span style={{ fontSize: '0.85rem', color: isImg ? '#0d6efd' : '#198754', flexShrink: 0 }}>
-                  {isImg ? <TbPhoto /> : <TbVectorTriangle />}
+                <span style={{ fontSize: '0.85rem', color: isImg ? '#0d6efd' : isFont ? '#6f42c1' : '#198754', flexShrink: 0 }}>
+                  {isImg ? <TbPhoto /> : isFont ? <TbTypography /> : <TbVectorTriangle />}
                 </span>
 
                 {/* Visibility */}
@@ -213,15 +231,22 @@ export default function UnifiedLayersPanel({
                     layer is active its shapes are already visible in the Shapes List panel, so
                     the count would be redundant there; it's the OTHER layers, easy to lose track
                     of while not looking at them, that actually benefit from this. */}
-                {!isImg && !isActive && (
+                {isShapes && !isActive && (
                   <span style={{ fontSize: '0.58rem', color: '#bbb', flexShrink: 0, whiteSpace: 'nowrap' }}>
                     {shapeCountByLayerId[layer.id] ?? 0} shape{(shapeCountByLayerId[layer.id] ?? 0) === 1 ? '' : 's'}
                   </span>
                 )}
 
+                {/* Font layer: base font name + glyph count, mirrors the shape-count hint above. */}
+                {isFont && !isActive && (
+                  <span style={{ fontSize: '0.58rem', color: '#bbb', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    {(layer as import('./useUnifiedLayers').FontLayerMeta).baseFont?.sourceFamilyName ?? 'no base font'}
+                  </span>
+                )}
+
                 {/* Shapes layer color swatch — click to toggle color on/off, right-click for the
                     face/edge color + priority modal (ROADMAP 45). */}
-                {!isImg && (() => {
+                {isShapes && (() => {
                   const layerColor = (layer as ShapesLayerMeta).color;
                   const lastColor = lastColorRef.current[layer.id];
                   const displayColor = layerColor ?? lastColor ?? '136 136 136';
@@ -306,19 +331,14 @@ export default function UnifiedLayersPanel({
                       </div>
                       {/* Rotation, SVG W, and Fit to Size moved to the image editor's own
                           "Image" tab (ImageLayerPanel.tsx) -- ROADMAP image-layer reorganization,
-                          keeping this row to layer-list-wide properties (visibility/opacity/
-                          export) shared with shapes layers, not image-specific placement. */}
-                      {(layer as ImageLayerEntry).pixels && (
-                        <div className="d-flex gap-1 mt-1">
-                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flex: 1 }}
-                            onClick={() => onExportLayer(layer, 'png')}>PNG</Button>
-                          <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flex: 1 }}
-                            onClick={() => onExportLayer(layer, 'jpg')}>JPG</Button>
-                        </div>
-                      )}
+                          keeping this row to layer-list-wide properties (visibility/opacity)
+                          shared with shapes layers, not image-specific placement. PNG/JPG export
+                          buttons removed per feedback -- ImageLayerPanel.tsx's own "Save As"
+                          section already covers export (with a real filename field), so this was
+                          a redundant, less capable duplicate. */}
                     </>
                   )}
-                  {!isImg && (
+                  {isShapes && (
                     <>
                     {/* ROADMAP 45: the face-color picker moved into the right-click modal on the
                         swatch above (along with edge color + the color-priority setting) -- only
@@ -349,7 +369,25 @@ export default function UnifiedLayersPanel({
         if (!modalLayer) return null;
         const faceHex = modalLayer.color ? rgbStringToHex(modalLayer.color) : rgbStringToHex(lastColorRef.current[modalLayer.id] ?? '136 136 136');
         const edgeHex = modalLayer.edgeColor ? rgbStringToHex(modalLayer.edgeColor) : '#000000';
-        const priority = modalLayer.colorPriority ?? 'individual';
+        const priority: ColorSource[] = modalLayer.colorPriority ?? DEFAULT_COLOR_PRIORITY;
+        const bgHex = modalLayer.backgroundColor ? rgbStringToHex(modalLayer.backgroundColor) : '#ffffff';
+        const bgEnabled = !!modalLayer.backgroundColor;
+
+        const sourceHasValue = (source: ColorSource): string => {
+          if (source === 'layer') return modalLayer.color ? 'set' : 'not set';
+          if (source === 'type') return 'always set (fallback)';
+          if (source === 'individual') return 'depends on shape';
+          return 'depends on shape'; // groupRule
+        };
+
+        const movePriority = (from: number, to: number) => {
+          if (from === to) return;
+          const next = [...priority];
+          const [item] = next.splice(from, 1);
+          next.splice(to, 0, item);
+          onUpdateLayerProps(modalLayer.id, { colorPriority: next });
+        };
+
         return (
           <Modal show onHide={() => setColorModalLayerId(null)} size="sm" centered>
             <Modal.Header closeButton>
@@ -358,9 +396,8 @@ export default function UnifiedLayersPanel({
             <Modal.Body className="d-flex flex-column gap-3">
               <div className="d-flex align-items-center gap-2">
                 <span style={{ fontSize: '0.8rem', width: '5rem', flexShrink: 0 }}>Face color</span>
-                <input type="color" value={faceHex}
-                  onChange={e => onUpdateLayerProps(modalLayer.id, { color: hexToRgbString(e.target.value) })}
-                  style={{ width: 32, height: 24, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer', background: 'none' }} />
+                <ColorPicker value={faceHex} size={32}
+                  onChange={hex => onUpdateLayerProps(modalLayer.id, { color: hexToRgbString(hex) })} />
                 <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem' }}
                   onClick={() => onUpdateLayerProps(modalLayer.id, { color: null })}>
                   Clear
@@ -368,27 +405,75 @@ export default function UnifiedLayersPanel({
               </div>
               <div className="d-flex align-items-center gap-2">
                 <span style={{ fontSize: '0.8rem', width: '5rem', flexShrink: 0 }}>Edge color</span>
-                <input type="color" value={edgeHex}
-                  onChange={e => onUpdateLayerProps(modalLayer.id, { edgeColor: hexToRgbString(e.target.value) })}
-                  style={{ width: 32, height: 24, padding: 1, border: '1px solid #ccc', borderRadius: 3, cursor: 'pointer', background: 'none' }} />
+                <ColorPicker value={edgeHex} size={32}
+                  onChange={hex => onUpdateLayerProps(modalLayer.id, { edgeColor: hexToRgbString(hex) })} />
                 <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem' }}
                   onClick={() => onUpdateLayerProps(modalLayer.id, { edgeColor: null })}>
                   Clear
                 </Button>
               </div>
               <div>
-                <div style={{ fontSize: '0.8rem', marginBottom: '0.3rem' }}>Which color wins?</div>
-                <Form.Select size="sm" value={priority}
-                  onChange={e => onUpdateLayerProps(modalLayer.id, { colorPriority: e.target.value as ShapesLayerMeta['colorPriority'] })}>
-                  <option value="individual">Individual shape color (default)</option>
-                  <option value="layer">This layer's color, always</option>
-                  <option value="type">Default shape-type color, always</option>
-                </Form.Select>
-                <div className="text-muted mt-1" style={{ fontSize: '0.68rem' }}>
-                  {priority === 'individual' && "Each shape's own color wins if set; otherwise falls back to this layer's color, then the shape-type default (smart=green, dumb=blue, module=orange)."}
-                  {priority === 'layer' && "This layer's face/edge color above is forced onto every shape in it, overriding any individual shape color."}
-                  {priority === 'type' && 'Every shape in this layer uses its shape-type default color, ignoring both this layer\'s color and any individual shape color.'}
+                <div style={{ fontSize: '0.8rem', marginBottom: '0.3rem' }}>Which color wins? (drag to reorder)</div>
+                <div className="d-flex flex-column gap-1">
+                  {priority.map((source, idx) => (
+                    <div
+                      key={source}
+                      draggable
+                      onDragStart={() => setPriorityDragIdx(idx)}
+                      onDragOver={e => e.preventDefault()}
+                      onDrop={e => {
+                        e.preventDefault();
+                        if (priorityDragIdx === null) return;
+                        movePriority(priorityDragIdx, idx);
+                        setPriorityDragIdx(null);
+                      }}
+                      onDragEnd={() => setPriorityDragIdx(null)}
+                      className="d-flex align-items-center gap-2 px-2 py-1"
+                      style={{
+                        fontSize: '0.75rem',
+                        border: '1px solid #ccc',
+                        borderRadius: '0.25rem',
+                        background: priorityDragIdx === idx ? '#e9ecef' : '#f8f9fa',
+                        cursor: 'grab',
+                      }}
+                    >
+                      <span style={{ color: '#999', flexShrink: 0 }}>⠿</span>
+                      <span style={{ width: '1.2rem', flexShrink: 0, color: '#888' }}>{idx + 1}.</span>
+                      <span style={{ flex: 1 }}>{COLOR_SOURCE_LABEL[source]}</span>
+                      <span className="text-muted" style={{ fontSize: '0.65rem', flexShrink: 0 }}>
+                        {sourceHasValue(source)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
+                <div className="text-muted mt-1" style={{ fontSize: '0.68rem' }}>
+                  For each shape, the topmost source in this list that actually has a color wins;
+                  ties fall through to the next one down. "Default shape-type color" always has a
+                  value, so it's the final fallback no matter where it sits in the order.
+                </div>
+              </div>
+              <div>
+                <div className="d-flex align-items-center gap-2">
+                  <Form.Check
+                    type="switch"
+                    id={`layer-bg-toggle-${modalLayer.id}`}
+                    checked={bgEnabled}
+                    onChange={e => onUpdateLayerProps(modalLayer.id, {
+                      backgroundColor: e.target.checked ? hexToRgbString(bgHex) : null,
+                    })}
+                    label={<span style={{ fontSize: '0.8rem' }}>Layer background</span>}
+                  />
+                </div>
+                {bgEnabled && (
+                  <div className="d-flex align-items-center gap-2 mt-1">
+                    <ColorPicker value={bgHex} size={32}
+                      onChange={hex => onUpdateLayerProps(modalLayer.id, { backgroundColor: hexToRgbString(hex) })} />
+                    <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem' }}
+                      onClick={() => onUpdateLayerProps(modalLayer.id, { backgroundColor: null })}>
+                      Clear
+                    </Button>
+                  </div>
+                )}
               </div>
             </Modal.Body>
             <Modal.Footer>

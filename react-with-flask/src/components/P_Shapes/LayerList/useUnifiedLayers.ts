@@ -4,8 +4,19 @@ import {
   computeImageSvgLayout, makeDetailMapParamState, makeDefaultDetailMapRanges,
 } from '../PixelImage/useImageLayers';
 import { lowestUnusedLabel } from '../../../utils/labelUtils';
+import type { FontBaseMetrics, GlyphData, GlyphTransformParams, PairRule, FontStyleFallback } from '../../../types';
+import { makeDefaultTransformParams, makeDefaultStyleFallback } from '../../../types';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
+
+/** ROADMAP 45: the four competing color sources for a shape in a shapes layer, most-specific
+ *  first in the default order -- 'groupRule' (the shape's OWN per-group-key resolved color, from
+ *  a Phase-5 `groupColorRule`/`resolvedColors` pair, see types.ts), 'individual' (the shape's own
+ *  plain `styleOverride.color`/`edgecolor`), 'layer' (this layer's `color`/`edgeColor`), 'type'
+ *  (the shape-type default from index.css -- always has a value, the final fallback). */
+export type ColorSource = 'groupRule' | 'individual' | 'layer' | 'type';
+
+export const DEFAULT_COLOR_PRIORITY: ColorSource[] = ['groupRule', 'individual', 'layer', 'type'];
 
 export interface ShapesLayerMeta {
   kind: 'shapes';
@@ -20,14 +31,18 @@ export interface ShapesLayerMeta {
   /** ROADMAP 45: layer-level border/edge color, parallel to `color` (the layer's face color) --
    *  same "r g b" format, null = no edge color set for this layer. */
   edgeColor?: string | null;
-  /** ROADMAP 45: which of the three tiers wins for shapes in this layer -- 'individual' (default,
-   *  current/existing behavior: each shape's own styleOverride.color/edgecolor wins if set, else
-   *  falls through to this layer's color/edgeColor, else the shape-type default from index.css),
-   *  'layer' (this layer's color/edgeColor always wins regardless of any individual shape
-   *  override), or 'type' (the shape-type default from index.css always wins, ignoring both this
-   *  layer's color/edgeColor AND any individual override). Resolved in P_Shapes.tsx's
-   *  layer-color-priority effect. */
-  colorPriority?: 'individual' | 'layer' | 'type';
+  /** ROADMAP 45: ordered list of `ColorSource`s -- the first source (front to back) that actually
+   *  has a value for a given shape wins. Unset means `DEFAULT_COLOR_PRIORITY`, which replicates
+   *  the pre-existing fixed 3-way 'individual' behavior exactly (groupRule was a brand-new
+   *  4th source added after that 3-way enum existed, so putting it first changes nothing for any
+   *  shape that doesn't have one; individual -> layer -> type after it matches the old default
+   *  fallback chain verbatim). Resolved in P_Shapes.tsx's layer-color-priority effect and
+   *  useShapesLayerGroups.ts. */
+  colorPriority?: ColorSource[];
+  /** ROADMAP 45: layer-level background fill, rendered as a rect behind this layer's shapes
+   *  (see useShapesLayerGroups.ts's group-creation effect). Same "r g b" format as `color`;
+   *  null/unset = no background (transparent, current/existing behavior). */
+  backgroundColor?: string | null;
 }
 
 export interface ImageLayerEntry extends ImageLayer {
@@ -35,7 +50,34 @@ export interface ImageLayerEntry extends ImageLayer {
   autoNameBase?: string;
 }
 
-export type UnifiedLayer = ShapesLayerMeta | ImageLayerEntry;
+// Font Creator layer -- see FONT_CREATOR.md and types.ts's "Font Creator data model" section.
+// A font layer's glyph cells are NOT plain shapes on this layer's own shapesPerLayer entry;
+// each glyph holds `variants`, each variant a ChainNodeData composition whose leaves can
+// reference shapes on any OTHER layer (existing cross-layer leaf-id resolution in
+// shapeModule.ts already supports this). `linkedInputLayerIds` are the layers whose shapes are
+// considered part of this font when saving (whole-layer scope, not just referenced leaves --
+// "what's linked is what's saved").
+export interface FontLayerMeta {
+  kind: 'font';
+  id: string;
+  name: string;
+  visible: boolean;
+  collapsed: boolean;
+  linkedInputLayerIds: string[];
+  baseFont: FontBaseMetrics | null;
+  watermarks: Record<number, import('../../../types').ShapeRings | null>;
+  /** Base font's own advance width per glyph (font units) -- drives the vertical "glyph width"
+   *  guide lines in FontGrid.tsx, the horizontal-axis counterpart to baseline/x-height/etc. */
+  advanceWidths: Record<number, number>;
+  globalParameters: GlyphTransformParams;
+  styleFallback: FontStyleFallback;
+  randomSeed: number;
+  pairRules: Record<string, PairRule>;
+  glyphs: Record<number, GlyphData>;
+  selectedUnicode: number | null;
+}
+
+export type UnifiedLayer = ShapesLayerMeta | ImageLayerEntry | FontLayerMeta;
 
 type LayerAction =
   | { type: 'ADD';    layer: UnifiedLayer }
@@ -45,6 +87,15 @@ type LayerAction =
 
 function makeShapesLayer(name: string): ShapesLayerMeta {
   return { kind: 'shapes', id: uid(), name, visible: true, collapsed: false, color: null, opacity: 1 };
+}
+
+function makeFontLayer(name: string): FontLayerMeta {
+  return {
+    kind: 'font', id: uid(), name, visible: true, collapsed: false,
+    linkedInputLayerIds: [], baseFont: null, watermarks: {}, advanceWidths: {},
+    globalParameters: makeDefaultTransformParams(), styleFallback: makeDefaultStyleFallback(), randomSeed: 1,
+    pairRules: {}, glyphs: {}, selectedUnicode: null,
+  };
 }
 
 function makeImageLayer(name: string): ImageLayerEntry {
@@ -77,6 +128,7 @@ export function useUnifiedLayers() {
 
   const activeLayer = layers.find(l => l.id === activeId) ?? layers[0];
   const isImageMode = activeLayer?.kind === 'image';
+  const isFontMode = activeLayer?.kind === 'font';
 
   // "Isolated" (all layers but the active one hidden) -- replaces the old plain hide-ALL toggle,
   // which hid the active layer too and so was indistinguishable from just closing the tab; this
@@ -162,6 +214,15 @@ export function useUnifiedLayers() {
     return layer.id;
   }, [pushAction]);
 
+  const addFontLayer = useCallback((): string => {
+    const n = layersRef.current.filter(l => l.kind === 'font').length;
+    const layer = makeFontLayer(`Font Layer ${n + 1}`);
+    setLayers(ls => [...ls, layer]);
+    setActiveId(layer.id);
+    pushAction({ type: 'ADD', layer });
+    return layer.id;
+  }, [pushAction]);
+
   const removeLayer = useCallback((id: string) => {
     // idx/layer/next are DERIVED inside the `setLayers` functional updater, against the LIVE
     // `ls` the updater receives, not `layersRef.current` -- that ref is only refreshed on
@@ -234,6 +295,23 @@ export function useUnifiedLayers() {
     }
     setLayers(ls => ls.map(l => l.id === id ? { ...l, ...props } as UnifiedLayer : l));
     pushAction({ type: 'UPDATE', layerId: id, prev: prevSlice, next: props });
+  }, [pushAction]);
+
+  // ROADMAP: "dragging a bbox handle on the image creates many individual undo/redo actions --
+  // they should collapse to a single action for the whole drag." `updateLayerProps` above pushes
+  // one undo entry per CALL, which was fine for single-shot updates but wrong for a drag calling
+  // it on every mousemove tick (resize/rotate/skew/move in `SvgImageLayers.tsx`). Split into two:
+  // `updateLayerPropsLive` (state only, no undo entry -- call on every drag tick) and
+  // `commitLayerPropsChange` (pushes exactly ONE undo entry with an EXPLICIT prev/next pair, not
+  // auto-diffed from current state -- current state is already the drag's live-updated value by
+  // the time a caller commits, so diffing against it would produce a no-op prev==next entry).
+  // Callers: capture the true pre-drag props at drag START, call `updateLayerPropsLive` during the
+  // drag, then `commitLayerPropsChange(id, capturedStartProps, finalProps)` once at drag END.
+  const updateLayerPropsLive = useCallback((id: string, props: Partial<UnifiedLayer>) => {
+    setLayers(ls => ls.map(l => l.id === id ? { ...l, ...props } as UnifiedLayer : l));
+  }, []);
+  const commitLayerPropsChange = useCallback((id: string, prev: Partial<UnifiedLayer>, next: Partial<UnifiedLayer>) => {
+    pushAction({ type: 'UPDATE', layerId: id, prev, next });
   }, [pushAction]);
 
   const toggleAllVisibility = useCallback(() => {
@@ -390,6 +468,7 @@ export function useUnifiedLayers() {
   }, []);
 
   const activeImageLayer = isImageMode ? (activeLayer as ImageLayerEntry) : null;
+  const activeFontLayer = isFontMode ? (activeLayer as FontLayerMeta) : null;
 
   return {
     layers,
@@ -397,16 +476,21 @@ export function useUnifiedLayers() {
     activeId,
     activeLayer,
     activeImageLayer,
+    activeFontLayer,
     isImageMode,
+    isFontMode,
     othersHidden,
     undoStack,
     redoStack,
     setActive,
     addShapesLayer,
     addImageLayer,
+    addFontLayer,
     removeLayer,
     duplicateLayer,
     updateLayerProps,
+    updateLayerPropsLive,
+    commitLayerPropsChange,
     toggleAllVisibility,
     loadFromImageEl,
     applyFilter,

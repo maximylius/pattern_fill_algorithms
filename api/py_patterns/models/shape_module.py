@@ -42,7 +42,14 @@ class ShapeModule:
         self.kwargs = kwargs
         self.skeleton = skeleton
         self.shapeClass = 'ShapeModule'
-        self.inputs = [v for v in args if isinstance(v,ReactiveInput)]+[v for v in kwargs.values() if isinstance(v,ReactiveInput)]
+        # BUG FIX: this used to only collect BARE ReactiveInput instances -- a Reactive/Optimizing
+        # ChannelBinding (the "New/Use/Copy a channel" modal's own wire shape, same thing a smart
+        # shape's own args already handle via `_collect_reactive`) was never collected here at all,
+        # so it never got its per-cell/per-build pre-resolution pass (see `self_inputs` in build()
+        # below) -- reusing SmartShape's own `_collect_reactive` closes that gap and also recurses
+        # into lists/dicts, which the old plain isinstance check didn't.
+        from .smart_shape import _collect_reactive
+        self.inputs = [ri for v in args for ri in _collect_reactive(v)] + [ri for v in kwargs.values() for ri in _collect_reactive(v)]
         self.inputs_resolved = len(self.inputs) == 0
         self.is_dependent = self.check_for_input_dependency()
         self.is_random = self.check_for_random_dependency()
@@ -363,8 +370,13 @@ class ShapeModule:
         # =====================================================
         # RESOLVE INPUTS
         # =====================================================
+        # `_realize_stat_or_channel` (not the older bare `ReactiveInput.realize_stat`) so a
+        # Reactive/Optimizing ChannelBinding collected into `self.inputs` gets the same
+        # input_path-indexed pre-resolution a raw ReactiveInput already did -- see the matching
+        # fix on `self.inputs`' own collection above.
+        from .smart_shape import _realize_stat_or_channel
         self_inputs = [
-            ReactiveInput.realize_stat(
+            _realize_stat_or_channel(
                 inp,
                 input_path=(getattr(context, 'current_cell_index', None), self.path, i),
                 context=context,
@@ -396,17 +408,21 @@ class ShapeModule:
         # =====================================================
         # INJECT INPUTS INTO args / kwargs  (NO pop!)
         # =====================================================
+        # BUG FIX: this used to only resolve bare ReactiveInput (via the pre-computed
+        # `self_inputs`), passing a Randomizer/Calculation/ChannelBinding value straight through as
+        # the live OBJECT itself into whatever consumes `args`/`kwargs` next -- e.g. a Calc-bound
+        # Buffer distance chain op reached `SHAPE_OPERATIONS['buffer'](geom,
+        # distance=<Calculation object>)`, crashing inside shapely/numpy with an opaque ufunc-
+        # casting TypeError instead of a real number. `_resolve_value` (SmartShape's own arg
+        # resolver -- same dispatch, reused rather than duplicated) recursively resolves
+        # Randomizer/Calculation/ChannelBinding/ReactiveInput/list/dict uniformly; the ReactiveInput
+        # case still just pops the next pre-resolved `self_inputs` entry, identical to before.
+        from .smart_shape import _resolve_value
         input_iter = iter(self_inputs)
 
-        args = [
-            next(input_iter) if isinstance(v, ReactiveInput) else v
-            for v in self.args
-        ]
+        args = [_resolve_value(v, context, input_iter) for v in self.args]
 
-        kwargs = {
-            k: next(input_iter) if isinstance(v, ReactiveInput) else v
-            for k, v in self.kwargs.items()
-        }
+        kwargs = {k: _resolve_value(v, context, input_iter) for k, v in self.kwargs.items()}
 
         # =====================================================
         # PREBUILD HANDLING (KEEP YOUR EXISTING LOGIC)

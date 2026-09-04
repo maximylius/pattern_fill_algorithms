@@ -5,6 +5,7 @@ import { uid, type ImageLayer, type DetailMapParamState } from './useImageLayers
 import DetectPatternAdjustModal from './DetectPatternAdjustModal';
 import DetailMapPanel from './DetailMapPanel';
 import { MinDefaultMaxSlider } from '../InputFields/MinDefaultMaxSlider';
+import ColorPicker from '../InputFields/ColorPicker';
 import type { FaceElementShapeEntry, FaceElementShapeData } from '../LatticePattern/LatticeElementForm';
 
 const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'gray', 'hot', 'cool', 'RdYlGn'];
@@ -799,9 +800,8 @@ export default function ImageServicesPanel({
             <div style={{ marginBottom: '4px' }}>
               {stencilTargetColors.map((hex, i) => (
                 <div key={i} className="d-flex align-items-center gap-1 mb-1">
-                  <input type="color" value={hex}
-                    onChange={e => setStencilTargetColors(cs => cs.map((c, ci) => ci === i ? e.target.value : c))}
-                    style={{ width: '1.5rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px', flexShrink: 0 }} />
+                  <ColorPicker value={hex} size={22}
+                    onChange={hex2 => setStencilTargetColors(cs => cs.map((c, ci) => ci === i ? hex2 : c))} />
                   <span style={{ fontSize: '0.62rem', color: '#888' }}>{hex}</span>
                   <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0, marginLeft: 'auto' }}
                     onClick={() => setStencilTargetColors(cs => cs.filter((_, ci) => ci !== i))}>
@@ -860,11 +860,10 @@ export default function ImageServicesPanel({
                     <div className="d-flex flex-wrap gap-1 mb-1">
                       {group.colors.map((hex, ci) => (
                         <div key={ci} className="d-flex align-items-center gap-1">
-                          <input type="color" value={hex}
-                            onChange={e => setColorGroups(gs => gs.map(g => g.id !== group.id ? g : {
-                              ...g, colors: g.colors.map((c, i) => i === ci ? e.target.value : c),
-                            }))}
-                            style={{ width: '1.3rem', height: '1.3rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px' }} />
+                          <ColorPicker value={hex} size={20}
+                            onChange={hex2 => setColorGroups(gs => gs.map(g => g.id !== group.id ? g : {
+                              ...g, colors: g.colors.map((c, i) => i === ci ? hex2 : c),
+                            }))} />
                           <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545' }}
                             onClick={() => setColorGroups(gs => gs.map(g => g.id !== group.id ? g : {
                               ...g, colors: g.colors.filter((_, i) => i !== ci),
@@ -1063,9 +1062,8 @@ export default function ImageServicesPanel({
         <>
           {colorWeights.map((cw) => (
             <div key={cw.id} className="d-flex align-items-center gap-1 mb-1">
-              <input type="color" value={cw.color}
-                onChange={e => setColorWeights(ws => ws.map(w => w.id === cw.id ? { ...w, color: e.target.value } : w))}
-                style={{ width: '1.5rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px', flexShrink: 0 }} />
+              <ColorPicker value={cw.color} size={22}
+                onChange={hex => setColorWeights(ws => ws.map(w => w.id === cw.id ? { ...w, color: hex } : w))} />
               <Form.Control size="sm" type="number" value={cw.weight} min={-2} max={2} step={0.1}
                 onChange={e => setColorWeights(ws => ws.map(w => w.id === cw.id ? { ...w, weight: parseFloat(e.target.value) } : w))}
                 style={{ fontSize: '0.72rem', width: '4rem' }} />

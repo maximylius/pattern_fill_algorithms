@@ -2,7 +2,7 @@
 from shapely.geometry import Polygon, MultiPolygon
 from shapely.affinity import rotate, scale, skew, translate, affine_transform
 from shapely import (
-    simplify, buffer, unary_union,
+    simplify, unary_union,
     convex_hull, envelope,
     intersection, union, difference, symmetric_difference
     )
@@ -11,9 +11,10 @@ from ..interpolate_poly import (
     interpolate_poly, generate_skeleton_guess
 )
 from py_patterns.geom_helpers.smooth import smooth_geom
+from py_patterns.geom_helpers.meld import buffer_respecting_meld
 from ..param_preparation import apply_on_params
 from .randomizer import resolveRandomizer, Randomizer
-from typing import Union, List, Any, Callable, Literal
+from typing import Union, List, Any, Callable, Literal, Annotated
 
 def handle_origin(geom, origin) -> tuple[float, float]:
     if origin in ['bl', 'bottom-left']:
@@ -75,8 +76,8 @@ def ext_simplify(geom, tolerance:float, preserve_topology:bool=True)->Union[Poly
     return simplify(geom, tolerance=tolerance, preserve_topology=preserve_topology)
 
 @apply_on_params(resolveRandomizer)
-def ext_buffer(geom, distance, quad_segs:int=16, cap_style:Union[int,str]=1, join_style:Union[int,str]=1, mitre_limit:float=5.0)->Union[Polygon, MultiPolygon]:
-    return buffer(geom, distance, quad_segs=quad_segs, cap_style=cap_style, join_style=join_style, mitre_limit=mitre_limit)
+def ext_buffer(geom, distance, quad_segs:int=16, cap_style:Union[int,str]=1, join_style:Union[int,str]=1, mitre_limit:float=5.0, meld:Annotated[bool, "Whether the buffer may merge previously-separate (meld=False) parts that end up touching"]=True)->Union[Polygon, MultiPolygon]:
+    return buffer_respecting_meld(geom, distance, meld=meld, quad_segs=quad_segs, cap_style=cap_style, join_style=join_style, mitre_limit=mitre_limit)
 
 @apply_on_params(resolveRandomizer)
 def ext_unary_union(geoms,grid_size=None, axis:int=None, **kwargs)->Union[Polygon, MultiPolygon]:
@@ -111,14 +112,14 @@ def ext_unary_union(geoms,grid_size=None, axis=None, **kwargs)->Union[Polygon, M
     return unary_union(geoms, grid_size=grid_size, axis=axis, **kwargs)
 
 @apply_on_params(resolveRandomizer)
-def ext_buffer_steps(geom, distances:list[float]=[0.0], resolution=16, cap_style=1, join_style=1, mitre_limit=5.0)->list[Union[Polygon, MultiPolygon]]:
+def ext_buffer_steps(geom, distances:list[float]=[0.0], resolution=16, cap_style=1, join_style=1, mitre_limit=5.0, meld:Annotated[bool, "Whether each buffer step may merge previously-separate (meld=False) parts that end up touching"]=True)->list[Union[Polygon, MultiPolygon]]:
     """Buffer-Funktion, die auch Array-Input für variable Abstände unterstützt."""
     return [
-        buffer(
-            geom, d, 
-            resolution=resolution, 
-            cap_style=cap_style, 
-            join_style=join_style, 
+        buffer_respecting_meld(
+            geom, d, meld=meld,
+            resolution=resolution,
+            cap_style=cap_style,
+            join_style=join_style,
             mitre_limit=mitre_limit
             ) for d in distances
         ]
@@ -137,6 +138,116 @@ def ext_select_by_index(default_shape, alternative_shapes: list, index: int = 0)
     args do (Randomizer via this decorator, ReactiveInput upstream in ShapeModule.build())."""
     choices = [default_shape, *alternative_shapes]
     return choices[int(index) % len(choices)]
+
+def _resolve_index_spec(spec, n: int) -> set:
+    """Resolve one entry of `select_group`'s `indices` into a set of flat positions in [0, n).
+    An int (possibly negative/out-of-range) wraps via modulo, matching `ext_select_by_index`'s
+    existing wrap behavior. A {"from", "to", "step"} dict expands to a strided range (Python
+    `range(from, to, step)` semantics), each resolved value itself wrapped via modulo so an
+    out-of-range from/to doesn't silently drop the whole spec."""
+    if isinstance(spec, dict):
+        start = int(spec.get('from', 0))
+        stop = int(spec.get('to', n))
+        step = int(spec.get('step', 1)) or 1
+        return {i % n for i in range(start, stop, step)} if n else set()
+    return {int(spec) % n} if n else set()
+
+@apply_on_params(resolveRandomizer)
+def ext_select_group(geom, indices: Union[int, list], invert: bool = False) -> Union[Polygon, MultiPolygon]:
+    """Select parts of a MultiPolygon by flat 0-based position in `.geoms` (NOT by semantic
+    ring/element index -- resolving a semantic group key like "ring 2" to flat positions happens
+    one layer up, wherever the grouping metadata from a `return_groups=True` smart-shape build
+    is available, e.g. in api.py's route layer or ShapeModule).
+
+    `indices` accepts:
+      - a single int (negative/out-of-range wraps via modulo, like `ext_select_by_index`)
+      - a list mixing ints and {"from": int, "to": int, "step": int} stride specs -- e.g.
+        `[2, {"from": 5, "to": 10, "step": 2}]` unions a literal index with a strided range
+        ("every nth AND mth").
+
+    `invert=True` selects the complement of the resolved set instead.
+
+    This is a pure selection/filter -- it preserves the ORDER positions appeared in the original
+    and never runs the result through unary_union (so it can't merge or reorder parts). Returns a
+    Polygon if exactly one part is selected, otherwise a MultiPolygon."""
+    parts = list(geom.geoms) if hasattr(geom, 'geoms') else [geom]
+    n = len(parts)
+    specs = indices if isinstance(indices, list) else [indices]
+    selected = set()
+    for spec in specs:
+        selected |= _resolve_index_spec(spec, n)
+    if invert:
+        selected = set(range(n)) - selected
+    kept = [parts[i] for i in range(n) if i in selected]
+    if len(kept) == 1:
+        return kept[0]
+    return MultiPolygon(kept)
+
+def resolve_group_selection(group_keys: list, group_by: list, selection: dict) -> list:
+    """Phase 4 (per-polygon color/optimization architecture): map a semantic group selection
+    against a shape's `group_keys` (from `return_groups=True`, see `smart_shape_helpers.
+    GroupedGeom`) to a flat, ascending list of 0-based positions -- exactly what `ext_select_group`'s
+    `indices` expects. Pure / no Flask, Shapely, or randomness dependency, so it's trivially
+    unit-testable in isolation from route handling.
+
+    `group_keys` -- list[tuple], index-aligned with the geometry's `.geoms` (as produced by a
+    `return_groups=True` smart-shape build). A cut splitting one structural part duplicates that
+    part's key across the resulting pieces -- both/all of those positions are returned when that
+    key matches.
+
+    `group_by` -- the FULL axis-name list for `group_keys` (e.g. `['ring', 'element']`), needed to
+    map `selection['groupBy']`'s (possibly partial) axis names to positions inside each
+    `group_keys` tuple. This is passed as its own argument (rather than folded into the wire
+    dict) because it describes the GEOMETRY, not the selection -- callers already have it
+    (SmartShape.group_by after a `return_groups=True` build) independently of whatever selection
+    dict a chain node carries.
+
+    `selection` -- the wire-format semantic selection:
+        {"groupBy": ["ring"], "keys": [[2], [3]]}
+    - `groupBy`: subset (order matters) of `group_by`'s axis names to match on. Omitting it (or
+      passing the full `group_by`) means "match the full compound key" -- this is what covers
+      both "explicit list of semantic keys" (pass the full group_by, one full tuple per key) and
+      "compound-axis explicit tuple(s)" (same thing, spelled out). Passing a single axis name
+      (e.g. `["ring"]`) covers "select by one axis value" compactly (the Explode use case) --
+      every group_keys entry whose `ring` component matches ANY of `keys` is selected, regardless
+      of its other axis values.
+    - `keys`: list of tuples (as JSON arrays; partial-length matching `groupBy`, not `group_by`)
+      to match against each group_keys entry's corresponding axis values. A match against ANY key
+      in this list includes that position (OR semantics across `keys`, AND-per-axis within one
+      key tuple).
+
+    Every matching position is included exactly once, in ascending order (group_keys' own order)
+    -- stable, order-independent-of-selection output.
+
+    Design correction (post-Phase-4): `meld=True` now fuses touching/overlapping structural parts
+    (see smart_shape_helpers.assemble_grouped) under a *compound* key -- a tuple of the fused
+    parts' original per-part keys, e.g. `((0, 0), (0, 1))` for a fusion of ring0/element0 and
+    ring0/element1 -- instead of a plain `(ring_idx, element_idx)` tuple. Selecting a semantic key
+    like "ring 0" must still find that fused part (not just a pure, unfused ring-0 part), so a
+    compound key is checked constituent-by-constituent: it matches if ANY of its original
+    constituent keys matches the selection, same OR semantics as matching against multiple `keys`.
+    """
+    # Same truthiness pitfall fixed in channels.py::resolve_group_color_rule -- an explicit
+    # `groupBy: []` must NOT be treated the same as an omitted field (only an actually-missing/None
+    # field should default to the full axes).
+    _sel_group_by = selection.get('groupBy')
+    sel_axes = _sel_group_by if _sel_group_by is not None else list(group_by)
+    sel_keys = selection.get('keys') or []
+    if not sel_keys:
+        return []
+    axis_idx = [group_by.index(a) for a in sel_axes]
+    key_set = {tuple(k) for k in sel_keys}
+    result = []
+    for pos, gk in enumerate(group_keys):
+        # A compound (fused) key is a tuple whose every element is itself a tuple -- a plain
+        # structural key's elements are the axis VALUES (ints/strings), never tuples, so this
+        # cleanly distinguishes the two shapes without needing a separate marker.
+        is_compound = len(gk) > 0 and all(isinstance(part, tuple) for part in gk)
+        constituents = gk if is_compound else (gk,)
+        if any(tuple(c[i] for i in axis_idx) in key_set for c in constituents):
+            result.append(pos)
+    return result
+
 
 def ext_MultiPolygon(geoms) -> MultiPolygon:
     """Erstellt ein MultiPolygon aus einer Liste von Geometrien (Liste darf MultiPolygone enthalten)."""
@@ -168,6 +279,7 @@ SHAPE_OPERATIONS: dict[str, Callable] = {
     'unary_union': ext_unary_union,
     'ext_MultiPolygon': ext_MultiPolygon,
     'select_by_index': ext_select_by_index,
+    'select_group': ext_select_group,
     
     'buffer_steps': ext_buffer_steps,
     'buffered_envelope_steps': ext_buffered_envelope_steps,

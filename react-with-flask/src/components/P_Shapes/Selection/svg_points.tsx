@@ -23,7 +23,16 @@ const SvgPoints = memo(function SvgPoints({ svgRef, selectedShapeIds, filteredSh
     return createPortal(
         <g className="svg-points" ref={selectedVerticesRef}>
             {selectedShapeIds
-                .filter(([id]) => id in filteredShapes && filteredShapes[id].shapeClass === 'dumb-shape')
+                // ROADMAP: a text shape is just a plain polygon (opentype.js-derived), same as any
+                // dumb shape, but gets created with `shapeClass: 'smart-shape'` (see
+                // useTextShapeInsertion.ts) -- checking `origin?.type === 'text'` too lets its
+                // vertices become selectable/draggable the same way, without touching `shapeClass`
+                // itself (many OTHER unrelated checks key off that value -- eraser eligibility,
+                // auto-merge, boolean-ops classification -- reclassifying it would ripple into all
+                // of those, which is a separate decision this fix doesn't need to make).
+                .filter(([id]) => id in filteredShapes && (
+                    filteredShapes[id].shapeClass === 'dumb-shape' || filteredShapes[id].origin?.type === 'text'
+                ))
                 .map(([id, , ptids]) => {
                     const shape = filteredShapes[id];
                     const allPts: [number, number][] = shape.shapeInstance.rings[0]?.exterior ?? [];

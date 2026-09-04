@@ -1,8 +1,9 @@
-import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { FaUndo, FaRedo } from 'react-icons/fa';
+import { useState } from 'react';
+import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { TbGrid4X4 } from 'react-icons/tb';
 import { VscDebugBreakpointData } from 'react-icons/vsc';
 import { ZoomInputUI } from '../ZoomTools/ZoomInput';
+import { resolveGoToInput, unicodeToChar } from '../../P_FontCreator/glyphCharacterSet';
 import '../../../styles/zoom-slider.css';
 
 interface ShapeFooterProps {
@@ -12,48 +13,38 @@ interface ShapeFooterProps {
     toggleSelectVertices: () => void;
     shapesInteractable: boolean;
     toggleShapesInteractable: () => void;
-    canUndo: boolean;
-    canRedo: boolean;
-    onUndo: React.MouseEventHandler;
-    onRedo: React.MouseEventHandler;
-    /** ROADMAP: "hovering the undo and redo buttons shall show in a tooltip the title of the
-     *  action" -- the human-readable title of the action that undo/redo would apply, e.g.
-     *  "Union Shapes". Undefined when the stack is empty or the top action has no label. */
-    undoLabel?: string;
-    redoLabel?: string;
     onFitToShapes: () => void;
     showImageBackground?: boolean;
     setShowImageBackground?: (v: boolean) => void;
     cursorPosRef?: React.RefObject<HTMLSpanElement | null>;
     children?: React.ReactNode;
+    /** Font Creator: Go-To field, always reflecting the currently focused glyph -- moved here
+     *  from an earlier side-panel version per the explicit ask ("the 'Go to' should be located in
+     *  the footer and it shall always display the glyph that is currently focused"). Undefined
+     *  (not font mode) hides the whole control. */
+    fontGoTo?: {
+        focusedUnicode: number | null;
+        onGoTo: (unicode: number) => void;
+    };
 }
 
 export default function ShapeFooter({
     showGrid, setShowGrid,
     selectVertices, toggleSelectVertices,
     shapesInteractable, toggleShapesInteractable,
-    canUndo, canRedo, onUndo, onRedo,
-    undoLabel, redoLabel,
     onFitToShapes,
     showImageBackground,
     setShowImageBackground,
     cursorPosRef,
     children,
+    fontGoTo,
 }: ShapeFooterProps) {
+    const [goToDraft, setGoToDraft] = useState('');
     return (
         <>
             {children}
             <div className="d-flex align-items-center justify-content-center gap-2 px-2 border-top bg-light"
                 style={{ flexShrink: 0, height: '2.5rem' }}>
-
-                <OverlayTrigger placement="top" overlay={<Tooltip>{canUndo && undoLabel ? `Undo: ${undoLabel}` : 'Undo'}</Tooltip>}>
-                    <Button variant="outline-secondary" size="sm" onClick={onUndo} disabled={!canUndo}><FaUndo /></Button>
-                </OverlayTrigger>
-                <OverlayTrigger placement="top" overlay={<Tooltip>{canRedo && redoLabel ? `Redo: ${redoLabel}` : 'Redo'}</Tooltip>}>
-                    <Button variant="outline-secondary" size="sm" onClick={onRedo} disabled={!canRedo}><FaRedo /></Button>
-                </OverlayTrigger>
-
-                <div className="vr" />
 
                 <OverlayTrigger placement="top" overlay={<Tooltip>Show Grid</Tooltip>}>
                     <Button variant={showGrid ? 'secondary' : 'outline-secondary'} size="sm"
@@ -73,6 +64,23 @@ export default function ShapeFooter({
                         <VscDebugBreakpointData />
                     </Button>
                 </OverlayTrigger>
+
+                {fontGoTo && (
+                    <>
+                        <div className="vr" />
+                        <Form.Control size="sm" placeholder="Go to glyph"
+                            key={fontGoTo.focusedUnicode ?? 'none'}
+                            defaultValue={fontGoTo.focusedUnicode != null ? unicodeToChar(fontGoTo.focusedUnicode) : ''}
+                            onChange={e => setGoToDraft(e.target.value)}
+                            onKeyDown={e => {
+                                if (e.key !== 'Enter') return;
+                                const unicode = resolveGoToInput(goToDraft || (e.target as HTMLInputElement).value);
+                                if (unicode != null) fontGoTo.onGoTo(unicode);
+                                setGoToDraft('');
+                            }}
+                            style={{ width: '9rem', fontSize: '0.78rem' }} />
+                    </>
+                )}
 
                 {setShowImageBackground !== undefined && (
                     <OverlayTrigger placement="top" overlay={<Tooltip>Image background {showImageBackground ? 'on' : 'off'}</Tooltip>}>

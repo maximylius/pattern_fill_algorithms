@@ -33,6 +33,7 @@ from api.db.persistence import (
     save_layer, get_layer, list_layers, delete_layer,
     save_dumb_shape, get_dumb_shape, list_dumb_shapes,
     save_lattice, get_lattice, list_lattices,
+    save_channel,
     get_project_snapshot, save_project_snapshot,
 )
 
@@ -370,6 +371,32 @@ class TestProjectPersistence(unittest.TestCase):
         self.assertTrue(delete_project(self.conn, 'proj-3'))
         self.assertIsNone(get_project(self.conn, 'proj-3'))
         self.assertFalse(delete_project(self.conn, 'proj-3'))  # already gone
+
+    def test_delete_project_with_grouped_shape_and_channel(self):
+        # Regression test: deleting a project that has a layer-scoped smart_shape carrying
+        # group_color_rule data (0008_smart_shape_group_colors.sql) AND a project-scoped channel
+        # (0007_channels.sql, commonly bound to by a group_color_rule) used to raise "FOREIGN KEY
+        # constraint failed" -- delete_project() cleaned up layers/resources but never deleted the
+        # project's own `channels` rows, and channels.project_id is NOT NULL REFERENCES
+        # projects(id) with no ON DELETE CASCADE.
+        save_project(self.conn, project_id='proj-fk', name='Grouped')
+        save_layer(self.conn, layer_id='layer-fk', project_id='proj-fk', kind='shapes', name='L1')
+        save_smart_shape(
+            self.conn, shape_id='ss-fk', func='circle_rays', args={},
+            project_id='proj-fk', layer_id='layer-fk',
+            group_color_rule={'groupBy': ['ring'], 'perKeyBindings': {}, 'defaultBinding': '#ff0000'},
+        )
+        save_channel(
+            self.conn, channel_id='chan-fk', project_id='proj-fk', name='chan1', kind='manual',
+            data={'value': 1, 'min': 0, 'max': 2},
+        )
+        self.assertTrue(delete_project(self.conn, 'proj-fk'))
+        self.assertIsNone(get_project(self.conn, 'proj-fk'))
+        self.assertIsNone(get_smart_shape(self.conn, 'ss-fk'))
+        remaining_channels = self.conn.execute(
+            'SELECT COUNT(*) FROM channels WHERE project_id = ?', ('proj-fk',)
+        ).fetchone()[0]
+        self.assertEqual(remaining_channels, 0)
 
     def test_smart_shape_scoped_to_project(self):
         save_project(self.conn, project_id='proj-4', name='Scoped')

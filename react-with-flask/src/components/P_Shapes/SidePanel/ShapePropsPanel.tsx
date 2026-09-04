@@ -6,8 +6,52 @@ import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeP
 import { normalizeLinePenOptions, type LinePenOptions, type LineStyleOptions } from '../utils/line-polygon';
 import { JoystickSlider } from '../utils/JoystickSlider';
 import { COLORMAPS } from '../utils/colormaps';
-import type { Point, ShapeStyleOverride } from '../../../types';
+import type { Point, ShapeStyleOverride, ShapeGrouping, GroupColorRule, HierarchicalGroupColorRule } from '../../../types';
 import { isRandomizerValue } from '../../../parameterHelpers';
+import type { LayerOption } from '../../../reactiveHelpers';
+import { GroupColorRuleSection } from '../ParamValueEditors/GroupColorRuleSection';
+import ColorPicker from '../InputFields/ColorPicker';
+import { useEditorStore } from '../../../stores/editorStore';
+import { channelIdsUsedByShape } from '../Channels/channelDependents';
+import { KIND_COLOR } from '../Channels/ChannelsPanel';
+
+/** ROADMAP #41: per-shape "channels used by this shape" collapsed section -- the reverse of
+ *  ChannelsPanel's own per-channel "used by N shapes" dependency check. Hovering a row reuses the
+ *  exact same `hoveredChannelId` highlight mechanism ChannelsPanel's own rows already drive. */
+function ChannelsUsedSection({ origin }: { origin?: { args: Record<string, unknown> } }) {
+  const channels = useEditorStore(s => s.channels);
+  const setHoveredChannelId = useEditorStore(s => s.setHoveredChannelId);
+  const [expanded, setExpanded] = useState(false);
+  const ids = channelIdsUsedByShape(origin);
+  if (ids.length === 0) return null;
+  return (
+    <div className="mb-2">
+      <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+        onClick={() => setExpanded(x => !x)}>
+        <span style={{ display: 'inline-block', transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s', fontSize: '0.65rem' }}>▶</span>
+        <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Channels used ({ids.length})</span>
+      </div>
+      {expanded && (
+        <div className="d-flex flex-column gap-1 mt-1" style={{ paddingLeft: '0.9rem' }}>
+          {ids.map(id => {
+            const ch = channels[id];
+            if (!ch) return (
+              <div key={id} className="text-muted" style={{ fontSize: '0.68rem' }}>(deleted channel)</div>
+            );
+            return (
+              <div key={id} style={{ fontSize: '0.7rem', display: 'flex', alignItems: 'center', gap: '5px', cursor: 'default' }}
+                onMouseEnter={() => setHoveredChannelId(id)} onMouseLeave={() => setHoveredChannelId(null)}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: KIND_COLOR[ch.kind], flexShrink: 0 }} />
+                <span>{ch.name}</span>
+                <span className="text-muted">({ch.kind})</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Every smart-shape generator's wiggle params follow this naming convention (ngon/circle_rays/
  *  circle_sectors/circle_segments -- see their own Annotated[dict, ...] signatures): a non-empty
@@ -36,6 +80,10 @@ function isRerollMeaningful(args: Record<string, unknown>): boolean {
     });
     return hasRandomizerArg || hasWiggle;
 }
+
+// GroupColorBindingRow / GroupColorRuleSection now live in
+// ParamValueEditors/GroupColorRuleSection.tsx -- shared with SmartShapeForm.tsx's pre-insert
+// color configuration (see that file's own doc comment for why this was extracted).
 
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 type TransformOrigin = 'center' | 'centroid' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'custom';
@@ -86,6 +134,26 @@ interface ShapePropsPanelProps {
    *  buffer(0)/smoothing cleanup the original draw-a-line flow applies. Call on drag end. */
   onCommitLineParams?: (params: LinePenOptions) => void;
   onReroll?: () => void;
+  /** Phase 4 (per-polygon color/optimization architecture) -- true when the single selected shape
+   *  has `grouping` set (a group-capable-generator smart shape; grouping is present regardless of
+   *  its `meld` setting since the design correction, post-Phase-4). Surfaces the "Explode" button
+   *  alongside Re-roll. */
+  canExplode?: boolean;
+  onExplode?: () => void;
+  /** Phase 5 (per-polygon color/optimization architecture) -- same gate as `canExplode`
+   *  (single selection, `shapes[id].grouping` set): the shape's current grouping (for listing
+   *  distinct group keys) plus its current color rule/resolved snapshot (if any), and a callback
+   *  to persist an updated rule. Only Static (plain hex, no channel) is editable from this first
+   *  UI slice -- the data model (`GroupColorRule`) supports any ChannelBinding kind already, a
+   *  richer per-key channel picker is a follow-up. */
+  selectedGrouping?: ShapeGrouping;
+  selectedGroupColorRule?: HierarchicalGroupColorRule;
+  onApplyGroupColorRule?: (rule: HierarchicalGroupColorRule) => void;
+  /** Layer options for the per-group-key binding editor's Reactive channel picker (same shape
+   *  `SmartShapeForm`/`ChannelParamEditorModal` already take) -- optional since Reactive supports
+   *  non-layer `rel`s too (e.g. 'pixel'), so an empty/omitted list still leaves Reactive usable. */
+  groupColorImageLayers?: LayerOption[];
+  groupColorShapeLayers?: LayerOption[];
   isTextShape?: boolean;
   onEditText?: () => void;
   /** True when the single selected shape's origin is a module (ShapeModule chain) — lets us
@@ -95,18 +163,23 @@ interface ShapePropsPanelProps {
    *  shape landed on this same generic props panel, same as a dumb shape). */
   isModuleShape?: boolean;
   onEditModule?: () => void;
-  onUpdateSmartShape?: (polygons: number[][][][], dumb?: boolean, shapeName?: string, args?: Record<string, unknown>) => void;
-  onPreviewSmartUpdate?: (polygons: number[][][][]) => void;
+  onUpdateSmartShape?: (polygons: number[][][][], dumb?: boolean, shapeName?: string, args?: Record<string, unknown>, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>) => void;
+  onPreviewSmartUpdate?: (polygons: number[][][][], colors?: (string | undefined)[]) => void;
   preloadedShapesData?: SmartShapesData;
   preloadedRandomizersData?: RandomizersData;
   preloadedWiggleDefaults?: ShapeParams;
-  viewBoxCenter?: { x: number; y: number };
   /** Click-to-set-on-canvas for pivot/offset points (anchor, vanishing_point, concentric_offset,
    *  rotation_origin/scale_origin/skew_origin) -- ROADMAP: "the pivot point group is missing the
    *  pick option when adjusting an existing shape" was this prop simply never being threaded
    *  through to the "update" mode SmartShapeForm below (the "insert" mode one in P_Shapes.tsx
    *  already gets it). */
   onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
+  onCancelAnchorPick?: () => void;
+  /** The currently-selected shape's own committed `positionOffset` -- pure passthrough to the
+   *  embedded SmartShapeForm below, which needs it to correct the anchor-pick click math for a
+   *  shape whose on-screen position is translated away from its raw generation-space coordinates
+   *  (see SmartShapeForm.tsx's own doc on this field / withMarkerPositionOffset). */
+  positionOffset?: { x: number; y: number };
   onOffsetMarkersChange?: (markers: OffsetMarker[] | null) => void;
   onCutMarkersChange?: (markers: CutMarker[] | null) => void;
   onRingMarkersChange?: (markers: RingMarker[] | null) => void;
@@ -172,6 +245,13 @@ function ShapePropsPanel({
   onPreviewLineParams,
   onCommitLineParams,
   onReroll,
+  canExplode,
+  onExplode,
+  selectedGrouping,
+  selectedGroupColorRule,
+  onApplyGroupColorRule,
+  groupColorImageLayers,
+  groupColorShapeLayers,
   isTextShape,
   onEditText,
   isModuleShape,
@@ -181,8 +261,9 @@ function ShapePropsPanel({
   preloadedShapesData,
   preloadedRandomizersData,
   preloadedWiggleDefaults,
-  viewBoxCenter,
   onStartAnchorPick,
+  onCancelAnchorPick,
+  positionOffset,
   onOffsetMarkersChange,
   onCutMarkersChange,
   onRingMarkersChange,
@@ -359,9 +440,31 @@ function ShapePropsPanel({
             : rerollMeaningful ? 'Re-generate with new random values' : 'No randomizer/wiggle values to re-roll'}>
           <GiRollingDices style={{ marginRight: '3px' }} />Re-roll
         </Button>
+        {canExplode && (
+          <Button size="sm" variant="outline-secondary" onClick={onExplode}
+            style={{ fontSize: '0.72rem', padding: '1px 8px', lineHeight: 1.6, flexShrink: 0 }}
+            title="Split this shape's structural parts into separate leaf shapes, one per group (Phase 4: per-polygon color/optimization architecture)">
+            Explode
+          </Button>
+        )}
       </div>
         );
       })()}
+      {/* Ungrouped-shape color fix: the color section only needs SOME grouping to key off (real
+          or the implicit single-group fallback), not real structural grouping like Explode does —
+          decoupled from `canExplode` so a plain/ungrouped shape still gets live channel-driven
+          color, per types.ts's `IMPLICIT_SINGLE_GROUP`/`getEffectiveGrouping`. */}
+      {!collapsed && selectedGrouping && onApplyGroupColorRule && (
+        <GroupColorRuleSection
+          grouping={selectedGrouping}
+          rule={selectedGroupColorRule}
+          onApply={onApplyGroupColorRule}
+          randomizersData={preloadedRandomizersData}
+          imageLayers={groupColorImageLayers}
+          shapeLayers={groupColorShapeLayers}
+        />
+      )}
+      {!collapsed && selectedSmartOrigin && <ChannelsUsedSection origin={selectedSmartOrigin} />}
       {/* Rotate/Scale/Skew/Buffer — raw geometry transforms via backend ops, redundant with (and
           not synced to) a smart shape's own Transform section args, which regenerates the shape
           from scratch with the new rotation/scale_x/scale_y/skew_x/skew_y/buffer values instead
@@ -700,9 +803,8 @@ function ShapePropsPanel({
                 )}
                 <div style={rowStyle}>
                   <span style={labelSty}>Fill</span>
-                  <input type="color" value={ov.color && ov.color !== 'transparent' ? ov.color : '#000000'}
-                    onChange={e => set({ color: e.target.value })}
-                    style={{ width: '1.8rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px' }} />
+                  <ColorPicker value={ov.color && ov.color !== 'transparent' ? ov.color : '#000000'} size={26}
+                    onChange={hex => set({ color: hex })} />
                   {/* "None" sets an explicit 'transparent' fill (distinct from "Clear", which
                       removes the override entirely and falls back to the layer default) --
                       matches the postponed-roadmap "Color Fill tool" ask that both fill and
@@ -815,14 +917,15 @@ function ShapePropsPanel({
                 initialShapeName={selectedSmartOrigin.shapeName}
                 initialArgs={selectedSmartOrigin.args}
                 onPreviewUpdate={onPreviewSmartUpdate ?? (() => {})}
-                onInsert={(polygons, _label, dumb, shapeName, args) =>
-                  onUpdateSmartShape?.(polygons, dumb, shapeName, args)
+                onInsert={(polygons, _label, dumb, shapeName, args, _keepPartsSeparate, grouping, groupColorRule, resolvedColors) =>
+                  onUpdateSmartShape?.(polygons, dumb, shapeName, args, grouping, groupColorRule, resolvedColors)
                 }
                 preloadedShapesData={preloadedShapesData}
                 preloadedRandomizersData={preloadedRandomizersData}
                 preloadedWiggleDefaults={preloadedWiggleDefaults}
-                viewBoxCenter={viewBoxCenter}
                 onStartAnchorPick={onStartAnchorPick}
+                onCancelAnchorPick={onCancelAnchorPick}
+                positionOffset={positionOffset}
                 onOffsetMarkersChange={onOffsetMarkersChange}
                 onCutMarkersChange={onCutMarkersChange}
                 onRingMarkersChange={onRingMarkersChange}
@@ -873,7 +976,7 @@ function ShapePropsPanel({
               </div>
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Y Scale: {Math.round(lineDraft.penScaleYPercent)}% of width</label>
-                <input type="range" min="10" max="300" step="1" value={Math.round(lineDraft.penScaleYPercent)}
+                <input type="range" min="1" max="300" step="1" value={Math.round(lineDraft.penScaleYPercent)}
                   onChange={e => preview({ penScaleYPercent: Number(e.target.value) })}
                   onMouseUp={commit} onTouchEnd={commit}
                   style={{ width: '100%' }} />
@@ -898,7 +1001,7 @@ function ShapePropsPanel({
               </div>
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Pressure Dynamics: {lineDraft.pressureDynamics.toFixed(2)}</label>
-                <input type="range" min="0" max="1" step="0.01" value={lineDraft.pressureDynamics}
+                <input type="range" min="0" max="3" step="0.01" value={lineDraft.pressureDynamics}
                   onChange={e => preview({ pressureDynamics: Number(e.target.value) })}
                   onMouseUp={commit} onTouchEnd={commit}
                   style={{ width: '100%' }} />
@@ -917,30 +1020,27 @@ function ShapePropsPanel({
                   onMouseUp={commit} onTouchEnd={commit}
                   style={{ width: '100%' }} />
               </div>
-              <div className="d-flex align-items-center gap-1 pt-1 border-top">
-                <Form.Check type="switch" id="edit-line-smooth"
-                  checked={lineDraft.smoothOnCreate}
-                  onChange={e => commitPatch({ smoothOnCreate: e.target.checked })}
-                  label={<span style={{ fontSize: '0.72rem' }}>Smooth (buffer/simplify cleanup)</span>} />
+              {/* ROADMAP: "every shape shall be smooth" -- the opt-in/opt-out toggle is removed;
+                  smoothing always runs (a Closing Radius of 0 is the equivalent of the old "off"
+                  state for anyone who wants raw geometry). */}
+              <div className="pt-1 border-top">
+                <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Closing Simplify: {lineDraft.smoothSimplifyTolerance}</label>
+                <input type="range" min="0" max="20" step="0.5" value={lineDraft.smoothSimplifyTolerance}
+                  onChange={e => preview({ smoothSimplifyTolerance: Number(e.target.value) })}
+                  onMouseUp={commit} onTouchEnd={commit}
+                  style={{ width: '100%' }} />
               </div>
-              {lineDraft.smoothOnCreate && (
-                <>
-                  <div>
-                    <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Smooth Simplify: {lineDraft.smoothSimplifyTolerance}</label>
-                    <input type="range" min="0" max="20" step="0.5" value={lineDraft.smoothSimplifyTolerance}
-                      onChange={e => preview({ smoothSimplifyTolerance: Number(e.target.value) })}
-                      onMouseUp={commit} onTouchEnd={commit}
-                      style={{ width: '100%' }} />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Smooth Buffer: {lineDraft.smoothBufferDistance}</label>
-                    <input type="range" min="0" max="30" step="0.5" value={lineDraft.smoothBufferDistance}
-                      onChange={e => preview({ smoothBufferDistance: Number(e.target.value) })}
-                      onMouseUp={commit} onTouchEnd={commit}
-                      style={{ width: '100%' }} />
-                  </div>
-                </>
-              )}
+              <div>
+                <JoystickSlider
+                  label="Morph. Filter"
+                  unit="px"
+                  value={lineDraft.smoothBufferDistance}
+                  min={0}
+                  max={30}
+                  onChange={v => preview({ smoothBufferDistance: v })}
+                  onCommit={commit}
+                />
+              </div>
               <div className="pt-1 border-top">
                 <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Line Style</label>
                 <select value={lineDraft.lineStyle?.type || 'solid'}

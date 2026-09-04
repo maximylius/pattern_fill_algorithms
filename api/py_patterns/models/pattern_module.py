@@ -15,6 +15,23 @@ import numpy as np
 import json
 import traceback as _tb
 
+_BW_LAB_DIST_CACHE: float = None  # lazily computed, see _black_white_lab_distance()
+
+
+def _black_white_lab_distance() -> float:
+    """Fixed reference scale for `_resolve_pixel_input`'s "Color Distance" subtype: the LAB
+    distance between pure black and pure white (~100, since both map to a=b=0 and L differs by
+    100 under this module's D65 `rgb_to_lab`). Used to normalize a real color distance into [0,1]
+    against a constant, image-independent scale -- cached since `rgb_to_lab` involves a gamma
+    correction + matrix multiply that's wasteful to redo on every single resolve call."""
+    global _BW_LAB_DIST_CACHE
+    if _BW_LAB_DIST_CACHE is None:
+        black_lab = rgb_to_lab(np.zeros((1, 1, 3), dtype=np.float64))
+        white_lab = rgb_to_lab(np.ones((1, 1, 3), dtype=np.float64))
+        _BW_LAB_DIST_CACHE = float(np.sqrt(np.sum((black_lab - white_lab) ** 2)))
+    return _BW_LAB_DIST_CACHE
+
+
 class PatternModule:
     """
     Builds a tiled pattern by projecting face-element shapes into lattice cells.
@@ -156,6 +173,11 @@ class PatternModule:
         # Static-element UV cache: fe_id → UV geometry (None for random/reactive)
         self._prebuild_uv: dict = {}
         self._ref_cells:   dict = {}
+        # fe_id -> flat cell index (n) that self._ref_cells[fe_id] actually corresponds to.
+        # Needed to fix the "n == 0" bug: a face element's "home"/reference cell (where its
+        # own natural/standalone seed should be reused, matching its standalone SVG preview)
+        # is whatever _find_ref_cell()/bind_to_cell() resolved -- NOT necessarily flat index 0.
+        self._ref_cell_index: dict = {}
 
         print(
             "faceelement types init",
@@ -199,11 +221,14 @@ class PatternModule:
                         geom.bind_to_cell(ref_cell)
                     print("1type(geom.cell)",type(geom.cell),flush=True)
                     self._ref_cells[fe_id]    = geom.cell
+                    self._ref_cell_index[fe_id] = self._flat_index_for_cell(geom.cell)
                     self._prebuild_uv[fe_id]  = geom_to_uv(geom_resolved, geom.cell, proj_meth=self.proj_meth)
                 else:
                     if geom.cell is None:
                         ref_cell = self._find_ref_cell(geom)
                         geom.bind_to_cell(ref_cell)
+                    self._ref_cells[fe_id] = geom.cell
+                    self._ref_cell_index[fe_id] = self._flat_index_for_cell(geom.cell)
                     print("2type(geom.cell)",type(geom.cell),flush=True)
             else:
                 print("geom type", type(geom),flush=True)
@@ -211,6 +236,7 @@ class PatternModule:
                 self.context.prebuild[fe_id] = geom
                 ref_cell = self._find_ref_cell(geom)
                 self._ref_cells[fe_id]   = ref_cell
+                self._ref_cell_index[fe_id] = self._flat_index_for_cell(ref_cell)
                 self._prebuild_uv[fe_id] = geom_to_uv(geom, ref_cell, proj_meth=self.proj_meth)
             
             _fe = face_elements.get(fe_id)
@@ -233,16 +259,86 @@ class PatternModule:
     # ── Helpers ──────────────────────────────────────────────────────────────
 
     def _find_ref_cell(self, geom) -> Polygon:
-        """Return the lattice cell containing (or nearest to) geom's centroid."""
+        """Return the lattice cell that best matches geom's "home" position, via a tie-break
+        cascade: (1) the cell containing geom's centroid, if exactly one does; (2) else the
+        cell nearest by centroid distance; (3) if that's still ambiguous (a tie), the cell with
+        the largest overlap area with geom; (4) final fallback: the first cell in iteration
+        order (deterministic, no cleverness needed)."""
         if not self._cells_flat:
             return None
         if not hasattr(geom, 'centroid'):
             return self._cells_flat[0]
         pt = geom.centroid
-        containing = next((c for c in self._cells_flat if c.contains(pt)), None)
-        if containing:
-            return containing
-        return min(self._cells_flat, key=lambda c: c.centroid.distance(pt))
+
+        containing = [c for c in self._cells_flat if c.contains(pt)]
+        if len(containing) == 1:
+            return containing[0]
+        if len(containing) > 1:
+            candidates = containing
+        else:
+            # No (unique) containing cell -- fall back to nearest-by-centroid-distance, keeping
+            # every cell tied for the minimum distance as candidates for the next tier.
+            distances = [(c, c.centroid.distance(pt)) for c in self._cells_flat]
+            min_dist = min(d for _, d in distances)
+            candidates = [c for c, d in distances if d == min_dist]
+
+        if len(candidates) == 1:
+            return candidates[0]
+
+        # Still tied: largest overlap area with the shape.
+        try:
+            overlaps = [(c, c.intersection(geom).area) for c in candidates]
+            max_overlap = max(a for _, a in overlaps)
+            tied_on_overlap = [c for c, a in overlaps if a == max_overlap]
+        except Exception:
+            tied_on_overlap = candidates
+
+        if len(tied_on_overlap) == 1:
+            return tied_on_overlap[0]
+
+        # Final fallback: first in iteration order (deterministic).
+        for c in self._cells_flat:
+            if c in tied_on_overlap:
+                return c
+        return candidates[0]
+
+    def _flat_index_for_cell(self, cell) -> Union[int, None]:
+        """Best-effort flat index (into self._cells_flat) of `cell` -- identity match first
+        (the common case: `cell` came straight out of self._cells_flat via _find_ref_cell),
+        falling back to geometric equality for a cell that was bound some other way. Returns
+        None if no match is found."""
+        if cell is None:
+            return None
+        for idx, c in enumerate(self._cells_flat):
+            if c is cell:
+                return idx
+        for idx, c in enumerate(self._cells_flat):
+            try:
+                if c.equals(cell):
+                    return idx
+            except Exception:
+                continue
+        return None
+
+    def _ensure_seed_plan(self) -> dict:
+        """Lazily compute (and cache) the deterministic per-cell seed plan (seed_plan.py) if it
+        hasn't been computed yet -- needed because an optimizing channel/input can resolve
+        BEFORE build()'s own step-1 pre-assignment runs (e.g. a caller invoking
+        resolve_optimizing_channel directly, outside of PatternModule.build())."""
+        if getattr(self, '_seed_plan', None) is None:
+            from .seed_plan import build_seed_plan
+            self._seed_plan = build_seed_plan(self)
+        return self._seed_plan
+
+    def trial_reseed_for_cell(self, n: int) -> int:
+        """The pre-assigned seed every trial build for cell `n` must reseed the ambient RNG
+        with, so every candidate scored within ONE resolve_optimizing_channel/OptimizingInput
+        .optimize() call sees IDENTICAL ambient randomness -- only the searched parameter value
+        differs between trials. Uses the same deterministic seed plan build() itself reads from
+        (self._seed_plan), NOT a fresh/uncoordinated draw."""
+        plan = self._ensure_seed_plan()
+        seed = plan.get(n)
+        return seed if seed is not None else 0
 
     def _cell_position_for_index(self, idx: int):
         return self._cell_positions[idx] if 0 <= idx < len(self._cell_positions) else (None, None, None)
@@ -454,7 +550,28 @@ class PatternModule:
             self._mirrored_uv_cache[fe_id] = cached
         return cached
 
-    def _input_group_fingerprint(self, inp: ReactiveInput):
+    def _input_group_fingerprint(self, inp):
+        # BUG FIX: `self.inputs`-like collections (see `_collect_reactive`, smart_shape.py) hold a
+        # mix of bare ReactiveInput AND Reactive/Optimizing ChannelBinding instances -- this used
+        # to assume every entry was a bare ReactiveInput, crashing with
+        # `AttributeError: 'ChannelBinding' object has no attribute 'rel'` the instant a smart
+        # shape's Reactive param was configured via the "New/Use/Copy a channel" modal (as opposed
+        # to the older, no-longer-reachable-from-the-UI bare-ReactiveInput wire shape). A Reactive
+        # ChannelBinding's `channel.source` IS itself a ReactiveInput (see ReactiveChannel's own
+        # docstring), carrying the exact same rel/layer_id/geo_ref/subtype/kwargs fields -- delegate
+        # to it. An Optimizing ChannelBinding has no such geometric-fact fields at all (it's
+        # resolved via its own search, not a zonal-stat-style lookup this hierarchy batches) --
+        # fingerprint it by channel identity instead, so it gets its own singleton group rather
+        # than crashing on the same missing attributes.
+        from .channels import ChannelBinding
+        if isinstance(inp, ChannelBinding):
+            if inp.channel.kind == 'reactive':
+                src = inp.channel.source
+                return (
+                    src.rel, src.layer_id, src.geo_ref, src.subtype,
+                    json.dumps(src.kwargs, sort_keys=True, default=str),
+                )
+            return ('__channel__', inp.channel.id)
         return (
             inp.rel,
             inp.layer_id,
@@ -526,23 +643,60 @@ class PatternModule:
     # ── Input resolution ─────────────────────────────────────────────────────
 
     def _resolve_pixel_input(
-            self, 
-            react_input: ReactiveInput, #todo 
+            self,
+            react_input: ReactiveInput, #todo
             geom
             ):
-        color = getattr(react_input, 'color', None)
-        if color is not None and len(color) >= 3:
-            r, g, b = color[0] / 255.0, color[1] / 255.0, color[2] / 255.0
-            if getattr(react_input, 'subtype', 'unit') == 'rgb':
-                return (r, g, b)
-            return rgb_to_luminance(r, g, b)
+        # BUG FIX (original design corrected after user clarification): `layer.pixels` is a real
+        # (H, W, 3) RGB array (see InputLayer's own docstring / api.py's `image_transform` decode
+        # -- `PIL.Image...convert('RGB')` then `/255.0`), but `zonal_stats` only handles a
+        # single-channel 2D array (`h_max, w_max = pixels.shape` unpacks exactly 2 values -- raises
+        # ValueError on a 3D array). That exception used to be silently swallowed by the `except`
+        # below, so EVERY real image-layer sample -- both subtypes -- always just returned
+        # `react_input.default` (0.5), never real pixel data. There was ALSO a `color`-set-means-
+        # bypass-the-image-entirely debug shortcut here, which turned out to be a leftover of the
+        # ORIGINAL intent: "rgb" was always meant to be a genuine color-DISTANCE metric (sample the
+        # real image, measure how far its color is from `color`), not a flat average -- the bypass
+        # and the flat-average interpretation are both removed; "rgb" now always samples the real
+        # image and always uses `color` as the comparison target.
         layer = self.input_layers.get(react_input.layer_id)
-        if layer is None:
+        if layer is None or layer.pixels is None:
             return react_input.default
         try:
+            subtype = getattr(react_input, 'subtype', 'unit')
+            if subtype == 'rgb':
+                # "Color Distance": LAB-space Euclidean distance between the sampled area's actual
+                # color and a target `color` (default white -- pairs with "Brightness"/'unit'
+                # rather than duplicating it, since brightness alone already measures closeness to
+                # white/black on the luminance axis). Normalized against the FIXED black<->white
+                # LAB distance (not the image's own min/max) so the same real color difference
+                # always maps to the same normalized number regardless of what else is in the
+                # picture. 0 = identical color, 1 = the largest distance this scale recognizes --
+                # "distance" reads as "0 = no distance, 1 = maximum distance", the opposite
+                # convention from a similarity/match score, which is why this isn't just
+                # `1 - get_pixel_color_score(...)`.
+                target_rgb = np.asarray(getattr(react_input, 'color', None) or [255, 255, 255], dtype=np.float64) / 255.0
+                target_lab = rgb_to_lab(target_rgb.reshape(1, 1, 3)).reshape(3)
+                pixels_lab = rgb_to_lab(layer.pixels[..., :3].copy().astype(np.float64))
+                dist_map = np.sqrt(np.sum((pixels_lab - target_lab) ** 2, axis=-1))
+                normalized = np.clip(dist_map / _black_white_lab_distance(), 0.0, 1.0)
+                # Optional dampening/sharpening exponent (react_input.kwargs['exponent'], default
+                # 1.0 = unmodified linear distance) -- the raw LAB distance saturates toward the
+                # max quickly for even moderately different colors, so an exponent > 1 compresses
+                # the curve back down (needs a bigger real difference before the normalized value
+                # climbs very far -- "dampens"); < 1 does the opposite (reaches near-1 sooner --
+                # "sharpens"/accelerates). Applied post-normalization so it always maps [0,1] -> [0,1].
+                exponent = float((getattr(react_input, 'kwargs', None) or {}).get('exponent', 1.0))
+                channel = normalized ** exponent if exponent != 1.0 else normalized
+            else:
+                # "Brightness": perceptual (ITU BT.601) luminance -- no `color` input, matching the
+                # human-eye-weighted average of R/G/B this shape's own manual-color-override formula
+                # already used (`rgb_to_luminance`), just applied elementwise across the image.
+                channel = (0.299 * layer.pixels[..., 0] + 0.587 * layer.pixels[..., 1]
+                           + 0.114 * layer.pixels[..., 2])
             stats = zonal_stats(
                 geometries=[geom],
-                pixels=layer.pixels,
+                pixels=channel,
                 anchor=layer.anchor,
                 resolution=layer.resolution,
                 statistic="mean",
@@ -618,6 +772,32 @@ class PatternModule:
                 results[full_key] = react_input.resolve(context=context, pattern=self, full_key=full_key)
             return results
 
+        # BUG FIX: a Reactive-kind ChannelBinding (the "New/Use/Copy a channel" modal's own wire
+        # shape -- the only way a Reactive value is actually authored through the current UI) used
+        # to reach the geometric-fact resolution loop below completely unhandled, crashing on
+        # `react_input.geo_ref`/`.rel` (ChannelBinding has neither directly). `channel.source` IS a
+        # plain ReactiveInput carrying those fields (see ReactiveChannel's own docstring) --
+        # substitute it in for the rest of this function. Deliberately NOT folding in this
+        # binding's own start_val/factor/easing_fun/easing_kwargs/res_order (unlike
+        # `ChannelBinding.resolve()`'s similarly-named combining step) -- this function and
+        # `_resolve_input_value`/`_resolve_pixel_input` below only ever compute and cache the RAW
+        # geometric fact (e.g. brightness 0-1) into `context.input_lookup`; the start_val/factor/
+        # easing interpretation is applied LATER, separately, whenever `ChannelBinding.resolve()`
+        # itself reads that cached raw value back out -- duplicating those fields here would be
+        # inert (nothing downstream in this function reads them) at best, and at worst silently
+        # wrong for `easing_fun == 'none'` specifically (channels.py's own combine step special-
+        # cases 'none' with an entirely different, shortcut code path it takes instead of ever
+        # calling `.realize()` on the combined object -- reproducing that distinction here would
+        # need to duplicate more of that function than this fix is trying to do).
+        if isinstance(react_input, ChannelBinding) and react_input.channel.kind == 'reactive':
+            src = react_input.channel.source
+            binding_default = react_input.default
+            react_input = src if binding_default is None else ReactiveInput(
+                rel=src.rel, subtype=src.subtype, geo_ref=src.geo_ref, layer_id=src.layer_id,
+                color=src.color, progress=src.progress, geo_mod=src.geo_mod, anchor=src.anchor,
+                default=binding_default, res_order=src.res_order, kwargs=src.kwargs,
+            )
+
         geom_cache: dict = {}
         for full_key in keys:
             n, fe_id, path, input_index = full_key
@@ -673,16 +853,23 @@ class PatternModule:
             flush=True,
         )
 
-        # 1. Resolve all reactive inputs into context.input_lookup
-        self.resolve_all_inputs(self.context)
+        # 1. Pre-assign every cell's seed upfront via a pure, deterministic pass (seed_plan.py)
+        #    keyed off pattern.seed alone -- NOT by drawing sequentially off the shared global
+        #    np.random stream. The old mechanism only reproduced correctly as long as nothing
+        #    else touched np.random's global state in between draws (e.g. an optimizing-channel
+        #    trial build); this plan is computed independently of anything else that might run
+        #    during this build, so it's stable no matter what else consumes randomness elsewhere.
+        #    Computed BEFORE resolve_all_inputs() (step 2 below) because resolving an
+        #    optimizing channel/input can itself trigger face-element builds (trials) that need
+        #    a pre-assigned seed to reseed against -- see resolve_optimizing_channel in
+        #    channels.py and OptimizingInput.optimize in inputs.py.
+        from .seed_plan import build_seed_plan
+        self._seed_plan = build_seed_plan(self)
+        per_cell_seeds = self._seed_plan
+        print("per_cell_seeds", {k: per_cell_seeds[k] for k in list(per_cell_seeds)[:10]}, flush=True)
 
-        # 2. Pre-generate per-cell seeds upfront so that the seeding within
-        #    individual face-element builds cannot affect the seed pool.
-        per_cell_seeds = [
-            int(_np.random.randint(10_000))
-            for _ in range(self.size)
-        ]
-        print("per_cell_seeds", per_cell_seeds[:10], flush=True)
+        # 2. Resolve all reactive inputs into context.input_lookup
+        self.resolve_all_inputs(self.context)
 
         # 3. Build every cell
         import uuid as _uuid_mod
@@ -713,16 +900,22 @@ class PatternModule:
                                     print("face_element.is_random",face_element.is_random,flush=True)
                             if isinstance(face_element, (ShapeModule, SmartShape, SelectShape)) and face_element.is_random:
                                 # Seed numpy before each build:
-                                # • user set a seed       → same realization in every cell
-                                # • no user seed, n==0   → use element's natural seed (matches SVG preview)
-                                # • no user seed, n>0    → unique realization per cell
-                                if n<1: print("face_element._seed_user_set",face_element._seed_user_set,flush=True)
+                                # • user set a seed              → same realization in every cell
+                                # • no user seed, n == home cell → use element's natural seed
+                                #   (matches its standalone SVG preview) -- "home cell" is
+                                #   whichever flat index self._ref_cell_index[fe_id] resolved to
+                                #   (from _find_ref_cell()/bind_to_cell() in __init__), NOT
+                                #   necessarily flat index 0.
+                                # • no user seed, n != home cell → unique realization per cell,
+                                #   from the pre-assigned seed plan (seed_plan.py)
+                                ref_idx = self._ref_cell_index.get(fe_id)
+                                if n<1: print("face_element._seed_user_set",face_element._seed_user_set,"ref_idx",ref_idx,flush=True)
                                 if face_element._seed_user_set:
                                     cell_seed_used = face_element.seed
-                                elif n == 0:
+                                elif ref_idx is not None and n == ref_idx:
                                     cell_seed_used = face_element.seed
                                 else:
-                                    cell_seed_used = per_cell_seeds[n]
+                                    cell_seed_used = per_cell_seeds.get(n)
                                 _np.random.seed(cell_seed_used)
                             if n<1: print("face_element",type(face_element),flush=True)
                             # Tag which cell this build is for so resolve_all_inputs()'s

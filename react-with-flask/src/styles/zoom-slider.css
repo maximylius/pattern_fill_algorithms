@@ -116,3 +116,36 @@
 .zoom-slider {
   animation: slideIn 0.3s ease-out;
 }
+
+/* Zoom value text field ("remove the nudge button from that input field"): a plain
+   <input type="number"> shows native up/down spin buttons by default -- removed since the
+   +/- Zoom buttons already cover that role and the arrows added visual clutter with no
+   distinct purpose here. */
+.zoom-value-input::-webkit-outer-spin-button,
+.zoom-value-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.zoom-value-input {
+  -moz-appearance: textfield;
+}
+
+/* Zoom value display overlay ("show three digits, make the decimal digits a lighter grey") --
+   sits on top of the real (transparent-text) <input> while it's not focused, since a native
+   number input can't style part of its own text. pointer-events:none lets a click pass through
+   to the real input underneath so focusing still works normally. */
+.zoom-value-display {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 6px;
+  pointer-events: none;
+  font-size: 0.875rem;
+  color: #212529;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.zoom-value-decimals {
+  color: #adb5bd;
+}

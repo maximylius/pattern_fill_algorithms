@@ -123,6 +123,16 @@ def delete_project(conn: sqlite3.Connection, project_id: str) -> bool:
     if layer_ids:
         placeholders = ','.join('?' for _ in layer_ids)
         conn.execute(f'DELETE FROM layers WHERE id IN ({placeholders})', layer_ids)
+    # channels (0007_channels.sql) are project-scoped (channels.project_id is NOT NULL REFERENCES
+    # projects(id), no ON DELETE CASCADE) but were never cleaned up here at all -- a pre-existing
+    # gap predating this function's docstring, not something 0007 itself broke on purpose. Like
+    # layers, a channel belongs to exactly one project by construction (deliberately NOT shared
+    # across projects the way a smart_shape/shape_module resource can be, per 0007's own comment),
+    # so there's no project_resources-style "still referenced elsewhere" check to make first --
+    # just a direct hard-delete of every channel row still pointing at this project, same as
+    # layers above. This was the actual root cause of "FOREIGN KEY constraint failed" when
+    # deleting a project that had any channels rows (e.g. a group_color_rule bound to a channel).
+    conn.execute('DELETE FROM channels WHERE project_id = ?', (project_id,))
     cur = conn.execute('DELETE FROM projects WHERE id = ?', (project_id,))
     conn.commit()
     return cur.rowcount > 0
@@ -342,6 +352,8 @@ def save_smart_shape(
     args: dict,
     project_id: Optional[str] = None,
     layer_id: Optional[str] = None,
+    group_color_rule: Optional[dict] = None,
+    resolved_colors: Optional[dict] = None,
 ) -> str:
     """Insert-or-replace a smart_shapes row. Returns shape_id.
 
@@ -354,17 +366,28 @@ def save_smart_shape(
     (0005_layers.sql) is the more specific home when the caller has one --
     "save it to the layer, and the layer to the project" per the user's own
     preference over project_id alone.
+
+    group_color_rule/resolved_colors (0008_smart_shape_group_colors.sql, Phase 5 of the
+    per-polygon color/optimization architecture) ride the SAME save path as everything else here --
+    None (the default) means "no color rule", stored as a real SQL NULL rather than the string
+    "null", so a plain shape's row stays exactly as small as before this phase.
     """
     conn.execute(
         """
-        INSERT INTO smart_shapes (id, label, func, path, seed, args_json, project_id, layer_id, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        INSERT INTO smart_shapes (id, label, func, path, seed, args_json, project_id, layer_id,
+                                   group_color_rule_json, resolved_colors_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(id) DO UPDATE SET
             label=excluded.label, func=excluded.func, path=excluded.path,
             seed=excluded.seed, args_json=excluded.args_json, project_id=excluded.project_id,
-            layer_id=excluded.layer_id, updated_at=datetime('now')
+            layer_id=excluded.layer_id, group_color_rule_json=excluded.group_color_rule_json,
+            resolved_colors_json=excluded.resolved_colors_json, updated_at=datetime('now')
         """,
-        (shape_id, label, func, path, seed, json.dumps(args), project_id, layer_id),
+        (
+            shape_id, label, func, path, seed, json.dumps(args), project_id, layer_id,
+            json.dumps(group_color_rule) if group_color_rule is not None else None,
+            json.dumps(resolved_colors) if resolved_colors is not None else None,
+        ),
     )
     conn.commit()
     if project_id is not None:
@@ -378,6 +401,8 @@ def get_smart_shape(conn: sqlite3.Connection, shape_id: str) -> Optional[dict]:
         return None
     d = dict(row)
     d['args'] = json.loads(d.pop('args_json'))
+    d['group_color_rule'] = json.loads(d.pop('group_color_rule_json')) if d.get('group_color_rule_json') else None
+    d['resolved_colors'] = json.loads(d.pop('resolved_colors_json')) if d.get('resolved_colors_json') else None
     return d
 
 
@@ -943,6 +968,7 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
                 conn, shape_id=ss['shape_id'], func=ss['func'], args=ss.get('args', {}),
                 label=ss.get('label'), path=ss.get('path'), seed=ss.get('seed'),
                 project_id=project_id, layer_id=layer_id,
+                group_color_rule=ss.get('group_color_rule'), resolved_colors=ss.get('resolved_colors'),
             )
         _reconcile_deleted_rows(conn, 'smart_shapes', layer_id, {ss['shape_id'] for ss in layer.get('smart_shapes', [])})
 

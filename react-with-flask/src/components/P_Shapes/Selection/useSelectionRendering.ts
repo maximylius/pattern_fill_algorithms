@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import type { ShapeId, ShapesDict, SelectedShapeEntry } from '../../../types';
+import { DUMB_SHAPE_KINDS } from '../Toolbar/ShapeToolbar';
 
-/** Owns the four DOM-side effects of shape hover/selection state: hover highlighting (`.hovered`
+/** Owns the DOM-side effects of shape hover/selection state: hover highlighting (`.hovered`
  *  class), one-shot selection-glow flash on newly-selected shapes (`.select-flash`), hidden-shape
- *  visibility toggling, and z-order promotion of selected shapes above the bbox overlay (with
- *  restoration to their original DOM position on deselect). Extracted verbatim from
- *  P_Shapes.tsx.
+ *  visibility toggling, z-order promotion of selected shapes above the bbox overlay (with
+ *  restoration to their original DOM position on deselect), the `.selected` class sync, and the
+ *  SVG-root pointer-events interactivity toggle (off while a draw tool/Pan is active or a shape
+ *  is being dragged). Extracted verbatim from P_Shapes.tsx.
  *
  *  Returns `promoteSelectedShapes`, called from inside BoundingBoxOverlay's own positioning
  *  effect (via its `onPromoteShapes` prop) rather than from a separate effect here -- see the
@@ -20,7 +22,48 @@ export function useSelectionRendering(
     hiddenShapeIds: Set<ShapeId>,
     shapesRef: RefObject<ShapesDict>,
     drawInstance: RefObject<Svg | null>,
+    shapeType: string,
+    shapesInteractable: boolean,
+    svgIsReady: boolean,
 ) {
+    // `.selected` class sync
+    useEffect(() => {
+        Object.entries(shapes).forEach(([_shapeId, shape]) => {
+            if (shape.shapeInstance) {
+                try {
+                    if (selectedShapeIds.map(([id]) => id).includes(shape.id)) {
+                        shape.shapeInstance.node.classList.add('selected');
+                    } else {
+                        shape.shapeInstance.node.classList.remove('selected');
+                    }
+                } catch (_err) {
+                    console.warn("Konnte Stroke nicht anwenden für Shape:", shape.shapeInstance.node.classList);
+                }
+            }
+        });
+    }, [selectedShapeIds, shapes]);
+
+    // Turn off pointer-events when selected or when busy, or while the Pan tool is active
+    // (ROADMAP: "when the pan tool is active it shall disable interactions with the shapes" --
+    // panning itself is handled by drawingAreaRef's own listener on the wrapping div, not the SVG
+    // root, so making the SVG non-interactive here doesn't block the pan gesture, only shape
+    // clicks/hovers/drags underneath it, same as the existing manual shapesInteractable toggle).
+    // ROADMAP: "when using the drawing tool (outline, brush, vector, simple shapes) we want to
+    // disable the ability to select a shape" -- same isDrawToolActive classification ShapeToolbar.tsx
+    // uses to grey out its own Draw-only controls (Add/Substract/Erase, Auto-merge, ...), so a shape
+    // can't get accidentally selected (popping its bbox handle) mid-draw.
+    useEffect(() => {
+        if (svgIsReady && drawInstance.current) {
+            const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
+            const outlineActive = shapeType === 'freehand' || shapeType === 'click-poly';
+            const brushActive = shapeType === 'draw-brush' || shapeType === 'click-brush';
+            const vectorPathActive = shapeType === 'vector-path' || shapeType === 'draw-vector-path';
+            const isDrawToolActive = outlineActive || brushActive || vectorPathActive || dumbActive;
+            const interactable = shapesInteractable && shapeType !== 'pan' && !isDrawToolActive;
+            drawInstance.current.node.style.setProperty('pointer-events', interactable ? 'auto' : 'none');
+        }
+    }, [shapesInteractable, shapeType, svgIsReady, drawInstance]);
+
     // Hover highlighting
     useEffect(() => {
         Object.entries(shapes).forEach(([_id, shape]) => {

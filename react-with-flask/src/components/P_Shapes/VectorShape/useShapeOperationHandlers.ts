@@ -6,8 +6,10 @@ import { nextShapeLabel } from '../../../utils/shapeLabels';
 import { useEditorStore } from '../../../stores/editorStore';
 import type {
     Point, ShapeId, ShapeRecord, ShapeRings, ShapesDict, ShapeObjItem, SelectedShapeEntry,
-    SvgShape, OriginType,
+    SvgShape, OriginType, TextShapeParams,
 } from '../../../types';
+
+type RecordableOp = NonNullable<TextShapeParams['postOps']>[number];
 
 // Mirrors P_Shapes.tsx's own (component-body-local, not exported) RotCenterMode type.
 type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
@@ -25,7 +27,7 @@ export interface UseShapeOperationHandlersArgs {
     addHoverListeners: (shape: SvgShape, id: ShapeId) => void;
     rotCenterMode: RotCenterMode;
     customRotCenter: [number, number];
-    applyTransformToSelected: (getNewPts: (pts: Point[]) => Point[]) => void;
+    applyTransformToSelected: (getNewPts: (pts: Point[]) => Point[], recordOp?: RecordableOp) => void;
     applyRingsMapToShapes: (ringsMap: Record<ShapeId, number[][][][]>) => void;
     deleteShapes: (ids: ShapeId[], originType?: OriginType) => void;
     handleCopySelected: () => void;
@@ -69,16 +71,27 @@ export function useShapeOperationHandlers(args: UseShapeOperationHandlersArgs) {
         } else if (['bottom-left', 'bottom-right', 'top-left', 'top-right'].includes(rotCenterMode)) {
             applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, rotCenterMode); return rotatePointsAround(pts, angleDeg, cx, cy); });
         } else {
-            applyTransformToSelected(pts => rotatePointsAroundCentroid(pts, angleDeg));
+            // Default mode rotates each shape around its OWN centroid -- anchor-free relative to
+            // the shape itself, so it's safe to record for text-shape postOp replay (see
+            // TextShapeParams.postOps' doc comment); every other rotCenterMode above is anchored to
+            // something external (group centroid, world origin, a custom/corner pivot) that can't
+            // be replayed meaningfully once the base geometry regenerates, so those don't record.
+            applyTransformToSelected(pts => rotatePointsAroundCentroid(pts, angleDeg), { op: 'rotate', kwargs: { angleDeg } });
         }
     }, [applyTransformToSelected, rotCenterMode, customRotCenter, selectedShapeIds, shapes]);
 
     const handleScaleSelected = useCallback((xfact: number, yfact: number, origin: string | [number, number] = 'center') => {
-        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); return pts.map(([x, y]) => [cx + (x - cx) * xfact, cy + (y - cy) * yfact]); });
+        applyTransformToSelected(
+            pts => { const [cx, cy] = getOriginForPoints(pts, origin); return pts.map(([x, y]) => [cx + (x - cx) * xfact, cy + (y - cy) * yfact]); },
+            origin === 'center' ? { op: 'scale', kwargs: { xfact, yfact } } : undefined,
+        );
     }, [applyTransformToSelected]);
 
     const handleSkewSelected = useCallback((xs: number, ys: number, origin: string | [number, number] = 'center') => {
-        applyTransformToSelected(pts => { const [cx, cy] = getOriginForPoints(pts, origin); const tanX = Math.tan((xs * Math.PI) / 180), tanY = Math.tan((ys * Math.PI) / 180); return pts.map(([x, y]) => [x + tanX * (y - cy), y + tanY * (x - cx)]); });
+        applyTransformToSelected(
+            pts => { const [cx, cy] = getOriginForPoints(pts, origin); const tanX = Math.tan((xs * Math.PI) / 180), tanY = Math.tan((ys * Math.PI) / 180); return pts.map(([x, y]) => [x + tanX * (y - cy), y + tanY * (x - cx)]); },
+            origin === 'center' ? { op: 'skew', kwargs: { xs, ys } } : undefined,
+        );
     }, [applyTransformToSelected]);
 
     const handleBufferSelected = useCallback(async (distance: number) => {
@@ -114,6 +127,11 @@ export function useShapeOperationHandlers(args: UseShapeOperationHandlersArgs) {
                         if (origin?.type === 'smart') {
                             const oldBuffer = typeof origin.args['buffer'] === 'number' ? origin.args['buffer'] as number : 0;
                             newOrigin = { ...origin, args: { ...origin.args, buffer: oldBuffer + distance } };
+                            prev[id].origin = newOrigin;
+                        } else if (origin?.type === 'text') {
+                            // Same reasoning, text-shape flavor -- buffer has no anchor at all, so
+                            // it's always safe to record (see TextShapeParams.postOps' doc comment).
+                            newOrigin = { ...origin, textParams: { ...origin.textParams, postOps: [...(origin.textParams.postOps ?? []), { op: 'buffer', kwargs: { distance } }] } };
                             prev[id].origin = newOrigin;
                         }
                         shapeUpdateArr.push({ id, shapeInstance: prev[id].shapeInstance, shapeClass: prev[id].shapeClass, label: prev[id].label, origin: newOrigin });

@@ -61,7 +61,7 @@ def make_extrinsic(position: np.ndarray, look_at: np.ndarray,
 
     position = np.asarray(position, dtype=np.float64)
     look_at  = np.asarray(look_at,  dtype=np.float64)
-
+th
     z = position - look_at
     z /= np.linalg.norm(z)
     x = np.cross(up, z)

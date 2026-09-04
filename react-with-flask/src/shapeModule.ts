@@ -8,6 +8,25 @@
 import type { ShapeModuleData, ChainNodeData, ChainNodeOpData } from './types';
 
 // ---------------------------------------------------------------------------
+// select_group index-spec parsing
+// ---------------------------------------------------------------------------
+
+/** Backend's `ext_select_group(geom, indices, invert)` (`api/py_patterns/models/
+ *  shape_operations.py`) accepts `indices` as a single int, or a list mixing plain ints and
+ *  `{from, to, step}` stride-range dicts (e.g. "every nth"). The chain-module UI exposes this as
+ *  one comma-separated text field so a single param covers "pick these specific parts" AND
+ *  "every nth" without needing a dedicated list-of-objects widget: `"0,2,5-10:2"` -> literal
+ *  indices 0 and 2, plus a stride range 5..10 step 2. `"5-10"` (no `:step`) defaults step to 1. */
+export function parseSelectGroupIndices(text: string): (number | { from: number; to: number; step: number })[] {
+    return text.split(',').map(s => s.trim()).filter(Boolean).map(token => {
+        const m = token.match(/^(-?\d+)-(-?\d+)(?::(\d+))?$/);
+        if (m) return { from: parseInt(m[1], 10), to: parseInt(m[2], 10), step: m[3] ? parseInt(m[3], 10) : 1 };
+        const n = parseInt(token, 10);
+        return Number.isFinite(n) ? n : 0;
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
 
@@ -208,6 +227,25 @@ export function collectChainNodeLeafIds(chain: ChainNodeData): string[] {
     return [...new Set(ids)];
 }
 
+/** ROADMAP ("Warning widgets... the 'modify' half -- warning when editing a shape other shapes
+ *  depend on"): shared with `useDeleteShapes.ts`'s own delete-time "will corrupt N shapes" check
+ *  (same underlying fact -- a ShapeModule chain shape references its source shapes by id, but its
+ *  built geometry is a one-time snapshot, not live-linked, so editing OR deleting a referenced
+ *  source shape doesn't touch the existing snapshot but breaks the chain's ability to ever be
+ *  rebuilt again matching what's now on canvas). Extracted here so both call sites share one
+ *  implementation instead of drifting. `targetIds` are the shape(s) about to be deleted/modified;
+ *  returns every OTHER shape (never one of `targetIds` itself) whose chain recipe references at
+ *  least one of them. */
+export function findDependentModuleShapes<T extends { id: string; origin?: { type: string; chainNode?: ChainNodeData } }>(
+    shapes: Record<string, T>, targetIds: string[],
+): T[] {
+    const targetSet = new Set(targetIds);
+    return Object.values(shapes).filter(rec =>
+        rec.origin?.type === 'module' && rec.origin.chainNode && !targetSet.has(rec.id) &&
+        collectChainNodeLeafIds(rec.origin.chainNode).some(leafId => targetSet.has(leafId))
+    );
+}
+
 /** Build a human-readable expression string for display. */
 export function shapeModuleLabel(module: ShapeModuleData | string): string {
     if (typeof module === 'string') return module;
@@ -247,6 +285,14 @@ export function chainNodeToShapeModule(chain: ChainNodeData): ShapeModuleData {
 
         if (isCombine) {
             current = applyBinaryOperation(current, op.operation, secondary, op.params as Record<string, unknown>);
+        } else if (op.operation === 'select_group') {
+            // Frontend-only param shape (a plain "0,2,5-10:2" text field) -> backend's
+            // indices/invert kwargs, right here at the one place op.params becomes a real request.
+            const raw = op.params as Record<string, unknown>;
+            current = applyOperation(current, op.operation, {
+                indices: parseSelectGroupIndices(String(raw.indices ?? '')),
+                invert: !!raw.invert,
+            });
         } else {
             current = applyOperation(current, op.operation, op.params as Record<string, unknown>);
         }

@@ -35,6 +35,19 @@ export function nextSplitLabel(origLabel: string, pieceIndex: number, existingLa
     return nextShapeLabel(label, existingLabels);
 }
 
+/** ROADMAP: a text shape's default name should be derived from its own text content (first ~15
+ *  characters), not a generic "Text 1" counter -- lets the Shapes list double as a way to find a
+ *  text shape by searching for a word in it. Collapses newlines/runs of whitespace to a single
+ *  space first (so a multi-line text's name doesn't contain a literal line break), falls back to
+ *  `nextShapeLabel`-style " N" de-duplication only if the derived name collides with an existing
+ *  one (two different texts both starting the same first 15 characters, or the same text used
+ *  twice) -- same collision convention every other shape type already uses. */
+export function nextTextShapeLabel(text: string, existingLabels: string[]): string {
+    const base = text.trim().replace(/\s+/g, ' ').slice(0, 15) || 'Text';
+    if (!existingLabels.includes(base)) return base;
+    return nextShapeLabel(base, existingLabels);
+}
+
 /** Human-readable base label for auto-naming new shapes, keyed by the drawing-tool/shapeClass
  *  string that created them. Moved here (from `P_Shapes.tsx`) so extracted handlers under
  *  `components/P_Shapes/` can import it without a circular import back to `P_Shapes.tsx` itself. */

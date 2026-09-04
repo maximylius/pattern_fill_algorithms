@@ -47,7 +47,7 @@ export function useCommitLineParams(args: UseCommitLineParamsArgs) {
 
         const polyPts = drawStyledLine(shape.skeleton.path, shape.skeleton.timestamps, newParams, tipCacheRef);
         let rings: ShapeRings = polyPts.map(pts => ({ exterior: pts, holes: [] as Point[][] }));
-        if (newParams.smoothOnCreate) {
+        {
             try {
                 const width = newParams.penScaleX * 2;
                 const res = await perfFetch('draw-brush', '/api/line/post-process', {
@@ -55,7 +55,7 @@ export function useCommitLineParams(args: UseCommitLineParamsArgs) {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         rings: rings.map(r => [r.exterior, ...r.holes]),
-                        smooth: newParams.smoothOnCreate,
+                        smooth: true,
                         simplify_tolerance: (newParams.smoothSimplifyTolerance / 100) * width,
                         buffer_distance: (newParams.smoothBufferDistance / 100) * width,
                         pen_scale_y: newParams.penScaleX * (newParams.penScaleYPercent / 100), tip_angle: newParams.tipAngle,

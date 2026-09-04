@@ -6,6 +6,7 @@ import math
 from ...func_interface import apply_param_type
 import json
 import numpy as np
+from scipy.optimize import differential_evolution
 from ..progress_easing import PROGRESS_EASING_FUNCTIONS
 from ..param_preparation import cycle_list
 
@@ -142,6 +143,12 @@ class OptimizingInput(ReactiveInput):
     def optimize(self, full_key, pattern, context):
         """
         full_key = (cell_index, fe_id, path, input_index)
+
+        Optimizer-engine upgrade: replaces the old blind `random.uniform` bounded-random-search
+        loop with `scipy.optimize.differential_evolution` (same rationale/approach as
+        `channels.py::resolve_optimizing_channel`) -- the per-cell deterministic reseed below is
+        UNCHANGED (still reseeds the ambient numpy RNG to the same pre-assigned per-cell seed
+        before every trial build), only the search algorithm around it changed.
         """
         n, fe_id, path, input_index = full_key
         cell = pattern._cells_flat[n]
@@ -152,11 +159,15 @@ class OptimizingInput(ReactiveInput):
 
         face_element = pattern.face_elements[fe_id]
 
-        best_val = random.uniform(*bounds)
-        best_score = float("inf")
+        def score_candidate(x) -> float:
+            candidate = float(x[0])
 
-        for _ in range(max_iter):
-            candidate = random.uniform(*bounds)
+            # Reseed the ambient numpy RNG to the pre-assigned seed for this cell before every
+            # trial build (same fix/rationale as resolve_optimizing_channel in channels.py):
+            # every candidate scored within this one optimize() call must see IDENTICAL ambient
+            # randomness, so only `candidate` differs between trials, not leftover RNG state.
+            if hasattr(pattern, 'trial_reseed_for_cell'):
+                np.random.seed(pattern.trial_reseed_for_cell(n))
 
             # --- IMPORTANT: local context copy ---
             local_context = copy.copy(context)
@@ -168,15 +179,19 @@ class OptimizingInput(ReactiveInput):
             geom = face_element.build(local_context)
 
             if geom is None or geom.is_empty:
-                continue
+                return 1e12  # same finite "invalid candidate" sentinel as channels.py
 
-            score = pattern._evaluate_color_score(cell, geom, self)
+            return pattern._evaluate_color_score(cell, geom, self)
 
-            if score < best_score:
-                best_score = score
-                best_val = candidate
+        popsize = 15
+        de_maxiter = max(1, max_iter // popsize)
+        de_kwargs = dict(maxiter=de_maxiter, popsize=popsize, polish=True, tol=1e-6,
+                          updating='deferred')
+        if hasattr(pattern, 'trial_reseed_for_cell'):
+            de_kwargs['seed'] = pattern.trial_reseed_for_cell(n)
 
-        return best_val
+        result = differential_evolution(score_candidate, [tuple(bounds)], **de_kwargs)
+        return float(result.x[0])
 
 
 SAFE_FUNCTIONS = {

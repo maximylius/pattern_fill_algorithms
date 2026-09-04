@@ -1,7 +1,10 @@
 import { useEffect, type RefObject } from 'react';
 import { getShapeBoundingBox, getPathBoundingBox, boundingBoxesIntersect } from './shapeGeometry';
 import { toDefaultLabel } from '../../../utils/shapeLabels';
+import { snapPointToGrid } from '../utils/snapToGrid';
 import { useEditorStore } from '../../../stores/editorStore';
+import { applyJitterFilter, reduceCollinearPoints, snapJitteredEndpoint, type JitterFilterState } from '../utils/line-polygon';
+import { perfFetch } from '../../../utils/perf';
 import type {
     Point, ShapeId, ShapesDict, SvgPolygon, SelectedShapeEntry, ShapeRecord, ShapeObjItem,
     OriginType,
@@ -75,8 +78,15 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
     useEffect(() => {
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
+        // BUG FIX (ROADMAP: "when the color fill tool is active you currently silently have the
+        // draw outline tool active. that is not wanted"): `color-fill` isn't handled by any of
+        // this effect's explicit shapeType branches below, so it fell through to the catch-all
+        // `else` branch at the bottom (the drag-drawn freehand/rectangle-selection/other-modes
+        // handler) -- meaning a click-drag on canvas while Color Fill was the active tool ALSO
+        // silently drew a freehand outline shape underneath the intended click-to-paint action.
         if (['pan',
             'eraser',
+            'color-fill',
             'rectangle', 'circle', 'ellipse', 'square', 'triangle-eq', 'triangle-right', 'lozenge',
             'draw-brush', 'click-brush'].includes(shapeType)) return;
 
@@ -117,7 +127,10 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
             pt.y = e.clientY;
             const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
             const raw: Point = [svgP.x, svgP.y];
-            return isVectorPathTool ? snapToVectorPathEndpoint(raw, svgEl) : raw;
+            // Existing-endpoint snapping (vector-path tool only) takes priority over grid
+            // snapping when close to a real point -- only fall back to the grid otherwise.
+            const endpointSnapped = isVectorPathTool ? snapToVectorPathEndpoint(raw, svgEl) : raw;
+            return endpointSnapped === raw ? snapPointToGrid(endpointSnapped) : endpointSnapped;
         };
 
         if (shapeType === 'click-only-selection') {
@@ -381,12 +394,20 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
             // producing the same open, never-auto-closing <polyline> the click variant produces.
             let poly: SvgPolygon | null = null;
             let points: Point[] = [];
+            // ROADMAP ("the draw outline tool and vector path tool shall also inherit the
+            // applicable config options from the brush tool... jitter filter and simplify"):
+            // live capture-time jitter smoothing, same shared `linePenOptions.jitterFilterMs`
+            // Brush's own config menu writes to (see `applyJitterFilter`'s doc comment).
+            const jitterState: JitterFilterState = { filteredPt: null, lastFilterTime: 0 };
 
             const handleMouseDown = (e: MouseEvent) => {
                 if (isPanning || draggingBodyRef.current || e.button !== 0) return;
                 e.preventDefault();
                 e.stopPropagation();
-                points = [getCoords(e)];
+                const start = getCoords(e);
+                points = [start];
+                jitterState.filteredPt = start;
+                jitterState.lastFilterTime = Date.now();
                 poly = drawInstance.current!.polyline(points) as unknown as SvgPolygon;
                 poly.node.classList.add((substractMode || splitPathMode) ? 'substract-shape' : toShapeClass(shapeType));
                 poly.node.style.setProperty('fill', 'none');
@@ -397,12 +418,21 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
 
             const handleMouseMove = (e: MouseEvent) => {
                 if (!poly || points.length === 0 || draggingPoints.current) return;
-                points.push(getCoords(e));
+                const raw = getCoords(e);
+                const jitterMs = useEditorStore.getState().linePenOptions.jitterFilterMs;
+                points.push(applyJitterFilter(raw, jitterState, jitterMs));
                 poly.plot(points);
             };
 
             const handleMouseUp = (e: MouseEvent) => {
                 if (!poly || points.length === 0) { poly = null; points = []; return; }
+                // BUG FIX ("the jitter filter automatically removes the last x seconds from that
+                // line"): the filter lags behind the true cursor by design -- snap the last point
+                // to the true (unfiltered) release position so the line always actually reaches
+                // where the drag really ended. No-op when jitter is off (raw points were pushed
+                // as-is, so this is already exactly the last point).
+                snapJitteredEndpoint(points, getCoords(e));
+                poly.plot(points);
                 if (points.length >= 2) {
                     if (splitPathMode) {
                         // Split Path takes priority over Substract when both are on -- same
@@ -440,6 +470,12 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
                         fadeOutAndRemoveRef.current(poly.node as unknown as Element);
                     } else {
                         if (!shapeType.includes('selection')) useEditorStore.getState().cleanRedoStack();
+                        // "Simplify" for Vector Path: a plain angle-collinearity point reducer, not
+                        // the backend morphological-closing pipeline Outline's own Simplify+Morph
+                        // Filter use below -- safe on an OPEN path (see reduceCollinearPoints' own
+                        // doc comment for why the two tools' "Simplify" isn't the same mechanism).
+                        const simplified = reduceCollinearPoints(points, useEditorStore.getState().linePenOptions.shapeAngleToleranceDeg);
+                        poly.plot(simplified);
                         createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                     }
                 } else {
@@ -464,6 +500,13 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
             let points: Point[] = [];
             let anchor: Point | null = null;
             const isRectSelection = shapeType === 'rectangle-selection';
+            // ROADMAP ("the draw outline tool... shall also inherit the applicable config options
+            // from the brush tool... jitter filter"): only Outline's own freehand drag mode gets
+            // this -- this same catch-all branch is also shared by rectangle-selection/freehand-
+            // selection, which must never be smoothed (a selection lasso needs to track the exact
+            // cursor path, not a filtered approximation of it).
+            const isFreehandOutline = shapeType === 'freehand';
+            const jitterState: JitterFilterState = { filteredPt: null, lastFilterTime: 0 };
 
             const handleMouseDown = (e: MouseEvent) => {
                 if (isPanning || draggingBodyRef.current || e.button !== 0) return;
@@ -479,6 +522,8 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
                 e.stopPropagation();
                 anchor = getCoords(e);
                 points = [anchor];
+                jitterState.filteredPt = anchor;
+                jitterState.lastFilterTime = Date.now();
                 poly = drawInstance.current!.polygon(points) as unknown as SvgPolygon;
                 // Substract mode only applies to actual drawing tools — a selection tool
                 // (rectangle-selection/freehand-selection) shares this handler but must always
@@ -493,14 +538,22 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
                 if (isRectSelection && anchor) {
                     const [cx, cy] = getCoords(e);
                     points = [anchor, [cx, anchor[1]], [cx, cy], [anchor[0], cy]];
+                } else if (isFreehandOutline) {
+                    const jitterMs = useEditorStore.getState().linePenOptions.jitterFilterMs;
+                    points.push(applyJitterFilter(getCoords(e), jitterState, jitterMs));
                 } else {
                     points.push(getCoords(e));
                 }
                 poly.plot(points);
             };
 
-            const handleMouseUp = (e: MouseEvent) => {
+            const handleMouseUp = async (e: MouseEvent) => {
                 if (!poly || points.length === 0 || draggingPoints.current) return;
+                // BUG FIX ("the jitter filter automatically removes the last x seconds from that
+                // line"): only for Outline's own freehand mode, which is the only shapeType in
+                // this shared branch that ever applies the filter -- see the matching comment on
+                // Vector Path's own handleMouseUp above.
+                if (isFreehandOutline) snapJitteredEndpoint(points, getCoords(e));
                 console.log("Time elapsed:", Date.now() - timestamp.t0, "Points drawn:", points.length);
                 poly.draw('done');
                 poly.draw('stop');
@@ -569,6 +622,41 @@ export function useOutlineVectorPathDrawing(args: UseOutlineVectorPathDrawingArg
                     } else {
                         // Normal shape creation for freehand and other modes
                         console.log("create freehand shape");
+                        // ROADMAP ("the draw outline tool... shall also inherit the applicable
+                        // config options from the brush tool... simplify... morph filter"): only
+                        // Outline's own freehand drag (a real closed filled polygon, same shape
+                        // Brush's own stroke pipeline produces) gets the SAME backend smooth_geom
+                        // pass Brush's finalize already runs (Douglas-Peucker simplify + a
+                        // morphological-opening "Morph Filter") -- never rectangle-selection/
+                        // freehand-selection (a lasso must track the exact points clicked/dragged,
+                        // not a smoothed approximation of them).
+                        if (isFreehandOutline) {
+                            const opts = useEditorStore.getState().linePenOptions;
+                            if (opts.smoothSimplifyTolerance > 0 || opts.smoothBufferDistance > 0) {
+                                try {
+                                    const bounds = getPathBoundingBox(points);
+                                    const refSize = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, 1);
+                                    const res = await perfFetch('outline-smooth', '/api/line/post-process', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                            rings: [[points]],
+                                            smooth: true,
+                                            simplify_tolerance: (opts.smoothSimplifyTolerance / 100) * refSize,
+                                            buffer_distance: (opts.smoothBufferDistance / 100) * refSize,
+                                        }),
+                                    });
+                                    if (res.ok) {
+                                        const data = await res.json();
+                                        const ring = data.polygons?.[0]?.[0];
+                                        if (Array.isArray(ring) && ring.length >= 3) points = ring as Point[];
+                                    }
+                                } catch {
+                                    // Smoothing fetch failed — fall back to the un-smoothed points already drawn.
+                                }
+                                poly.plot(points);
+                            }
+                        }
                         createShapes(e, [{ shapeInstance: poly, shapeClass: toShapeClass(shapeType), id: '', labelBase: toDefaultLabel(shapeType) }], 'action', undefined, true);
                     }
                 }

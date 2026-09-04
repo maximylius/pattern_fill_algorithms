@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type { RefObject } from 'react';
 import { createSvgShape } from '../VectorShape/svg_shape';
 import type {
@@ -27,11 +27,15 @@ export interface UseLatticeInsertionArgs {
     shapesRef: RefObject<ShapesDict>;
     latticeCellPositionsByShapeIdRef: RefObject<Record<ShapeId, [number, number, number][]>>;
     latticeSymmetryByShapeIdRef: RefObject<Record<ShapeId, 'rectangular' | 'square' | 'hexagonal' | 'other'>>;
-    cellParentLatticeIdRef: RefObject<Record<ShapeId, ShapeId>>;
-    latticeCellShapeCacheRef: RefObject<Record<string, ShapeId>>;
     createShapes: (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType?: OriginType, layerId?: string, allowAutoMerge?: boolean) => void;
     setLastLatticeId: (id: ShapeId) => void;
     setLastLatticeCenterId: (id: ShapeId) => void;
+    /** Set by useStencilDetection.ts (auto-detected stencil shapes go straight into that layer)
+     *  and consumed here by handleInsertCenterElementCb/handleInsertLatticeCb -- shared across the
+     *  two hooks via this ref rather than each keeping its own copy. */
+    candidateInsertTargetLayerIdRef: RefObject<string | undefined>;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    setLatticeElementParams: (value: any | ((prev: any) => any)) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
 /** Lattice-cell insertion/materialization family: inserting a generated lattice (or just its
@@ -42,9 +46,16 @@ export interface UseLatticeInsertionArgs {
 export function useLatticeInsertion(args: UseLatticeInsertionArgs) {
     const {
         drawInstance, getActiveContainer, getOrCreateShapeLayerGroup, shapesRef,
-        latticeCellPositionsByShapeIdRef, latticeSymmetryByShapeIdRef, cellParentLatticeIdRef,
-        latticeCellShapeCacheRef, createShapes, setLastLatticeId, setLastLatticeCenterId,
+        latticeCellPositionsByShapeIdRef, latticeSymmetryByShapeIdRef,
+        createShapes, setLastLatticeId, setLastLatticeCenterId,
+        candidateInsertTargetLayerIdRef, setLatticeElementParams,
     } = args;
+    // Purely internal to this hook -- confirmed by grep that nothing outside it ever read these
+    // (P_Shapes.tsx only declared them and passed them straight through). Same narrowing already
+    // done for useTransformHandles.ts's transient drag refs (ROADMAP.md's "continue the P_Shapes
+    // refactor" ask).
+    const cellParentLatticeIdRef = useRef<Record<ShapeId, ShapeId>>({});
+    const latticeCellShapeCacheRef = useRef<Record<string, ShapeId>>({});
 
     const handleInsertLatticeAsDumbShapes = useCallback((polygons: number[][][][], latticeName: string, centerOnly?: boolean, cellPositions?: [number, number, number][], targetLayerIdOverride?: string, latticeArgs?: Record<string, unknown>, idOverride?: ShapeId) => {
         if (!drawInstance.current) return;
@@ -146,5 +157,29 @@ export function useLatticeInsertion(args: UseLatticeInsertionArgs) {
         return { latticeId, row: pos[0], col: pos[1] };
     }, [cellParentLatticeIdRef, latticeCellPositionsByShapeIdRef]);
 
-    return { handleInsertLatticeAsDumbShapes, materializeLatticeCell, getLatticeCellForShapeId };
+    /** CreatePatternPanel's onUpdate callback -- just mirrors its edited args back into the local
+     *  latticeElementParams state that seeds the panel's own form on next open. */
+    const handleLatticeUpdate = useCallback((latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number }) => {
+        setLatticeElementParams((prev: Record<string, unknown>) => ({ ...prev, ...latticeData }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => {
+        const targetLayerId = candidateInsertTargetLayerIdRef.current;
+        candidateInsertTargetLayerIdRef.current = undefined;
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, true, cellPositions, targetLayerId, args);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => {
+        const targetLayerId = candidateInsertTargetLayerIdRef.current;
+        candidateInsertTargetLayerIdRef.current = undefined;
+        handleInsertLatticeAsDumbShapes(polygons, latticeName, false, cellPositions, targetLayerId, args);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    return {
+        handleInsertLatticeAsDumbShapes, materializeLatticeCell, getLatticeCellForShapeId,
+        handleLatticeUpdate, handleInsertCenterElementCb, handleInsertLatticeCb,
+    };
 }

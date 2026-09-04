@@ -3,6 +3,8 @@ import { cachedFetch } from '../../../apiCache';
 import { Form, Button, Badge, Spinner, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { TbGeometry } from 'react-icons/tb';
 import { MdBookmarkAdd, MdLock, MdLockOpen } from 'react-icons/md';
+import { FaStar, FaRegStar } from 'react-icons/fa';
+import { getSmartShapeFavorites, toggleSmartShapeFavorite } from './smartShapeFavorites';
 import { GiRollingDices } from 'react-icons/gi';
 import { ParameterRenderer, ListEditor, ChipListEditor, TupleEditor, ModeSelect, NumericInput, TooltipLabel, SimpleInput } from './ParameterRenderer';
 import { prepareArgsForApi, isRandomizerValue, isSeqItem, isChannelBoundValue, pickBestRandomizer, constraintsToInputProps, flattenListItems, explodeAndSetListValue, type ParamInfo, type ParamMode, type RandomizerValue, type RandomizersData } from '../../../parameterHelpers';
@@ -16,6 +18,9 @@ import { ConfigStoreContext, type ConfigStore, type ConfigValue } from '../../..
 import { nextShapeLabel } from '../../../utils/shapeLabels';
 import { extractApiErrorMessage } from '../../../utils/apiError';
 import { useDebouncedFetch } from '../ParamValueEditors/useDebouncedFetch';
+import type { ShapeGrouping, GroupColorRule, HierarchicalGroupColorRule } from '../../../types';
+import { IMPLICIT_SINGLE_GROUP, getEffectiveGrouping } from '../../../types';
+import { GroupColorRuleSection, flattenHierarchicalRule } from '../ParamValueEditors/GroupColorRuleSection';
 
 export type ShapeParams = ParamInfo[];
 export type SmartShapesData = Record<string, ShapeParams>;
@@ -184,6 +189,24 @@ function clearRealizations(
         }
     }
     return next;
+}
+
+/** One fill color per ring, index-aligned with `groupKeys` (same order the shape's own rings/
+ *  `ghostPolygons` carry) -- for the drag-preview ghost overlay. Deliberately NOT
+ *  `groupRingsByColor` (svg_shape.ts): that helper buckets/reorders rings by distinct color for
+ *  the real multi-<path> rendering, which would lose the per-index alignment the ghost overlay
+ *  needs (it draws one `<path>` per ORIGINAL polygon, not one per color bucket). Same per-ring
+ *  projection/lookup logic as `groupRingsByColor`, just without the bucketing step. */
+function computeRingColors(
+    groupKeys: number[][], groupBy: string[], rule: GroupColorRule, resolvedColors: Record<string, string>,
+): (string | undefined)[] {
+    const axes = rule.groupBy && rule.groupBy.length ? rule.groupBy : groupBy;
+    const axisIdx = axes.map(a => groupBy.indexOf(a));
+    return groupKeys.map(gk => {
+        const sub = axisIdx.map(idx => gk[idx]);
+        const jkey = JSON.stringify(sub);
+        return resolvedColors[jkey] ?? '#808080';
+    });
 }
 
 function isFuncRepr(val: unknown): boolean {
@@ -674,6 +697,8 @@ function renderInput(
     randomizersData: RandomizersData,
     wiggleDefaults: ShapeParams,
     moduleName?: string,
+    imageLayers?: LayerOption[],
+    shapeLayers?: LayerOption[],
 ) {
     if (key === 'edge_wiggle' || key === 'ring_wiggle')
         return <WiggleEditor label={key} id={`${key}-enable`} value={val} onChange={onChange} wiggleDefaults={wiggleDefaults} randomizersData={randomizersData} />;
@@ -683,7 +708,7 @@ function renderInput(
     // random mode replaces the whole list with a single randomizer.
     if (info.type === 'list') {
         if (mode === 'random') return <RandomizerPicker value={val} onChange={onChange} randomizersData={randomizersData} parentParamType={info.type} parentDefaultValue={info.default} parentParamName={key} />;
-        if (mode === 'reactive') return <div style={{ padding: '6px 8px', border: '1px solid #d1fae5', borderRadius: '4px', background: '#f0fdf4' }}><ReactivePicker value={val} onChange={onChange} /></div>;
+        if (mode === 'reactive') return <div style={{ padding: '6px 8px', border: '1px solid #d1fae5', borderRadius: '4px', background: '#f0fdf4' }}><ReactivePicker value={val} onChange={onChange} imageLayers={imageLayers} shapeLayers={shapeLayers} /></div>;
         if (mode === 'calc') return <div style={{ padding: '6px 8px', border: '1px solid #fde68a', borderRadius: '4px', background: '#fffbeb' }}><CalcPicker value={val as CalculationValue} onChange={onChange} randomizersData={randomizersData} paramInfo={info} moduleName={moduleName} /></div>;
         return <ListEditor value={val} onChange={onChange} randomizersData={randomizersData} moduleName={moduleName} paramName={key} paramDefault={info.default} elementType={info.element_type} />;
     }
@@ -770,13 +795,28 @@ function computeInvalidParams(
 
 type SmartShapeFormProps = {
     onClose?: () => void;
-    onPreviewUpdate: (polygons: number[][][][]) => void;
+    /** `colors`, when present, is index-aligned with `polygons`/the shape's own `grouping.groupKeys`
+     *  -- the resolved per-part fill from the pending (pre-insert) `GroupColorRule`, if any, applied
+     *  live to the drag-preview ghost so the on-canvas preview shows the actually-configured colors
+     *  before Insert/Update, not just a flat placeholder fill. undefined/absent whenever no color
+     *  rule is active or the shape has no grouping. */
+    onPreviewUpdate: (polygons: number[][][][], colors?: (string | undefined)[]) => void;
     /** `keepPartsSeparate` (ROADMAP: "by default any multipolygon shall be inserted... as a
      *  single path object unless the unlock symbol is activated") -- true reproduces the old
      *  always-group-multi-part-results behavior (each disjoint part its own selectable/
      *  ungroupable sub-path); false (the new default) always inserts as one combined path
      *  regardless of part count, matching how `updateSmartShape` already behaved unconditionally. */
-    onInsert: (polygons: number[][][][], label: string, dumb?: boolean, shapeName?: string, args?: Record<string, unknown>, keepPartsSeparate?: boolean) => void;
+    // `grouping` (Phase 4: per-polygon color/optimization architecture) -- passed through from the
+    // backend's `/api/load-interface/smart-shapes/generate` response whenever the generator
+    // supports structural grouping (circle_sectors/circle_rays/circle_segments today), regardless
+    // of the shape's own `meld` setting (design correction, post-Phase-4: meld only controls
+    // whether touching/overlapping parts fuse, it no longer gates grouping). undefined for every
+    // other shape.
+    // `groupColorRule`/`resolvedColors` (Phase 5 follow-up: pre-insert color configuration) -- the
+    // Color section's pending rule plus its last-resolved snapshot (from the same live-preview
+    // request that already resolved `grouping`), so a shape inserted (or auto-committed via an
+    // update-mode edit) with a color rule configured renders with that rule applied immediately.
+    onInsert: (polygons: number[][][][], label: string, dumb?: boolean, shapeName?: string, args?: Record<string, unknown>, keepPartsSeparate?: boolean, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>) => void;
     existingLabels?: string[];
     /** Pre-select this shape on mount */
     initialShapeName?: string;
@@ -790,11 +830,19 @@ type SmartShapeFormProps = {
     preloadedWiggleDefaults?: ShapeParams;
     /** When provided, enables the SVG anchor pick button */
     onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
+    /** Clicking a "Pick"/"picking…" button a second time cancels pick mode instead of silently
+     *  re-arming an equivalent listener -- optional so an older caller that only wired
+     *  `onStartAnchorPick` still compiles, just without the cancel affordance. */
+    onCancelAnchorPick?: () => void;
+    /** This shape's own committed `ShapeRecord.positionOffset` (update mode only -- undefined for
+     *  a not-yet-inserted shape, where raw generation space and on-screen SVG space still
+     *  coincide). Needed so the anchor-pick click handlers below can convert a real canvas click
+     *  back into the same raw coordinate frame `anchor_x`/`anchor_y`'s own math uses -- see
+     *  `withMarkerPositionOffset`'s own doc comment for the matching fix on the drag-marker
+     *  overlays (a separate, sibling bug in the same area). */
+    positionOffset?: { x: number; y: number };
     imageLayers?: LayerOption[];
     shapeLayers?: LayerOption[];
-    /** SVG-space origin the shape preview is centered on — needed to convert the offset triples'
-     *  stored factor-of-radius values into absolute canvas positions for the draggable markers. */
-    viewBoxCenter?: { x: number; y: number };
     /** Called whenever the set of draggable anchor/vanishing_point/concentric_offset markers (or
      *  their positions) changes, so the canvas-owning parent can render them. null when none of
      *  the offset triples are present for the current shape. */
@@ -862,6 +910,12 @@ export type CutMarker = {
     /** Midpoint (absolute SVG coords) — dragging it shifts the cut along its own axis (changes
      *  its `cuts` fraction), independent of the two endpoint handles. */
     mx: number; my: number;
+    /** Shape's own anchor (absolute SVG coords) — CutOverlay uses this to render the draggable
+     *  handle CIRCLES slightly further from the anchor than the true cut-line endpoints (ROADMAP:
+     *  "the handles distance to the centroid shall be increased by 10%", easier-to-grab, purely
+     *  visual, same idea as the earlier 3x endpoint-handle-radius bump) -- the cut LINE itself
+     *  still renders at the true x1/y1/x2/y2/mx/my, only the handle markers move outward. */
+    anchorX: number; anchorY: number;
     /** `endpointIndex` 0 = dragging (x1,y1) with (x2,y2) held fixed; 1 = the reverse. */
     onDragAngle: (canvasX: number, canvasY: number, endpointIndex: 0 | 1) => void;
     onDragPosition: (canvasX: number, canvasY: number) => void;
@@ -897,7 +951,78 @@ export type AddMarker = {
     onClick: () => void;
 };
 
-export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, imageLayers = [], shapeLayers = [], viewBoxCenter, onOffsetMarkersChange, onCutMarkersChange, onRingMarkersChange, onAddMarkersChange }: SmartShapeFormProps) {
+// ---------------------------------------------------------------------------
+// BUG FIX ("the smart shape doesn't use [the anchor] correctly to update its centroid"): every
+// marker type above is computed in RAW generation-space coordinates (the same frame `anchor_x`/
+// `anchor_y`/etc. live in) -- correct as long as raw space and on-screen SVG space coincide, which
+// they no longer always do once a shape carries a nonzero `positionOffset` (the "center a newly
+// inserted shape at the current viewport" feature -- see types.ts's own doc on that field). A
+// freshly-INSERTED shape's markers still line up by construction (anchor=0,0 IS the centered
+// position there), but reopening an ALREADY-COMMITTED shape (update mode) to drag its anchor/ring/
+// cut handles was silently operating in the wrong coordinate frame: markers rendered offset from
+// the real, visible (positionOffset-translated) shape by exactly that offset, and dragging one fed
+// real (offset) canvas coordinates into math that assumed raw (un-offset) space, computing the
+// wrong new anchor/ring/cut value. These four helpers translate a marker BATCH to real canvas
+// space for rendering, and un-translate an incoming drag/click coordinate back to raw space right
+// before calling the marker's own (unchanged) handler -- applied once, at the single point each
+// marker type is reported up to the caller, rather than touching every marker's own computation.
+function offsetOffsetMarkers(markers: OffsetMarker[] | null, off: { x: number; y: number }): OffsetMarker[] | null {
+    if (!markers || (off.x === 0 && off.y === 0)) return markers;
+    return markers.map(m => ({
+        ...m,
+        x: m.x + off.x, y: m.y + off.y,
+        onDrag: (cx, cy) => m.onDrag(cx - off.x, cy - off.y),
+        ...(m.onDragRing ? { onDragRing: (i: number, mx: number, my: number, sx?: number, sy?: number) =>
+            m.onDragRing!(i, mx - off.x, my - off.y, sx !== undefined ? sx - off.x : undefined, sy !== undefined ? sy - off.y : undefined) } : {}),
+    }));
+}
+function offsetCutMarkers(markers: CutMarker[] | null, off: { x: number; y: number }): CutMarker[] | null {
+    if (!markers || (off.x === 0 && off.y === 0)) return markers;
+    return markers.map(m => ({
+        ...m,
+        x1: m.x1 + off.x, y1: m.y1 + off.y, x2: m.x2 + off.x, y2: m.y2 + off.y,
+        mx: m.mx + off.x, my: m.my + off.y,
+        anchorX: m.anchorX + off.x, anchorY: m.anchorY + off.y,
+        onDragAngle: (cx, cy, i) => m.onDragAngle(cx - off.x, cy - off.y, i),
+        onDragPosition: (cx, cy) => m.onDragPosition(cx - off.x, cy - off.y),
+    }));
+}
+function offsetRingMarkers(markers: RingMarker[] | null, off: { x: number; y: number }): RingMarker[] | null {
+    if (!markers || (off.x === 0 && off.y === 0)) return markers;
+    return markers.map(m => ({
+        ...m,
+        x: m.x + off.x, y: m.y + off.y,
+        onDrag: (cx, cy) => m.onDrag(cx - off.x, cy - off.y),
+    }));
+}
+function offsetAddMarkers(markers: AddMarker[] | null, off: { x: number; y: number }): AddMarker[] | null {
+    if (!markers || (off.x === 0 && off.y === 0)) return markers;
+    return markers.map(m => ({ ...m, x: m.x + off.x, y: m.y + off.y }));
+}
+/** Wraps all four `on*MarkersChange` callbacks with the translation above -- a shape's own
+ *  `positionOffset` (undefined for a not-yet-committed insert-mode shape, where markers are
+ *  already correctly aligned by construction -- see the design note where `anchor_x`/`anchor_y`
+ *  reset to 0 on a fresh insert). Call once per render with the CURRENTLY selected shape's own
+ *  `positionOffset` and spread the result into SmartShapeForm's props instead of the raw setters. */
+export function withMarkerPositionOffset(
+    setters: {
+        onOffsetMarkersChange?: (m: OffsetMarker[] | null) => void;
+        onCutMarkersChange?: (m: CutMarker[] | null) => void;
+        onRingMarkersChange?: (m: RingMarker[] | null) => void;
+        onAddMarkersChange?: (m: AddMarker[] | null) => void;
+    },
+    positionOffset: { x: number; y: number } | undefined,
+) {
+    const off = positionOffset ?? { x: 0, y: 0 };
+    return {
+        onOffsetMarkersChange: (m: OffsetMarker[] | null) => setters.onOffsetMarkersChange?.(offsetOffsetMarkers(m, off)),
+        onCutMarkersChange: (m: CutMarker[] | null) => setters.onCutMarkersChange?.(offsetCutMarkers(m, off)),
+        onRingMarkersChange: (m: RingMarker[] | null) => setters.onRingMarkersChange?.(offsetRingMarkers(m, off)),
+        onAddMarkersChange: (m: AddMarker[] | null) => setters.onAddMarkersChange?.(offsetAddMarkers(m, off)),
+    };
+}
+
+export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, existingLabels = [], initialShapeName, initialArgs, mode = 'insert', preloadedShapesData, preloadedRandomizersData, preloadedWiggleDefaults, onStartAnchorPick, onCancelAnchorPick, positionOffset, imageLayers = [], shapeLayers = [], onOffsetMarkersChange, onCutMarkersChange, onRingMarkersChange, onAddMarkersChange }: SmartShapeFormProps) {
     const [shapesData, setShapesData] = useState<SmartShapesData>({});
     const [randomizersData, setRandomizersData] = useState<RandomizersData>({});
     const [wiggleDefaults, setWiggleDefaults] = useState<ShapeParams>([]);
@@ -908,6 +1033,35 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     const [modes, setModes] = useState<Record<string, ParamMode>>({});
     const [presets, setPresets] = useState<Preset[]>(loadPresets);
     const [currentPolygons, setCurrentPolygons] = useState<number[][][][]>([]);
+    // ROADMAP: "dragging the anchor point of a smart shape with cuts looks like the shape would
+    // grow, due to how the cut helper UI elements expand during that drag" -- root cause: `rTrue`
+    // below measures distance from the anchor to `currentPolygons`' own vertices, but during a
+    // live anchor drag the anchor moves on every mouse tick while `currentPolygons` only updates
+    // once the debounced `fetchPreview` resolves -- so mid-drag, rTrue was computing "distance from
+    // the NEW anchor position to the OLD geometry's vertices," which grows the farther the anchor
+    // is dragged even though the real shape hasn't changed size at all. Fixed by snapshotting the
+    // anchor position THAT WAS IN EFFECT when `currentPolygons` was fetched (set alongside
+    // `setCurrentPolygons` in `fetchPreview`'s `applyResult`), so rTrue always measures against a
+    // geometry/anchor pair that are mutually consistent, not "new anchor, stale geometry."
+    const polygonsAnchorRef = useRef({ x: 0, y: 0 });
+    // Phase 4: structural grouping metadata for the current preview, when the backend returned one
+    // (any group-capable generator, regardless of `meld`). Passed through to onInsert so
+    // ShapeRecord.grouping gets populated on insert/update -- see
+    // useSmartShapeInsertion.ts/ShapePropsPanel.tsx.
+    const [currentGrouping, setCurrentGrouping] = useState<ShapeGrouping | undefined>(undefined);
+    // ROADMAP (ngon cut-line UI mismatch, first draft): the pre-cut polygon's real bbox + pivot,
+    // only ever set for create_ngon shapes with real `cuts` (see api.py's generate route) -- lets
+    // cutMarkers below replicate ngon.py's exact asymmetric cut formula instead of a symmetric
+    // circle approximation.
+    const [cutBbox, setCutBbox] = useState<{ minX: number; minY: number; maxX: number; maxY: number } | undefined>(undefined);
+    const [cutCenter, setCutCenter] = useState<{ x: number; y: number } | undefined>(undefined);
+    // Phase 5 follow-up: the Color section's pending rule + its last-resolved snapshot -- both
+    // local to this (pre-insert) form, threaded through onInsert on commit (see the Insert button
+    // and autoCommitIfUpdate below). Reset whenever the selected shape changes (applySelection) --
+    // a rule keyed against the PREVIOUS shape's groupBy/keys doesn't carry meaning for a new one.
+    const [pendingGroupColorRule, setPendingGroupColorRule] = useState<HierarchicalGroupColorRule | undefined>(undefined);
+    const [pendingResolvedColors, setPendingResolvedColors] = useState<Record<string, string> | undefined>(undefined);
+    const [colorExpanded, setColorExpanded] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -934,6 +1088,30 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // Stable ref so fetchPreview (useCallback with no deps) can always read the latest configStore
     const configStoreRef = useRef(configStore);
     useEffect(() => { configStoreRef.current = configStore; }, [configStore]);
+    // Stable refs so fetchPreview (useCallback with no deps) can send the latest pending color
+    // rule/last-resolved-colors snapshot along with every preview request.
+    const pendingGroupColorRuleRef = useRef(pendingGroupColorRule);
+    useEffect(() => { pendingGroupColorRuleRef.current = pendingGroupColorRule; }, [pendingGroupColorRule]);
+    const pendingResolvedColorsRef = useRef(pendingResolvedColors);
+    useEffect(() => { pendingResolvedColorsRef.current = pendingResolvedColors; }, [pendingResolvedColors]);
+    // fetchPreview (below) is a useCallback with an empty dep array, so it needs a ref to read
+    // whatever grouping was last resolved (rather than a stale closed-over value) when it flattens
+    // the pending HIERARCHICAL rule down to the flat GroupColorRule the backend/preview actually
+    // consume -- see `flattenPendingRule` below and `GroupColorRuleSection.tsx`'s
+    // `flattenHierarchicalRule` for why this collapse can happen entirely client-side.
+    const currentGroupingRef = useRef(currentGrouping);
+    useEffect(() => { currentGroupingRef.current = currentGrouping; }, [currentGrouping]);
+    /** Collapses the pending hierarchical rule to a flat `GroupColorRule` against whichever
+     *  grouping is passed (falls back to the implicit single-group representation for an
+     *  ungrouped shape, then to the last-known grouping ref when no grouping is passed at all --
+     *  e.g. while building the NEXT preview request, before that request's own response/grouping
+     *  is known; self-corrects on the following debounce cycle if the shape's axes just changed). */
+    const flattenPendingRule = useCallback((grouping?: ShapeGrouping): GroupColorRule | undefined => {
+        const rule = pendingGroupColorRuleRef.current;
+        if (!rule) return undefined;
+        const g = grouping ?? currentGroupingRef.current ?? IMPLICIT_SINGLE_GROUP;
+        return flattenHierarchicalRule(rule, g.groupBy, g.groupKeys);
+    }, []);
     useEffect(() => {
         return configStore.subscribeToUpdate((id, newValue) => {
             setArgs(prev => {
@@ -1016,8 +1194,20 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 const sv = lsGetSSF();
                 const savedShape = typeof sv.selectedShape === 'string' ? sv.selectedShape : null;
                 if (savedShape && data[savedShape]) {
+                    // ROADMAP: "our smart shapes inputs restore the values they last saw, which
+                    // is nice, but for anchor I want an exception -- starting a NEW shape's input
+                    // should reset anchor to the current screen position." anchor_x/anchor_y are
+                    // fractional offsets from the shape's own natural center, not absolute world
+                    // coordinates -- 0,0 IS "the current screen position" here, since the shape's
+                    // whole bbox already gets centered at the viewport on insert (positionOffset,
+                    // see useSmartShapeInsertion.ts); carrying forward a nonzero anchor left over
+                    // from editing a DIFFERENT previous shape would silently offset the new one
+                    // away from that centered position for no reason the user asked for.
+                    const restoredArgs = { ...(sv.args as Record<string, unknown> | undefined) };
+                    if ('anchor_x' in restoredArgs) restoredArgs.anchor_x = 0;
+                    if ('anchor_y' in restoredArgs) restoredArgs.anchor_y = 0;
                     applySelection(savedShape, data,
-                        sv.args as Record<string, unknown> | undefined,
+                        restoredArgs,
                         sv.modes as Record<string, ParamMode> | undefined,
                     );
                     return;
@@ -1074,17 +1264,53 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         // Auto-apply a freshly resolved preview straight onto the canvas shape when this panel is
         // editing an already-placed shape ('update' mode) — no more separate "Update" click. Only
         // fires in update mode; insert mode still requires Insert.
-        const autoCommitIfUpdate = (polygons: number[][][][]) => {
+        const autoCommitIfUpdate = (polygons: number[][][][], grouping?: ShapeGrouping, resolvedColors?: Record<string, string>) => {
             if (modeRef.current === 'update' && polygons.length > 0) {
-                onInsertRef.current(polygons, '', false, shapeName, currentArgs);
+                onInsertRef.current(polygons, '', false, shapeName, currentArgs, undefined, grouping, flattenPendingRule(grouping), resolvedColors);
             }
         };
-        const applyResult = (result: { polygons: number[][][][]; realizations: Record<string, unknown> }) => {
+        const applyResult = (result: { polygons: number[][][][]; realizations: Record<string, unknown>; grouping?: ShapeGrouping; resolvedColors?: Record<string, string>; cutBbox?: { minX: number; minY: number; maxX: number; maxY: number }; cutCenter?: { x: number; y: number } }) => {
             setCurrentPolygons(result.polygons);
-            onPreviewUpdateRef.current(result.polygons);
+            setCutBbox(result.cutBbox);
+            setCutCenter(result.cutCenter);
+            polygonsAnchorRef.current = {
+                x: typeof currentArgs['anchor_x'] === 'number' ? currentArgs['anchor_x'] : 0,
+                y: typeof currentArgs['anchor_y'] === 'number' ? currentArgs['anchor_y'] : 0,
+            };
+            setCurrentGrouping(result.grouping);
+            setPendingResolvedColors(result.resolvedColors);
+            // ROADMAP regression: "smart shape inserts down-and-right of where it should be." Root
+            // cause -- the ghost preview used to render at the exact same RAW (untranslated)
+            // backend coordinates `insertSmartShape` committed the real shape at too, so the two
+            // coincided perfectly. Since `insertSmartShape` gained `positionOffset` centering
+            // (this session), the ghost -- still raw -- started rendering visibly offset from
+            // where the real shape lands. In UPDATE mode this was actually a second, independent
+            // bug: `autoCommitIfUpdate` right below already commits the real (correctly
+            // `positionOffset`-translated) shape directly, so this preview call was always a
+            // redundant, stale-position ghost overlaid on top of it -- harmless back when both
+            // rendered at the same raw coordinates, now visibly wrong. Only show the ghost in
+            // INSERT mode (where it's the only representation of the not-yet-committed shape, and
+            // still correctly raw/untranslated -- matching the ghost overlay's own accepted
+            // preview-only gap noted where `positionOffset` was introduced); clear it outright in
+            // update mode so no stale ghost lingers from a previous insert-mode session.
+            const flatRuleForGhost = flattenPendingRule(result.grouping);
+            onPreviewUpdateRef.current(
+                modeRef.current === 'insert' ? result.polygons : [],
+                modeRef.current === 'insert' && (flatRuleForGhost && result.resolvedColors)
+                    // Ungrouped shape (no real `result.grouping`): the backend resolved against the
+                    // implicit single-group representation (see api.py) -- reproduce that same
+                    // per-ring key set here (every ring shares the one whole-shape group) so the
+                    // ghost preview applies the single resolved color to every part.
+                    ? computeRingColors(
+                        result.grouping ? result.grouping.groupKeys : result.polygons.map(() => [0]),
+                        result.grouping ? result.grouping.groupBy : IMPLICIT_SINGLE_GROUP.groupBy,
+                        flatRuleForGhost, result.resolvedColors,
+                    )
+                    : undefined,
+            );
             if (result.realizations && Object.keys(result.realizations).length > 0)
                 setArgs(prev => storeRealizations(prev, result.realizations, configStoreRef.current));
-            autoCommitIfUpdate(result.polygons);
+            autoCommitIfUpdate(result.polygons, result.grouping, result.resolvedColors);
         };
 
         debouncedFetch.trigger(
@@ -1103,10 +1329,19 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 // known, deliberate simplification for now (small data either way at this
                 // scale) -- narrowing to just-referenced channels is a later optimization,
                 // not a correctness requirement.
+                // Phase 5 follow-up: send the pending Color-section rule (if any) along with the
+                // very same preview request that already resolves `grouping` -- the backend
+                // returns `resolvedColors` in the same response (identical contract to
+                // useGroupColorRule.ts's post-insert apply), so the ghost preview can show real
+                // configured colors with no extra round trip. `previous_resolved_colors` lets a
+                // dangling per-key reference degrade to last-known color server-side, same as the
+                // post-insert path.
+                const pendingRule = flattenPendingRule();
                 const bodyObj = {
                     shape_name: shapeName,
                     args: prepareArgsForApi(currentArgs),
                     channels: useEditorStore.getState().channels,
+                    ...(pendingRule ? { group_color_rule: pendingRule, previous_resolved_colors: pendingResolvedColorsRef.current ?? {} } : {}),
                 };
                 let key: string;
                 try { key = JSON.stringify(bodyObj); } catch { key = ''; }
@@ -1122,7 +1357,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         const data = await resp.json();
                         if (data.error) throw new Error(data.error);
                         if (!data.polygons) return null;
-                        return { polygons: data.polygons as number[][][][], realizations: (data.realizations ?? {}) as Record<string, unknown> };
+                        return { polygons: data.polygons as number[][][][], realizations: (data.realizations ?? {}) as Record<string, unknown>, grouping: data.grouping as ShapeGrouping | undefined, resolvedColors: data.resolvedColors as Record<string, string> | undefined, cutBbox: data.cutBbox as { minX: number; minY: number; maxX: number; maxY: number } | undefined, cutCenter: data.cutCenter as { x: number; y: number } | undefined };
                     }),
                 };
             },
@@ -1141,6 +1376,10 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         setSearch('');
         setDropdownOpen(false);
         setOffsetPickPending(null);
+        // A pending color rule is keyed against the CURRENT shape's own grouping/groupBy -- doesn't
+        // carry meaning across a shape-type switch.
+        setPendingGroupColorRule(undefined);
+        setPendingResolvedColors(undefined);
         const defaults: Record<string, unknown> = {};
         for (const p of data[name] ?? [])
             defaults[p.name] = p.default ?? '';
@@ -1149,6 +1388,19 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         for (const p of data[name] ?? []) {
             if (presetModes?.[p.name]) {
                 newModes[p.name] = presetModes[p.name];
+            } else if (isChannelBoundValue(newArgs[p.name])) {
+                // BUG FIX: reopening an already-inserted shape's form never recognized a
+                // channel-bound param (`{__channelBinding__: true, ...}`, the "New/Use/Copy a
+                // channel" modal's own wire shape) here at all -- only the OLDER, separate plain-
+                // Randomizer shape (`{__type__: ...}`) was checked. Every channel-bound param
+                // (random/reactive/calc/manual/optimizing alike) silently fell through to
+                // `'static'`, and `InputWithRandom`'s "Chnl" pill display is driven by `mode`, not
+                // by inspecting the value directly -- so the field rendered as a plain static
+                // input trying to display a whole binding OBJECT, i.e. empty. Confirmed live: "I
+                // set a randomizer channel input for a smart shape, when I then edit the smart
+                // shape's properties after inserting it, the input field is empty instead of
+                // showing the channel."
+                newModes[p.name] = 'channel';
             } else if (isRandomizerValue(newArgs[p.name])) {
                 newModes[p.name] = 'random';
             } else if (p.type === 'Randomizer') {
@@ -1159,10 +1411,25 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         }
         setArgs(newArgs);
         setModes(newModes);
-        const newShapeParams = (data[name] ?? []).filter(p => !isFuncRepr(p.default) && p.name !== 'plot');
+        const newShapeParams = (data[name] ?? []).filter(p => !isFuncRepr(p.default) && p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'return_groups');
         const newInvalid = computeInvalidParams(newShapeParams, newArgs, newModes);
         if (newInvalid.size === 0) fetchPreview(name, newArgs);
     };
+
+    // Re-fetch the preview whenever the pending Color-section rule changes -- editing the rule
+    // itself doesn't touch `args`, so none of the other fetchPreview call sites (handleArgChange,
+    // handleModeChange, applySelection) would otherwise ever pick up the new rule. This is what
+    // actually resolves `pendingResolvedColors` and updates the ghost preview's per-part colors
+    // live, before Insert -- not just after the shape is committed.
+    const colorRuleFetchMountedRef = useRef(false);
+    useEffect(() => {
+        if (!colorRuleFetchMountedRef.current) { colorRuleFetchMountedRef.current = true; return; }
+        if (!selectedShape || !currentGrouping) return;
+        fetchPreview(selectedShape, args);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberately keyed on the rule only;
+    // args/selectedShape are read fresh, not meant to re-trigger this effect on their own (their
+    // own handlers already call fetchPreview).
+    }, [pendingGroupColorRule]);
 
     const handleArgChange = (key: string, val: unknown) => {
         const newArgs = { ...args, [key]: val };
@@ -1228,6 +1495,14 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         ? presets.filter(p => p.name.toLowerCase().includes(search.toLowerCase()) || shapeLabel(p.shapeName).toLowerCase().includes(search.toLowerCase()))
         : presets;
 
+    // ROADMAP 35 ("implement the browsable! and allow this favorite list") -- lazy-init from
+    // localStorage once; re-read only on an actual toggle, not on every render.
+    const [favorites, setFavorites] = useState<Set<string>>(() => getSmartShapeFavorites());
+    const toggleFavorite = (name: string, e: { stopPropagation: () => void }) => {
+        e.stopPropagation();
+        setFavorites(new Set(toggleSmartShapeFavorite(name)));
+    };
+
     const [collapsed, setCollapsed] = useState(false);
     const [transformExpanded, setTransformExpanded] = useState(false);
     const [instanceName, setInstanceName] = useState('');
@@ -1241,7 +1516,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // "Maximum update depth exceeded" loop (reproduced resizing a smart shape via the bbox handle
     // while this form was still mounted).
     const visibleParams = useMemo(
-        () => shapeParams.filter(p => !isFuncRepr(p.default) && p.name !== 'plot'),
+        () => shapeParams.filter(p => !isFuncRepr(p.default) && p.name !== 'plot' && p.name !== 'plot_range' && p.name !== 'return_groups'),
         [shapeParams]
     );
     const presentOffsetTriples = useMemo(
@@ -1298,6 +1573,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedShape]);
     const SEQ_0_1_5: import('../../../parameterHelpers').SeqItem = { __seq__: true, start: 0, stop: 1, num: 5 };
+    const SEQ_0_1_6: import('../../../parameterHelpers').SeqItem = { __seq__: true, start: 0, stop: 1, num: 6 };
     // `rings`/`cuts` are list[float] params -- a Seq chip is one ELEMENT of that list (later
     // expanded to flat floats by flattenListItems/prepareArgsForApi before the API call), not a
     // bare value on its own; sending the raw SeqItem object directly as the param value skips
@@ -1309,7 +1585,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     };
     const toggleCuts = (on: boolean) => {
         setCutsEnabled(on);
-        handleArgChange('cuts', on ? [SEQ_0_1_5] : []);
+        handleArgChange('cuts', on ? [SEQ_0_1_6] : []);
     };
 
     // ROADMAP 87: Rings/Cuts gated params are no longer interleaved into the flat param list at
@@ -1317,11 +1593,25 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // under the Rings/Cuts switch instead (see the two dedicated blocks below), so the toggle
     // reads as a collapsible section heading rather than just conditionally revealing rows that
     // stay scattered at their normal schema-order position.
+    // `meld` moves out of the generic list too -- rendered as its own always-visible toggle row
+    // directly above the Color section (which itself sits directly above Transform), matching how
+    // TRANSFORM_SOLO_NAMES/hasTransformSection already pull rotation/buffer/scale/skew out to their
+    // own fixed spot instead of leaving them at their schema-order position.
+    const meldParam = visibleParams.find(p => p.name === 'meld');
+    // Fix: Color section is now ALWAYS available, even before the preview has any real structural
+    // `grouping` (e.g. a shape whose generator doesn't support grouping at all, or one that melded
+    // down to zero keys) -- `getEffectiveGrouping` falls back to the implicit single-group
+    // representation (`IMPLICIT_SINGLE_GROUP`) so `GroupColorRuleSection` renders one row (the
+    // whole shape) instead of being hidden outright. See types.ts's doc comment for the full
+    // rationale.
+    const hasColorSection = true;
+    const effectiveGrouping = getEffectiveGrouping(currentGrouping);
     const baseRenderableParams = visibleParams.filter(p =>
         !offsetTripleParamNames.has(p.name) && !axisPairParamNames.has(p.name) && !TRANSFORM_SOLO_NAMES.has(p.name)
         && (p.name !== 'avoid_touch' || anyWiggleActive)
         && !RING_GATED_NAMES.has(p.name)
         && !CUT_GATED_NAMES.has(p.name)
+        && p.name !== 'meld'
     );
     // The three wiggle params live at different spots in the backend's own param order
     // (cut_wiggle in particular is appended at the very end by the apply_linear_cuts decorator).
@@ -1344,7 +1634,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         if (isWiggle) {
             return (
                 <Form.Group key={p.name} className="mb-0 px-1 py-1" style={{ background: rowBg, borderRadius: '3px' }}>
-                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                    {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape), imageLayers, shapeLayers)}
                 </Form.Group>
             );
         }
@@ -1366,7 +1656,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 </div>
                 <div className="flex-grow-1 d-flex align-items-center gap-1" style={invalidParams.has(p.name) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
                     <div className="flex-grow-1">
-                        {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                        {renderInput(p.name, p, args[p.name], v => handleArgChange(p.name, v), mode, m => handleModeChange(p.name, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape), imageLayers, shapeLayers)}
                     </div>
                     {p.name === 'rotation' && hasRotationOrigin && renderOriginSelect('rotation_origin')}
                 </div>
@@ -1401,14 +1691,27 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                         {onStartAnchorPick && (
                             <button
                                 onClick={() => {
+                                    // Clicking again while THIS pivot's pick is already pending cancels it
+                                    // instead of silently re-arming an equivalent listener.
+                                    if (offsetPickPending === key) {
+                                        onCancelAnchorPick?.();
+                                        setOffsetPickPending(null);
+                                        return;
+                                    }
                                     setOffsetPickPending(key);
-                                    onStartAnchorPick((x, y) => {
+                                    onStartAnchorPick((clickX, clickY) => {
                                         setOffsetPickPending(null);
                                         // Same anchor-relative convention as the offset triples (vanishing_point/
                                         // concentric_offset) below: rotation_origin/scale_origin/skew_origin as a
                                         // tuple lives in the shape's own generation coordinate space (relative to
                                         // its anchor, scaled by the outer-radius reference), not raw canvas
                                         // coordinates -- a clicked absolute point needs the same conversion.
+                                        // BUG FIX: the click lands in real (positionOffset-translated) canvas
+                                        // space, but anchorAbsX/Y are in raw generation space -- subtract the
+                                        // shape's own positionOffset first so both sides of the subtraction below
+                                        // are in the same frame (see withMarkerPositionOffset's doc for the
+                                        // matching drag-marker fix).
+                                        const x = clickX - (positionOffset?.x ?? 0), y = clickY - (positionOffset?.y ?? 0);
                                         const anchorAbsX = (typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0) * rOuter;
                                         const anchorAbsY = (typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0) * rOuter;
                                         handleArgChange(key, [x - anchorAbsX, y - anchorAbsY]);
@@ -1419,7 +1722,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                     borderRadius: '3px', cursor: 'pointer', background: 'white', lineHeight: '1.2',
                                     color: offsetPickPending === key ? '#0d6efd' : '#888',
                                 }}
-                                title="Click a point on the canvas">
+                                title={offsetPickPending === key ? 'Click on the canvas, or click again to cancel' : 'Click a point on the canvas'}>
                                 ⊕
                             </button>
                         )}
@@ -1454,9 +1757,11 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
     // live drag, backend always recomputes exactly on commit" convention used elsewhere here.
     const rTrue = useMemo(() => {
         if (currentPolygons.length === 0) return rOuter;
-        const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
-        const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
-        const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+        // Uses the anchor snapshotted at fetch time (`polygonsAnchorRef`), NOT the live `args`
+        // anchor -- see polygonsAnchorRef's own doc comment for why: measuring from a live-dragged
+        // anchor against this (necessarily stale-until-the-next-fetch) geometry would make rTrue
+        // balloon as the anchor moves away from where this geometry was actually generated.
+        const anchorAbsX = polygonsAnchorRef.current.x * rOuter, anchorAbsY = polygonsAnchorRef.current.y * rOuter;
         let maxDist = 0;
         for (const poly of currentPolygons) {
             for (const ring of poly) {
@@ -1467,7 +1772,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             }
         }
         return maxDist > 0 ? maxDist : rOuter;
-    }, [currentPolygons, rOuter, args]);
+    }, [currentPolygons, rOuter]);
 
     const updateOffsetFactor = (key: string, relX: number, relY: number) => {
         const xKey = `${key}_x`, yKey = `${key}_y`;
@@ -1655,10 +1960,28 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         const sliceAngleDeg = typeof args['cut_axis'] === 'number' ? args['cut_axis'] as number : 0;
         const anchorX = typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0;
         const anchorY = typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0;
-        const anchorAbsX = anchorX * rOuter, anchorAbsY = anchorY * rOuter;
+        // ROADMAP (ngon cut-line UI mismatch): prefer the backend's real cut pivot/bbox when the
+        // last preview response carried them (create_ngon with real `cuts` -- see api.py) over the
+        // old anchor-factor-times-rOuter approximation, and use ngon.py's own (possibly asymmetric)
+        // `h = miny + v * (maxy - miny)` formula for each cut's position instead of assuming a
+        // symmetric [-rTrue, rTrue] circle. Falls back to the old symmetric approximation when this
+        // shape isn't an ngon-with-cuts (cutBbox absent) so every other cut-capable shape is
+        // unaffected.
+        const anchorAbsX = cutCenter ? cutCenter.x : anchorX * rOuter;
+        const anchorAbsY = cutCenter ? cutCenter.y : anchorY * rOuter;
+        // Inverse of the forward `p` formula above -- maps a local offset `p` (relative to
+        // anchorAbsY) back to a 0..1 `cuts` fraction, asymmetric-bbox-aware.
+        const pToValue = (p: number): number => {
+            if (cutBbox) {
+                const offsetMin = cutBbox.minY - anchorAbsY, offsetMax = cutBbox.maxY - anchorAbsY;
+                const span = offsetMax - offsetMin;
+                return span === 0 ? 0 : Math.max(0, Math.min(1, (p - offsetMin) / span));
+            }
+            return Math.max(0, Math.min(1, (p / rTrue + 1) / 2));
+        };
 
         const commitPosition = (index: number, newP: number) => {
-            const newValue = Math.max(0, Math.min(1, (newP / rTrue + 1) / 2));
+            const newValue = pToValue(newP);
             const origIndex = sortedPairs[index].origIndex;
             const newCuts = explodeAndSetListValue(Array.isArray(cutsRaw) ? cutsRaw : [], origIndex, newValue);
             const newArgs = { ...argsRef.current, cuts: newCuts };
@@ -1675,7 +1998,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
             const explodedAngles: number[] = [];
             for (let i = 0; i < sorted.length; i++) explodedAngles.push(anglesList[i % anglesList.length] ?? 0);
             explodedAngles[index] = newCombinedAngleDeg - sliceAngleDeg;
-            const newValue = Math.max(0, Math.min(1, (newP / rTrue + 1) / 2));
+            const newValue = pToValue(newP);
             const origIndex = sortedPairs[index].origIndex;
             const newCuts = explodeAndSetListValue(Array.isArray(cutsRaw) ? cutsRaw : [], origIndex, newValue);
             const newArgs = { ...argsRef.current, cut_angles: explodedAngles, cuts: newCuts };
@@ -1685,7 +2008,9 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         };
 
         return sorted.map((v, i) => {
-            const p = (v * 2 - 1) * rTrue;
+            const p = cutBbox
+                ? (cutBbox.minY + v * (cutBbox.maxY - cutBbox.minY)) - anchorAbsY
+                : (v * 2 - 1) * rTrue;
             const halfLen = Math.sqrt(Math.max(rTrue * rTrue - p * p, 0));
             const combinedAngleRad = ((anglesList[i % anglesList.length] ?? 0) + sliceAngleDeg) * Math.PI / 180;
             const cosA = Math.cos(combinedAngleRad), sinA = Math.sin(combinedAngleRad);
@@ -1700,6 +2025,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                 key: `cut-${i}`,
                 index: i,
                 x1: e1.x, y1: e1.y, x2: e2.x, y2: e2.y, mx: mid.x, my: mid.y,
+                anchorX: anchorAbsX, anchorY: anchorAbsY,
                 onDragAngle: (canvasX: number, canvasY: number, endpointIndex: 0 | 1) => {
                     // Keep the OTHER endpoint fixed at its current world position: the new line is
                     // the one through that fixed point and the dragged cursor. combinedAngle' is
@@ -1735,7 +2061,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
         // what cutMarkers computes, and including them would recreate the "Maximum update depth
         // exceeded" loop already documented there.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [args, rOuter, rTrue]);
+    }, [args, rOuter, rTrue, cutBbox, cutCenter]);
 
     useEffect(() => {
         onCutMarkersChange?.(cutMarkers);
@@ -1940,23 +2266,36 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             const latticeNames = ['Quadrilateral Lattice', 'Hexagon Lattice', 'Cairo-Pentagon Lattice', 'Octagon Square Lattice', 'Triangle Lattice', 'Spiral Lattice'];
                             const functionNames = filteredShapeNames.filter(n => !latticeNames.includes(n));
                             const filteredLattices = filteredShapeNames.filter(n => latticeNames.includes(n));
+                            const filteredFavorites = filteredShapeNames.filter(n => favorites.has(n));
+                            const shapeRow = (name: string, label: string) => (
+                                <div key={name} className={`d-flex align-items-center px-2 py-1 gap-1 ${name === selectedShape ? 'bg-primary text-white' : ''}`}
+                                    style={{ cursor: 'pointer', fontSize: '0.8rem' }}
+                                    onMouseDown={() => applySelection(name)}>
+                                    <span className="flex-grow-1">{label}</span>
+                                    <span onMouseDown={e => toggleFavorite(name, e)} style={{ cursor: 'pointer', lineHeight: 1, color: favorites.has(name) ? '#f5b301' : undefined }}
+                                        title={favorites.has(name) ? 'Remove from favorites' : 'Add to favorites'}>
+                                        {favorites.has(name) ? <FaStar size={11} /> : <FaRegStar size={11} />}
+                                    </span>
+                                </div>
+                            );
                             return (
                                 <>
-                                    <div className="px-2 pt-1" style={{ fontSize: '0.68rem', color: '#888', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Functions</div>
+                                    {/* ROADMAP 35 ("implement the browsable! and allow this favorite list") --
+                                        starred shapes pinned above Functions/Lattice, same names just
+                                        filtered to the favorited subset (no separate identity/state). */}
+                                    {filteredFavorites.length > 0 && (
+                                        <>
+                                            <div className="px-2 pt-1" style={{ fontSize: '0.68rem', color: '#888', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Favorites</div>
+                                            {filteredFavorites.map(name => shapeRow(name, latticeNames.includes(name) ? name : shapeLabel(name)))}
+                                        </>
+                                    )}
+                                    <div className="px-2 pt-1 border-top mt-1" style={{ fontSize: '0.68rem', color: '#888', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Functions</div>
                                     {functionNames.length === 0 && filteredLattices.length === 0 && <div className="px-2 py-1 text-muted" style={{ fontSize: '0.8rem' }}>No matches</div>}
-                                    {functionNames.map(name => (
-                                        <div key={name} className={`px-2 py-1 ${name === selectedShape ? 'bg-primary text-white' : ''}`}
-                                            style={{ cursor: 'pointer', fontSize: '0.8rem' }}
-                                            onMouseDown={() => applySelection(name)}>{shapeLabel(name)}</div>
-                                    ))}
+                                    {functionNames.map(name => shapeRow(name, shapeLabel(name)))}
                                     {filteredLattices.length > 0 && (
                                         <>
                                             <div className="px-2 pt-1 border-top mt-1" style={{ fontSize: '0.68rem', color: '#888', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Lattice</div>
-                                            {filteredLattices.map(name => (
-                                                <div key={name} className={`px-2 py-1 ${name === selectedShape ? 'bg-primary text-white' : ''}`}
-                                                    style={{ cursor: 'pointer', fontSize: '0.8rem' }}
-                                                    onMouseDown={() => applySelection(name)}>{name}</div>
-                                            ))}
+                                            {filteredLattices.map(name => shapeRow(name, name))}
                                         </>
                                     )}
                                 </>
@@ -2064,8 +2403,15 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                         {onStartAnchorPick && (
                                             <button
                                                 onClick={() => {
+                                                    // Clicking again while THIS triple's pick is already pending
+                                                    // cancels it instead of silently re-arming an equivalent listener.
+                                                    if (picking) {
+                                                        onCancelAnchorPick?.();
+                                                        setOffsetPickPending(null);
+                                                        return;
+                                                    }
                                                     setOffsetPickPending(triple.key);
-                                                    onStartAnchorPick((x, y) => {
+                                                    onStartAnchorPick((clickX, clickY) => {
                                                         setOffsetPickPending(null);
                                                         // vanishing_point/concentric_offset are stored relative to the
                                                         // shape's own anchor (backend: vp_absolute = vp*radius +
@@ -2074,6 +2420,11 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                                         // absolute position before normalizing, so picking still lands
                                                         // exactly on the clicked point when anchor != (0,0). The anchor
                                                         // triple itself needs no adjustment — it defines that origin.
+                                                        // BUG FIX: also subtract this shape's own positionOffset first --
+                                                        // the click lands in real (translated) canvas space, but
+                                                        // anchorAbsX/Y are in raw generation space (see the sibling fix
+                                                        // in the pivot-origin Pick button above / withMarkerPositionOffset).
+                                                        const x = clickX - (positionOffset?.x ?? 0), y = clickY - (positionOffset?.y ?? 0);
                                                         const anchorAbsX = (typeof args['anchor_x'] === 'number' ? args['anchor_x'] as number : 0) * rOuter;
                                                         const anchorAbsY = (typeof args['anchor_y'] === 'number' ? args['anchor_y'] as number : 0) * rOuter;
                                                         const [relX, relY] = triple.key === 'anchor'
@@ -2088,7 +2439,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                                     borderColor: picking ? '#3b82f6' : '#dee2e6',
                                                     color: picking ? '#1d4ed8' : '#555',
                                                 }}
-                                                title="Click on the canvas to set this offset">
+                                                title={picking ? 'Click on the canvas, or click again to cancel' : 'Click on the canvas to set this offset'}>
                                                 {picking ? '⊕ picking…' : '⊕ Pick'}
                                             </button>
                                         )}
@@ -2097,6 +2448,46 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                             </Form.Group>
                         );
                     })}
+
+                    {/* `meld` -- pulled out of the generic param list (it's a real per-shape param
+                        on circle_sectors/circle_rays/circle_segments, but conceptually belongs next
+                        to the Color section below since it determines whether touching/overlapping
+                        structural parts fuse into compound group keys, see GroupColorRuleSection's
+                        own compound-key handling). Always-visible single toggle, not collapsed --
+                        matches every other plain bool param's normal row, just fixed in position. */}
+                    {meldParam && renderParamRow(meldParam, 'transparent')}
+
+                    {/* Color section (Phase 5 follow-up: pre-insert color configuration) -- only
+                        shown once the current preview actually came back with a non-empty
+                        `grouping` (mirrors hasTransformSection's "only show when applicable"
+                        pattern): a shape whose generator doesn't support structural grouping at all,
+                        or one whose grouping resolved to zero keys, has nothing for a color rule to
+                        apply to. Collapsed by default, same chevron/label pattern as Transform. */}
+                    {hasColorSection && (
+                        <div className="border-top mt-1 pt-1">
+                            <div className="d-flex align-items-center gap-1 px-1" style={{ cursor: 'pointer' }}
+                                onClick={() => setColorExpanded(x => !x)}>
+                                <span style={{
+                                    fontSize: '0.65rem', color: '#888', display: 'inline-block',
+                                    transform: colorExpanded ? 'rotate(90deg)' : 'none',
+                                    transition: 'transform 0.15s',
+                                }}>▶</span>
+                                <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Color</span>
+                            </div>
+                            {colorExpanded && (
+                                <div className="mt-1">
+                                    <GroupColorRuleSection
+                                        grouping={effectiveGrouping}
+                                        rule={pendingGroupColorRule}
+                                        onApply={setPendingGroupColorRule}
+                                        randomizersData={randomizersData}
+                                        imageLayers={imageLayers}
+                                        shapeLayers={shapeLayers}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* Transform section — rotation, scale_x/scale_y, skew_x/skew_y, buffer, each
                         with its own pivot-origin selector. Collapsed by default: these are the
@@ -2125,7 +2516,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                                 </div>
                                                 <div className="flex-grow-1 d-flex align-items-center gap-1" style={invalidParams.has('rotation') ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
                                                     <div className="flex-grow-1">
-                                                        {renderInput('rotation', p, args['rotation'], v => handleArgChange('rotation', v), mode, m => handleModeChange('rotation', m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                        {renderInput('rotation', p, args['rotation'], v => handleArgChange('rotation', v), mode, m => handleModeChange('rotation', m), randomizersData, wiggleDefaults, shapeLabel(selectedShape), imageLayers, shapeLayers)}
                                                     </div>
                                                     {hasRotationOrigin && renderOriginSelect('rotation_origin')}
                                                 </div>
@@ -2146,10 +2537,10 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                                 </div>
                                                 <div className="flex-grow-1 d-flex align-items-center gap-2">
                                                     <div className="flex-grow-1" style={invalidParams.has(xKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
-                                                        {renderInput(xKey, xInfo, args[xKey], v => handleArgChange(xKey, v), modes[xKey] ?? 'static', m => handleModeChange(xKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                        {renderInput(xKey, xInfo, args[xKey], v => handleArgChange(xKey, v), modes[xKey] ?? 'static', m => handleModeChange(xKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape), imageLayers, shapeLayers)}
                                                     </div>
                                                     <div className="flex-grow-1" style={invalidParams.has(yKey) ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
-                                                        {renderInput(yKey, yInfo, args[yKey], v => handleArgChange(yKey, v), modes[yKey] ?? 'static', m => handleModeChange(yKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                        {renderInput(yKey, yInfo, args[yKey], v => handleArgChange(yKey, v), modes[yKey] ?? 'static', m => handleModeChange(yKey, m), randomizersData, wiggleDefaults, shapeLabel(selectedShape), imageLayers, shapeLayers)}
                                                     </div>
                                                     {hasOrigin && renderOriginSelect(originKey)}
                                                 </div>
@@ -2165,7 +2556,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                                     <span className="text-truncate d-block" style={{ fontSize: '0.75rem' }}>buffer</span>
                                                 </div>
                                                 <div className="flex-grow-1" style={invalidParams.has('buffer') ? { outline: '1.5px solid #dc3545', borderRadius: '4px' } : {}}>
-                                                    {renderInput('buffer', p, args['buffer'], v => handleArgChange('buffer', v), mode, m => handleModeChange('buffer', m), randomizersData, wiggleDefaults, shapeLabel(selectedShape))}
+                                                    {renderInput('buffer', p, args['buffer'], v => handleArgChange('buffer', v), mode, m => handleModeChange('buffer', m), randomizersData, wiggleDefaults, shapeLabel(selectedShape), imageLayers, shapeLayers)}
                                                 </div>
                                             </Form.Group>
                                         );
@@ -2206,7 +2597,7 @@ export default function SmartShapeForm({ onClose, onPreviewUpdate, onInsert, exi
                                 disabled={!selectedShape || currentPolygons.length === 0 || !isFormValid}
                                 onClick={() => {
                                     const label = instanceName || selectedShape;
-                                    onInsert(currentPolygons, label, false, selectedShape, args, keepPartsSeparate);
+                                    onInsert(currentPolygons, label, false, selectedShape, args, keepPartsSeparate, currentGrouping, flattenPendingRule(currentGrouping), pendingResolvedColors);
                                     // Refresh the suggestion right away so a second Insert in a row (same
                                     // shape/args, nothing else changed) gets "...N 2", not a stale "...N 1"
                                     // that would otherwise collide and get double-numbered on the next click.

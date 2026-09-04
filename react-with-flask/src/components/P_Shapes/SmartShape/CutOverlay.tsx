@@ -15,6 +15,10 @@ interface CutOverlayProps {
  *  animation-frame rate. */
 const DRAG_THROTTLE_MS = 60;
 
+/** ROADMAP: "the handles distance to the centroid shall be increased by 10%" -- scales the
+ *  rendered handle CIRCLES (not the cut line itself) 10% further from the shape's anchor. */
+const HANDLE_DISTANCE_SCALE = 1.1;
+
 type DragKind = 'angle' | 'position';
 type DragState = { marker: CutMarker; kind: DragKind; endpointIndex: 0 | 1; lastCall: number };
 
@@ -93,9 +97,14 @@ export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
                                 startDrag(m, 'position', 0);
                             }}
                         />
-                        {/* Midpoint handle — visual affordance for the axis-shift drag above. */}
+                        {/* Midpoint handle — visual affordance for the axis-shift drag above.
+                            Rendered 10% further from the anchor than the true midpoint (ROADMAP:
+                            "the handles distance to the centroid shall be increased by 10%") --
+                            purely a bigger/easier-to-grab visual target, the cut axis LINE above
+                            still renders at the true x1/y1/x2/y2. */}
                         <circle
-                            cx={m.mx} cy={m.my}
+                            cx={m.anchorX + (m.mx - m.anchorX) * HANDLE_DISTANCE_SCALE}
+                            cy={m.anchorY + (m.my - m.anchorY) * HANDLE_DISTANCE_SCALE}
                             r="calc(28px / var(--zoom, 1))"
                             className={'cut-midpoint-handle' + (isActive && dragging?.kind === 'position' ? ' cut-line-shifting' : '')}
                             style={{ pointerEvents: 'auto', cursor: 'ns-resize' }}
@@ -107,11 +116,14 @@ export default function CutOverlay({ svgRef, markers }: CutOverlayProps) {
                         />
                         {/* Outermost-ring endpoint handles — drag either one to change this
                             individual cut's angle, keeping the OTHER endpoint fixed in place
-                            (ROADMAP). 3x larger than before (36px -> 108px) for easier grabbing. */}
+                            (ROADMAP). 3x larger than before (36px -> 108px) for easier grabbing,
+                            and rendered 10% further from the anchor than the true endpoint (same
+                            "increased handle distance to centroid" ask as the midpoint above). */}
                         {([{ x: m.x1, y: m.y1 }, { x: m.x2, y: m.y2 }] as const).map((pt, i) => (
                             <circle
                                 key={i}
-                                cx={pt.x} cy={pt.y}
+                                cx={m.anchorX + (pt.x - m.anchorX) * HANDLE_DISTANCE_SCALE}
+                                cy={m.anchorY + (pt.y - m.anchorY) * HANDLE_DISTANCE_SCALE}
                                 r="calc(108px / var(--zoom, 1))"
                                 className={'cut-endpoint-handle' + (isActive && dragging?.kind === 'angle' ? ' cut-endpoint-active' : '')}
                                 style={{ pointerEvents: 'auto', cursor: 'grab' }}

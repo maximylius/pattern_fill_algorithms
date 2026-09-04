@@ -10,7 +10,19 @@ export function useCloseOnOutsideClick(open: boolean, ref: RefObject<HTMLElement
     useEffect(() => {
         if (!open) return;
         const handler = (e: MouseEvent) => {
-            if (!ref.current?.contains(e.target as Node)) onClose();
+            const target = e.target as Node;
+            if (ref.current?.contains(target)) return;
+            // Live-testing catch (Color Fill's Dynamic mode, ChannelParamEditorModal): a
+            // react-bootstrap `Modal` portals its content directly onto `document.body`,
+            // entirely OUTSIDE this menu's own DOM subtree -- without this guard, the very
+            // first click inside a modal opened from one of these menus reads as an "outside"
+            // click and closes the menu, which unmounts the modal (and its portal) mid-
+            // interaction, before the user can pick anything. Bootstrap tags every modal's
+            // dialog/backdrop with its own `.modal`/`.modal-backdrop` classes regardless of
+            // where in the DOM it's portaled, so checking those covers every menu using this
+            // hook, not just Color Fill's.
+            if (target instanceof Element && target.closest('.modal, .modal-backdrop')) return;
+            onClose();
         };
         document.addEventListener('mousedown', handler);
         return () => document.removeEventListener('mousedown', handler);

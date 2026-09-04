@@ -4,9 +4,10 @@ import { MdInfoOutline } from 'react-icons/md';
 import {
     type ReactiveValue, isReactiveValue,
     EASING_FUNCTIONS, EASING_LABELS, EASING_DESCRIPTIONS, EASING_EXTRA_PARAMS,
-    REACTIVE_REL_LABELS, SUBTYPE_LABELS, type ReactiveOp, type LayerOption,
+    REACTIVE_REL_LABELS, SUBTYPE_LABELS, PIXEL_SUBTYPE_INFO, type ReactiveOp, type LayerOption,
     defaultReactiveValue,
 } from '../../../reactiveHelpers';
+import ColorPicker from '../InputFields/ColorPicker';
 
 // ---------------------------------------------------------------------------
 // Shared styles
@@ -191,7 +192,9 @@ function GeoRefForm({ value, onChange }: { value: ReactiveValue; onChange: (v: R
 }
 
 // ---------------------------------------------------------------------------
-// ImageLayerInput — layer dropdown + optional color picker for pixel reactive
+// ImageLayerInput — just the layer dropdown. The target Color + Distance Exponent fields moved
+// into PixelImageForm itself (gated on PIXEL_SUBTYPE_INFO[subtype].usesColor) once "Brightness"
+// stopped taking a color input at all -- rendering them here unconditionally no longer made sense.
 // ---------------------------------------------------------------------------
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -205,46 +208,26 @@ function rgbToHex(rgb: [number, number, number]): string {
     return '#' + rgb.map(c => Math.round(c).toString(16).padStart(2, '0')).join('');
 }
 
-// ITU BT.601 luminance — mirrors the same formula in shape_operations.py _resolve_pixel_input
-function rgbToGray([r, g, b]: [number, number, number]): number {
-    return Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-}
-
 function ImageLayerInput({ value, onChange, imageLayers }: {
     value: ReactiveValue;
     onChange: (v: ReactiveValue) => void;
     imageLayers: LayerOption[];
 }) {
     const currentLayerId = (value.layer_id as string | null) ?? imageLayers[0]?.id ?? null;
-    const storedColor = (value.color as [number, number, number] | null) ?? [128, 128, 128];
-    const isUnit = (value.subtype as string) === 'unit';
-    // Display as grayscale in unit mode; the stored RGB is preserved for round-tripping back to RGB
-    const displayColor: [number, number, number] = isUnit
-        ? (g => [g, g, g] as [number, number, number])(rgbToGray(storedColor))
-        : storedColor;
-    const hexColor = rgbToHex(displayColor);
 
     return (
-        <>
-            <div className="d-flex align-items-center gap-2 mb-2">
-                <span style={labelStyle}>Input Layer</span>
-                {imageLayers.length > 0 ? (
-                    <Form.Select size="sm" value={currentLayerId ?? ''}
-                        onChange={e => onChange({ ...value, layer_id: e.target.value })}
-                        style={{ fontSize: '0.73rem' }}>
-                        {imageLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-                    </Form.Select>
-                ) : (
-                    <span style={{ fontSize: '0.72rem', color: '#999', fontStyle: 'italic' }}>No image layers</span>
-                )}
-            </div>
-            <div className="d-flex align-items-center gap-2 mb-2">
-                <span style={labelStyle}>Color</span>
-                <Form.Control type="color" size="sm" value={hexColor}
-                    onChange={e => onChange({ ...value, color: hexToRgb(e.target.value) })}
-                    style={{ width: '3rem', padding: '1px 2px', height: '1.6rem' }} />
-            </div>
-        </>
+        <div className="d-flex align-items-center gap-2 mb-2">
+            <span style={labelStyle}>Input Layer</span>
+            {imageLayers.length > 0 ? (
+                <Form.Select size="sm" value={currentLayerId ?? ''}
+                    onChange={e => onChange({ ...value, layer_id: e.target.value })}
+                    style={{ fontSize: '0.73rem' }}>
+                    {imageLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </Form.Select>
+            ) : (
+                <span style={{ fontSize: '0.72rem', color: '#999', fontStyle: 'italic' }}>No image layers</span>
+            )}
+        </div>
     );
 }
 
@@ -300,17 +283,78 @@ function ProgressForm({ value, onChange }: { value: ReactiveValue; onChange: (v:
 // ---------------------------------------------------------------------------
 
 function PixelImageForm({ value, onChange, imageLayers }: { value: ReactiveValue; onChange: (v: ReactiveValue) => void; imageLayers: LayerOption[] }) {
+    const subtype = (value.subtype as string) ?? 'unit';
+    const tooltipFor = (key: string) => {
+        const i = PIXEL_SUBTYPE_INFO[key];
+        return i ? `${i.description} Output range: ${i.range[0]}–${i.range[1]}.` : undefined;
+    };
     return (
         <>
             <div className="d-flex align-items-center gap-2 mb-2">
                 <span style={labelStyle}>subtype</span>
-                <Form.Select size="sm" value={(value.subtype as string) ?? 'unit'}
-                    onChange={e => onChange({ ...value, subtype: e.target.value })}
-                    style={{ fontSize: '0.73rem' }}>
-                    {Object.entries(SUBTYPE_LABELS.pixel).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                </Form.Select>
+                {/* Same convention as EasingSection's own easing-function picker: OverlayTrigger
+                    wrapping the select shows the CURRENTLY selected subtype's description while
+                    the dropdown is closed; each <option>'s own native `title` shows the matching
+                    tooltip for whichever option the mouse is over WHILE the dropdown is open
+                    (a native browser tooltip, not React-rendered -- OverlayTrigger can't reach
+                    inside an open native <select>'s option list). */}
+                <OverlayTrigger placement="right" overlay={
+                    <Tooltip style={{ maxWidth: '18rem' }}>{tooltipFor(subtype)}</Tooltip>
+                }>
+                    <Form.Select size="sm" value={subtype}
+                        onChange={e => {
+                            const newSubtype = e.target.value;
+                            const newInfo = PIXEL_SUBTYPE_INFO[newSubtype];
+                            // Pre-fill the easing section's lb/ub to this subtype's own known
+                            // output range whenever it changes -- same "reseed dependent fields on
+                            // a type-changing selector" convention EasingSection's own setEasing
+                            // already uses for its extra params. Both current subtypes share [0,1]
+                            // today, but this stays correct if a future subtype has a different
+                            // real range.
+                            onChange({
+                                ...value, subtype: newSubtype,
+                                ...(newInfo ? { easing_kwargs: { ...value.easing_kwargs, lowerbound: newInfo.range[0], upperbound: newInfo.range[1] } } : {}),
+                            });
+                        }}
+                        style={{ fontSize: '0.73rem' }}>
+                        {Object.entries(SUBTYPE_LABELS.pixel).map(([key, label]) => (
+                            <option key={key} value={key} title={tooltipFor(key)}>{label}</option>
+                        ))}
+                    </Form.Select>
+                </OverlayTrigger>
             </div>
             <ImageLayerInput value={value} onChange={onChange} imageLayers={imageLayers} />
+            {PIXEL_SUBTYPE_INFO[subtype]?.usesColor && (
+                <>
+                    <div className="d-flex align-items-center gap-2 mb-2">
+                        <span style={labelStyle}>Target Color</span>
+                        <ColorPicker value={rgbToHex((value.color as [number, number, number] | null) ?? [255, 255, 255])} size={30}
+                            onChange={hex => onChange({ ...value, color: hexToRgb(hex) })} />
+                    </div>
+                    <div className="d-flex align-items-center gap-2 mb-2">
+                        <span style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                            Distance Exponent
+                            <OverlayTrigger placement="right" overlay={
+                                <Tooltip style={{ maxWidth: '18rem' }}>
+                                    Reshapes the 0–1 color-distance curve after normalization.
+                                    1 = unmodified. Greater than 1 dampens it (a bigger real color
+                                    difference is needed before the number climbs far). Less than 1
+                                    sharpens it (reaches near 1 for smaller differences) — useful if
+                                    distances saturate near 1 too quickly for your image.
+                                </Tooltip>
+                            }>
+                                <span style={{ display: 'inline-flex', cursor: 'help' }}>
+                                    <MdInfoOutline size={12} color="#888" />
+                                </span>
+                            </OverlayTrigger>
+                        </span>
+                        <Form.Control size="sm" type="number" step="0.1" min={0.01}
+                            value={((value.kwargs as Record<string, unknown> | undefined)?.exponent as number) ?? 1.0}
+                            onChange={e => onChange({ ...value, kwargs: { ...(value.kwargs as Record<string, unknown>), exponent: parseFloat(e.target.value) || 1.0 } })}
+                            style={{ fontSize: '0.73rem', width: '5rem' }} />
+                    </div>
+                </>
+            )}
             <GeoRefForm value={value} onChange={onChange} />
             <ProgressForm value={value} onChange={onChange} />
         </>

@@ -3,7 +3,7 @@ from math import pi, sin, cos, ceil
 from ..models.randomizer import Randomizer, resolveRandomizer
 from ..geom_helpers.curve_modifications import make_artistic_curve_param_variants, make_artistic_curve
 from ..param_preparation import apply_on_params, validate_input, cycle_list, stretch_list
-from .smart_shape_helpers import apply_geom_transforms
+from .smart_shape_helpers import apply_geom_transforms, GroupedGeom, assemble_grouped
 import numpy as np
 import shapely
 from shapely import make_valid
@@ -36,6 +36,7 @@ def create_circle_segments(
     meld: Annotated[bool, "Whether to merge overlapping geometries into one"] = True,
     seed: Annotated[Optional[int], "Random seed for reproducibility"] = None,
     plot: Annotated[bool, "If True, renders a preview plot immediately"] = False,
+    return_groups: Annotated[bool, "Deprecated / no-op: grouping is now always computed and returned regardless of this flag (see assemble_grouped in smart_shape_helpers.py). Kept only so old callers passing it explicitly don't hit a TypeError."] = False,
 ) -> Union[Polygon, MultiPolygon]:
     
     if isinstance(seed, (float, int)):
@@ -108,18 +109,19 @@ def create_circle_segments(
         if not intersections_found:
             break
 
-    # Build final stabilized ring geometries
+    # Build final stabilized ring geometries. `ring_idx_list` (parallel, one entry per
+    # `ring_geoms` element) is the structural "which solid ring" index for grouping.
     ring_geoms = []
+    ring_idx_list = []
     for i in range(len(r_points) - 1):
         if i % 2 == 0:
             poly_hi = make_valid(Polygon(wild_ring_coords[i]))
             if r_points[i+1] > 0:
                 poly_lo = make_valid(Polygon(wild_ring_coords[i+1]))
-                ring_geoms.append(poly_hi.difference(poly_lo))
+                ring_geoms.append(make_valid(poly_hi.difference(poly_lo)))
             else:
                 ring_geoms.append(poly_hi)
-    
-    combined_rings = unary_union([make_valid(rg) for rg in ring_geoms]) if ring_geoms else Polygon()
+            ring_idx_list.append(i // 2)
 
     # --- 2. LINEAR CUTS (Slices with Seamless Cut Wiggle) ---
     cuts_list = [cuts] if isinstance(cuts, (int, float)) else cuts
@@ -127,6 +129,7 @@ def create_circle_segments(
         c_sorted = sorted(cuts_list, reverse=True)
         angles_list = cycle_list(cut_angles, len(c_sorted))
         slice_geoms = []
+        slice_idx_list = []  # parallel to slice_geoms: "which cut stripe" index
         bound_size = radius * 5
         
         for i in range(len(c_sorted) - 1):
@@ -176,34 +179,70 @@ def create_circle_segments(
                 slice_seg = make_valid(h1.intersection(h2))
                 if not slice_seg.is_empty:
                     slice_geoms.append(slice_seg)
-        
-        combined_slices = unary_union([make_valid(sg) for sg in slice_geoms])
-        result_geom = make_valid(combined_rings.intersection(combined_slices))
+                    slice_idx_list.append(i // 2)
+
+    # --- 3. STRUCTURAL ASSEMBLY (ring x cut, kept apart until the very end) ---
+    # Build per-(ring[, cut]) parts directly instead of unioning rings together and unioning
+    # cuts together before one big intersection -- both formulations are set-theoretically
+    # identical ((A1∪A2)∩(B1∪B2) == union of every Ai∩Bj pairwise intersection), but building it
+    # this way lets meld=False keep each piece's structural provenance instead of destroying it
+    # in an early unary_union.
+    parts, keys = [], []
+    if len(cuts_list) > 1 and slice_geoms:
+        group_by = ['ring', 'cut']
+        for ring_geom, r_idx in zip(ring_geoms, ring_idx_list):
+            for slice_geom, s_idx in zip(slice_geoms, slice_idx_list):
+                piece = make_valid(ring_geom.intersection(slice_geom))
+                if piece.is_empty:
+                    continue
+                sub_geoms = piece.geoms if hasattr(piece, 'geoms') else [piece]
+                for sub in sub_geoms:
+                    if not sub.is_empty:
+                        parts.append(sub)
+                        keys.append((r_idx, s_idx))
     else:
-        result_geom = combined_rings
+        group_by = ['ring']
+        for ring_geom, r_idx in zip(ring_geoms, ring_idx_list):
+            piece = make_valid(ring_geom)
+            if piece.is_empty:
+                continue
+            sub_geoms = piece.geoms if hasattr(piece, 'geoms') else [piece]
+            for sub in sub_geoms:
+                if not sub.is_empty:
+                    parts.append(sub)
+                    keys.append((r_idx,))
 
     if clip:
-        result_geom = make_valid(result_geom.intersection(outer_boundary))
+        clipped_parts, clipped_keys = [], []
+        for part, key in zip(parts, keys):
+            piece = make_valid(part.intersection(outer_boundary))
+            if piece.is_empty:
+                continue
+            sub_geoms = piece.geoms if hasattr(piece, 'geoms') else [piece]
+            for sub in sub_geoms:
+                if not sub.is_empty:
+                    clipped_parts.append(sub)
+                    clipped_keys.append(key)
+        parts, keys = clipped_parts, clipped_keys
 
-    # --- 3. FINAL TRANSFORMATION ---
+    # --- 4. FINAL TRANSFORMATION ---
     # ROADMAP fix: this rotated around (cx, cy) -- the concentric_offset funnel point -- instead
     # of the shape's own anchor point. Every per-cut angle rotation above already correctly uses
     # origin=(0, 0) (the local origin anchor_x/anchor_y translates from, at the bottom of this
     # function); cut_axis is the same "whole cut assembly" rotation and must share that pivot.
+    # Rotate/translate are affine and act uniformly per-part, so applying them individually here
+    # (instead of to one combined geometry) preserves both order and part count.
     if abs(cut_axis) > 1e-6:
-        result_geom = rotate(result_geom, cut_axis, origin=(0, 0))
-
+        parts = [rotate(p, cut_axis, origin=(0, 0)) for p in parts]
     if anchor_x != 0. or anchor_y != 0.:
-        result_geom = translate(result_geom, xoff=anchor_x * radius, yoff=anchor_y * radius)
+        parts = [translate(p, xoff=anchor_x * radius, yoff=anchor_y * radius) for p in parts]
+
+    # Grouping is always computed; `meld` only controls whether touching/overlapping parts get
+    # fused (see assemble_grouped's docstring). Empty-parts edge case (no rings survived) still
+    # needs an explicit empty Polygon, same as the old `meld=True` branch did.
+    res = assemble_grouped(parts, group_by, keys, meld) if parts else GroupedGeom(Polygon(), group_by, [])
 
     if plot:
-        GeoSeries([result_geom]).plot(cmap='viridis', edgecolor='white', lw=0.5)
+        GeoSeries([res if not isinstance(res, GroupedGeom) else res.geom]).plot(cmap='viridis', edgecolor='white', lw=0.5)
 
-    if isinstance(result_geom, (MultiPolygon, Polygon)):
-        result = [result_geom]
-    elif hasattr(result_geom, 'geoms'):
-        result = [g for g in result_geom.geoms if isinstance(g, (MultiPolygon, Polygon))]
-    else:
-        result = []
-
-    return unary_union(result) if meld else MultiPolygon(result)
+    return res

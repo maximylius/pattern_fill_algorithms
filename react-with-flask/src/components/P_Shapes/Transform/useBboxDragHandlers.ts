@@ -1,0 +1,164 @@
+import type { RefObject } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import { useEditorStore } from '../../../stores/editorStore';
+import { cloneRings, allExteriorPoints, ringsAreEqual } from '../VectorShape/svg_shape';
+import type { BboxDragState, TransformHandleKind } from './BoundingBoxOverlay';
+import type { ShapeId, ShapeObjItem, ShapeRings, ShapesDict, SelectedShapeEntry } from '../../../types';
+
+type BoundingBox = { minX: number; maxX: number; minY: number; maxY: number };
+type TransformDragState = { kind: TransformHandleKind; startX: number; startY: number; centerX: number; centerY: number };
+type PivotDragState = { kind: 'rotate' | 'skew' };
+
+export interface UseBboxDragHandlersArgs {
+    selectedShapeIds: SelectedShapeEntry[];
+    shapes: ShapesDict;
+    setShapes: (fn: ShapesDict | ((prev: ShapesDict) => ShapesDict)) => void;
+    sendSvgToBackend: (shapeObjArr: ShapeObjItem[]) => void | Promise<void>;
+    bboxDragRef: RefObject<BboxDragState | null>;
+    bboxOriginalRingsRef: RefObject<Record<ShapeId, ShapeRings>>;
+    setBboxDragPreview: (v: BoundingBox | null) => void;
+    transformOriginalRingsRef: RefObject<Record<ShapeId, ShapeRings>>;
+    transformDragRef: RefObject<TransformDragState | null>;
+    setActiveTransformHandle: (kind: TransformHandleKind) => void;
+    pivotDragRef: RefObject<PivotDragState | null>;
+    pivotDragLastPosRef: RefObject<[number, number] | null>;
+    resolvedRotatePivot: [number, number] | null;
+    resolvedSkewPivot: [number, number] | null;
+}
+
+/** `BoundingBoxOverlay`'s drag-finalize handlers (bbox-corner drag commit, rotate/skew/buffer
+ *  handle drag-start setup, pivot-marker drag-start setup) -- extracted verbatim from the inline
+ *  JSX prop closures in `P_Shapes.tsx` (ROADMAP's P_Shapes extraction item -- pick up
+ *  opportunistically whenever a self-contained cluster is found). `ringsAreEqual` moved to
+ *  `svg_shape.ts` as a shared utility during this extraction -- it turned out to also be used by
+ *  `useTransformHandles.ts`/`useEraserTool.ts`, not just this `onDragEnd` no-net-movement check as
+ *  first assumed. */
+export function useBboxDragHandlers(args: UseBboxDragHandlersArgs) {
+    const {
+        selectedShapeIds, shapes, setShapes, sendSvgToBackend, bboxDragRef, bboxOriginalRingsRef,
+        setBboxDragPreview, transformOriginalRingsRef, transformDragRef, setActiveTransformHandle,
+        pivotDragRef, pivotDragLastPosRef, resolvedRotatePivot, resolvedSkewPivot,
+    } = args;
+
+    const onDragStart = (dragState: BboxDragState) => {
+        bboxDragRef.current = dragState;
+        // Store original rings for all selected shapes
+        bboxOriginalRingsRef.current = {};
+        for (const [shapeId] of selectedShapeIds) {
+            if (shapeId in shapes) {
+                bboxOriginalRingsRef.current[shapeId] = shapes[shapeId].shapeInstance.rings.map(ring => ({
+                    exterior: [...ring.exterior],
+                    holes: ring.holes.map(hole => [...hole])
+                }));
+            }
+        }
+    };
+
+    const onDragEnd = () => {
+        // Finalize bbox drag - shapes are already transformed during drag
+        if (!bboxDragRef.current) return;
+        const shapeUpdateArr: ShapeObjItem[] = [];
+        const bboxDragData: Array<{ id: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
+
+        setShapes(prev => {
+            const updated = { ...prev };
+            for (const [shapeId] of selectedShapeIds) {
+                if (!(shapeId in prev)) continue;
+                // Store both original and transformed rings for undo/redo
+                if (bboxOriginalRingsRef.current[shapeId]) {
+                    bboxDragData.push({
+                        id: shapeId,
+                        oldRings: bboxOriginalRingsRef.current[shapeId],
+                        newRings: updated[shapeId].shapeInstance.rings.map(ring => ({
+                            exterior: [...ring.exterior],
+                            holes: ring.holes.map(hole => [...hole])
+                        }))
+                    });
+                }
+
+                // Shapes are already transformed during drag, just update state
+                updated[shapeId] = { ...prev[shapeId] };
+                shapeUpdateArr.push({ id: shapeId, shapeInstance: updated[shapeId].shapeInstance, shapeClass: updated[shapeId].shapeClass, label: updated[shapeId].label });
+            }
+            sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
+            return updated;
+        });
+
+        // ROADMAP: "only count as an action if the state actually changed" -- a click-drag-release
+        // with zero net movement (mousedown then mouseup at the same spot) previously still pushed
+        // a real, undoable no-op entry, since `bboxDragRef.current` is truthy the instant a drag
+        // STARTS, regardless of whether anything moved.
+        if (bboxDragData.length === 0 || bboxDragData.every(d => ringsAreEqual(d.oldRings, d.newRings))) {
+            bboxDragRef.current = null;
+            bboxOriginalRingsRef.current = {};
+            setBboxDragPreview(null);
+            return;
+        }
+        useEditorStore.getState().cleanRedoStack();
+        // Only bboxDragData (oldRings/newRings) is captured for undo/redo — shapeUpdateArr was
+        // already sent to the backend above and isn't needed again here (the old dispatcher never
+        // read it either).
+        useEditorStore.getState().pushUndoableAction({
+            label: 'BBOX_DRAG_SHAPES',
+            undo: () => {
+                setShapes(prev => {
+                    const next = { ...prev };
+                    for (const { id, oldRings } of bboxDragData) {
+                        if (id in next) {
+                            next[id].shapeInstance.plot(oldRings);
+                            next[id] = { ...next[id] };
+                        }
+                    }
+                    return next;
+                });
+            },
+            redo: () => {
+                setShapes(prev => {
+                    const next = { ...prev };
+                    for (const { id, newRings } of bboxDragData) {
+                        if (id in next) {
+                            next[id].shapeInstance.plot(newRings);
+                            next[id] = { ...next[id] };
+                        }
+                    }
+                    return next;
+                });
+            },
+        });
+
+        bboxDragRef.current = null;
+        bboxOriginalRingsRef.current = {};
+        setBboxDragPreview(null);
+    };
+
+    const onHandleDragStart = (kind: TransformHandleKind, e: ReactMouseEvent) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        if (ids.length === 0) return;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        transformOriginalRingsRef.current = {};
+        for (const id of ids) {
+            const rings = shapes[id].shapeInstance.rings;
+            transformOriginalRingsRef.current[id] = cloneRings(rings);
+            for (const [x, y] of allExteriorPoints(rings)) {
+                minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+                minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+            }
+        }
+        transformDragRef.current = {
+            kind,
+            startX: e.clientX,
+            startY: e.clientY,
+            centerX: (minX + maxX) / 2,
+            centerY: (minY + maxY) / 2,
+        };
+        setActiveTransformHandle(kind);
+    };
+
+    const onPivotDragStart = (kind: 'rotate' | 'skew') => {
+        pivotDragRef.current = { kind };
+        const start = kind === 'rotate' ? resolvedRotatePivot : resolvedSkewPivot;
+        pivotDragLastPosRef.current = start ?? null;
+    };
+
+    return { onDragStart, onDragEnd, onHandleDragStart, onPivotDragStart };
+}
