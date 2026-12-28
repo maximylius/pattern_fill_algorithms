@@ -831,3 +831,202 @@ only matters once asset storage (images) moves off inline base64, a separate fol
 - Presets (§1.11) and `dependencies`-table edges for the new layer-scoped resources aren't wired
   into the save/load flow either — same "exists as a table, not yet a caller" state several other
   pieces of this schema have been in at various points this session.
+
+---
+
+## 7. 3D Scene persistence (sketch, not built)
+
+The 3D editor (`react-with-flask/src/components/P_3DEditor/`, see `ROADMAP_R3F.md` for its full
+feature history) is currently `localStorage`-only (`persistence.ts`'s
+`saveSceneToLocalStorage`/`loadSceneFromLocalStorage`) — same starting position the 2D editor was
+in before §6's File-menu work landed. This section sketches how to bring it into the SAME schema
+this file already built for the 2D editor, rather than inventing a parallel persistence scheme.
+Nothing here is built — it's the design pass §0-§3 did for the 2D data model, done now for the 3D
+one, so a future session has a concrete plan instead of a blank page.
+
+### 7.1 Why reuse the existing schema, not a separate one
+
+Every design decision in §0 applies unchanged: SQLite, structural-columns-plus-one-JSON-bag per
+table, versioned numbered migrations, `dependencies` edges for cross-references, soft-delete +
+sweep for GC. The 3D editor is a second *kind* of content a project can own, not a reason to
+re-litigate any of that. Concretely: a "scene" sits at the same level `layers` (0005) sits at — both
+are "a root-under-project content container" — so the natural move is a new `scenes` table
+alongside `layers`, both hanging off the existing `projects` table, not a second `projects`-like
+concept invented for 3D specifically.
+
+**Open question, worth deciding before the first migration**: is a "scene" 1:1 with a project (one
+3D scene per project, like the 2D editor currently has one shape/layer set per project), or can one
+project own several named/saved scenes (your own phrasing — "save and reload scenes," plural)?
+Recommendation: **allow several per project** (`scenes.project_id` nullable + non-unique, exactly
+like `layers.project_id`) — costs nothing extra structurally (it's the same shape as `layers`
+already), and forecloses nothing if you only ever end up with one scene per project in practice.
+
+### 7.2 Data types (mirrors `types.ts`'s `SceneObject`/`scene3DStore.ts` state 1:1)
+
+Following §1's per-type format:
+
+- **Scene** (new concept, no current backend/frontend-persisted twin) — the container: name,
+  `project_id`, plus the handful of scene-WIDE settings that today live as flat fields on
+  `scene3DStore.ts`'s state (`shadowQuality`, `shadowIntensity`, `environmentPreset`, `materialMode`,
+  `globalMaterial`, `panMode`, `snapEnabled`/`snapSize`, `wireframe`). None of these are
+  per-object — they belong on the scene row itself, in a `props_json` bag, exactly like
+  `projects.props_json` (0005) holds workspace-wide fields today.
+- **SceneObject** (`types.ts`) — the big one: `PrimitiveObject | MeshObject | GroupObject |
+  CsgMeshObject | WaterObject | Image2DObject | BlanketObject`, discriminated by `kind`. Shared
+  structural fields across every kind: `id`, `name`, `transform` (position/rotation/scale),
+  `material`, `visible`, `parentId` (group nesting — the ONE genuinely relational field here, a
+  real self-referential FK, not a JSON blob, since hierarchy is exactly the kind of thing worth
+  being able to query/join on). Everything else is kind-specific: `primitiveType` (primitive);
+  `url`/`fileName` (mesh — a real asset, see §7.4); `geometryData` (csg, blanket's `drapedGeometry`
+  — baked vertex arrays); `wave`/`ripples` (water); `imageUrl`/`imageLayerId` (image2d — the second
+  one a cross-editor reference, see §7.5); `config`/`drapedGeometry` (blanket). Same "one JSON bag
+  for the volatile, per-kind part" call §0 already made for `smart_shapes.args_json` etc.
+- **SceneLight** (`types.ts`) — small: `kind` ('ambient'|'directional'|'point'), `position`,
+  `color`, `intensity`. Structural enough that this could plausibly be real columns rather than a
+  JSON bag (only 4 fields, all always present, none kind-exclusive) — worth deciding against the
+  "JSON bag for anything with more than a couple of optional/varying fields" instinct once actually
+  building this, since a real-columns table would make e.g. "find all directional lights above
+  intensity X" a plain `WHERE`, not a `json_extract`.
+- **LightSetting / LightSchedule** (`types.ts`) — `LightSetting.overrides` is a
+  `Record<lightId, LightSettingOverride>` map (inherently a JSON bag, keyed by another table's row
+  ids — SQLite has no way to FK into a JSON map's keys, so this is exactly the kind of thing §0
+  already flagged staying as embedded JSON rather than exploding into a join table).
+  `LightSchedule.steps` (array of `{settingId, durationSec, transitionSec, attributeTransitions}`)
+  same reasoning — `settingId` inside that JSON is a soft reference to a `LightSetting` row, worth a
+  `dependencies` edge (`light_schedule.step.settingId`) so GC/recursive-load knows about it, same as
+  `ShapeModule.shape` referencing another module today.
+- **SceneProjector** (`types.ts`) — same shape as a `SceneObject` in spirit (position/rotation-ish
+  fields, an image source that's either `imageUrl` or `imageLayerId`, an `excludedObjectIds` list —
+  another array of soft references, same `dependencies`-edge treatment as above) but not itself a
+  `SceneObject` (it's a light, not a mesh) — a sibling table, not a `kind` variant.
+  `layerId` on the projector reuses the exact same cross-editor "stays connected to a live 2D layer"
+  concept `image2d.imageLayerId` and the pre-existing `DecalConfig.layerId` (on primitive/csg
+  objects' decal field, nested inside `SceneObject`'s own JSON bag) do — worth resolving §7.5's
+  question once, not three times independently.
+- **CameraBookmark** (`types.ts`) — trivial: `id`, `name`, `position`, `target`. Real columns, no
+  JSON bag needed (same reasoning as `SceneLight` above).
+
+### 7.3 Sketch schema (illustrative column lists, not a migration file)
+
+Following 0005's exact style (`layers` under `projects`, then per-kind tables under `layers`):
+
+```
+scenes                    -- sibling to `layers`, hangs off `projects`
+  id, project_id (FK projects, nullable), name,
+  props_json,              -- shadowQuality/shadowIntensity/environmentPreset/materialMode/
+                            -- globalMaterial/panMode/snapEnabled/snapSize/wireframe
+  deleted_at, created_at, updated_at
+
+scene_objects              -- one row per SceneObject, any kind
+  id, scene_id (FK scenes), kind, parent_id (FK scene_objects, nullable -- group nesting),
+  name, visible,
+  transform_json,          -- {position, rotation, scale}
+  material_json,           -- MaterialProps (color/roughness/metalness/textureUrl/bump*/uvProjection/decal)
+  data_json,                -- kind-specific bag (see §7.2)
+  deleted_at, created_at, updated_at
+
+scene_lights               -- possibly real columns instead of a bag, see §7.2
+  id, scene_id (FK scenes), kind, position_json, color, intensity,
+  deleted_at, created_at, updated_at
+
+scene_light_settings
+  id, scene_id (FK scenes), name, overrides_json,
+  deleted_at, created_at, updated_at
+
+scene_light_schedules
+  id, scene_id (FK scenes), name, repeat, steps_json,
+  deleted_at, created_at, updated_at
+
+scene_projectors
+  id, scene_id (FK scenes), name, position_json, target_position_json, angle, penumbra,
+  distance, intensity, color, image_url, image_layer_id, layer_resolution, enabled,
+  excluded_object_ids_json,
+  deleted_at, created_at, updated_at
+
+scene_camera_bookmarks
+  id, scene_id (FK scenes), name, position_json, target_json,
+  created_at, updated_at
+```
+
+Indexes mirror 0005's pattern exactly: one on every `scene_id`/`parent_id` FK, one on every
+`deleted_at`.
+
+### 7.4 Asset storage (glTF imports, uploaded textures/images)
+
+The 3D editor has its own genuine binary assets: imported glTF/GLB meshes (`MeshObject.url`),
+uploaded material textures (`MaterialProps.textureUrl`), uploaded projector/decal images, uploaded
+`image2d` pictures — today all `blob:` object URLs, converted to base64 `data:` URLs at save time
+(`persistence.ts`'s `blobUrlToDataUrl`) purely so they survive a page reload via `localStorage`.
+This is the EXACT SAME gap already flagged for the 2D editor's image layers (§6's "Not attempted"
+list: "Image layer data URLs are still saved inline as base64... not yet moved to the 'copy into a
+managed resource folder' scheme decided earlier"). Recommendation: don't invent a third interim
+scheme for 3D specifically — store inline base64 in the relevant JSON bag for now (matching 2D's own
+current, acknowledged-as-temporary choice), and migrate BOTH editors' assets to the real
+"copied-into-a-resource-folder" design (§ Decided item 6) together, once that folder-location
+question (project-scoped subfolder vs. shared root) is actually settled. A glTF mesh specifically is
+likely to be the largest asset either editor stores — worth keeping in mind when that migration is
+scoped, even though it's not a reason to solve it differently today.
+
+### 7.5 Cross-editor references (the genuinely new wrinkle vs. the 2D-only schema so far)
+
+Everything §0-§6 designed lives inside one editor's own data. The 3D editor introduces real
+cross-editor references that don't exist anywhere else in this schema yet:
+
+- `image2d.imageLayerId` / `SceneProjector.layerId` / a primitive-or-csg object's
+  `DecalConfig.layerId` — all three mean "stays connected to a live 2D-editor layer" (image layers
+  via `stores/imageLayerRegistry.ts`, shapes layers via `stores/layerNamesRegistry.ts`), but today
+  those registries only bridge LIVE FRONTEND STATE — they hold whatever the 2D editor page currently
+  has in memory, not a persisted, stable id guaranteed to still resolve after a reload. Persisting a
+  3D scene that references a 2D layer by id is fine (the id itself is already stable — it's the
+  SAME `layers.id` primary key from 0005); the real question is **load-time behavior**: if a saved
+  3D scene references a `layers.id` that the CURRENT project's layers table no longer has (deleted,
+  or the scene was exported/reused against a different project), does that projector/decal/image2d
+  object load with an error, a placeholder, or silently show nothing? Needs an explicit answer before
+  building the load path, not just the save path.
+- Recommendation: model this as a real `dependencies` edge (`scene_object.image_layer_id` /
+  `projector.layer_id`, `dependency_type` disambiguating which), pointing at the EXISTING `layers`
+  table's row — this is exactly what `dependencies` was designed for (§0: "one row per edge in this
+  graph"), and gets 3D scenes the same recursive-load/GC substrate the 2D editor's own recipe types
+  already have, for free, rather than a bespoke resolution path.
+- This also means: **a 3D scene now has a real dependency on 2D-editor data surviving.** Deleting a
+  2D layer that a saved 3D scene references needs to interact with §0/§ Decided item 4's cascade
+  logic (soft-delete a layer only if nothing still references it) — today that logic only considers
+  `project_resources` links between whole projects and whole resources; a `layers`-row-level
+  reference from a 3D scene is a new, more granular case that logic doesn't cover yet.
+
+### 7.6 Suggested migration sequence (illustrative, not committed)
+
+Following the existing numbering (`api/db/migrations/`, next free number is `0009`):
+
+1. `0009_scenes.sql` — `scenes` + `scene_objects` (with `parent_id` self-FK) + indexes. The
+   highest-value slice alone: objects/hierarchy/materials round-tripping is most of what "save and
+   reload a scene" means day to day.
+2. `0010_scene_lighting.sql` — `scene_lights` + `scene_light_settings` + `scene_light_schedules`.
+3. `0011_scene_projectors_and_bookmarks.sql` — `scene_projectors` + `scene_camera_bookmarks`.
+
+Splitting it this way mirrors how 0005 (`layers`+`dumb_shapes`+`lattices`) landed as one migration
+but the SUBSEQUENT `shape_modules` recipe upgrade (0006) and channels (0007) landed separately once
+scoped — object/hierarchy persistence is valuable on its own before lighting/projectors are wired
+up, not a reason to block the first migration on designing all three at once.
+
+### 7.7 Frontend side (sketch only, mirrors `useProjectPersistence.ts`)
+
+The 2D editor's `Project/useProjectPersistence.ts` (per `react-with-flask/src/CLAUDE.md`) is the
+existing precedent for "what a Save/Open flow against this backend actually looks like" —
+`buildProjectSnapshot`/`saveProjectToBackend`/`openProjectFromBackend`/`restoreShapesIntoLayer`. A
+3D equivalent (`useScene3DPersistence.ts`, alongside the existing `store/scene3DStore.ts`) would
+follow the same shape: snapshot the store's `objects`/`lights`/`lightSettings`/`lightSchedules`/
+`projectors`/`cameraBookmarks`/scene-wide settings into the wire format above, `POST` to a new
+`/api/scenes/save` route, and `loadSceneData` (the store action already used by the localStorage
+load path today) becomes the landing point for a `GET /api/scenes/<id>` response instead of (or
+alongside — no reason to remove the localStorage path immediately) `loadSceneFromLocalStorage`'s
+result. `blobUrlToDataUrl`'s conversion step in the existing `persistence.ts` ports over verbatim
+per §7.4's "same interim scheme" call.
+
+**Not decided, needs a product answer before building**: does the 3D editor gain its own File menu
+entry point (a second "Save/Open," scoped to scenes), or does saving a project's 3D scene happen
+automatically as part of the EXISTING 2D-editor File menu's Save (i.e. one "Save" saves both editors'
+state for a project at once)? The two pages being deliberately independent stores (per
+`ROADMAP_R3F.md`'s "Decisions made so far") argues for keeping their save ACTIONS independent too
+—but a user thinking of "my project" as one thing, not two separately-saved halves, argues the other
+way. Flagging rather than guessing.

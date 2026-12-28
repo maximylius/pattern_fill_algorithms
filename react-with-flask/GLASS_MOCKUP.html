@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Skeuomorphic Thick Glass UI Mockup</title>
+    <style>
+        :root {
+            /* Lichtquellen-Variablen */
+            --key-light: rgba(255, 255, 255, 0.65);  /* Hauptlicht oben links */
+            --fill-light: rgba(255, 255, 255, 0.25); /* Gegenlicht unten rechts */
+            --shadow-dark: rgba(0, 0, 0, 0.45);
+            --glass-base: rgba(255, 255, 255, 0.04);
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background-color: #0d0d13;
+        }
+
+        /* 1. LAYER 1: DAS UNBEGRENZTE CANVAS (Hintergrund leuchtet durch) */
+        .app-canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1; /* Niedrigster Index, alles läuft hierunter */
+            background: 
+                radial-gradient(circle at 30% 40%, #ff0055 0%, transparent 35%),
+                radial-gradient(circle at 70% 60%, #00ffcc 0%, transparent 40%),
+                radial-gradient(circle at 50% 20%, #220099 0%, transparent 50%);
+            background-size: 150% 150%;
+            animation: canvasShift 16s ease infinite alternate;
+        }
+
+        @keyframes canvasShift {
+            0% { background-position: 0% 0%; }
+            100% { background-position: 100% 100%; }
+        }
+
+        /* 2. LAYER 2: DER UNENDLICHE BILDERRAHMEN (Fest über dem Canvas) */
+        /* Linke Toolbar - ragt nach links aus dem Bildschirm raus */
+        .infinite-glass-toolbar {
+            position: fixed;
+            left: -20px; /* Schiebt die Außenkante aus dem Bildschirm */
+            top: 10vh;
+            height: 80vh;
+            width: 90px;
+            padding-left: 30px; /* Gleicht den negativen Left-Wert aus */
+            padding-right: 15px;
+            z-index: 10;
+            
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: 24px;
+
+            background: var(--glass-base);
+            backdrop-filter: blur(25px) saturate(180%) brightness(105%);
+            -webkit-backdrop-filter: blur(25px) saturate(180%) brightness(105%);
+            
+            /* 3D-Rundung "Dach zu Wand" & Zwei Lichtquellen */
+            border-radius: 0 32px 32px 0;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-left: none;
+            
+            box-shadow: 
+                inset 2px 2px 4px var(--key-light),    /* Hauptlicht Innenkante */
+                inset -2px -2px 6px var(--shadow-dark), /* Schattenseite innen */
+                5px 0px 15px var(--fill-light),         /* Gegenlicht an der Außenkante */
+                10px 15px 35px rgba(0, 0, 0, 0.5);      /* Großer UI-Schlagschatten */
+        }
+
+        /* 3. DIE EINGEFRÄSTEN FASSUNGEN (SOCKETS) */
+        .button-socket {
+            width: 56px;
+            height: 56px;
+            border-radius: 16px;
+            background: rgba(0, 0, 0, 0.25);
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            
+            /* Umkehrung des Lichts: Schatten ist innen oben-links, Licht innen unten-rechts */
+            box-shadow: 
+                inset 3px 3px 5px rgba(0, 0, 0, 0.7),
+                inset -1px -1px 3px var(--fill-light),
+                0px 1px 1px rgba(255, 255, 255, 0.1);
+        }
+
+        /* 4. DIE DICKEN TASTATUR-TASTEN (KEYBOARD GLASS KEYS) */
+        .keyboard-glass-key {
+            width: 50px;
+            height: 50px;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            cursor: pointer;
+            position: relative;
+            transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+            
+            /* Zwei Lichtquellen simuliert durch gestapelte Verläufe */
+            background: 
+                radial-gradient(circle at 30% 30%, rgba(255,255,255,0.25) 0%, transparent 60%),
+                radial-gradient(circle at 80% 80%, rgba(255,255,255,0.1) 0%, transparent 50%),
+                linear-gradient(135deg, rgba(255,255,255,0.15), rgba(0,0,0,0.2));
+                
+            /* Wendet den Linsen-Verzerrungsfilter an */
+            filter: url(#lens-distortion);
+            
+            box-shadow: 
+                inset 1px 1px 2px var(--key-light),
+                inset -1px -1px 2px var(--fill-light),
+                0 4px 6px rgba(0, 0, 0, 0.4); /* Steht aus der Fassung hervor */
+                
+            transform: translateY(-3px); /* Hebt den Button physisch an */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-weight: bold;
+        }
+
+        /* Tasten-Klick: Versinkt bündig in der Fassung */
+        .keyboard-glass-key:active {
+            transform: translateY(0px);
+            box-shadow: 
+                inset 1px 1px 1px rgba(0,0,0,0.5),
+                inset -1px -1px 1px rgba(255,255,255,0.2);
+        }
+
+        /* 5. DIE GEFRÄSTE NUT & DIE SLIDER-MURMEL */
+        .slider-groove-socket {
+            width: 24px;
+            height: 150px;
+            border-radius: 12px;
+            background: rgba(0, 0, 0, 0.3);
+            position: relative;
+            box-shadow: 
+                inset 3px 3px 4px rgba(0, 0, 0, 0.6),
+                inset -1px -1px 2px var(--fill-light);
+            display: flex;
+            justify-content: center;
+        }
+
+        .marble-thumb {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            position: absolute;
+            top: 40px; /* Beispielposition in der Nut */
+            cursor: pointer;
+            border: 1px solid rgba(255,255,255,0.5);
+            
+            /* Perfekte 3D-Kugel durch Key- und Fill-Light Radials */
+            background: 
+                radial-gradient(circle at 35% 35%, #ffffff 0%, rgba(255,255,255,0.8) 10%, transparent 50%), /* Gleißen */
+                radial-gradient(circle at 75% 75%, var(--fill-light) 0%, transparent 40%), /* Gegenlicht innen */
+                radial-gradient(circle at 50% 50%, rgba(255,255,255,0.15) 0%, rgba(0,0,0,0.4) 100%);
+                
+            box-shadow: 
+                0 4px 8px rgba(0,0,0,0.5),
+                inset -2px -2px 4px rgba(0,0,0,0.4);
+            
+            /* Die Murmel verzerrt extrem stark */
+            filter: url(#strong-lens-distortion);
+            transition: transform 0.1s ease;
+        }
+
+        .marble-thumb:hover {
+            transform: scale(1.05);
+        }
+
+        /* 6. SCHWEBENDE POP-UP FENSTER (GLASSMORPHISMUS) */
+        .glass-popup-window {
+            position: fixed;
+            top: 25vh;
+            left: 200px;
+            width: 320px;
+            border-radius: 24px;
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(20px) saturate(160%);
+            -webkit-backdrop-filter: blur(20px) saturate(160%);
+            border: 1px solid rgba(255,255,255,0.25);
+            z-index: 100;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.4);
+            overflow: hidden;
+        }
+
+        /* Der verzerrende Fenster-Header */
+        .glass-popup-header {
+            padding: 14px 20px;
+            background: linear-gradient(to bottom, rgba(255,255,255,0.15), rgba(255,255,255,0.02));
+            border-bottom: 1px solid rgba(255,255,255,0.2);
+            color: rgba(255,255,255,0.9);
+            font-size: 14px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            /* Header wirkt wie ein massiver Glassteg, der darunter liegendes verbiegt */
+            filter: url(#lens-distortion);
+            box-shadow: inset 0 1px 0 var(--key-light);
+        }
+
+        .glass-popup-content {
+            padding: 20px;
+            color: rgba(255,255,255,0.7);
+            font-size: 13px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- LAYER 1: Das aktive App-Canvas -->
+    <div class="app-canvas-container"></div>
+
+    <!-- LAYER 2: Der skeuomorphische Rahmen (Toolbar) -->
+    <div class="infinite-glass-toolbar">
+        
+        <!-- Taste 1 -->
+        <div class="button-socket">
+            <button class="keyboard-glass-key">A</button>
+        </div>
+
+        <!-- Taste 2 -->
+        <div class="button-socket">
+            <button class="keyboard-glass-key">B</button>
+        </div>
+
+        <!-- Murmel-Slider in seiner Fräsung -->
+        <div class="slider-groove-socket">
+            <div class="marble-thumb"></div>
+        </div>
+        
+    </div>
+
+    <!-- LAYER 3: Das freischwebende Pop-Up Fenster -->
+    <div class="glass-popup-window">
+        <div class="glass-popup-header">Werkzeugeinstellungen</div>
+        <div class="glass-popup-content">
+            Dieser Header nutzt die SVG-Displacement-Map. Wenn Sie dieses Fenster bewegen, verzerrt sich das Vektor-Canvas darunter in Echtzeit.
+        </div>
+    </div>
+
+        <!-- ================= SVG FILTERS FOR REAL-TIME DISTORTION ================= -->
+    <svg style="position: fixed; width: 0; height: 0;">
+        <defs>
+            <!-- Standard-Linsenverzerrung für Tasten und Header -->
+            <filter id="lens-distortion" x="0%" y="0%" width="100%" height="100%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="1" result="noise" />
+                <feDisplacementMap in="SourceGraphic" in2="noise" scale="8" xChannelSelector="R" yChannelSelector="G" />
+            </filter>
+
+            <!-- Starke Kugelverzerrung exklusiv für die Murmel -->
+            <filter id="strong-lens-distortion">
+                <feTurbulence type="turbulence" baseFrequency="0.05" numOctaves="2" result="noise" />
+                <feDisplacementMap in="SourceGraphic" in2="noise" scale="22" xChannelSelector="R" yChannelSelector="G" />
+            </filter>
+        </defs>
+    </svg>
+
+</body>
+</html>

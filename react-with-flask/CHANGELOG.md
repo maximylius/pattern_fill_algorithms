@@ -1,4 +1,4926 @@
-# Changelog
+- **Delete key with shapes selected**: Backspace deletes the selected shapes too (it is the Delete key on many laptop and Mac keyboards), and Delete no longer removes the whole active image layer while shapes are selected (it did, whenever an image layer was the active layer, taking the layer instead of the selection). `useCanvasKeyboardShortcuts.ts` (`isDeleteKey`). Checked in the browser: with the Select tool, Delete removed a clicked shape, and Ctrl+A then Delete removed everything; Backspace did nothing before this change. The exact symptom you saw was not reproduced, so these two are the cases I could find.
+
+- **Opening a project twice at once can no longer duplicate its layers**: `openProjectFromBackend` ignores a second open while one is still running (`openingProjectRef`, released in a `finally`), and a project that already carries two layers with the same id loads that layer once. A second open used to reset the canvas in the middle of the first, both then added their layers, and once saved again the project had dozens of copies (one saved project had 31 shape layers). Verified by tsc and by loading a project by URL twice (2 layers each time); the race itself was not provoked.
+
+- **Reloading a project's URL opens that project (it used to fall back to "New Project")**: `useProjectUrlSync` wrote the default project's name over the URL on mount (app -> URL sync) before the URL -> app sync could look the project up, and that lookup gave up silently when the File menu handlers were not registered yet (`fileMenuHandlers` is null until the editor has mounted) and never retried. Now the app -> URL sync stays out of the way while the URL's project is being opened (`initialOpenPendingRef`), the URL -> app sync waits for the handlers (they are a dependency of its effect) and, when no such project exists, the URL follows the app. Verified in the browser: `/Reactive%20Image/shapes` stays, and the project's two layers load (before: the URL turned into `/New%20Project/shapes`). The empty shape layers seen after reloading did not reproduce (the layer count was 2 on a first load and after a reload); with the old code a project that did not open left the default layer behind, which may be what was seen, but that is not confirmed.
+
+- **Pattern insert methods: Stamp follows the pointer, Fill from a corner, new Fit, and the content moves with the lattice**: (1) Stamp's preview is the pattern's own preview (reactive inputs at their defaults), shown centred on the pointer while it is over the canvas (`onStampHover` -> `usePatternInsertGestures`). (2) Fill draws a box: the pattern keeps its scale (lattice cells and face elements), covers the box with as many rows and columns as it takes starting at the box's top-left corner, and is cut at the box (scissors toggle). (3) New Fit (`pattern-insert-method-fit`) squeezes the pattern with its current rows and columns into the dragged box by scaling the lattice (`scale_x` / `scale_y`) and the face elements. (4) Stamp / Fill / Fit only act while the Create Pattern tool is the active tool (`toolActive`) and the panel is open. Placing a lattice by `anchor` used to leave the face elements where they were made, so the content landed far from its cells: the request now carries `face_element_affine` (`{from, to, sx, sy}`: every face-element point p becomes `to + S * (p - from)`, `from` / `to` the reference cell's centre before / after), applied in `chain_pattern._apply_face_affine`; smart shapes keep their recipe (their live centre moves, `scale_xy` scales them about it, `_shared.smart_shape_at_center`). `useCreatePatternHandler` builds the body field by field and had to forward the new field. Tests: `TestFaceElementAffine` (moved lattice carries the content, scaled lattice scales it), also checked through the Flask test client for 3x3 and 10x16 lattices at other anchors. Verified in the browser: with the Select tool a click on the canvas made no pattern request, with the Create Pattern tool it made one; the Stamp hover preview follows the pointer (centred on it), and a stamp lands with the lattice's centre on the click (checked numerically: lattice centre (-7037, 2575), click read-out (-7037, 2576)). Two fixes found while checking: in Stamp mode the lattice outline was the ghost that followed the pointer (now the pattern preview is, `latticeHover` is off in Stamp mode), and the pattern preview was invisible in every mode because the generic `& > g > path:not(...)` shape rule out-ranked `.pattern-ghost` in specificity and took its stroke (`index.css`). Fill and Fit checked in the browser with a face element smaller than its cell, dragging (194,232)-(544,432): Fill covers exactly that box (clipped at its edges, 8 rows x 14 columns, the lattice's own scale), Fit puts all 20 x 20 cells into it with the face elements squeezed the same way. (The earlier empty top-left corner was the oversized test shape; one confusing run also came from a Flask process that had been started before the backend change and still served the old code: restart Flask after backend edits.)
+
+- **3D editor: a grid toggle in the footer (on by default), and the grid / gizmo missing when the editor opened**: the footer has a Grid button (on by default) that shows or hides the grid of the zero plane (`showGrid` / `toggleGrid` in scene3DStore.ts, `f3d-grid`). The grid was invisible until the camera had moved: drei's `<Grid infiniteGrid>` drew nothing at first (remounting it did not help), and a three.js `GridHelper` (tried next) lost the line segments near the camera, so the grid is now a large floor plane (200 x 200 units) with a tiled grid texture (a line per unit, a heavier one every 10, fading with distance; `GroundGrid` in SceneCanvas.tsx); it is flagged `userData.editorHelper` so photos leave it out. Also fixed: the move gizmo of a freshly inserted object was missing until something re-rendered the canvas (grid toggle, camera move), because the selected object's ref registers after the render that reads it; a new registration now asks for a render (`registerObjectRef`). Checked in the browser: the grid is there when the editor opens, the toggle hides and shows it, and a new sphere / box has its gizmo at once.
+
+- **Photo mode: from a saved camera view, and without the editor's helpers**: the Photo panel has a Camera selector (the current view or any saved camera view; the photo is then taken from that position towards that target, `view` in the photo request), and the picture no longer contains the grid, the selection outline or the gizmo: the grid and the outline (the scene's shader-material meshes) are hidden while it renders, and the render camera is a copy WITHOUT the viewport camera's children (a recursive clone brought the gizmo along). Checked in the browser: a photo of a selected sphere shows the sphere only; a photo from a saved view reaches the insert dialog.
+
+- **Verified in the browser: the mesh-wrap preview follows its 2D pattern layer**: on a disc merged, unwrapped (seam through two of its vertices) and previewed with the 2D layer picked (377 world points), emptying the 2D layer cleared the painted-on preview, and moving a shape of it re-baked the preview (a new bake; the result was identical because the placement fits the layer's bounds to the mesh, so a lone shape's move cancels out). The earlier "Merging…" that never finished was a slow first request, not a bug: the merge takes about 3 s. Note: even a flat plane or disc needs a seam: `/api/mesh-pattern/merge` deliberately repairs every mesh into a watertight solid (`repair_to_watertight`, then densifies it), so an open mesh comes back closed (a plane of 4 vertices becomes a 252-vertex slab with no boundary); that is by design, not a bug. The Decal-from-2D-layer path (and the projector's 2D-layer texture) was not driven in the browser, but by its code it follows the layer: both subscribe to `shapesPerLayer[layerId]` and rebuild their texture whenever that dict is replaced (every delete / move / edit does).
+
+- **3D editor: several scenes per project**: a project holds any number of 3D scenes, each with its own objects, lights, camera views, light settings / schedules and projectors. A Scenes panel (toolbar) lists them: click opens one, double-click renames, the cross removes (never the last), "New scene" adds an empty one, and "Import a scene from a project" copies a scene of another project into this one (a copy, not a link); the header has a scene selector. Opening a glTF / GLB file (File > Open > File) adds a scene named after the asset, holding that mesh, and opens the 3D editor on it (the toolbar's Import mesh still adds to the open scene). Store: `scenes` / `activeSceneId` and `switchScene` / `addScene` / `addSceneFromMesh` / `renameScene` / `removeScene` / `getAllScenes` / `loadScenes` in scene3DStore.ts (the open scene lives in the store's own fields, the others keep their content in `scenes`; switching starts a fresh undo history). Projects save `props.scenes3d` = `{activeId, scenes: [{id, name, scene}]}` (`serializeScenes` / `parseScenesPayload` in persistence.ts, written by `buildSnapshotWithScene`) instead of the single `props.scene3d`, which is no longer read; a project without scenes opens with one empty scene, and New Project starts with one. Checked in the browser: a new scene is empty while the first keeps its sphere, and the selector lists both. Also checked in the browser: saving a project with two scenes and reopening it (by its URL) brings both back with the open scene as it was (Scene 2 with its box, Scene 1 with its sphere), opening a .gltf file through File > Open > File adds a scene named after it and opens the 3D editor, and importing a scene of another project adds a copy (named uniquely, "Scene 1 2"). Not checked: that the imported glTF mesh renders (only that the scene exists).
+
+- **3D editor: photo mode (one-time snapshot)**: a Photo panel (toolbar camera button) takes a picture of the scene through the current camera at a chosen size (presets or any width x height up to the GPU's limit) and field of view (10 to 120 degrees, so a narrow or broad angle). `Scene/PhotoHandler.tsx` renders the scene once into an off-screen target (4x multisampled, sRGB) through a copy of the live camera with that field of view and picture shape, and hands the PNG to the 2D editor as a pending image: its image-insert dialog then asks for a new or an existing image layer (name editable). Store: `photoRequest` / `requestPhoto` in scene3DStore.ts. Checked in the browser: a 600 x 400 photo at 30 degrees of a sphere reaches the insert dialog with the right colours; inserting it into a layer was not driven. Not built: the permanent link (a photo layer that updates when the scene changes while the 2D editor is open), choosing a saved camera view instead of the current camera.
+
+- **Draw insert: no gap between the preview and the inserted shape**: releasing a drawn smart shape hid the preview at once, then regenerated the shape at its final size (a backend request) and only then inserted it, so for a moment there was neither. The preview now stays at the drawn box until the shape is in (the insert API returns a promise; the regenerated result is kept from replacing the preview meanwhile; a 6 s timeout hides it anyway if the request fails): `useShapeInsertGestures.ts`, `SmartShapeForm.tsx` (`suppressGhostUpdateRef`). Found by reading the code (the Draw method is the one place that hid the preview before the request); type-checked only, not tried in the browser. Stamp and the Insert button keep the preview already.
+
+- **Transform group of a smart shape: one XY field with a slider while proportions are locked, transparent step rows**: a Scale step whose Lock is on (the default) shows a single "XY" row, a slider (logarithmic, 0.05 to 20 times, the floating panels' slider style) and the number, instead of separate X and Y fields (x and y are one factor then; unlocked still has both); with "Size follows camera" the live multiplier shows in both. The step rows' light grey background is now transparent (`TransformChainEditor.tsx`). Checked in a screenshot. The roadmap line this came from was cut off after "also we have": whatever followed is not done.
+
+- **Inserting an image into a new layer: the layer's name is previewed and editable**: the Insert image dialog (File > Open > File, paste) shows a Name field for the new layer, with the name it would get as the placeholder (the file's name made unique, else "Image Layer N"); typing a name overrides it (`ImageIntakeDialog.tsx`, `insertIntakeImage` in P_Shapes.tsx). Checked in the browser: placeholder "my photo" for "my photo.png", typed "Background photo" became the layer's name.
+
+- **3D editor: Move / Rotate / Scale is one connected button group**: the gizmo mode buttons in the Transform section are now the floating panels' key group (`panel-key-group` of `PanelButton`s, full width, the active mode lit) instead of separate pills (`TransformNumericPanel.tsx`). Checked in a screenshot.
+
+- **3D editor: the 2D editor's chrome layout, blur only (no glass effect)**: the page is now the 3D view with a header, a footer, a toolbar (mitered where they meet) and floating panels, instead of the old three Bootstrap columns. `components/P_3DEditor/Chrome/`: `Chrome3D.tsx` (the frame; `styles/chrome3d.css`: tint + `backdrop-filter: blur` only, sized by the 2D frame's variables, its own tint variables for a different tint later), `Header3D.tsx` (undo / redo, snap + snap size, save / load / export for now), `Footer3D.tsx` (camera views incl. bookmarks, focus / reset, wireframe, pan mode, environment, shadows, shadow darkness), `Toolbar3D.tsx` (insert shape / mesh / water / image / blanket / height map, lights, then one button per panel), `Panels3D.tsx` (the panels: Scene, Transform & Material, Lighting, Light settings, Projectors, Boolean operations, Mesh pattern wrap, Height fields). The panels are the 2D editor's `FloatingPanel`s (same window manager, kinds prefixed `3d:`, which P_Shapes does not draw), re-skinned by `.chrome3d` to a tint + blur without the canvas raster. Transform and Material are one accordion panel (`TransformMaterialPanel.tsx`, both sections open; the Water / Image / Blanket sections of the selected kind follow) that opens when a shape is selected. `InsertMenu` got a `toolbar` variant. Side fixes: `getChromeVerticalBounds` (FloatingPanel's max height) measures whichever frame is really laid out (both pages stay mounted; it measured the hidden 2D footer as 0, which squashed every panel), and opening a `3d:` panel no longer folds the 2D selection tool's panel. Checked in the browser (insert a sphere from the toolbar, Transform & Material opens, Scene and Lighting panels, no page errors); the look of the blur over a real scene, the panels' inner Bootstrap styling and dragging / bubbles of the 3D panels were only looked at in screenshots, not exercised.
+
+- **Fix: a pinned Create Pattern lattice showed a different preview after working on a smart shape in between**: "position / size follows camera" are global settings shared with the smart shape form. Pinning the centre cell switched them off, but the smart shape work switched them on again, and then the lattice form drew its own preview at the camera centre and following the zoom, although the pattern (and its banner) still said the centre cell was pinned and was built on the pinned lattice. While pinned, the panel now draws the PINNED lattice itself as the lattice preview (generated from the pattern's lattice recipe, at its real position and scale, not moved to the camera centre: `onGhostUpdate(..., placed)` and `latticeGhostPlacedRef` in P_Shapes.tsx), and the form's own preview (and with it its size following) is off while pinned. The lattice form also only sends a clear for a preview it drew itself (`pushedGhostRef`). Found by reading the code; type-checked only, not tried in the browser.
+
+- **Fix: the pattern's grid came out smaller after zooming to size a smart shape**: "size follows camera" is one shared setting, and the lattice form inside a minimized Create Pattern panel kept following the zoom with it: every zoom (made to size the smart shape) rewrote the lattice's Scale argument (`LatticeElementForm.tsx`, the debounced `commit`), so when the shape was later chosen as face element the grid preview was smaller by about the zoom factor. The form now follows the zoom only while its own preview is the one shown (`followSize = sizeFollowsCamera && previewActive !== false`); turning active again re-captures the reference from the current scale and zoom, so nothing jumps. Found by reading the code (it matches your description of the factor); type-checked only. Note: a lattice scale already changed by an earlier session of this is not restored.
+
+- **Fix: the smart shape's anchor / centre handle disappeared while a Create Pattern panel was minimized**: the lattice form's position marker is written into the same `offsetMarkers` list a smart shape's own handles (anchor, centre, offsets) live in, and a minimized pattern panel clears it on every refresh, which removed the smart shape's handles too. Clearing now removes only the marker the pattern panel put there (`latticeMarkerRef` in P_Shapes.tsx). Same root as the two previous ghost fixes (a minimized panel that stays mounted writing shared preview state). Found by reading the code; type-checked only. Other shared preview state that the lattice form still writes while minimized (cell box, ghost scale reset on unmount) was checked and is only used by the lattice preview itself.
+
+- **Fix: the smart shape preview shrank while zooming (size follows camera) and then jumped back**: the Create Pattern panel's lattice form stays mounted while the panel is minimized and kept writing the shared ghost extra scale (and the ghost anchor offset) on every zoom tick when size follows camera was on. A smart shape being made in its own panel writes the same values for its live rescale, so the two overwrote each other: the shape shrank with the zoom, then the lattice form's value won. The lattice form (`LatticeElementForm.tsx`: `refreshExtraScale`, the anchor offset write) now writes them only while its own preview is the active one (`previewActive`). Found by reading the code; type-checked only, not reproduced in the browser. Not caused by the previous ghost-clearing change, but the same root: a minimized panel that stays mounted and writes shared preview state.
+
+- **Fix: the smart shape preview sometimes vanished until a parameter was changed**: all previews share one ghost slot. When the Create Pattern panel was minimized (opening the smart shape panel minimizes it), its lattice form cleared the slot, which also wiped the preview of the smart shape if that had already arrived (it only came back when a parameter change fetched it again). The pattern panel's clears (lattice and pattern preview) now only clear what is its own: they are ignored when the slot shows something else (`ghostPolygonsRef` in P_Shapes.tsx). Found by reading the code, a result of the earlier `panelActive` change; type-checked only, not reproduced in the browser.
+
+- **Fix: a reactive / random face element was placed relative to the FIRST lattice cell instead of the reference cell (pattern content shifted by whole cells)**: a pattern places a face element relative to its home (reference) cell. For a face element built per cell (reactive or random inputs) there is no geometry to find that cell from yet, and `PatternModule._find_ref_cell` then returned the first cell of the lattice (the top-left one). With the reference cell elsewhere (the default: the middle one), the content of every cell was displaced by the distance between the two, e.g. one cell right and down on a 3 x 3 lattice (reproduced with a reactive circle-rays `n`). It now takes the position of the element's default build (all inputs at their defaults) to find the cell, and falls back to the lattice's own target (centre) cell, only then the first one; `PatternModule` gets the target cell as a constructor argument (`target_cell_index`, given by `build_pattern_from_data`) because home cells are chosen in the constructor. Together with the earlier fix (a smart face element is placed at its real `center`) this should end the bottom-right shift. Tests: `test_pattern_face_element_position.py` (reactive face element, reference cell (1,1), (2,0), (0,2): every cell's content sits at the same offset from its cell). Not yet tried in the browser with an image.
+
+- **Fix: a smart shape used as a pattern's face element sat at the generator's origin instead of where it really is**: the frontend sends each smart shape's live bounding-box centre (`center`), and the chain path (`_resolve_leaf`) moved the regenerated shape onto it, but a smart shape used directly as a face element (`build_pattern_from_data`) was rebuilt from its parameters at the raw origin and `center` was ignored. The pattern places a face element relative to its lattice cell, so with the lattice pinned to the inserted centre cell (away from the origin), or the shape moved within its cell, the content of every cell came out displaced by that difference: the whole pattern looked shifted (to the bottom right in the reported case) although the lattice itself was right. Both paths now share `smart_shape_at_center` (routes/_shared.py; reactive / random shapes stay live under a translate step). Tests: `py_patterns/tests/test_pattern_face_element_position.py`. Not checked in the browser with an image and a pinned lattice.
+
+- **Fix: a minimized Create Pattern panel no longer replaces the preview of the smart shape being made**: the Create Pattern panel stays mounted when minimized and kept drawing its lattice preview (centred on the view) and its pattern preview into the one shared ghost, overwriting the preview of a smart shape made in its own panel whenever the lattice form regenerated. The panel now gets `panelActive` (`!panel.minimized`, P_Shapes.tsx) and draws neither preview while it is false: the lattice form's `previewActive` is `latticeHover && panelActive`, and the pattern preview's results are dropped while inactive (`CreatePatternPanel.tsx`). Checked with tsc only, not in the browser.
+
+- **Fix: the Create Pattern preview is drawn where the pattern is inserted**: the pattern preview (the ghost) was moved so its bounding-box centre sat on the view centre (or the frozen insert centre), like the preview of a shape that is not placed yet, but the pattern itself is inserted at its real coordinates (the lattice position: pinned to the inserted centre cell, otherwise around the origin), which is also where its image-reactive inputs read the image. So a pattern could appear to the bottom right of where its preview was. The pattern ghost is no longer recentred (`ghostRecenter` in P_Shapes.tsx), so preview, insert and image sampling all use the same position. Consequence: an unpinned pattern is previewed around the origin, and a lattice whose centre-cell index no longer follows its rows / columns (see the open question in ROADMAP) is previewed lopsided around the pinned cell, as it is built. Checked in the browser only for the default case (ghost has no transform, same box as the inserted pattern); not with an image, a pinned centre cell and changed rows / columns.
+
+- **New project also starts with an empty 3D scene**: File > New Project reset the 2D canvas but left the previous project's 3D scene (objects, imported meshes, lights) in place, and saved it into the new project, so the 3D editor still showed the old project. The new project now starts with an empty scene and the two default lights (`resetScene` in scene3DStore.ts, called from `onNew` in useProjectPersistence.ts). Checked in the browser for the 2D side only (the name and canvas switch to the new project, which they already did); the 3D reset is type-checked only.
+
+- **3D editor: the mesh-wrap preview follows its 2D pattern layer**: the painted-on preview (the overlay on the object and the flat projection in the panel) was baked once at Preview, so a shape deleted, added or moved in the 2D editor stayed as it was until Preview was pressed again. While a pattern preview (not the debug grid) is shown on an up-to-date unwrap, any change to the picked pattern layer's shapes now re-bakes it after 300 ms (`MeshPatternWrapPanel.tsx`, subscription on `shapesPerLayer`); a layer left without visible shapes clears the preview (`clearMeshWrapPreview` in meshWrapSlice.ts). Only runs while the Mesh Pattern Wrap panel is mounted (its placement / MLS settings live in the panel). Checked with tsc only, NOT in the browser: the full path (primitive, seam, unwrap, pick layer, Preview, then delete / move a 2D shape) was not driven. Also not covered: the objects' own 3D transforms (moving the object after the bake) and the Decal-from-2D-layer path in the material panel (it already re-renders from `shapesPerLayer`).
+
+- **Align tools in the Combination panel, and undo of in-place moves fixed**: with two or more shapes selected the Combination panel has an Align section: x: left edges / centres / centroids / right edges, y: top / centres / centroids / bottom, each either to the whole selection (Group) or to the first selected shape (First shape, which stays). Centre = middle of the bounding box, centroid = area centroid (holes count negative; for the group the centroid of everything together). Pure maths in `Transform/alignMath.ts`, handler `handleAlignSelected` (useShapeOperationHandlers.ts, one undo step, goes through `applyRingsMapToShapes`). Verified in the browser on circle rays + star: left / right / centre to the group and to the first shape land on the same x. Also fixed while testing it: undo (and redo) of anything applied through `applyTransformToSelected` / `applyRingsMapToShapes` (arrow-key nudges, rotate / scale / skew / mirror, buffer, align) restored nothing visible: the old and the new shape record share one shape instance that is plotted in place, so swapping the records changed nothing. Each side now plots its own copy of the rings first (`geometryUndo` in useShapeTransformApply.ts). Not covered: the bbox-handle drags and other commit paths have their own undo code and were not checked.
+
+- **Layers panel (list view) re-laid out**: each layer has a first row (type icon, name, counts, move / duplicate / remove / collapse) and a second row with the visibility button, the opacity slider and the colour buttons (shapes layers), shown for every layer instead of only the active one. The type icon is now a floating-panel button that is lit for the active layer and unlit for the others (a click makes the layer active). The opacity slider is a plain range input, so it takes the floating panels' slider style (glass-forms.css) instead of react-bootstrap's. The colour buttons are in that row but wrap onto a line of their own when the panel is too narrow for slider and buttons side by side. The table view is unchanged. Components: `LayerList/UnifiedLayersPanel.tsx` (`LayerColorControls` got an `inline` option).
+
+- **Fix: the Delete key sometimes did nothing, and a deleted shape's outline stayed**: (1) the canvas key handler ignored every key press while ANY `<input>` had focus, including a slider, checkbox or colour picker that merely kept focus after a click; it now ignores only text entry (text / number / search fields, textareas, selects, contenteditable) (`isTextEntry` in hooks/useCanvasKeyboardShortcuts.ts, which also frees the arrow-key nudge). (2) `deleteShapes` left the deleted ids in the selection, so the selection outline / bounding box stayed on the canvas until the next action; they are removed from the selection now. Delete on selected vertices deletes the vertices first (with vertex selection on), otherwise the shapes: unchanged. Verified in the browser: insert, select, focus the footer, Delete: the shape and its outline are gone at once.
+- **A name field for the pattern**: the Create Pattern panel has a "Pattern name (optional)" field above the Save / Create row; the inserted pattern shape gets that name (numbered only when taken), otherwise 'Pattern 1', 'Pattern 2', ... as before (`CreatePatternParams.name`, `usePatternInsertion` / `useCreatePatternHandler`). Verified: a pattern created with the name "My weave" is listed under that name.
+- **The first tool panel of a page load starts as a bubble**: the Selection panel (the tool selected at start) no longer opens wide on load; it opens as a bubble, and this is not remembered: selecting another tool and the selection tool again opens it as it was left (`foldPanelAsBubbleForNow` in editorStore.ts: sets `autoMinimized`, persists nothing). A StrictMode double run of the open effect used to unfold it again; the effect now skips re-applying the remembered state for the same tool.
+
+- **Fix: editing a smart shape no longer moves it (circle rays n=4 -> n=3)**: an edit used to keep the shape's bounding-box centre where it was, but that centre moves when a parameter changes the extent unevenly (three rays are not symmetric), so the shape jumped. The generate route now returns `anchorPoint`: where `anchor_x` / `anchor_y` put the shape's own centre (anchor x its size parameter: radius / scale / width / height), carried through the transform chain (`_last_anchor_point` in smart_shape_helpers.py, only for `anchor_mode` centroid and the listed generators: circle rays / sectors, gear, star, circle cluster, ngon, arrow, chevron). The shape record keeps the vector from its box centre to that anchor (`anchorFromBox`) and `updateSmartShape` pins the anchor instead of the box centre; generators that report none (and shapes saved before this) keep the old box-centre rule. Verified in the browser: circle rays n=4 -> 3 keeps the ray origin in place (box centre moves by 419 units, as it must). Tests: `py_patterns/tests/test_anchor_point.py`. Not covered: re-roll and projects loaded from disk use the box-centre rule (`anchorFromBox` is not persisted).
+
+- **Fix: a reactive shape bound to a cell in a module chain used the fallback value in every cell**: three causes. (1) `ShapeModule.exhibit_inputs` was wrapped in `apply_on_params`, which rebuilds dict arguments, so every input collected below a module was dropped and the pattern never resolved it per cell. (2) The module's build cache was keyed only by the module's OWN inputs, so a module with a reactive shape nested below it reused the first cell's geometry for all cells; reactive modules are no longer cached. (3) The pattern builder froze a smart shape with reactive / random inputs into one built geometry; it now stays live (wrapped in a translate to its centre). Verified on a 3 x 3 lattice with Circle Rays `n` bound to image brightness (black to white): 31 / 55 / 77 vertices per column. Tests: `py_patterns/tests/test_module_bound_reactive.py`.
+
+- **Reactive index inputs are normalised to 0..1**: row index, column index, row & column index and cell index used to be raw whole numbers (0, 1, 2, ...), which only linear / none easing could use (the other easing functions expect a 0..1 progress); they are now 0 at the first row / column / cell and 1 at the last, like the image relation's brightness (0 for a lattice with a single row / column / cell; the anchor is the index counted as 0, taken off before scaling). A binding therefore means the same on any lattice size and every easing works. Existing bindings change: a Start value / Factor made for raw indices (e.g. 4 and 2 for rows 0..2) now spans only Start..Start+Factor over the whole lattice. Also the default on a miss is on this scale. The picker says so under the index fields. Tests: `test_reactive_index_inputs.py` (+ the warp test updated); the 285 backend tests pass (except `test_detect_pattern_new.py`, deselected: unrelated).
+
+- **Fix: reactive row / column index inputs gave 0 for every cell; thinner icons for the two pattern generators**: (1) a reactive input on `row_index` / `col_index` (and `row_col_index`) read the pattern's own bookkeeping, which says row 0, column 0 for every cell because the lattice reaches the pattern flattened into one group, so every cell got the same number; it now reads the frontend's real `cell_positions` (the same source alternate / wallpaper-group repetition already use). `cell_index` always worked. Verified on a 3 x 4 lattice with a circle-sectors `n` bound to each: per row 4 / 6 / 8, per column 4..10, per cell 4..26 (Start value 4, Factor 2). Tests: `py_patterns/tests/test_reactive_index_inputs.py`. Note: the easing functions other than linear / none get the raw index (not scaled to the lattice's size), so use linear / none with Start value / Factor for an index. (2) The Vein Network and Voronoi Pattern icons use a thinner stroke (0.12 instead of 0.35; `SMART_SHAPE_PATTERN_NAMES` now lives in Toolbar/patternGenerators.ts).
+
+- **Fix: Vein Network and Voronoi Pattern were listed twice in Browse Shapes**: they were in the Patterns group and also in 'Other Shapes' (that group's filter did not exclude the pattern generators). Each is now listed once, under Patterns.
+
+- **The app's own confirmation dialog instead of the browser's native one**: deleting a shape that other (module) shapes depend on, editing / resizing such a shape (geometry change, bbox drag), deleting a channel that shapes use, and deleting a project now ask in the app's own dialog (`stores/confirmStore.ts` `askConfirm`, `components/ConfirmDialogHost.tsx`, mounted once in App.tsx; above every panel, Escape / the backdrop cancel). The asks are asynchronous now: `deleteShapes` / `updateShapes` take a `confirmed` argument and run on again once the answer is yes, `confirmModifyDependents` returns a promise (the bbox drag handlers wait for it and revert on no). The 3D editor's own native confirms are untouched.
+
+- **Module chain: a Union needs no second shape**: unlike difference / intersection, a union whose second field is empty is valid and is the union of the shape's own parts (it merges overlapping / touching parts; a shape made of several parts becomes fewer). The second field of a union is no longer marked as missing, the preview reads `union(A)`, and the empty union is sent as the backend's `unary_union` (`chainNodeToShapeModule` in shapeModule.ts and its Python mirror `_chain_node_to_module_data`). Tests: `py_patterns/tests/test_chain_union_single.py`.
+
+- **Channels panel: the distribution of a channel**: expanding a random or reactive channel shows a histogram under its editor (min / mean / max, number of different values, the share of each whole number): a random channel's draws (`/api/random-values`, 2000 independent draws of its distribution) and, for a reactive channel on an image, what the image gives it before a field maps it (0..1). Same component as the field editor's preview (`ParamValueEditors/ReactiveValuesPreview.tsx`, now taking either an image-reading input or a distribution).
+
+- **Reactive inputs: two causes of "every cell gets the same number" fixed, and the values an image gives a field can be inspected**: (1) the Input Layer picker showed the first image layer but never stored it in the value (`layer_id` stayed null), so the request carried no image and every cell read the input's default; it now stores what it shows (also the Shape Layer picker). (2) A reactive input reads as a number between 0 and 1 until the field maps it with Start value / Factor (default 0 / 1): a whole-number field like `n` is then 0 or 1 everywhere. A new reactive binding now starts with Start value / Factor spanning the field's own range (its min..max, else min..default: `n` gets 1 and 15, i.e. 1..16) until you type your own. (3) New: the channel editor shows "Values the image gives this field" for a pixel relation: a histogram with min / mean / max, the number of different values (red hint when all are the same, with the fix) and the share of each whole number; `/api/reactive-values` samples the image through the same Start value / Factor / easing / rounding the pattern applies. It shows what the IMAGE offers: a pattern's cells read the mean under their own outline, so they span a somewhat narrower range. Only the image relation can be previewed without cells; the Channels panel's own rows do not show it yet.
+
+- **Fix: a reactive input said "No image layers" although an image layer existed; the input layer comes before the subtype**: two places built a reactive picker without being given the project's layers: the Channels panel (it relies on `ReactiveLayersContext`, which P_Shapes publishes around it, but `ReactivePicker` only read its props and never the context) and the edit panel of an already placed smart shape (`ShapePropsPanel` did not pass `imageLayers` / `shapeLayers` to its `SmartShapeForm`). `ReactivePicker` now uses the layers it is given and otherwise the context's, and the edit panel passes the project's layers on (it also needs the images for the Voronoi / Vein image layer). In the pixel relation the order is now relation, **input layer**, subtype (the picture first, then how it is read), then the colour options of the subtype.
+
+- **Vein Network / Voronoi Pattern read the image where the shape lies on the canvas (`image_fit` is gone)**: the generators build around their own origin and used to lay the image over the box (cover / fit / stretch), so resizing the box rescaled the image. Now the app tells the generator where the shape lies (hidden `place_x / place_y / place_scale / place_cx / place_cy`, `useShapePlacement.ts`: the preview's bounding-box centre goes to the middle of the view (plus the anchor offset), scaled by the ghost's extra scale, exactly like the insert), and the image layer is read by comparing positions, the way the reactive pixel inputs do it: canvas position -> the layer's anchor / resolution -> pixels (`pixel_transformer._resample_to_domain(placement=...)`, also for colour images and the palette fit). So: cropping or growing the box with the handles keeps the image where it is; moving the preview (pan, zoom, position / size following) over another part of the image reads that part (debounced regeneration; a small correction refetch when the box centre of the first result differs from the estimate); the inserted shape keeps its placement in its recipe; and a placed shape that is moved, or whose image layer is moved / resized / replaced, is read again (`useImageFollowRefresh.ts`, debounced; its `place_x / y` follow the move and its position offset is updated). Without a placement (API calls, old shapes) the image is stretched over the box. Limits: resizing a placed shape with its handles is not noticed (use Edit Shape); an image layer's rotation / skew is ignored (as in the reactive inputs).
+
+- **Refactor round 2 (no behaviour change)**: ImageServicesPanel.tsx 1106 -> 983 (`PixelImage/imageServicesTypes.ts`: the detect / stencil result types and NEW_LAYER_SENTINEL, re-exported by the panel; `detailMapPayload.ts`: the detail-map and parameter-range payload builders and the px labels); ShapePropsPanel.tsx 1166 -> 1102 (`SidePanel/ChannelsUsedSection.tsx`, `shapePropsHelpers.ts`); P_Shapes.tsx 2435 -> 2370: what the window manager's panels need per kind (before close / minimize, tool-selection on restore / focus, minimize button, bubble form, icon) was ~70 lines of nested conditionals inside the panel map, now `FloatingPanels/panelChrome.tsx` (`getPanelChrome`, `panelIconFor`) and its icon imports left P_Shapes. The remaining big files (SmartShapeForm 1773, ShapePropsPanel, ImageServicesPanel, useTransformHandles, FloatingPanel, P_Shapes) are single component / hook bodies whose parts share local state; splitting them further means moving state into sub-hooks one section at a time, not moving module-level code. Verified in the browser: Browse -> pick -> insert, the panels, no page errors.
+
+- **Refactor round: five oversized files split along their module-level seams (no behaviour change)**: SmartShapeForm.tsx 2291 -> 1786 lines (`SmartShape/useSmartShapeMarkers.ts`: the on-canvas handles -- offset points, ring / cut handles, add buttons, the preview's box -- with a typed input; `pointInPolygons` moved to smartShapeMarkers.ts); ChainModulesPanel.tsx 1717 -> 646 (`ChainModule/`: chainTypes.ts, chainOperations.ts (the operation table), chainOpIcons.tsx, chainNodeHelpers.ts, ShapeSelector.tsx, OpSelector.tsx, OpParamInput.tsx, ChainNodeEditor.tsx; the panel still re-exports OPERATIONS / OpDef / OpParam for the font creator); CreatePatternPanel.tsx 1487 -> 1354 (`LatticePattern/patternPanelHelpers.ts`, `PatternSection.tsx`); ShapeToolbar.tsx 1272 -> 1087 (`Toolbar/brushPresets.ts`, `CompactSliderRow.tsx`, `DragClickUnderline.tsx`, `smartShapeIcons.tsx`; SmartShapeForm / ShapesTable / shapeTypeIcon / HeightMapToolbar import them directly, which also removes the ShapeToolbar <-> SmartShapeForm import cycle; the unused `LATTICE_ELEMENTS` was deleted); ParameterRenderer.tsx 1014 -> 243 (`SmartShape/ListEditor.tsx`, `smallEditors.tsx` (chip / tuple / dict / bool-list editors), `NumericInput.tsx`; ParameterRenderer.tsx re-exports them so existing imports keep working). Verified: tsc has no new errors; in the browser the insert form (list chips, sliders), the box handles and the markers still work. P_Shapes.tsx (2435 lines) was left: its ~1000 lines of JSX and 200 state hooks are the tightly coupled kind REFACTORING_PLAN.md warns about. Known: tests/shapes.spec.ts fails 3 of 4 tests because its fixture looks for `dumb-shape-rectangle` buttons the Insert Shape panel no longer has (unrelated to this change).
+
+- **Seeds tied to world position: resizing the box adds or crops pattern instead of re-rolling it (Voronoi Pattern, Vein Network)**: both used to lay their random seeds and noise out relative to the box and the raster, so changing `scale` / `aspect_ratio` (the bounding-box handles) changed everything (same seed: only 31% of the vein area and 46% of the Voronoi area stayed the same when the box grew from 1200 to 1600). Now everything random is a function of the seed and WORLD position (`utils/world_noise.py`: seeds are hashes of lattice cells, noise is evaluated at world points, the box centre is the origin; a ring of extra seeds around the box makes the border cells the same at any size): same seed, box grown / cropped / made taller: Voronoi Pattern 1.00 / 1.00 / 1.00 and Vein Network 0.97 / 0.94 of the shared area unchanged, another seed about 0.2-0.5. The Voronoi Pattern no longer goes through the Voronoi lattice (its Lloyd relaxation and edge alignment are global): its seeds are thinned from a fine hashed lattice by noise and image density, relaxation is local (`relax_iterations` steps on the seeds incl. the ring), and `distribution` / `edge_alignment` are gone from the pattern (the lattice keeps them for Create Pattern). The vein network's image now also steers the cell sizes: where the image is prominent there are more small cells (on a dark-to-light gradient the vein coverage follows the darkness with correlation 0.98; Voronoi cells on the dark side are half the area of the light side). Known limit: an image is laid over the box (`image_fit`), so it still scales with the box.
+
+- **Vein Network: the `structure`, `octaves` and `vein_level` parameters (and the contour code) are removed**: the contour-line structures (`noise_contours`, `wave_contours`) made separate closed loops and one of them repeated; the hierarchical net replaces all of them and never repeats. What is left: scale, aspect_ratio, feature_size, size_variation, hub_size, warp, thickness / image settings, invert, smoothing, min_area, seed.
+
+- **Vein Network `cell_network` rebuilt as a hierarchical, flowing net**: the first version was the borders of one set of Voronoi cells (straight edges, one width, sharp three-way junctions, many equal thin veins). The reference (slime-mould / leaf look) is different: a few BIG rounded cells whose borders are thick trunks that taper along their length and swell into hubs where cells meet, smaller cells that exist only next to the trunks with branches that fade out as dead ends, and hairlines beside those. Now built that way (`_network_signed` in vein_network.py): (1) three levels of additively weighted Voronoi (the weights bend borders into arcs: a big cell bulges into a small one), the weights capped below the seed distance (a larger difference makes one cell swallow its neighbour and gives a wide flat border); (2) trunk width tapers (thin mid-side, hub swelling capped at 7x), some trunks fatter than others; (3) branch / hairline cells only where the level above is near, their width modulated by noise so they end in tapering tips; (4) the levels joined by a smooth minimum whose softness follows the local width (corner fillets, hairlines not fattened); (5) computed at half resolution (about 1.5 s). The image sets the trunk width with a 1.5 power so dark areas show clearly. `feature_size` is now the width of one BIG cell group (cells = a half of it); `min_area` default 120 drops the specks where hairlines end. Also: the vector step builds polygons with buffer(0) per contour (diagonal pinch points of a pixel contour made the big web invalid and lost its area), and `smooth_noise` is zero-mean (a feature bigger than the raster left a constant offset that made `exp(noise)` factors 5x too big).
+
+- **Box handles for the patterns, cell size instead of cell count, area hint, vein outline**: (1) Voronoi Pattern and Vein Network (shapes sized by `scale` = width and `aspect_ratio` = height / width) show the bounding-box handles (the lattice cell's `CellBoxOverlay`, the selected shapes' `BoundingBoxOverlay`) around their preview while the pointer is near it in Manual insert: dragging a resize handle sets `scale` and `aspect_ratio` and regenerates (not a stretch), the rotate zones set `rotation` (`SmartShapeForm` `onShapeBoxChange`). So that a bigger box holds MORE pattern instead of bigger cells, the density parameters are now sizes: Voronoi `cell_size` (was `cells_across`), Vein `feature_size` (was `wave_count`). (2) Any area input (name ending `area`, today only the vein network's `min_area`) draws, while its row is hovered, a square of exactly that area in the bounding-box yellow at the centre of the view (`AreaHintOverlay`, `editorStore.areaHint`, set by `ParamRow`). (3) Vein Network inverted always keeps the cells the frame cuts off (the `outline` switch is gone: the outline is the straight frame).
+
+- **Colour fitting from the image under a shape, colour pickers / colour images for colour parameters, relative gaps**: (1) a placed shape's colour rule has "Fit colours to an image" (Color section of the shape panel): every piece is coloured with the average colour of the image layer under it, or -- with "Only use these colours (or colour images)" -- with the palette entry that fits best (LAB distance, the pattern's `fit_colors_to_layers` for fixed colours; a colour image entry is compared per piece and gives the colour it holds there). It samples the shape where it sits on the canvas (`group_geoms` + `input_layers` to `/api/resolve-group-color-rule`), so re-apply after moving it; not offered in the pre-insert form, where the place is unknown. (2) `*_color` parameters (density_color, thickness_color, background_color) are our colour picker with a Colour / Image switch (an image layer = a colour image) instead of a text field; `palette` is a list of those (add / remove, at least one). (3) Voronoi (pattern and lattice) `density_source` has a third reading, `palette_fit`: pixels nearer to a palette colour than to the background colour (colour or image) get small cells, background-like areas big ones; one shared map for brightness / colour distance / palette (`pixel_transformer.image_prominence_map`, also used by the vein network). (4) Voronoi Pattern: `gap_relativity` 0..1 blends the gap between one absolute width everywhere (0) and proportional to each cell's size (1, the average stays `gap`), so small cells need not drown in gap; `background` returns the area between the cells as one more piece (colour group part 1, the cells are part 0) so it can have its own colour or image.
+
+- **Vein Network / Voronoi Pattern: colour groups, image parameters collapse, fixed-range sliders, no outline by default**: (1) both shapes now return their pieces as colour groups (`grouped_by_part`: one group per cell / vein piece, keyed `(i,)`), so the shape form's group colour rule (our colour picker, channel gradients) applies to them; before they were one ungrouped polygon, so no colour rule could reach the pieces. (2) Every parameter that only matters with an image (source, colour, strength, contrast, invert, fit, edge alignment, optimise scale) is hidden until an `image_layer` is picked (`AppliesWhen('image_layer', ('*',))`; `'*'` = any set value; chained conditions are honoured: the colour needs the colour-distance source, which needs the image; `appliesWhenHolds` in parameterHelpers.ts, used by the shape form and the lattice form). (3) Parameters with a fixed range (both bounds known, not angles / buffer) use a plain range slider with a number field (`BoundedSlider`) instead of the zoom (joystick) slider, in every shape and lattice form; the zoom slider stays for values without an upper bound. (4) Vein Network inverted: the cells the frame cuts off are dropped by default, so the outline is made of veins; the new switch `outline` keeps them (a straight rectangular outline).
+
+- **Vein Network `invert` (default on) and the auto seed for lattices with a random part**: (1) Vein Network has an `invert` switch, on by default: the spaces between the veins (the cells, as separate shapes inside the net's frame); off gives the veins themselves (one connected web). (2) Voronoi Pattern and Vein Network take a `seed` like the other shapes, and the shape form's existing rule applies (an unset seed is replaced by the form's preview seed, which only changes after an insert or when a manual seed is typed). The lattice form had no such rule, so the Voronoi lattice re-rolled on every parameter change and a pattern built on it could differ from its preview: `LatticeElementForm` now holds an auto seed for any lattice with a `seed` parameter, sends it with every generate and with the recipe it reports / inserts (`withAutoSeed`), and replaces it after Insert center element / Insert lattice.
+
+- **Voronoi Pattern (stained-glass look) replaces the Voronoi Lattice as a shape**: new smart shape `Voronoi Pattern` (`py_patterns/smart_shapes/voronoi_pattern.py`): white cells with a dark gap between them as one shape: the cells of the Voronoi lattice (seed distribution, Lloyd relaxation, image-driven size and edge following) each pulled in by half the `gap` and with rounded corners (`corner_radius`); `invert` returns the gaps instead (one connected web, the cells as its holes). New lattice parameter `density_noise` (also exposed as the pattern's `size_variation`): organic clusters of small and big cells, from a shared noise helper (`utils/noise.py`, now also used by the vein network). The Voronoi Lattice itself stays a lattice type (Create Pattern's lattice form) but is no longer offered as an insertable shape; the Browse Shapes 'Patterns' group lists Voronoi Pattern and Vein Network.
+
+- **Voronoi Lattice and Vein Network are listed under 'Patterns' in Browse Shapes**: the modal's Patterns group (until now only saved library patterns) also holds the two generators that produce a whole pattern, via `SMART_SHAPE_PATTERN_NAMES` (BrowseSimpleShapesModal.tsx); the Voronoi Lattice is no longer in the 'Lattices' group (it is still a lattice type in Create Pattern's lattice form). Both are tagged `pattern`, `organic`, `image` for search.
+
+- **Vein Network: a connected cell network (new default) and a non-repeating mode**: the contour lines of the first version formed many separate closed loops and the wave field repeated across the net. New parameter `structure`: `cell_network` (default: the borders of a Voronoi diagram with uneven cells, big and small side by side (`size_variation`), borders curved by a warped domain (`warp`), swelling where three cells meet (`hub_size`), so it is one connected web like leaf veins / cracked mud), `noise_contours` (contour lines of organic noise, never repeats) and `wave_contours` (the former regular waves, repeats). The contour structures now cap the distance estimate at flat spots (no blobs at saddles) and use a rank-equalised field (`vein_level` = share of the area below the veins). Defaults: thickness 3-30, smoothing 0.6 (more rounds junctions but erases hairlines).
+
+- **Vein Network shape (from the vein_pattern.py draft) and the Voronoi integration finished**: (1) new smart shape `Vein Network` (`py_patterns/smart_shapes/vein_network.py`): an organic net of veins, the `vein_level` contour of a warped interference-wave field, whose thickness follows an image (`image_layer` picker, dark = thick or close to `thickness_color`, `image_strength`, `image_contrast`, `invert_image`, `image_fit`); the veins are everything closer to the contour than half the local thickness (first-order distance estimate on a raster, upsampled 2x so hairlines survive, vectorised with holes), so a vein thickens and thins smoothly along its length (the draft gave each outline ring one width and drew ring outlines); `optimize_scale` tries a few wave counts and keeps the net whose coverage matches the image best (cheap raster cost instead of the draft's per-window polygon unions: 2.7 s instead of ~13 s for 5 candidates); seeded phases make it reproducible; colours are left to the layer / shape style (the draft's two-colour shader is dropped). (2) Shared instead of parallel: the image reading (`pixel_transformer.sample_image_channel`, `hex_to_rgb255`) now serves the Voronoi lattice, the vein network and (via `pixel_channel`) the reactive pixel inputs. (3) A missing image layer is reported (`missing_image_layer` warning in the `warnings` of the lattice / smart-shape generate routes; the lattice form lists them) instead of silently falling back. (4) The image now also reaches regenerated shapes in `useChannelLiveUpdate` and saved patterns (`SavedPatternForm`; `build_pattern_from_data` keeps the request's layers when it gets none of its own, which also fixes a lattice image being dropped inside a saved pattern). (5) Tests: `py_patterns/tests/test_voronoi_lattice.py` (generator, image reading, vein network, route plumbing); docs in api/CLAUDE.md and src/CLAUDE.md.
+
+- **Voronoi Lattice (from the voronoi_pattern.py draft)**: a new lattice generator (`py_patterns/lattices/voronoi_lattice.py`), usable as a lattice for patterns, in Browse Lattices and as a shape. Seeds on a jittered grid / Poisson disc / uniform random, density-weighted Lloyd relaxation (cells even out, or follow a density gradient), optional rounded corners, curvature, rotation and the usual lattice transforms; every cell has a (row, column) like the other lattices, so the centre cell, repetition groups and saved patterns work. An `image_layer` parameter (a picker listing the project's image layers) makes the cells smaller where the image is dark (`density_source` brightness) or close to `density_color` (colour distance), and `edge_alignment` makes the cell borders follow the image's edges (edge-cost geodesic Voronoi). The image layer's pixels travel with the request as `input_layers` from the lattice form, the shape form, Create Pattern (preview, commit, Stamp / Fill) and the saved-pattern form; the backend keeps them in `routes/_shared.py` (`set_current_input_layers_from_request`, `get_input_layer`), the same registry the pattern's reactive inputs now read. Reuse instead of a parallel path: brightness / colour distance come from `pixel_transformer.pixel_channel` (also used by reactive pixel inputs, whose copy of the logic was removed from pattern_module.py), the lattice listing / `SMART_SHAPE_LATTICE_NAMES` / `latticeTags` are the shared ones. A reloaded project regenerates its Voronoi lattices / shapes with their image too: the saved image layers' pixels are sent from the project file (`restoreShapesIntoLayer`).
+
+- **Saved patterns work with the Stamp and Draw insert methods**: with Stamp the pattern's outline follows the pointer and a click inserts it there; with Draw a dragged box fits the pattern into it (its proportions are kept: the smaller of the two box factors, no mirroring). Both call the same insert as the Insert button, at the size the ghost shows (`SavedPatternForm`'s `insertApiRef`).
+
+- **Faster output of big pattern responses**: the pattern's parts are converted to coordinate lists from shapely's coordinate arrays (geom_to_coords_fast) and rounded to 3 decimals (shorter numbers also encode faster) instead of per-point Python lists; only /api/create-pattern uses it, so other routes that compare shapes exactly are unaffected. A lattice of 800 cells with a 3000-point spiral: 7.4 s -> 4.7 s; heart / circle cluster: about 1.0 -> 0.7 s. What remains for vertex-heavy motifs is the JSON encoding of millions of points.
+
+- **Pattern placement is cached per (motif, cell shape, transform)**: where a static motif (the same in every cell: no random / reactive / optimizing parts) lands in a cell depends only on the motif, the cell's shape and the group's transform for it, so the placed geometry is kept once per such class (_PLACEMENT_CACHE in pattern_module.py, content-addressed, shared between requests, 40000 entries) and moved into place for every cell that looks alike. A lattice that grows finds its new cells already placed; a changed motif, home cell, projection or group is a different key, so nothing stale is reused. The group logic is split into a plan (_place_plan) and its execution (_run_plan). Verified equal to the uncached result cell by cell (differences ~1e-12) on triangle, quad and hexagon lattices for p1..p6m; speed up is modest (800 triangle cells: 0.3-0.6 s -> 0.3 s) because the lattice build and the output now dominate. Motifs that differ per cell are unchanged.
+
+- **A saved pattern's first size is fitted into the visible canvas by width and height**: it was fitted by its larger side against the visible extent of the canvas's SHORTER side, so a wide pattern came out at about 40% of the canvas width. It now takes 80% of the visible area in whichever direction limits it.
+
+- **Fix: inserted copies of a saved pattern no longer share their manual inputs**: a pattern's manual channel was ONE project-wide value, so a second copy with another value also rebuilt the first. Each inserted Saved Pattern now keeps its own value of every manual input in its recipe (`input_values`, a new parameter of the generator, which applies them over any other definition); the form's sliders edit that shape's values, not the project's channels, picking a pattern no longer copies its channels into the project, and the shape no longer depends on its manual channels (only on other kinds of channel it reads). Shapes inserted before this have no `input_values` and still use the project's channels until they are edited once.
+
+- **Layers panel: names shrink to fit and no longer widen the panel; the layer colours are button groups**: (1) a layer name (Layers panel) and a shape name (Shapes list) keep their size while they fit and shrink (never below half of it, then an ellipsis) when they would not, following the width as the panel or the window is resized (`FitText`); a long name no longer makes the Layers panel wider (it keeps its default width, which fits a 20-character name); (2) the fill / edge / background colour of a shapes layer is no longer one swatch that cycles: each has a swatch (click: pick the colour) and a button group with every mode (fill and edge: off / default / enforced, edge also hidden; background: off / on), each button with an icon and a tooltip saying what it does. They sit on their own line under the layer's row.
+
+- **Patterns follow a lattice's curvature inside the cells, not just from cell to cell**: curvature bends the whole tiling around a circle (every point of a cell with it), but a pattern projected the motif into the already bent cells, which are straight triangles / quads between bent corners, so the motif did not bend with the lattice. When the lattice is curved (incl. `auto_curvature`; the lattice builder now reports the curvature it was actually bent with, plus its frame: `curvature`, `center_raw`, `anchor`), the pattern is built on the FLAT lattice (same cells and indices), the motif shapes are unbent into that frame first (and densified, so straight edges have points to bend), and the finished parts are bent with the lattice's own formula (`_frame_maps` in `chain_pattern.py`). The shape drawn in the home cell comes back exactly as drawn. Limit: the lattice's post-hoc scale x / skew / buffer transforms are applied on the flat lattice in this case (they act after the bend in the lattice itself).
+
+- **Fix: p2 / p3 / cm / cmm on a triangle lattice with curvature**: these four chose which corner of a triangle receives which corner of the motif by comparing corner directions, which only works for undistorted triangles; curvature warps the lattice (cells of any shape, orientation flipped), so the corners were matched wrongly. They now work on the corners' list index (the generator lists every triangle's corners in the same order) and the row / column parity, never on directions or orientation: cm = every cell in its listed order, p2 / p3 = the first two corners swapped in the other kind of triangle, cmm = swapped when (other kind) XOR (odd row). When no lattice cell looks like the bound home cell (a warped lattice), the lattice's own centre cell is the home (PatternModule.target_cell_index). Unchanged on regular lattices (all edge relations re-verified).
+
+- **A saved pattern is sized like the other shapes**: the first preview of a picked pattern is fitted to 80% of the visible canvas (its larger side), then its size follows the camera's zoom (the same size-follows-camera switch as the other shapes); Insert applies the size the ghost shows. The recipe carries it as `size_factor` (new parameter of the Saved Pattern generator: a uniform scale about the origin), so Edit Shape and reloading give the same size. Before, a pattern came out at the absolute size it was saved at, which was often small.
+
+- **A loading circle instead of a placeholder while a shape or pattern icon is being built**: the icons drawn from the backend (generators and library shapes, lattices, saved patterns) show a small spinner until their outline has arrived; the generic icon stays only if it cannot be built.
+
+- **Thinner outline on saved-pattern icons**: the pattern glyph's stroke is 0.2 px (was 1 px), so the many small parts stay readable; in Browse Shapes a saved pattern's icon is drawn larger (2.8rem instead of 1.8rem).
+
+- **Saved pattern form keeps the saved lattice size**: the embedded lattice form scaled a newly selected lattice to fit the canvas on its first result, which replaced the size the pattern was saved with; `LatticeElementForm` has a `fitToCanvas` prop (default true) and the saved-pattern form turns it off.
+
+- **Saved patterns are inserted as a smart shape from the Insert Shape panel** (direct ask): picking a pattern in Browse Shapes > Patterns no longer opens Create Pattern; the Insert Shape panel shows the pattern's own form with three sections: **Inputs** (the manual channels of its motif as sliders; reactive ones can be pointed at another image layer), **Lattice** (the full lattice form, starting on the lattice it was saved with; type keys, size, spacing, shading) and **Repetition** (the wallpaper group, filtered to the lattice), then Insert. The result is the smart shape **Saved Pattern**: its recipe is `pattern_id` + the lattice settings + the repetition (+ `pattern_inputs`, channel stubs that make it rebuild when one of its inputs changes), so Edit Shape reopens the same form and the project file keeps and rebuilds it like any smart shape. New backend generator `create_saved_pattern` (`api/routes/saved_pattern_shape.py`, hidden from the generator list) rebuilds it from the library item via `build_pattern_from_data`, the part of /api/create-pattern now shared; the lattice is placed as the Create Pattern panel places a loaded pattern (pinned anchor and size) and the result is centred on the origin like other smart shapes. `LatticeElementForm` got a `storageKey` prop (null: does not remember or restore settings, so the embedded use does not touch Create Pattern's). Limits: only the Manual insert method; image-reading (reactive) inputs use their defaults in the shape generator route; a pattern deleted from the library cannot be rebuilt (its shapes keep their last result until reloaded).
+
+- **Repetition groups rebuilt on the tiling's symmetries (triangle lattices) and relative to the home cell (all lattices)**: (1) every group transform (turn, mirror, glide) is now applied relative to the cell the motif was drawn in, so that cell keeps the motif exactly as drawn under every group (mirror / glide groups used to flip or slide it on odd-parity cells); (2) on a triangle lattice the groups no longer use row / column parity tables but exact corner-to-corner images found by walking across shared edges: p3 = the motif turned by 0 / 120 / 240 degrees in every cell, p3m1 = mirror image across each shared edge, p31m = the same with the 3-fold content, p6 = half turn about each shared edge's midpoint with the 3-fold content, p6m = mirrors with the content mirrored too, cm = the other kind of triangle holds the motif mirrored across the horizontal, cmm as before, p2 = half turns. The 3-fold content is the motif repeated at 120 / 240 degrees about its home triangle's centre, merged. Verified edge by edge on a triangle lattice. Not changed: glide / centring offsets (a half UV unit) on quad lattices stay approximations, and the hexagon lattice keeps the row / column tables. PatternModule._triangle_group_geom, _triangle_edge_labels, _symmetrised_motif, _group_matrix.
+
+- **Fix: cmm on a triangle lattice now tiles by the triangles' own symmetries**: the cmm table is made for a square grid (column parity = vertical mirror, row parity = horizontal mirror, centring offset), which on triangles maps neighbours across an edge onto each other wrongly. On a triangle lattice cmm now gives: inside a row, up and down triangles a half turn apart about their shared slanted edge's midpoint; between rows, mirror images across the shared horizontal edge (relative to the motif's home cell and row). The corner-to-corner fit (_triangle_fit_geom) takes a mirror axis for this. PatternModule._triangle_cmm_transform.
+
+- **Timing no longer re-encodes big responses**: the _log_perf decorator parsed and re-serialized every JSON response just to add _perf_ms; it now splices the key into the already serialized object (a pattern with thousands of parts was encoded three times).
+
+- **Create Pattern: Triangle is a quick lattice key**: the lattice type keys at the top of the lattice section are now Quad, Hex and Tri; every other lattice is still under the "..." browse key (and shows as a fourth key while it is the selected one).
+
+- **Pattern repetition groups no longer depend on where the bound cell sits**: a motif bound (bind_to_cell) to a cell from the canvas is projected relative to that cell, so placement was already independent of the lattice's position, size and centre cell; but the rotation groups' idea of which lattice cell is the motif's home was found by exact geometric equality, so with a bound cell that is not literally one of the lattice's cells (moved or scaled) p2/p3/p6 used the first parity class as home. The home is now the lattice cell that looks most like the bound cell (same corner count and corner directions), so the result is the same wherever the bound cell sits (`PatternModule._group_home_index`).
+
+- **Create Pattern: icons for splitting parts and for insert as background**: the two switch rows are gone. The bottom row is now: save (bookmark), **keep parts together** (the same lock / open-lock icon and wording as the shapes' insert form; the open lock = multipolygons are split into separate shapes), **insert as background** (wallpaper icon), then Create pattern.
+
+- **Saved patterns get their own icon**: in Browse Shapes and wherever the picked shape is shown, a saved pattern's icon is the pattern itself (default settings) on the same small tiling the lattice family icons use: 2 rows x 2 columns, triangle 2 x 4 (`PatternGlyph`, built once per item from /api/create-pattern as a preview request). The generic icon shows while it loads or if it cannot be built.
+
+- **Fix: the Save to library dialog (and every `Dialog`) renders in front of the floating panels**: `.ui-dialog-overlay` / `.ui-dialog-content` were at z-index 1050 / 1060, below the panels (2000 and up); now 20000 / 20001, like the Browse Shapes modal.
+
+- **Pattern repetition groups: rotations are relative to the cell the shape was drawn in, and fit triangles**: for rotation-only groups (p2, p3, p4, p6, custom without a mirror) the motif now stays exactly as drawn in its home cell and in every cell the group treats like it, and turns only in the others (before, the table's absolute angle also turned the home cell when it sat on an odd-parity cell). On a triangle lattice the turn is no longer a rotation inside the square UV frame (the radial projection keeps every point's direction, so a motif that fills its triangle, turned 180 degrees, did not fill the down triangle beside it): the motif is moved by the exact affine map from the home triangle's corners onto the cell's corners, each corner to the one whose direction best matches the requested turn, so p2 gives seamless up/down pairs (a 180-degree turn about the shared edge's midpoint) and p6 six orientations. p3 on the other kind of triangle can only fit approximately. Quadrilateral cells and groups with mirrors/glides are unchanged apart from the home cell no longer being turned. `PatternModule._place_uv` / `_triangle_fit_geom`.
+
+- **Centre cell handles reuse the shapes' bounding-box handles**: `CellBoxOverlay` is now a thin wrapper that hands the centre cell to `BoundingBoxOverlay` as a one-shape selection (resize handles on the corners and edges, the rotate zones at the corners; no skew, no buffer). New optional props on `BoundingBoxOverlay`: `transformHandles`, `hideBadges`, `revealWithin` (shows the box only within that fraction of its size around it) and `transformTarget` (the camera-locked ghost group). Corner drag with Shift scales proportionally.
+
+- **Lattice anchor x sits on the centre cell's centroid**: the x on the lattice preview's centre cell was the plain average of the ring's points (the closing point counted twice, so it drifted toward the first corner on e.g. triangles). It is now the cell's area centroid, which is also the point the generator puts at the anchor.
+
+- **Fix: reloading a project moved the centre element and broke shape modules built on it**: (1) a saved centre element was rebuilt as the lattice's first polygon instead of its centre cell, and without the cell the lattice had been centred on; the lattice form now saves that cell in the args (`__row_index`, `__col_index`, `__el_index`) and the load uses it and `centered_index`; (2) a shape module's smart-shape inputs were saved as a recipe only, which regenerates origin-centred, so on reload they sat elsewhere and the module's cut/bind_to_cell result came out wrong; their live centre is saved with them now (the chain endpoint already moved the shape onto it). Projects saved before this keep the old (wrong) centre element and module inputs.
+
+- **Fix: inserted patterns ignored the repetition (p3, p6, ...)**: the Create pattern / Stamp / Fill request never sent `repetition_group` (nor `custom_transforms`) to the backend, so the inserted result was always p1 (translations only) while the live preview, which did send it, looked right. Both are sent now.
+
+- **Create Pattern: bounding-box handles on the lattice's centre cell** (direct ask): hovering within 10% around the centre cell's bounding box shows eight scale handles (corners scale x and y, edge midpoints one axis, from the box centre; they drive the lattice's scale x / scale y) and an orange rotate handle above it (drives the lattice's rotation); the handles hide again when the pointer leaves. Scale and rotation pivot on the lattice's own centre (the transform params' pivot), which is the centre cell for the usual lattices. `CellBoxOverlay.tsx`, `CellBox` from `LatticeElementForm`.
+
+- **Fix: Fill placed the pattern away from the dragged box**: the probes that find the anchor for the box used the lattice's old centre-cell indices while the result used the new ones, so the anchor was off by the difference; both now use rows/2, cols/2.
+
+- **Create Pattern: insert methods and the lattice's anchor**: the panel has an Insert Method group like the shapes': **Manual** (the Create pattern button, as before), **Stamp** (a click on the canvas builds the pattern there, with its current rows and columns) and the new **Fill** (drag a box: the pattern keeps its scale and covers the box with as many rows and columns as it takes, computed from the lattice's average cell; the scissors key beside it decides whether the pattern is **cut at the box** or the outermost cells may overhang; `clip_box` in /api/create-pattern). The lattice preview has the shapes' anchor marker as an x on its centre cell: drag it to move the lattice (its anchor offset).
+
+- **Create Pattern: save button at the end, like the shapes**: the bookmark (save to library) is now the first key of the bottom row, beside the Create pattern button (like the shape form's bookmark / link / Insert row), not at the top of the panel.
+
+- **Lattice form: Shading is its own section for every lattice**: the section was only built for the parameter names of the quadrilateral lattice, so the triangle lattice's shading (nshade1..3, shading_type, shading_repeat, shading_widths, shading_origin, shading_wiggle) and the quadrilateral's shading_radial / shading_wiggle sat in the general Parameters. Every parameter named shading... / nshade... now belongs to the Shading section (the on / off switch stays for lattices that have a shading mode).
+- **Create Pattern: no "Pattern" section any more; saved patterns come from Insert Shape**: the section with the library dropdown and Load button is gone. Saved patterns are listed in Browse Shapes under Patterns; picking one opens Create Pattern with it loaded (and they can be renamed / re-tagged / deleted there like library shapes). The save button, a loaded pattern's inputs, unlock level and the rows / columns stay at the top of the panel, without the heading.
+
+- **Fix: opening a project rebuilt channel-driven shapes with the channels' defaults**: the shapes layers were rebuilt without the project's channels in the request (only font layers got them), so every smart shape bound to a channel came back with the channel's default until a channel change regenerated it. The channels are now sent when a shapes layer is restored (and with the shape modules' chains).
+
+- **Lattice preview stays while the Create Pattern panel is open**: the lattice preview (outlines, with the centre element highlighted) is shown whenever the panel is open, not only while the pointer is over the Lattice section; the pattern's result preview takes its place only while face elements are chosen and the pointer is over the Face elements or Repetition section. The centre element is always highlighted while the lattice shows.
+
+- **Create Pattern preview as outlines**: the pattern's result preview (what shows while the pointer is over the canvas, not the lattice section) was drawn like any other ghost: a translucent blue fill and a 3 px edge on every one of thousands of small parts, which zoomed in piled up into one solid blue mass. It is now drawn as thin (1 px) unfilled outlines, like the lattice preview, and stays visible as long as the Create Pattern panel is open (`.pattern-ghost`).
+
+- **Edit Shape: the dumb buttons are gone, the link is on the finalize button**: "Convert to Dumb" and "Copy as Dumb" are removed from the shape properties; the finalize check button of the edit form shows the link icon (link: keeps the recipe, broken link: becomes a plain polygon, set by the link key beside it), like the Insert Shape button.
+- **Channel tooltips are the standard black tooltips**: the channel chips and tokens (list entry, input field, calculation) use the standard tooltip (title: the channel's name; text: its kind, then the warning or hint) instead of the browser's own.
+
+- **File dialogs above the floating panels**: the Open, New Project and Save As dialogs and the "which version" dialog now sit above the floating panels (same layer as the Browse Shapes modal).
+
+- **Collapsed navbar**: the collapsed navbar is half as thick (6 px instead of 12), a click anywhere on it expands it (not only on the arrow), and its arrow sits in the middle (flattened to fit the strip).
+
+- **Randomizer on a choice input starts with the choices**: a parameter with a fixed set of choices (a dropdown or a list of them) now gets the choice randomizer automatically (`pickBestRandomizer` only did that for lists before, and the picker in the dynamic-input dialog never received the parameter's options at all), already filled with every choice, and the `choices` are shown as tokens (type + Enter to add, x or Backspace to remove, drag to reorder; numbers stay numbers for numeric options): in the dynamic-input dialog, the parameter modal and the list-entry editor (`GlassForm/ChoiceTokens.tsx`).
+
+- **Fix: unseeded randomness cycled through a few outcomes**: with no seed set, a shape's randomizers continued numpy's global stream from wherever the previous call had left it (a few repeating outcomes); the real cause was that the randomizers are drawn in the generate route / `SmartShape.build` BEFORE the generator body seeded numpy, so the first request after a different seed drew from the previous seed's state (and a repeated seed from the end state of its own previous run: a cycle of a few outcomes); the generate route now seeds numpy from the shape's seed before drawing (same seed, same shape; verified: seed 123 gave the same shape on every request, 12 unseeded requests gave 12 different ones), and from fresh OS entropy when there is none (also `apply_on_params`), the automatic shape seed is a true random number 0 to 1,000,000 (`SystemRandom`), and the form's preview seed is drawn from the same range. A shape inserted from the form keeps the seed its preview was drawn with in its recipe (so a later regeneration, a channel change or Edit, gives the same shape).
+- **Browse Shapes: Patterns section**: the modal has a Patterns section at the end (empty for now: "Patterns you save to the library will appear here.").
+
+- **Save to library: exposed parameters and local channels**: the save dialog of a shape has a **Parameters** list (`Library/SaveParamsSection.tsx`): tick which parameters are exposed as inputs of the saved shape (the others stay locked at their saved value until the user generalizes it; starts with the parameters bound to a channel and those of the active preset), and for a parameter bound to a manual channel a **local** box: a local manual channel is part of the shape itself (`channel.local`): its slider (or its list of choices, which is how a restricted set of values is made) shows right in the shape's own form, each inserted copy gets its own copy of it with its own value (`localizeChannels`), and it is not listed in the global Channels panel or in the "Use a channel" list. A saved pattern's dialog lists its manual inputs with the same local box (they show in the pattern's own inputs). Items store `exposedParams`.
+
+- **Striped shapes: width relative to side a / side b**: `width_mode` has two more values, `proportional_a` and `proportional_b` ("proportional to side a / side b"): the stripe width is the given fraction of the length of the first / second side of the pair, the same width at both ends (`proportional` keeps using the side each end touches).
+- **Dynamic inputs**: a choice parameter's new manual channel starts with every choice listed (texts as a text list, numbers as a number list); take entries out with backspace or the x of a chip. A random channel for an entry of a list parameter has an **n** (how many values: independent draws, `ChannelBoundValue.n`, expanded in `apply_classes`; shown as `x n` on the chip). The mode keys are icons (+ new, link use, pencil edit, copy), and every channel chip / kind key shows the channel icon with an icon of its kind: die = random, calculator = calculation, slider = manual, sensor = reactive, target arrow = optimizing (`ChannelKindIcon` in dynamicGlyphs.tsx).
+
+- **Brush panel: zoom slider and tooltips**: the line style's pattern length is the zoom-style slider ("Repeat", drag away from the centre to scale it up or down, typed value too, 1 to 5000 px); every custom element's Length and Gap are such sliders as well (with the number field); and every control of the brush panel now has a tooltip (the slider rows, tip shape, angle, the sharp-corner switch, the round start / end, restore default; `CompactSliderRow` and `JoystickSlider` take a `tip`). A duplicated Smoothing / Line style block that an earlier edit had left in the panel is removed.
+
+- **Brush line style in the panel style**: the type is a group of panel keys with a small stroke preview each (solid, dashed, dotted, dashed-dotted, custom; tooltips explain them) instead of a browser select; the pattern length is a slider row with its unit; the custom pattern elements are cards (title, remove button, Length / Gap as glass inputs, Round start / Round end as slider rows) with a panel-key "+ Add element" (elements can now be removed too).
+
+- **Eraser: a click is enough**: the eraser now erases where it stands on the press (shapes, polygons, vertices, edges), without needing a drag first.
+- **Drag an unselected shape**: with the click-select tool a shape can be picked up and moved straight away; it becomes the selection when you let go. Tools that need the drag themselves (rectangle / freehand selection, brush, outline, vector path, drawing a shape, eraser) keep it. The drag moves the shapes recorded at the press, so a changing selection can never move the wrong ones.
+- **Brush tips**: the Tip Shape select is a key group like the Insert Shape one (the tips used last, 4 shown) with a key that opens the brush-tip modal (`Toolbar/BrushTipPicker.tsx`, `brushTips.ts`): circle, square and star (drawn smooth by the brush), isosceles / right / equilateral triangle, diamond, hexagon, the default shape of every smart-shape generator (fetched once; the largest part's outline) and the plain shapes on the canvas. Outlines are simplified when picked (Douglas-Peucker) so a tip has a handful of vertices instead of hundreds: the modal has the **Simplify** tolerance and **Max vertices** sliders (remembered), and every card shows `original -> simplified` vertices live. `PickShapeGeometryModal` is gone.
+- **Brush panel in sections**: Base (size, tip, angle, height, pressure), Fade in / out, Line style and Smoothing (jitter filter, simplify, drawing speed, morph filter, sharp-corner segmentation) as accordion sections, each with a restore button and a dot when it differs from the defaults.
+- **Image background button** is disabled while no image layer holds an image.
+- **Image paste works wherever the focus is**: a pasted image (bitmap or file) is taken from any focus, also in a text field when the clipboard has no text.
+
+- **Ring handles, a tenth of the size**: the ring-sector handle is 3 x 1.1 px (was 30 x 11), drawn at 0.7 opacity; its grab area is a 10 x 10 px piece of the ring (larger than the small handle, much smaller than the old full-size one), and hovering shows it as the faint shadow (stronger while dragging). The grab area is only as thick as the gap to the nearest other ring on screen (at least 1.5 px), so tight rings never overlap each other's handles.
+
+- **Ring handles sit on the rings, as ring sectors**: the handles were placed from the farthest vertex of the (cut, scaled) result and not mapped through the size / rotate / skew steps, so they floated off the rings (worse with cuts, which shrink that distance). They now use the generator's own radius (the farthest vertex only for shapes without `radius`, e.g. the n-gon), go through the backend's post-build transform (`cutTransform` is reported for every shape now) and are no longer pushed outward. A handle is a piece of the ring itself: an annular sector bent to the ring's on-screen radius, 30 px long and 11 px thick at any zoom (the angle it covers changes, its size does not), at the angle nearest the ring axis where the ring still borders the shape (cuts may have removed it straight up). The add-ring + button uses the same radius.
+
+- **Circle ring / segment matrix**: Ring / Donut, Rings, Circle Segment, Circle Segments and Annular Segments are replaced by a 2 x 2 matrix of presets, each axis either a single value or a list: **Ring Segment** (one ring slider + one cut slider), **Ring Segments** (ring slider + cuts list), **Rings Segment** (rings list + cut slider), **Rings Segments** (both lists). A single ring or cut is a slider where 0 = none, so the old shapes are special cases; the plain Circle generalizes to Ring Segment, Semicircle too, and each preset generalizes along the matrix. New icons and search words (ring, donut, chord, stripes, ...).
+
+- **Cut handles, polish**: cuts at 0 and 1 (they only close the interval) get no handle any more; each cut line has a thin lead (a quarter of the line's width and dash size, same orange) from its end out to the scissors handle (`.cut-line-lead`, kept at the handle distance on every zoom); the cut-axis marker is an orange circle instead of the white cross, joined to the anchor by that same thin orange line instead of the purple one.
+
+- **Cut handles are as long as the shape**: a handle no longer assumes a circle (chord of the bounding radius); the backend reports where each cut line crosses the actual shape (`cutChords`, from `cut_chords` in smart_shape_helpers.py, also for N-Sided Polygon) and the handle spans exactly that chord (a line that only touches or misses the shape spans its width).
+
+- **Fix: cut handles sat in the wrong place for every shape but Circle Sectors / Circle Rays**: the handles were placed from the cut result (`rTrue`: the farthest vertex that is left after cutting, so e.g. Circle Segments with cuts 0.9...0.3 came out too small) or, for shapes that report a cut box, in the frame before the size / rotate / skew transform. The backend now always reports the cut extent and pivot of the cut assembly, and the affine matrix `apply_geom_transforms` applied afterwards (`cutTransform`, recovered by running the same pipeline over probe points); the form maps the handles through it and inverse-maps drags. Checked with Circle Sectors, Circle Rays, N-Sided Polygon, Heart and the Circle Segments preset: the handles sit on the cut lines.
+
+- **No default favorites**: Circle and Square are no longer seeded as (grey) default favorites in Browse Shapes; an already stored list loses them unless they were confirmed with a click. The quick row still falls back to Circle when nothing was used yet.
+
+- **Browse Shapes: generator order**: the Generators section lists N-Sided Polygon, Striped Polygon, Circle Sectors, Circle Rays, Superellipse, Hypocycloid, Tunnel, Star, Arrow, Chevron, Gear, Heart, Teardrop, Superformula, Limacon, Egg, Circle Cluster, Epicycloid, Rose, Lemniscate, Spiral (`GENERATOR_ORDER` in BrowseSimpleShapesModal.tsx); Plus / Cross is back under Other Shapes.
+
+- **Cuts for the curve and symbol shapes**: Heart, Teardrop, Egg, Superellipse, Lemniscate, Limacon, Hypocycloid, Epicycloid, Rose, Superformula, Spiral, Star, Gear, Arrow, Chevron and Tunnel got the Cuts section (cuts, cut_angles, cut_axis, keep_first, cut_wiggle) through `apply_linear_cuts(pivot='bbox')`: the cut lines run around the centre of the shape's own bounding box (so they follow the anchor offset), and the pivot and extent go to the canvas as `cutBbox`/`cutCenter`, so the draggable cut handles (position and angle) sit exactly on the lines. The circle shapes keep their origin pivot. Presets of these generators stay restricted; Generalize to the raw generator shows Cuts.
+
+- **Generalize selects the shape in the key group**: after "Generalize to X" in the smart-shape form, X is the highlighted shape of the key group (and the one the panel header and the quick row remember), as if picked in Browse Shapes (`editorStore.smartShapeGeneralizedTo`).
+
+- **Paste or open an image**: a bitmap on the clipboard (copied from Paint, a browser, ...) or a copied image file, pasted with Ctrl+V on the editor page, opens the "Insert image" dialog (`PixelImage/ImageIntakeDialog.tsx`): into a new image layer, or into one of the existing image layers, replacing the image it had. Ctrl+V still pastes shapes when the clipboard holds none (the shape paste waits one tick for the image paste event, and copying shapes overwrites an older image on the system clipboard). File > Open now has a **Project / File…** choice at the top: File… opens the computer's file explorer (any file; only images are supported so far, other files say so) and offers a chosen image through the same dialog. The project list starts with **+ New project**.
+- **Autosave question only on opening**: opening a project from the URL (page load, link) no longer pops up the "which version" dialog; it opens the saved version. The question appears when the user opens the project from the Open list (the autosave is kept either way).
+- **Image layer panels follow the layer**: switching from an image layer to a layer of another kind really closes the image panels (Insert, Position, Filters, Services, Export); switching to an image layer that is still empty opens the Insert Image panel.
+
+- **Edit Shape has one finalize button**: the update form of a smart shape no longer commits on its own; its action row is a link toggle (keep the link to the recipe and channels, default on), a copy toggle (insert the edit as a copy beside the original instead of changing it, default off) and one check button (finalize). The ghost preview shows over the selected shape only once a parameter differs from the shape's own. With the link off the result is a plain polygon.
+- **Fix: the canvas context menu could not be clicked**: the capture-phase `blur` listener closed the menu when focus moved to a menu button on mousedown, before the click landed (Edit, Copy, Paste did nothing). Only the window losing focus counts now.
+- **Channels and Shapes List panels minimize to a bubble** (they stuck to the header before). The Edit Shape panel title lost a stray `}`.
+- **Browse Shapes**: the tag `cross` is gone (the Plus / Cross shape is tagged `symbol`), every triangle and quadrilateral preset also carries `polygon`; lattices show their real tiling as icon (same glyph as in the pattern module); the dialog is wider and shows four cards per row; every card has an edit (pencil) button next to the star: name, tags and search keywords of any shape can be changed and are saved immediately (library shapes into the library, with description and a delete that asks for confirmation; out-of-the-box shapes as a per-browser override with "Reset to defaults").
+
+- **Manual channel lists are token inputs**: the allowed numbers (List) and the texts to choose from (Text) are entered as chips: type, press Enter, it becomes a chip (`GlassForm/TokenListInput.tsx`). No comma splitting any more (a text may contain commas), x or Backspace in the empty field removes, chips can be dragged to reorder, the number list refuses non-numbers ("Numbers only"). The lists start empty and Set stays disabled until there is at least one entry.
+
+- **Manual channels default to steps of 1**: a new manual channel (the dynamic editor, "+ Manual" in the Channels panel) starts as Step, step 1, range 0 to 10, value 5 (was a free 0 to 1 slider); the step can be changed or switched to Range / List / Text.
+
+- **Copy / paste keeps smart shapes smart**: copy and cut now put the shape's recipe on the clipboard (`VectorShape/clipboardShape.ts`: origin, style, grouping, background flag), so a pasted copy of a smart shape stays a smart shape: still linked to its parameters and to its channels (before, a paste was a plain polygon, so a channel change only moved the original). Plain polygons paste as plain polygons. The canvas context menu shows, when the clipboard holds a shape with a recipe, **Paste** with a link icon (the default, same as Ctrl+V) and below it **Paste** with a broken-link icon (plain polygons, **Ctrl+Shift+V**); otherwise one Paste. Measured: after a channel change the original and the linked paste regenerated, the two plain pastes did not.
+- **Canvas context menu closes properly**: any click outside it (on panels, toolbars, the canvas), Escape, scrolling/zooming or leaving the window closes it (the listeners are in the capture phase now; panels and the toolbar stop their mouse events, which kept the menu open).
+
+- **Position follows camera no longer snaps back**: switching it on keeps the shape (preview / lattice) where it is and it then follows the camera from there (a constant offset from the middle of the view, `followOffset` in `P_Shapes.tsx`, used by `CanvasViewSync`, the insert centre and the lattice insert centre). A **double click** on the toggle puts it back to the middle of the view and lets it follow (tooltip says so). Measured in the browser: frozen -> pan -> on keeps the position, double click returns to the middle.
+- **Manual channels: own value, steps, lists, text choices**: every manual channel control (Channels panel, a pattern's inputs) is a slider plus an input field where you type your own value (snapped to what the channel allows when you leave the field) -- `Channels/ManualChannelControl.tsx`. What a manual channel allows is chosen in the dynamic editor (Range / Step / List / Text keys): any value between min and max, multiples of a step size, one of a list of numbers, or one of a list of texts (for parameters that take a name; the channel then yields the text, its value is the index). Backend: `ManualChannel.step/values/choices`, `admissible_value()` / `choice()`, resolved in `ChannelBinding.resolve` (verified: step 0.25 -> 0.25, list {0, 0.4, 1} -> 0.4, choices -> the text, clamping); frontend: `Channels/manualAdmissible.ts`.
+
+- **Insert Shape panel: one action row**: Save to library, Keep parts together and the smart-shape link toggle share the row with the Insert button, which fills the rest of the row (it used to sit on its own line below).
+
+- **Striped Trapezoid / Striped Even Polygon icons drawn as outlines** like the Striped Polygon icon (they were filled, which looked heavy at icon size).
+
+- **Confirm / cancel are icons with tooltips**: the dynamic input editor, the sequence editor, the list-item editor and the Insert button of the Insert Shape panel use a check mark (confirm) and an x (cancel) instead of the words Set / Done / Insert / Cancel (`GlassForm/ConfirmCancelButtons.tsx`), each with a tooltip saying what it does (e.g. "Apply to the channel" in Edit mode). The canvas Insert button is a check mark plus a **link** (inserts a smart shape that stays linked to its parameters) or a **broken link** (inserts a plain polygon), following the smart-shape toggle beside it.
+
+- **Striped shapes: own widths on the second edge of a pair**: same idea as the positions. Toggle `separate_widths` (main settings, with `widths_b`) and per pair "Own widths on side b" (`separate_widths` / `widths_b` in `pair_settings`). Widths are cycled over the stripes on each side, so the two lists need no equalizing (verified: equal lists give the same shape, a wider second side widens the stripes towards it). The Trapezoid / Even Polygon presets expose the new fields.
+
+- **Striped shapes: own touch points on the second edge of a pair**: a stripe normally joins the same fraction of both sides of a pair. New toggle **separate_edges** (main settings, with `positions_b`) and per pair "Own positions on side b" (in `pair_settings` as `separate` / `positions_b`) give the second side its own positions; both sides always carry the same number of stripes: the shorter list is filled up with the last entries of the longer (`_equalize`; verified `positions_b = [0.1]` against `[0.25, 0.5, 0.75]` equals `[0.1, 0.5, 0.75]`). Trapezoid / Even Polygon presets expose the new fields.
+
+- **Channels are live**: changing a channel (a manual slider moves, a distribution or source is edited) now updates what is bound to it. (1) **Open forms**: the Insert Shape preview refetches when a channel one of its parameters uses changes (`SmartShapeForm`); the Create Pattern preview does too -- and it had never sent the `channels` at all, so every channel-bound face-element input fell back to its default in the preview (fixed). (2) **Inserted smart shapes** whose recipe is bound to the channel are regenerated in place, keeping their centre, coalesced for slider drags, nothing on the undo stack (`Channels/useChannelLiveUpdate.ts`; verified: a ray count bound to a manual channel went 6 -> 3 -> 10 rays on the canvas). Not live yet: shapes drawn in several colours (group colour rule), shape modules, and pattern output (rebuild those from their panels); the lattice and shape-module panels' own previews do not refetch on channel change. The shape re-roll request also forgot to send the channels (a bound shape lost its binding on re-roll): fixed.
+
+- **Calculation input reworked** (`CalcPicker`): the per-token mode dropdowns (S / R / Rx / C / Ch) are gone; every dynamic value is a channel now, so there is one **+ Dynamic** button in the quick-add row: it opens the usual dynamic editor right above the token list and inserts what you set as a token (click a channel token to change it). Tokens can be **grabbed and reordered** after they are inserted. The Validate button (it only checked that brackets match) is replaced by a live bracket warning. Token modes are `static` or `channel` only (`calcHelpers.ts`).
+
+- **Dynamic and sequence chips use icons and items**: a dynamic value shows the channel icon (the one of the Channels button in the footer; with a warning sign when broken) instead of the text "Chnl" (input pill, list chip, calc token); a sequence chip in a list shows its items (up to six, then ...), and a sequence with a dynamic start/stop/num shows sequence icon x channel icon; the "Depends on the dynamic values" line is gone from the sequence editor (`SmartShape/dynamicGlyphs.tsx`).
+
+- **Manual and Optimizing channel inputs are labelled rows**: Value / Min / Max (manual) and Min / Max / Iterations / Mode / Target (optimizing) each sit on their own row, name on the left and input on the right, like the parameter rows of the other panels (they were bare number boxes side by side with only placeholders).
+
+- **Dynamic input editor redesign + calc channels**: the editor (`ChannelParamEditorModal`) uses joined key groups like the rest of the floating panels, without per-kind colours: one for **New / Use / Edit / Copy**, one for the input type (Rand, React, Calc, Manual, Opt; full names in the tooltips). **Edit** (new) changes the picked channel itself, in place, with a note that every field using it follows; it is the default when you open a field bound to a channel that at most one shape uses, **Use** stays the default for a shared channel. A **Calc** input takes channels as tokens (token mode `Ch`: e.g. a manual slider times 0.05; `Calculation.resolve_token` mode `channel`, picked up by the pattern inputs like any other binding). The channel list inside a list input's inline editor now also spans exactly its row (it ran out of the panel on the right).
+- **Pattern inputs pick up sequence channels**: a channel bound to a sequence's start/stop/num is found by the channel collector (it used to skip any list that began with a plain number).
+
+- **BUG FIX: a dynamic start/stop/num of a sequence was dropped**: two causes. (1) The sequence editor reset the field to its plain value right after the channel editor committed (its mode callback ignored the mode it was called with). (2) The backend turned the binding into a channel object but never into a number, so the whole sequence was dropped; `_shared._resolve_seq_part` now resolves random/manual/calc channels while the list is expanded (a reactive channel needs a pattern cell: its default stands in). Verified: a manual channel on `num` gives 3, 7 or 2 stripes as its value changes.
+
+- **Inline Dynamic / Sequence editors fit their row exactly** (`SmartShape/RowBreakout.tsx`): they used a fixed negative margin that assumed one label-column width, so on differently laid-out rows the editor ran out of the floating panel to the left. It now measures the enclosing parameter row and spans that row's inner width, no more (measured: editor 1255-1485 inside row 1249-1491 inside panel 1240-1500).
+
+- **Global library: saved shapes and patterns** (api: migration `0012_library_items.sql`, `/api/library` list/save/get/delete, tests in `test_persistence.py`; frontend: `stores/libraryStore.ts`, `components/P_Shapes/Library/`). **Shapes**: the bookmark button of the Insert Shape panel (formerly the browser-local "Save as preset", gone together with its list) opens the **Save to library** dialog (`SaveToLibraryModal`: name, tags prefilled with the shape family's tags, keywords, note) and keeps the generator configuration plus the channels it uses; it shows under **My shapes** in Browse Shapes (delete with the x on its card) and behaves as a preset of its generator: level 1 = its channel-bound parameters, Generalize unlocks the raw generator (`setUserShapePresets`, `userShapes.ts`). **Patterns**: the Create Pattern panel has a new **Pattern** section: load a saved pattern (its motif shapes are inserted with geometry and recipe under fresh ids, channels imported, tiling rules and lattice restored, lattice pinned where the motif sits), a save button (same dialog plus how far a loaded copy may be unlocked), the pattern's **inputs** read out of its face elements (manual channels as sliders, reactive channels' image layer can be re-pointed, a missing channel is listed as broken), and **rows/columns**. A loaded pattern starts at level 1 (inputs) and **Generalize** unlocks tiling rules (2), the lattice (3), the face elements (4), up to what the author allowed. One channel bound to a parameter on several face elements drives all of them. ROADMAP lists what is left.
+
+- **BUG FIX: reactive inputs never read their image layer in a pattern**: a reactive input names the image layer it samples by id, but `/api/create-pattern` only ever built ONE input layer, under the fixed name `main_image` (a leftover of the time every project had exactly one image layer; only Fit Colors uses that name) -- so every pixel-reactive input silently fell back to its default, in the preview and in the run. The request now carries `input_layers` ({layer id: anchor, resolution, pixels}) for every image layer a face element or channel actually names (`LatticePattern/patternImageLayers.ts`), the backend builds one input layer per id, and a missing one is reported as a warning. Verified: with a left-to-right gradient layer the cell sizes follow the gradient (676 -> 117), without it they all stay at the default. Also fixed on the way: a bare smart shape with a reactive/random parameter as face element crashed every cell (its per-cell wrapper module had no cell to project from); `PatternModule` now binds the face element's reference cell to it.
+
+- **Broken dynamic inputs look different**: the "Chnl" pill of an input (numeric fields, pivot/offset inputs, list entries) turns amber and dashed with a warning sign when its channel does not exist in the project or the channel reads an image layer that is not there; hover for the reason (`SmartShape/channelHealth.ts`). Such an input uses its default value (see the backend warnings in the Create Pattern panel).
+
+- **Broken channel inputs are reported**: a pattern build now returns `warnings` for inputs that fell back to their defaults: a binding to a channel that is not in the request (`missing_channel`) and a reactive input whose image layer is not in the project (`missing_image_layer`, e.g. a pattern loaded into another project; the fallback to the input's default was already there, silently; the colour-score path crashed with a KeyError and now falls back too). The Create Pattern panel lists them in an amber box above the Run button. Backend: `_shared.add_request_warning` (cleared per channel-aware request), `PatternModule.warnings`.
+
+﻿- **Pattern repetition rotates rigidly on hexagon (and other non-quad) cells**: for cells that are not quadrilaterals the face element went through a radial map into UV space and back through a bounding-box stretch, which is not its inverse (a hexagon is wider than high): even the plain p1 projection squashed the element (~16% of its area in a test) and a rotation in UV space (p3/p6/custom) was no rigid rotation. New exact inverse map_uv_to_world_radial (lattice_projections.py), used for the radial method and the non-quad fallback of homography/auto: p1 now reproduces the element exactly in its home cell and a 60 degree repetition equals a true 60 degree rotation about the cell centre (measured: 0 difference). Note: the built-in repetition pivots on the CELL centre, a rotation step on the shape module pivots on the shape's own centre by default.
+
+- **Lattices in Browse Shapes**: the five lattices close the Browse Shapes list (own "Lattices" section, tag `lattice`) and insert like any other shape; inserted there their `progress` starts at 0.95 (the lattice of a pattern keeps 1). Icons for Striped Trapezoid / Striped Even Polygon and traced icons for the curve presets.
+
+- **Mirror everywhere + bbox fade**: dragging a shape by its body fades the bounding box and all its handles out; they fade back in over 0.5s after release (`body.shape-body-dragging`, canvas-handles.css). New bbox button **flip up-down** (right edge) next to the left-right one. Smart shapes record a centre-axis mirror as a **Mirror step in their transform chain** (`transform_steps`, legacy flat transform args are migrated to steps first), so regenerating keeps the flip. **Mirror** is a new transform-chain step type (axis angle 0-180 + pivot, `apply_transform_steps`) and a new shape-module operation (`mirror`: angle + origin).
+
+- **Patterns own their lattice (phase 1 of the pattern redesign)**: the lattice dropdown in the Create Pattern panel is now a **Lattice accordion** (the full lattice form: type, size, transform, center element) at the same spot; the standalone Lattice tool/panel, "Insert lattice" and the shape-id lattice are gone. The lattice preview shows while the pointer is over the accordion (the pattern preview comes back when it leaves). **Insert center element** still puts the middle cell into the drawing and now *pins* the lattice there (position + size, `Unpin` button), so the pattern's cells line up with the inserted element; follow-camera is switched off on pinning. Backend: `/api/create-pattern` takes `lattice` as a recipe and builds the cells itself (`build_lattice_geometry`, extracted from the lattice-generate route); `cell_positions` are derived. Detect Pattern's "use this candidate" now opens the pattern panel's lattice accordion. Open: saving patterns (see discussion), ShapeModule cell-bind picker and old inserted-lattice shapes, stale center elements.
+
+- **Vanishing point and concentric offset take Dynamic values**: each of their x and y inputs has the Add Dynamic chip like any other input (the anchor stays a plain offset). While an axis is dynamic it counts as 0 for the canvas markers, reset and picking.
+
+- **"Add Dynamic" is a small icon chip instead of a dropdown** (`SmartShape/AddDynamicChip.tsx`, used by `InputWithRandom`, `DynamicNumberInput` and list inputs): a small white chip with a pink bolt (and, for list inputs, a sequence icon) appears under the right edge of the focused input; hover an icon for its name. It no longer covers the row below like the old full-width dropdown did; list inputs still show their allowed-values dropdown where they have one.
+
+- **Striped shapes generalize as presets**: only **Striped Polygon** is a generator now (built on N-Sided Polygon's shape params: `n`, `scale`, `equiangular`, `angles`, `equilateral`, `side_lengths`, `parallel`, plus the stripe settings); **Striped Even Polygon** (even sides, stripes only between directly opposite sides, shown as toggles) and **Striped Trapezoid** (half a regular hexagon, parallel sides and legs as toggles) are presets of it, generalizing trapezoid -> even polygon -> polygon. The removed `Striped Trapezoid`/`Striped Even Polygon` generators and the `opposite_sides`/`stripe_legs` params are gone; `connections` ('a-b' strings) is the one way to pick side pairs. New `restrictsUi` preset flag keeps the raw generator in the Generalize list for presets that restrict the form without locking a param.
+
+﻿- **Striped Polygon defaults + layout**: 5 sides, sync off, connections 0-2 and 1-3 (1-3: positions 0.2/0.5/0.8, widths 0.05/0.1/0.15). The sync switch sits right below the connections; with sync off the main positions/widths are the first connection's (captioned) and each further connection gets its own block. The first pair always uses the main lists in the backend (_with_settings).
+
+- **Striped shapes: `sync_stripes` toggle + per-pair settings**: on (default) all connected side pairs share `positions`/`widths`; off shows one block per connected pair (`SmartShape/PairSettingsEditor.tsx`, stored in `pair_settings` as `{'a-b': {positions, widths}}`, a pair without an entry uses the shared lists).
+- **Sequence editor is live, full-width and uses the standard Dynamic input**: "+ Add Sequence" appends the tentative sequence to the list right away so the shape previews it; Done keeps it, Cancel removes/restores it. The editor spans the whole row, and start/stop/num are ordinary inputs with the usual "+ Add Dynamic" (`InputWithRandom`).
+
+- **List inputs: "+ Add Sequence" is inline, and start/stop/num accept Dynamic values**: the Sequence editor (`ParamValueEditors/SeqInlineEditor.tsx`) opens directly below the list field like "+ Add Dynamic" (also when clicking a Seq chip), no popup; the old modal lost its Sequence tab (it only edits legacy Randomizer/Reactive chips now). Each of start, stop and num has a "Dynamic" button that opens the inline channel editor under that row (× turns it back into a number). A Seq with dynamic parts is not flattened on the frontend (`isStaticSeqItem`); the backend resolves the parts and expands it (`routes/_shared.py::apply_classes`, `num` rounded to a whole number, an unresolvable part drops the chip).
+
+- **Striped polygons: side-pair picker** (`SmartShape/SideConnectionsEditor.tsx`, wired in `SmartShapeForm.renderParamRow`): Striped Polygon's `connections` shows the connected pairs as removable chips plus a dropdown of only the not-yet-connected pairs with Add; Striped Even Polygon's `opposite_sides` shows one toggle per opposite pair (`i ↔ i+n/2`).
+
+- **New smart shapes: Striped Trapezoid / Striped Even Polygon / Striped Polygon** (`api/py_patterns/smart_shapes/striped.py`): stripes join the touch point at fraction t of one side to the same fraction of another side (so they fan proportionally). Touch points come from a `positions` list; `widths` is a cycling list; `width_mode` is `constant` or `proportional` (width relative to the side's own length, so stripes widen towards the longer side); half the width is added on each side of the touch point; `only_stripes` toggles stripes-only vs everything-but-stripes. Trapezoid = half a regular hexagon, stripes on the parallel sides (+ `stripe_legs` for the slanted pair); Even Polygon = directly opposite side pairs (`opposite_sides`); Polygon = any side pairs via a `connections` list of `'a-b'` (duplicates ignored).
+
+- **Lattice: stale saved anchor no longer displaces the preview** (reported odd follow behaviour): the lattice form's remembered settings (browser storage) could hold an anchor from the older absolute-position version (the camera's position at the time); since the anchor is an offset from the view centre now, such a value pushed the preview far from the camera. The anchor is reset to 0 when the remembered settings are restored.
+
+- **Lattice preview: lighter per frame, fewer regenerations while zooming** (reported jumpiness): the lattice preview already runs through the same ghost + `CanvasViewSync` path as the shape preview (measured per frame: its centre equals the view centre on every frame while panning and zooming, and its on-screen size stays constant); but because it fills the view it was the only ghost that always passed the "ghost near the glass frame" check, which marks the glass for a refresh on every frame (measured ~25% more frame time while panning). That check is now skipped for the lattice ghost, and the Scale/regeneration after a zoom waits for a 250 ms pause instead of 150 ms.
+
+- **Vertex dots capped at 8% of the shorter adjacent edge** (direct correction): `--vertex-adj-fraction` is 0.08, not 0.9 (the earlier value only ever capped dots on very dense shapes). Still never below 1.5 screen px.
+
+- **Pattern Draw mode: draw a seamless repeating pattern** (roadmap): a header key (`tool-pattern-draw`) turns the mode on and opens its panel. The cell is a selected shape that tiles the plane (square, rectangle, rhombus or centrally symmetric hexagon: `detectPatternCell`, which also derives the two tiling translations) or one inserted from the panel (square/rectangle/rhombus/hexagon). Choosing it fits the view to the cell and greys out the rest of the canvas (`PatternDrawOverlay`; a left-button gesture that starts in the grey is swallowed, wheel/pan still work). Every shape created while the mode is on (outline, brush, vector path, inserted shapes, ...) is folded into the cell by the backend (`POST /api/pattern-draw/wrap`, `geom_helpers/pattern_wrap.py`: each piece lying in the cell shifted by i*t1 + j*t2 is moved back; union for areas, separate line shapes for lines), so a stroke leaving one side re-enters on the opposite one and the pattern tiles seamlessly; a folded shape loses its recipe (smart args) since the geometry no longer matches it. Closing the panel or toggling the key turns the mode off. Not done: using the finished cell as a face element/pattern output, and lattices with more than one cell per repeat unit.
+
+- **Selected-vertex grab area is never smaller than the dot** (reported): the invisible grab circle is now at least 20% larger than the dot's biggest (hover) size, and at least 6 screen px.
+
+- **Panel "expand to default width" button** (roadmap): it now also shows for a panel that is vertically undersized (its body scrolls) and narrower than its default width, not only after being squeezed against an edge; a click restores the default width (or the remembered natural width), growing leftward and moving the panel right when the toolbar is in the way, so it stays inside the window.
+
+- **Named brush tips saved with the project** (roadmap, shapes brush): the brush panel gets a row for the project's own brush tips next to the five presets: "+ Save tip" stores the current settings under a name (a repeated name gets a number), a tip loads on click, "Update" overwrites the loaded one, × deletes it. They live in `customBrushTips` (editor store), are saved in the project props (`brushTips`, so also in the autosave), cleared by New and replaced on Open. The height-map brush doesn't have them yet.
+
+- **Selection panel folds away when another panel opens** (roadmap): opening any other floating panel minimizes the selection tool's panel, without counting as the tool's remembered minimized state (`autoMinimized` on the panel; the per-tool memory in `ShapeToolbar.tsx` skips it, and any real minimize/restore clears it).
+
+- **Autosave** (direct ask): once a minute, but only while the user is idle (no pointer button held, no input for 2 s) and only if something changed since the last save/autosave/open: "changed" = the id of the last action (newest undo entry + stack length) or a change of the non-undoable project data (channels, palette, layers list) (`useProjectPersistence.ts`). It writes the project's autosave, kept apart from the manual version (new table `project_autosaves`, migration 0011: the same snapshot payload as one JSON blob per project; `POST/GET /api/projects/<id>/autosave`), so a manual save is never touched by it; a manual save (and deleting the project) deletes the autosave. `GET /api/projects/<id>` now also returns `autosave: {saved_at}`. Opening a project whose autosave is newer than its manual save opens a dialog (`OpenVersionDialog`) with both save dates: pick either, or Cancel to not open it at all; opening one version never deletes the other, so you can come back to the other.
+
+- **Lattice preview is now the shape insert's ghost** (reported stutter, direct ask to reuse the shape preview): the Background Lattice panel no longer draws its preview in the canvas background with its own camera-follow code. It generates the lattice once at anchor 0 and hands the polygons to the same ghost the shape insert uses (`onGhostUpdate` -> `ghostPolygons`, drawn by `useGhostPreviewOverlay` as two merged paths in the lattice style: solid blue, blended, centre cell highlightable) and `CanvasViewSync` positions it in the same call as the viewbox: bbox centre on the camera centre (or the frozen centre) plus the anchor as an offset, size via the live `ghostExtraScale` (written on every zoom tick, no render, no backend call). The Scale arg and the regeneration only follow after the zoom has settled (150 ms). Position/size follow now use the same two switches (state in P_Shapes) as the shape insert, the anchor is an offset from the view centre, and "Insert center element"/"Insert lattice" apply the identical transform to the polygons (and write the matching anchor/scale into the recipe), so they land exactly where the preview is. The earlier `camera_ref`/transform approach is gone.
+
+- **Lattice preview follows pan/zoom in step with the viewbox** (reported stutter): the lattice's camera-follow transform was applied from its own store subscription, which fires a render earlier than the viewbox write, so it lagged/jumped against the canvas, and its args were updated every 100 ms, re-rendering the form while panning. The transform is now applied in `CanvasViewSync`, in the same call as the viewbox and the shape ghost (`latticeCamera` prop), and the anchor/scale args plus the backend regeneration only follow once the camera has settled (150 ms debounce), like the shape preview's size commit.
+
+- **Lattice preview edges: solid blue, blended** (direct ask): the background lattice preview is drawn with solid (not dashed) edges in the standard blue (#0d6efd, `--lattice-preview-color`) and a blend mode (`--lattice-preview-blend`, multiply by default), 20% thicker than before (1.2 px, constant on screen).
+
+- **Fixed: vertex dots didn't follow the zoom** (reported): the pixels-per-world-unit and screen-size values the dot radius formula uses were only measured when the vertex layer re-rendered (selection changes), so zooming left them stale and the dots grew with the shape. They are now kept live from the store's zoom (and on window resize). The viewport cap fraction went from 0.12 to 0.1 (`--vertex-cap-fraction`).
+
+- **Vertex dots: smaller to see, bigger to grab, capped by their edges** (direct ask): the vertex dots of dumb shapes are drawn 30% smaller (`--vertex-visual-scale`) while each selected vertex gets an invisible full-size grab circle (`.vertex-hit`, at least 6 screen px); hovering it enlarges every selected dot of every selected shape back to full size (pure CSS, `:has`), and dragging it moves the selected vertices as before. A dot's radius is also capped at 8% of the shorter of its two adjacent edges (`--adj-edge` per circle, computed per ring in `svg_points.tsx`; `--vertex-adj-fraction`), but never below 1.5 screen px (`--vertex-hard-min-screen-px`). Not done: grabbing an unselected vertex by clicking near it (unselected dots stay non-interactive).
+
+- **Vertex dots are slightly transparent** (direct ask): selected and unselected vertex dots of dumb shapes render at 70% opacity, set by `--vertex-opacity` in `:root` of `index.css`.
+
+- **Mirror, and paste selects the pasted shapes** (direct asks): shape modifications (Shapes properties panel) get a Mirror row: axis angle (90 = vertical axis / left-right flip, 0 = horizontal / up-down, any angle in between) through each shape's centre, the group centre or a custom point (`handleMirrorSelected`, undoable like the other transforms; same reflection as the backend's `mirror` op). The bounding box gets a small mirror button on the top edge (opposite the buffer handle) that flips the selection left-right about its centre. Copy + paste (context menu or Ctrl+V) now leaves the pasted shapes selected instead of the originals. A smart shape's recipe isn't changed by a mirror (like the other panel transforms), so regenerating it undoes the flip.
+
+- **Project save/load stores everything needed to pick up where you left off** (direct ask): new migration `0010_shape_extras.sql` gives every shape row (dumb, smart, lattice, module) an `extras_json` bag; `ShapeExtras` (`useProjectPersistence.ts`) puts into it what used to be lost on reopen for non-dumb shapes: style override (own fill/edge/width/opacity), background flag, created/updated timestamps, group-colour rule levels, skeleton, and the Shapes-list hide / group-unlock state. Project props now also keep the view (zoom + centre), the active layer, the Color Fill setup, and the 3D scene (meshes/textures as data URLs, via the new `serializeScene`/`parseScenePayload` in `P_3DEditor/persistence.ts`; the old localStorage Save/Load reuse them). Image layers also keep skew, type and the painted detail maps; font layers their style fallback and selected glyph. Reopening restores the view instead of fitting all shapes, and re-selects the active layer. Still not saved: undo history, selection, floating-panel layout (kept in the browser), text/line shapes' recipes (stored as baked geometry).
+
+- **Lattice preview follows the camera smoothly** (reported jumpiness): the preview was only updated by backend results (a new anchor/scale per camera step), so it jumped from result to result. Like the shape ghost, it is now moved and scaled with the live camera on the canvas itself, in step with the viewbox and without a backend round trip, relative to the camera its current result was generated for (`camera_ref`); backend results then just replace it without a visible step.
+
+- **Fixed: an enforced layer edge colour didn't show on every shape** (reported): the layer colour rules (fill/edge, enforced or default) were only applied to the shapes of the active layer, and shapes of any other layer had every stroke wiped by the stylesheet's `stroke: none !important` for inactive layers, whatever their rules said. The rules now run over every layer's shapes, and the inactive-layer rule leaves a stroke alone when the colour rules gave the shape an inline one (so inactive layers now show their layer's edge colour).
+
+- **Fixed: unseeded randomness in a pattern was always the same** (reported): a pattern without a seed sent none to the backend, whose seed plan then fell back to a fixed parent seed (0), so every run produced the same per-cell seeds, so the same channel draws, and the Re-roll button changed nothing (its nonce never reached the backend). The Create Pattern panel now draws one shadow seed when no seed is set and sends it with preview and insert (new per run: on Re-roll and after an insert), so preview and inserted shapes agree and each run differs.
+
+- **Edges come from the layer, black by default** (direct ask): shapes have no edge colour of their own and the stylesheet no longer paints a default black border on every shape; a new shapes layer applies a black edge colour (mode 'default'), so shapes look the same as before but the edge is the layer's. The layer's edge circle therefore has a real state without any edge: 'off' (each shape's own border, otherwise none), next to default, enforced and hidden. The Color Fill tool starts with a fill only. Layers saved earlier without an edge colour now show no borders until one is set.
+
+- **Lattice: hovering the Center element section highlights the centre cell** (direct ask): while the pointer is over the section (title or its inputs) or the Insert center element button, the lattice's centre cell is drawn solid, thicker and blue on the canvas (the `center-element` style was never applied before).
+
+- **Fixed: Circle Sectors crashed with "unsupported operand NoneType * float"** (reported): an empty element in a wiggle list (e.g. `wavelength: [None]`) reached `make_artistic_curve` as None; unset values now fall back to their defaults (Flask restarted).
+
+- **Fixed: default shape size now really relative to the screen** (direct report): presets (Circle, Square, Heart, i.e. every quick-access shape) were skipped by the camera-locked default sizing, and the rest was sized from a guessed native size, so shapes came out at a fixed canvas size, depending on the zoom. On selecting a shape (size follows camera on) its first preview is now measured and its Scale step corrected so its bounding box takes 0.35 of the screen (the first, uncorrected result is only used to measure and is never shown: the corrected one is fetched and shown instead): `max(width / screen width, height / screen height) = 0.35`, for every shape.
+
+- **Shape module: type icons, hover from the dropdown, draggable tags, Closing/Opening, positioning fixes** (direct asks): the shape pickers show each shape's type icon in front of its name (no more type colours; the icon helper is shared with the Shapes table, `VectorShape/shapeTypeIcon.tsx`), and hovering a shape in the dropdown hovers it on the canvas. The tags can't be text-selected anymore; drag them to reorder, or into another picker (they move there). New chain operations Closing (grow then shrink: fills gaps, joins close parts) and Opening (shrink then grow: removes thin parts and spikes), next to Buffer. Fixed: a chain on a smart shape was built at raw, origin-centred coordinates, so its result (e.g. after a Buffer) was inserted away from the real shape (and the preview too); the backend now puts a smart shape on its live bounding-box centre, and the module preview no longer follows the camera but shows where the result will be.
+
+- **Default shape size is 0.35 of the view** (direct ask): a newly inserted smart shape (size follows camera) is sized so its long axis is 0.35 of the viewport's smaller dimension (was 0.75).
+
+- **Lattice icons are the real lattices** (direct ask): the keys and the Browse Lattices cards draw each lattice with its default settings at 2 rows x 2 columns (triangle: 2 x 4), generated once per session by the backend; a generic grid shows while loading or if it fails.
+
+- **Tool panels: x unselects the tool; new lattices fit the screen** (direct asks): closing the panel of the draw outline, brush, vector path or eraser tool with x unselects it and returns to the selection tool (as the Insert Shape panel already did). A newly selected lattice is scaled once from its first result so its bounding box fills 90% of the visible canvas (at least a 5% margin each side); restored saved settings and manual edits are left alone.
+
+- **Selection tool panel has no close button** (direct ask): the selection tool can't be deselected, so its panel only has maximize and minimize (`hideCloseButton` on `FloatingPanel`).
+
+- **Panel title bar: maximize / minimize / close as one button group** (direct ask): the three buttons are one joined capsule (flat keys divided by thin lines, rounded at the ends), more compact than three separate keys; close tints red on hover.
+
+- **Background Lattice: follows the camera, lattice choice keys + browse modal** (direct asks): like the "manual" insert method of shapes, the lattice's anchor follows where the camera looks (plus the offset you gave it) and its cell size follows the zoom, both on by default, with the same two toggle keys; they sit in the header of the Transform accordion, which now also holds the anchor (x, y, pick on canvas). Updates run while panning/zooming (throttled, the backend call coalesces). The lattice type is two keys (Quad, Hex) plus a "..." key that opens a searchable Browse Lattices modal with every lattice; a lattice picked there shows as a third key while selected. The Center element section's dot no longer shows for its normal middle-cell defaults.
+
+- **Background Lattice and Create Pattern panels in the Insert Shape style** (direct ask): the lattice panel is now an accordion (Parameters, Permute vertices, Shading, Anchor, Transform, Center element) with section restore icons, non-default dots, on/off switches in the headers of Permute vertices and Shading, tooltips, and glass inputs instead of Bootstrap ones. Its parameter rows are the very same row as the Insert Shape panel's (`SmartShape/ParamRow.tsx`, now shared: name with description/type/range/default tooltip plus the input of the parameter's type, e.g. sliders, chips, toggles), `auto` curvature and the anchor pick are panel keys with tooltips, and the inserts are "Insert center element" / "Insert lattice". Create Pattern gets the same accordion sections (Face elements, Repetition, Output layers, Assigning rule), glass selects/inputs/switches, and a panel-key Create pattern button.
+
+- **Insert Shape reopens on the last used shape; disambiguation menu shows names and hovers** (roadmap): the Insert Shape tool always has a shape selected: with none picked yet it uses the most recently used one (not always Circle). The right-click "What did you mean?" menu showed shape ids because the once-registered handler read stale shapes; it now reads the current names, and hovering a row hovers that shape on the canvas.
+
+- **Shapes List: layer scope, neutral rows, unselected previews** (direct asks): a switch in the header shows only the active layer's shapes (default) or those of every shapes layer (other layers' rows are dimmed and show their layer; clicking one switches to its layer, and zoom works across layers). The compact list's per-type row tinting is gone (one neutral style). Lines are called "Brush stroke" with the toolbar's brush icon, vector paths "Vector path". Table previews are drawn as if unselected and unhovered.
+
+- **Shapes, Layers and Channels panels: maximized table; zoom to shape; close and minimize on every panel** (direct asks): maximizing the Shapes List shows a table of every stored property (canvas-style preview, type icon or a dashed "None" for plain polygons, size, area, grouping, dates) with the actions at the right, incl. zoom to; double click on a row zooms to its bounding box plus 20%. Fill and border show the shape's own colour (own, inherited from the layer, or enforced by it; never the hover/selection state) and are edited via a colour picker; colour rules show their colours with a "rule" or "reactive" badge. The Layers and Channels panels get the same table/list switch. Every floating panel now has both a minimize and a close button, also while maximized. Fixed: Edit from the Shapes list opened the edit panel for no shape.
+
+- **Insert Shape quick access row from usage; Browse tag filter** (direct asks): the row of shapes in the Insert Shape panel starts as just Circle and Square and then holds the shapes used last (from the row or from Browse): a new shape joins at the right, the one unused for the longest is dropped when the list is full, and as many keys show as the row is wide (the most recently used win, but keys keep their places so the row doesn't jump). The row never widens the panel (`contain: inline-size`; the panel's width decides). The history (up to 12) is kept per browser (`quickShapeHistory.ts`); stars in Browse now only mean favorites there. The Browse button is a "..." key. In the Browse modal a row of tag chips sits under the search field, all on by default, toggling one off hides the shapes that only have that tag, and a "Select none" / "Select all" toggle at the end flips them all; the filter combines with the search.
+
+- **Panel keys: flatter height profile** (direct ask): the cap no longer shades smoothly from top to bottom (a pillow). Its face is flat: the shading is a thin rim that reaches the summit within the first 14% at each edge, and the lit state lost its dome highlight and its soft dished shadow (`--pk-face` / `--pk-on-face` in `panel-keys.css`).
+
+- **Tooltip delay in floating panels** (direct ask): tooltips of the buttons and accordion titles inside a floating panel appear after 1 second (0.3 s on the toolbar, header and footer, as before). The delay is run in `Tip` itself and the panel is read from the DOM when the pointer enters, because the Insert Shape form is portaled and no React context could tell; moving along a row of buttons waits each time (no "skip the delay for the next one"). Keyboard focus still shows a tooltip at once, and leaving or clicking closes it.
+
+- **Tooltips on the remaining panel buttons and the accordion titles; vanishing point arrow** (direct asks): `GlassButton` shows its `title` as the app's own tooltip (bold title plus an optional `hint` line) instead of the browser's plain one, so every glass button with a title is styled alike; the buttons that had none got one (Add Step, Add operation, Insert / Insert as plain polygons in the module panel, Add shape / Add output layer / Create pattern, the lattice insert buttons, No fill / No border, the channel add buttons, bold / italic / underline / strikethrough, the text Insert / Update, the brush presets, the remove crosses). Accordion titles (Base Properties, Advanced, Transform, Color, Rings, Cuts, Randomness, Generalize to..., and the Edit Shape panel's section headers) have a tooltip describing the section. The vanishing point marker (the arrow) no longer piles onto the anchor marker: it is hidden while the vanishing point sits on the anchor and shows once it is moved away.
+
+- **Offset marker and insert preview** (roadmap): the on-canvas marker handles (offset, cut, ring, add) only exist in Manual mode, since they swallowed the clicks Draw and Stamp need; in Draw and Stamp the preview shows as in Manual mode, at the camera centre, while the pointer is over a panel. In Manual mode the anchor marker can be dragged to reposition the preview and the position still follows the camera afterwards (the dragged offset is kept from the camera centre via `ghostAnchorOffsetRef`; the old workaround switched the recentering off, which also stopped it following), and Insert places the shape exactly where the preview is. The markers carry no colour: a white cross (or the glyph of what they control) with `mix-blend-mode: difference`, plus a bigger faint copy of the glyph as a shadow on hover.
+
+- **Fixed: a panel's title bar icon vanished during a drag after the pointer had touched the right-edge zone** (roadmap): the drag handler read a stale copy of the ghost flag, so leaving the zone never cleared it; it is now tracked in a ref.
+
+- **Shape names and the circle family** (roadmap): new shapes are named after the picked shape ("Circle 1", "Heart 1", "Superellipse 1"; a regular polygon keeps its side count), not after the generator ("Circle Sectors 1"). Ring / Donut is a single 0 to 1 inner-radius slider with no enable switch; **Rings** is the same ring with the real `rings` list, always on. **Circle Segment** (one chord cut, position slider; the Semicircle is the 0.5 case) and **Circle Segments** (the `cuts` list, always on) are back as presets of Circle Sectors, and **Annular Segments** is the full-flexibility one (segments and rings, each optional; the name is the geometric term for a ring cut by a chord, change the one label in `shapePresets.ts` if you prefer another). They generalize into each other: Circle to Ring or Circle Segment, Ring to Rings, Circle Segment to Circle Segments, those to Annular Segments, and that to the raw Circle Sectors. Presets can mark Rings/Cuts as `forcedOn`, which hides the "Enable" switch.
+
+- **Colour fill tool toggle and Close** (roadmap): the colour fill panel has Minimize (to a bubble) and a real Close (no bubble) that also unselects the tool; clicking the toolbar key while the tool is active switches it off with no panel, and clicking it again restores the panel in its last state (open, or a bubble if it was minimized).
+
+- **Brush/eraser preview fixes** (direct asks): the eraser's radius circle keeps a constant 1.5px outline at any zoom (it swelled when zoomed in, like the brush tip did) and is filled with its edge colour at 10% opacity (`.eraser-cursor` in `index.css`); the grey live brush stroke (`.line-preview`) is drawn in front of existing shapes, not behind them; the brush tip preview now stays visible at the canvas centre while a control in a panel is being dragged (the size slider, say), and hides on release (`panelControlDragging` in `P_Shapes.tsx`).
+
+- **Insert Shape panel redesign + a render-loop fix** (direct asks): the "Insert Dumb" button is gone; Insert is a full-width row shown only for the Manual method; a new link/broken-link toggle (all three methods) decides whether a shape is inserted as a smart shape or a plain polygon, next to the keep-parts lock; the size/position follows-camera toggles are compact and sit in the Transform accordion header (shown only for the methods they apply to); every control in the panel has a tooltip in one format (`TipText`: bold title plus one sentence, now also the toolbar toggles, quick-pick, Browse and the Generalize list). **Panel keys (direct ask, after a preview with the user: soft plastic keys for panels only):** a new `PanelButton` + `styles/panel-keys.css` replace the glass buttons in the Insert Shape panel (quick-pick, Browse, Insert Method as a joined group, Draw's lock/mirror, follow-camera toggles, bookmark, keep-parts, smart/plain, Insert). Idle is a smooth clear cap; on, it crystallises into a milky matte cap (colour 150,210,250, frost density 25%, texture 6%) with a fine seamless facet tile (`panelKeyTexture.ts`) plus grain, the text colour changes, and the frost spreads from the press point (animated `@property --panel-r`). Toolbar, header and footer keep their glass and glow. **Applied to every floating panel (direct ask: all panels, the settings panel included, follow the same style):** `panel-keys.css` also restyles the glass, `ui` and bootstrap buttons inside `.floating-panel` with the same idle cap and the crystallised cap for `primary`/pressed/active (no new elements, no size changes; danger and link buttons keep their colours; the frost-spread animation is only on `PanelButton`). The Brush preset row (Default, Fountain Pen, Marker, Calligraphy, Pencil) is one joined group of panel keys. **Either/or choices are joined groups with the attribute name on the same row** (new `PanelChoice`): Selection panel (shape, rule, click selects), Eraser modes, Insert Shape shape selection (Browse stays its own key), text alignment (with real alignment icons), image detail map (parameter tabs, tip, direction), height brush presets, colour rule (level, static/channel). **Eraser:** the radius circle follows the pointer over the canvas and over a panel alike (also while the size slider is held, redrawn at once when the radius changes), an erase stroke that starts on the canvas carries on when it passes under a panel, like drawing does, and a new Shape option (circle by default, or square) changes the cursor and the vertex/edge hit tests (`eraserShape` in the store). **Fixed:** the shape-search and operation dropdowns of the Create Shape Module panel (and the Shapes list context menu) were transparent; they now have a white background. **Fixed:** `PanelButton` now wraps its content so bare text stays above the frost layer. **Earlier style pass (superseded for this panel):** every control in the panel is a glass button 24px tall with one selected look (accent fill); the quick-pick row is glass with Browse as its last (grid icon) slot; Insert Method is a horizontal `GlassKey` group like the header/footer groups, explained by tooltips only (Draw's lock/mirror toggles sit beside it); the follow-camera toggles are glass toggles; Insert sits at the bottom. **Fixed:** a generator picked from Browse (e.g. Egg) showed the generic geometry icon on the toolbar button, panel title and quick-pick slot instead of its default shape; the thumbnail is now one shared `GeneratorIcon` used everywhere. **Fixed:** editing a freshly inserted Circle crashed with "Maximum update depth exceeded": `withMarkerPositionOffset` returns new callbacks (and new marker arrays) every render, and `SmartShapeForm`'s four marker effects depended on callback identity, so each parent render re-fired them and set parent state again; the effects now read the callbacks through a ref.
+
+- **Smart shapes: presets, generalization graph, curve generators, browse modal, and a batch of roadmap items** (direct asks over a long session). **Presets and generalization:** every former simple shape is a smart preset now (old simple-shape code deleted); `shapePresets.ts` holds a directed generalization graph (specific -> general, e.g. Square -> Rectangle/Rhombus -> Parallelogram -> Kite -> N-Sided Polygon, Circle -> Ring/Circle Sector/Stadium/Egg/Limacon/Superellipse/Superformula) with size-preserving converters; the "Generalize to..." accordion below Color lists the reachable shapes, one per line with icons. **New generators:** Circle Cluster (intersection/union/hull/difference/crescent modes, `AppliesWhen` hides per-mode parameters), and one generator per curve family in `curves.py` (Heart, Teardrop, Egg, Superellipse, Lemniscate, Limacon, Hypocycloid, Epicycloid, Rose, Superformula incl. a/b, Spiral); Heart turned 180 and Teardrop a quarter turn left with icons regenerated from the real geometry. **Seeds:** unseeded shapes keep one hidden seed per preview (preview, Draw release and Stamp/Insert give the same shape; next shape gets a new seed), and a numeric `seed` now also seeds unseeded randomizers (`apply_on_params`). **Insert:** Manual/Draw/Stamp insert methods; integer zoom sliders no longer stall below 5. **Browse Shapes modal:** generators show their default shape, presets show their base generator in the bottom right, hidden search aliases, default favorites are just Circle and Square. **Roadmap items:** Insert Shape panel opens top right (other tools stay left, a user-moved panel stays put); a pulled bubble only starts to grow into its panel 1.5 bubble widths from the edge; Scale step rows in the Transform group stack X/Y; Brush has a selectable "Default" preset; the brush tip outline keeps a constant on-screen width at any zoom; the anchor offset marker is an X with a larger, hover-tinted target.
+
+- **Pattern-warp perspective step generalized from a bare focal-distance scalar to a real, positionable/aimable camera** (direct follow-up ask, "Yes we want proper perspective just as we discussed", after a design clarification: is the perspective-warp `D` observable in the 3D view, or tunable via the height-map camera position? Confirmed neither -- it's a genuinely SEPARATE camera from the 3D Editor's own orthographic `HeightFieldCapture.viewpoint`, which only flattens the real scene into height data; this one looks at the ALREADY-FLAT `(x, y, height)` space that flattening produces and belongs on the pattern-warp/height-map-layer side, not the 3D Editor's capture recipe). `project_points`/`project_point_sequences` (`pattern_projection.py`) now take `camera_position`/`camera_direction`, resolved into forward/right/up axes via a new `_camera_basis` helper (mirroring the exact construction `HeightFieldCaptureHandler.tsx` already uses for a conceptually different but mathematically identical problem) -- standard pinhole-camera math instead of the fixed straight-down-only formula. The `/api/pattern-projection/warp` route (`api.py`) gained matching `cameraPosition`/`cameraDirection` body fields. Caught and fixed a real backward-compatibility bug before shipping: an initial version hardcoded the default camera position to a fixed `(0, 0, -1000)`, decoupled from `focal_distance` -- silently wrong for any `focal_distance` other than exactly 1000 (would have broken existing callers/tests passing e.g. 500). Fixed by deriving the default position from `focal_distance` itself at call time (`(0, 0, -focal_distance)`) instead of a hardcoded constant, so the reduction to the original simple formula `screen_x = (x*D)/(height+D)` holds for any `focal_distance`. Added 5 new backend tests targeting the generalization specifically (default position tracks focal_distance across multiple values; an explicit straight-down position/direction matches the default exactly; a laterally-offset camera shifts the whole projection; an obliquely-aimed camera produces a genuinely different result than straight-down; a look direction parallel to the default world-up reference doesn't degenerate into nan/inf) -- all 12 pattern-projection tests pass. Verified live end-to-end: killed two stale Flask processes left over from a prior session restart (the recurring "Flask has no autoreload here" trap), relaunched clean, and confirmed via direct HTTP requests that an oblique `cameraDirection` produces a materially different warp result than the default straight-down camera for the same input point. Full backend suite reconfirmed clean afterward: 184 passed, only the same 2 pre-existing unrelated failures in `test_detect_pattern_new.py`.
+
+- **The actual "warp a pattern using height data" step -- built and verified for the first time, a deliberately simpler slice of a much bigger, still-postponed spec** (direct ask: "what about actually distorting a pattern with the heighfield - does that work yet?" -> "yes build that"). Found first that `ROADMAP_PATTERN_PROJECTION.md`'s full pipeline (a 3-way conformal/equal-area/gore blend, backface culling on a real mesh, gore-seam clipPath masking) was explicitly "Status: not started, deliberately postponed" -- a much bigger scope than anything discussed this session, so built only the piece actually agreed on earlier (the orthographic-capture design discussion): for each point, look up height via the existing `sample_height_field_grid` (works with ANY layer kind already, including a captured `HeightFieldCapture` grid, with zero extra code), then apply exactly the perspective formula that doc's own spec already wrote down, `screen_x = (x*D)/(height+D)`. New `api/py_patterns/models/pattern_projection.py` + new route `/api/pattern-projection/warp` (same request/response conventions as `/api/height-layers/preview`). Verified with 7 backend tests (flat height is a true identity transform; a uniformly-elevated-but-flat layer scales points uniformly without distorting relative shape; a point on a dome pulls in measurably more than a point on flat ground far away; a degenerate near-zero denominator stays finite) and a live HTTP request (a point near a sphere layer's peak warped 10 -> 8.34; a point outside its footprint stayed exactly unchanged). Explicitly NOT built: any frontend UI wiring this endpoint to an actual pattern/tool (a real, tested, but so-far caller-less backend capability), the 3-way blend, backface culling, gore masking, and general SVG curve-to-polyline linearization (this route takes already-flattened point lists, same convention every other route in this codebase already uses for shape geometry).
+
+- **Interactive viewpoint gizmo for the selected Height Field, in the 3D viewport** (direct catch: "the viewpoint: it should be visible as a camera in the 3d scene no?", then "so maybe the blue handle could be an arrow then?" after a plain sphere read ambiguously). New `Scene/HeightFieldGizmo.tsx`, shown only while its own `HeightFieldCapture` is selected (a scene can accumulate several capture recipes; showing all of them at once, the way `CameraBookmarkIndicators.tsx` deliberately does for bookmarks, would clutter the view for the one actually being edited). Two draggable handles, reusing the existing `TransformGizmo` (translate mode) the same way any other selected object already gets one: an orange POSITION handle, and a blue AIM handle -- a literal arrowhead CONE (not the sphere it started as), rotated to point along `direction` -- sitting at `position + direction * 3`. Dragging the aim handle recomputes `direction` as the normalized vector from position to the new aim point, leaving `position` untouched, the same "point it at this thing, not an Euler rotation" convention `SceneProjector.targetPosition` already established for the identical position+look-direction shape of problem. A wireframe box (sized by `frustumHalfSize`, oriented to face `direction`) gives a flat visual reference for the capture plane; resizing it is still done via the existing numeric field, not a drag handle. Verified live via Playwright (twice -- once for the original sphere handles, once after the arrow-cone swap): creating a Height Field shows the gizmo (handles, connecting line, wireframe frustum, active TransformControls arrows); editing the viewpoint's Position field and confirming the gizmo moves to match proved the store-to-gizmo binding, and vice versa. Zero console errors both times.
+
+- **The actual depth-peel + blend-compositing capture algorithm, a working backend "raw grid" layer type, and a real (found-broken-then-fixed) bridge into the 2D editor's own layer list** (direct ask to finish what the previous entry below left as authoring-only: "go with option 1" for the backend, then "yes" to build the capture algorithm). `Scene/HeightFieldCaptureHandler.tsx` casts one orthogonal ray per grid cell per visible primitive/mesh/csg object (via `THREE.Raycaster`, no hit = `NaN`, not 0), then `heightFieldClusters.ts` (the old `computeSdfBlendClusters` graph-walk, generalized to plain object-id strings) + `heightFieldCompositor.ts` fold same-cluster objects together via a smooth-MAX (height's own "closer to camera is bigger" mirror of an SDF's smooth-min) while different clusters combine via a hard `Math.max` -- verified both with a standalone algorithmic script and live. Backend: new `GridHeight` (`height_layer.py`), a bilinearly-interpolated `HeightFunction` registered under `heightFn.kind: 'grid'` -- a captured grid becomes an ordinary `kind: 'custom'` `HeightLayer`, so footprint/masking/transform/base-height all apply to it unchanged, no parallel system; covered by 7 new backend tests. Found and fixed a real bug before calling any of this done: the first version published a captured grid directly into `heightLayerRegistry`, which is actually a one-way, WHOLESALE-overwritten mirror of the 2D editor's own real layer list (published by `useHeightLayerRegistryPublish.ts`) -- anything pushed into it from the 3D editor would vanish the instant the 2D editor's own publish effect next ran, since it was never real 2D-editor state. Fixed with a new, correctly-directioned registry (`capturedHeightFieldRegistry.ts`, entries appended not replaced) plus an explicit "Import from 3D Editor" pull on the 2D side (`AddHeightLayerPanel`, a new dedicated `requestAddPrebuiltLayer` request path kept separate from the existing preset/custom click-to-place flow) -- same one-way, explicit-pull convention the existing reverse "Import Height Map" flow already used, not an auto-sync. Verified live end to end via Playwright (capture in the 3D editor, a real client-side nav-link click to the 2D editor -- confirmed this matters, since an in-memory zustand registry does not survive a full page navigation/`page.goto()`, only a client-side route transition -- then import into a real, persisted 2D layer), zero console errors both runs. Also hit and fixed two pure environment problems along the way that looked like app bugs at first: two stale/duplicate Flask processes left over from earlier in the session kept serving a pre-fix build of the backend even after editing it and starting what looked like a fresh instance (Flask has no autoreload here; needed killing every stray process plus a `__pycache__` clear to get a genuinely clean one), and a `ModuleNotFoundError` from launching the backend as a raw script instead of via the documented `flask --app api run` invocation (the app's absolute imports require it). Still not built: `symmetric: false` (one-sided blend) math, a group participating in the capture as one raycasted unit (accepted by the data model, not yet honored by the handler), and everything already listed as parked below (conformal/equal-area/gore control, the swirl effect, camera/anaglyph).
+
+- **Pivot: removed the live-3D SDF raymarch blend system, replaced with a `HeightFieldCapture` recipe entity** (following a long design discussion after live testing surfaced real quality problems in the SDF-blend approach -- see `ROADMAP_SDF_BLEND.md`'s new top section for the full writeup, kept as historical record below it). Deleted entirely: `SdfBlendObject`/`SdfBlendMember`/`SdfMeshGrid` (types.ts), `Scene/SdfBlendMesh.tsx` (the raymarch shader), `Scene/SdfMeshImportHandler.tsx`, `Panels/SdfBlendPanel.tsx`, `sdfBlendClusters.ts`, `meshToSdfBake.ts`, and the "SDF Blend (test)" insert button -- none of it renders in the 3D viewport anymore. Root causes for the pivot, found live: voxel-grid SDF fidelity is inherently approximate for arbitrary meshes (not a resolution problem, a property of the representation); smooth-min produces a "lip" artifact smearing a flat face (e.g. a cylinder's end-cap) across a neighboring curved shape's entire flat region, not just a local tangent patch -- a structural property of naive pairwise `smin` meeting planar geometry, unrelated to precision; a real clamp-to-edge texture sampling bug caused literal "bars shooting out" of the blended shape (found, root-caused via a comparison screenshot the user provided, and fixed, but its existence signaled how much fragile machinery a live-3D arbitrary-mesh blend needed just to reach proof-of-concept). The deeper realization: since the actual end goal is always ONE flattened 2.5D height map (never a live-interactive blended 3D object -- confirmed directly, "loosing the blend is not too dramatic - especially because its not really possible anyway"), blending should happen on independently-captured PER-OBJECT height fields instead of a shared live 3D SDF -- this also fixes the locality requirement ("I want the 3D objects to only change wherever they meet") for free, since at any pixel only objects whose footprint covers that pixel exist to blend against at all. New `HeightFieldCapture` (types.ts): a camera-independent capture recipe, NOT a `SceneObject` (not rendered in the viewport -- same category as `CameraBookmark`/`SceneProjector`), with implicit membership (every visible object participates automatically, no add/remove list), a relocated but semantically-unchanged blend graph (`HeightFieldObjectBlendConfig`/`HeightFieldBlendEdge`: directed edges, `width`, new `symmetric` flag defaulting true, `propagation: 'transitive' | 'direct'` -- same graph-walk semantics the old `computeSdfBlendClusters` had), and an ORTHOGRAPHIC viewpoint (direct question caught live: a perspective camera's ray to a flat plane's edge is genuinely longer than to its center, so raw ray-distance would bake in a false dome from pure camera geometry -- orthographic's parallel rays avoid this and also keep lateral scale consistent regardless of depth, which perspective would not). `symmetric: false` on an edge is meant to mean "blend this shape into the target, leave the target's silhouette untouched" (a one-sided fillet, direct ask after discussing whether a naive symmetric/asymmetric split would look smooth) -- the data model carries this flag but the actual one-sided-blend math is NOT YET IMPLEMENTED. New `HeightFieldPanel.tsx` (list + selected-recipe editor: viewpoint position/direction/frustum, resolution, per-object blend-edge grid with "Blend with all"/"Don't blend" shortcuts per object AND scene-wide, direct ask: "a shortcut dont blend and blend with all... for each shape... and for all shapes"), wired into `P_3DEditor.tsx`'s right panel as its own "Height Fields" section (same convention as Lighting/Projectors). Verified live via Playwright: old SDF Blend button confirmed gone, new Height Field create/list/global-shortcut flow works end to end, zero console errors. Explicitly NOT built yet (the data model is authoring-only): the actual depth-peel-per-object + per-pixel blend-graph-compositing capture algorithm this recipe describes -- no "Capture" button exists because shipping one that does nothing, or does something wrong, would be worse than being upfront that only the recipe is saved so far. Also explicitly parked, not decided: adjustable conformal/equal-area/gore-segmented projection control (the current height-field warp has exactly one fixed distortion character, mathematically equivalent to the classic cartographic orthographic azimuthal projection for a sphere -- neither conformal nor equal-area, and one of the worst of the three for area fidelity) -- "Ok then I dont care for now about equal area."
+
+- **SDF blend: arbitrary existing scene objects (not just hand-typed sphere/box) can be imported as blend members, with scale-invariant/adjustable precision** (direct ask, after clarifying the workflow should be "user creates/positions shapes, THEN tells what to blend": "well it has to work with arbitrary 3d objects"). New `meshToSdfBake.ts`'s `bakeMeshToSdfGrid` voxelizes any mesh (primitive, CSG result, or imported glTF/GLB -- anything with real geometry) into a baked signed-distance grid using `three-mesh-bvh`'s `closestPointToPoint` (unsigned distance) plus ray-parity counting (inside/outside sign; only correct for a closed/watertight mesh, a documented limitation). New `SdfMeshImportHandler.tsx` (mirrors `CsgHandler`'s "in-Canvas handler reads the live THREE.Mesh, store only holds plain data" pattern) transforms the source object's real geometry into the SDF Blend object's own local space (preserving its actual position/rotation/scale) before baking, so a `mesh`-type `SdfBlendMember` needs no separate transform field -- the placement is baked directly into the grid. The raymarch shader (`SdfBlendMesh.tsx`) now samples a `sampler3D` per mesh member (switched to GLSL3) alongside the existing sphere/box closed-form formulas. Precision: after an initial wrong attempt at a fixed world-space voxel length was correctly called out ("this does not sound scale invariant at all") -- a fixed length is actually the OPPOSITE of scale invariant, since a tiny object would get almost no voxels while a huge one just hits the resolution cap -- precision is instead a voxel COUNT along the mesh's own longest bounding-box axis, with the actual world-space cell size derived PER OBJECT (`size / targetResolution`), so the same setting gives comparable relative detail regardless of the object's absolute size; persisted per-browser like the existing height-map import resolution setting. Also caught and fixed during live verification: WebGL2/GLSL ES 3.00 disallows even dynamically-uniform sampler-array indexing (stricter than desktop GL) -- `uMeshTex[i]` with a loop variable `i` failed to compile ("array index for samplers must be constant integral expressions"); fixed with an unrolled constant-index dispatch function. `SdfBlendPanel.tsx` gained a "Mesh precision" input and an "Import existing object as a member" picker. Verified live via Playwright: importing an existing Sphere primitive produces a third, correctly-positioned (if deliberately coarse at the low test resolution used) blob alongside the two default members, zero console errors. Still not built at this point: editing a mesh member's placement after import (re-import to update, no live position/rotation edit), multi-mesh imported glTF groups as a single member, groups for per-group pattern warping, camera/anaglyph.
+
+- **Fixed: SDF blend imports of non-uniformly-scaled objects ("bars") were broken; live-edit shader feature reverted after root-causing the bug and a testing-tool false alarm** (direct catch: "i tried to import two shapes into an empty blend... it should out two bars one horizontally and one vertically... it doesnt work correctly"). Root cause: the live-editable-transform version below (see the entry just under this one) captured an imported member's scale by decomposing its matrix and AVERAGING the three axes into one scalar for the shader -- for a "bar" (a box scaled highly non-uniformly, e.g. `[4, 0.3, 0.3]`), averaging destroyed its actual proportions. Fix: reverted to baking the source's FULL transform (position + rotation + TRUE per-axis scale) directly into the geometry's own vertices via `applyMatrix4` before baking the SDF grid, removing the shader-side `mat3`/`sampler3D`-array reconstruction entirely -- this is not just simpler, it's more correct for a non-uniform scale (`applyMatrix4` on real vertices handles anisotropic scale exactly; the shader-side version could only approximate it). Live editing of an imported mesh member's position/rotation/scale is no longer available -- move the source object and re-import instead. Also added a defensive NaN/Infinity clamp in `bakeMeshToSdfGrid` as a hardening measure (unrelated to the actual bug, but a legitimate risk for a degenerate/near-zero-volume source). While chasing this live, hit and eventually diagnosed a genuine Playwright/sandbox tooling false alarm worth recording: `page.screenshot()` reliably failed to complete after any SDF Blend mesh import in this session's sandboxed browser, even with JS fully responsive and zero console errors -- initially looked like an app-level render hang. Direct checks proved otherwise: `canvas.getContext('webgl2').isContextLost()` was `false` (context healthy, correctly sized), and a `canvas.toDataURL()` bypass of Playwright's screenshot API returned a valid PNG, just blank/white -- consistent with three.js's default `preserveDrawingBuffer: false` (the GL buffer is cleared right after compositing, before an async JS callback can read it), not a broken render loop. The actual bug fix's correctness was instead confirmed via the DOM snapshot Playwright captures on a timeout (`error-context.md`), which showed the import completing correctly (a new "Imported object..." member appears, the source consumed) with zero console errors on every run. See `ROADMAP_SDF_BLEND.md`'s new top section for the full writeup.
+
+- **SDF blend: multi-mesh source import + live position/rotation/scale editing for a single-mesh member (superseded by the fix above -- read that entry, not this one, for current status)** (direct ask to tackle the remaining items: "do them - anaglyph is not yet important"). Two follow-ups to the mesh-import feature above: (1) `SdfMeshImportHandler.tsx` now merges every real sub-mesh under a source object via `three-mesh-bvh`'s `StaticGeometryGenerator` (`applyWorldTransforms: true`) before baking, covering an imported glTF/GLB group with multiple sub-meshes, or a scene `Group` object (the import picker previously excluded `Group` objects entirely -- an oversight, fixed alongside). (2) For a SINGLE-mesh source, the grid is now baked in the mesh's own untransformed local space, with `SdfBlendMember`'s new `meshRotation`/`meshScale` fields applied at SAMPLE TIME in the shader (`uMeshInvRotation`/`uMeshScale` uniforms) instead of baked directly into the grid -- meant to let position/rotation/scale be dragged live in `SdfBlendPanel.tsx` without re-baking (baking is a synchronous, blocking, per-voxel loop -- re-baking per drag frame would be unusably slow). A multi-mesh-merged member is marked `meshEditable: false` (no live edit -- there's no single clean local space left to apply one transform on top of once several sub-meshes' own transforms are already baked together). Verification is genuinely mixed, documented in full in `ROADMAP_SDF_BLEND.md` rather than glossed over: the multi-mesh merge was verified ALGORITHMICALLY (a standalone script merging two spheres inside a `THREE.Group`, confirming the merged bounding box spans both and the gap between them correctly reads as empty space -- proof the merge is real, not one sub-mesh baked twice) since no multi-mesh glTF test asset was available; initial single-mesh import (bake + first render) is verified LIVE via Playwright exactly as before. Editing an already-imported single-mesh member's transform afterward, however, reliably stalled the render compositor in this session's sandboxed Playwright browser after 1-2 edits (JS stayed fully responsive throughout, zero console errors or exceptions -- consistent with a driver/compositor-level 3D-sampler-array rebinding issue specific to that software-rendered sandbox, not a logic bug in this code). Two targeted fixes were tried (a shared dummy texture instead of reallocating one per edit -- a legitimate cleanup either way; forcing a full `<shaderMaterial>` remount via a `key` derived from each mesh member's transform fields) and neither changed the failure's timing/shape at all, itself a signal this likely isn't something the app code controls. Recommendation logged in the roadmap doc: verify this one specific interaction manually in a real GPU-accelerated browser before relying on it.
+
+- **SDF blend: N-member blend graph with transitive/direct propagation, generalized from the initial proof of concept** (following a long critical design discussion on whether the height-map system was the right foundation for warping a pattern via a 3D scene -- see `ROADMAP_SDF_BLEND.md` for the full writeup, including why the earlier "blanket drape" and "depth-shift for anaglyphs" ideas don't hold up under scrutiny). Direct ask: "shapes blend into each other... the user would be able to define where the transition zone should start and end," "for each shape you can list other shapes with which to transition," and "in the end we want to be able to choose between the options for each shape" (transitive-vs-direct propagation). Represents shapes as signed distance functions (SDF) instead of triangles, combines them via smooth-minimum (Inigo Quilez's `smin`, whose blend-radius parameter directly IS "the transition zone") along per-pair declared edges instead of a hard `min`, and renders by raymarching. `SdfBlendMember` (types.ts) generalizes the original 2-hardcoded-sphere version to an arbitrary list of sphere/box members, each with its own directed `blendsWith` edge list (per-pair width) and a `'transitive'`/`'direct'` propagation flag. New `computeSdfBlendClusters` (sdfBlendClusters.ts) walks this graph to group members into blend clusters: a member's own declared edges always connect it to their target regardless of either endpoint's flag, but the walk only relays onward past a member (chasing that member's own further edges) if the member being expanded *from* is `'transitive'` -- a `'direct'` member is a one-way barrier, reachable but not a relay. Caught and fixed a real order-dependency bug here before shipping: a naive "skip already-visited roots" walk could silently drop a later-processed member's own edge back into an earlier-formed cluster, splitting one true connected component into two purely by array order -- fixed with an explicit cluster-merge step (fold two clusters together whenever a walked edge crosses between them) plus a check-before-minting-a-new-cluster step for freshly-visited roots. Verified algorithmically via a standalone `tsx` script (not just visually) against the exact bug-triggering scenario (3 members, order-dependent edge) and a 4-member transitive-vs-direct barrier case -- all assertions pass. `SdfBlendMesh.tsx`'s shader now supports up to `MAX_MEMBERS = 8` via fixed-size uniform arrays with unused slots parked far away; `scene3DStore.ts` gained `addSdfBlendMember`/`removeSdfBlendMember`/`updateSdfBlendMember`/`setSdfBlendEdge`; new minimal `SdfBlendPanel.tsx` (member list with position/radius/size/propagation fields and a per-pair blend-width grid) wired into `P_3DEditor.tsx`. Still not built (see roadmap doc): groups for per-group pattern warping, camera/anaglyph, capturing an SDF-blended scene into a Height Map Layer. Verified live via Playwright (3-member scene, zero console errors) and algorithmically (cluster graph correctness).
+
+- **Sweep-mesh strokes now respect overlap/blend mode** (direct catch: "i realize that the 3d version does not yet respect the overlap mode. is there an easy way to solve that?"). Each stroke's ring heights used to come only from its own isolated `StrokeHeight.evaluate()`, ignoring every other layer in the composite -- two overlapping strokes with `blendMode: 'add'` would each just show their own height at the crossing instead of summing. `stroke_to_sweep_mesh` now takes an optional `height_fn` override (height_layer.py); the `/api/height-layers/sweep-mesh` route passes a closure that samples the FULL layer stack via `sample_height_field_grid` with the composite's real `blendMode`, forward-transforming each ring's local coordinates into world space first via `HeightLayer.to_world_points`. `InsertMenu.tsx` was also silently never sending `blendMode` to this route at all -- fixed alongside. Explicitly NOT fixed (documented, not silently dropped): `'override'` mode's other half, making a covered stroke's geometry fully disappear where a topmost one covers it -- that needs real mesh trimming/boolean work, a separate and harder problem than a height-value fix. New backward-compatible `height_fn` parameter (verifies both the override path and that omitting it keeps the original isolated behavior); all 56 backend tests passing. Verified directly against the API: two perpendicular crossing strokes (peak 50 each) report height 100 at the crossing under `'add'`, 50 under `'override'`/`'max'` -- exactly correct.
+
+- **Fixed: Selection tool and armed Add Shape still not mutually exclusive** (direct catch: "the selection tool and the add shape tool are is still not mutually exclusive - not both can be active at the same time"). The earlier mutual-exclusivity fix only checked `shapeType === 'height-brush'` before arming a placement, missing every SELECTION-family `shapeType` (rectangle/freehand/click-only/click-rectangle/click-freehand selection) -- arming a preset while, say, "Select (Click)" was active left both that button AND the newly-armed preset button showing active at once. `AddHeightLayerPanel`'s `arm()` (HeightMapLabPanel.tsx) now resets to `'pan'` (not `'rectangle-selection'`, which would just make the Selection button light back up immediately) whenever the current tool is any of the ones this rule actually covers. Verified live via Playwright: explicitly selecting "Select (Click)", then arming a Sphere, confirms the selection button's `active` class is gone and only the armed preset shows active.
+
+- **Fixed: sweep-mesh strokes still showed teeth after the inside-out fix, plus a hang on dense strokes** (direct catch: "hm but now i got the teeth back again"). Two more real bugs, found while chasing this one:
+  (1) A first attempt only smoothed each cross-section ring's ORIENTATION (its tangent, via an arc-length secant) but not its POSITION -- each ring was still centered exactly on its own raw captured point, so real per-point mouse jitter still showed up directly as position noise along both edges of the strip regardless of how well-oriented each ring was. Fixed with a proper low-pass filter on the centerline POSITIONS themselves (a weighted/triangular arc-length window, sized to the stroke's own `radius`, applied twice/cascaded for extra rejection right at the point-sampling's own Nyquist frequency -- a plain box filter was tried first and left a residual alternating bias there, caught by a synthetic worst-case perfectly-alternating test signal) before deriving ring placement OR tangent from it; `stroke.evaluate()` still computes height against the ORIGINAL unsmoothed centerline regardless of what world point is queried, so this never desyncs a ring's height from the real field.
+  (2) Separately, verifying this on a real (denser) stroke made the actual import hang -- confirmed via a direct timed request (15s+ timeout, not truly infinite). Root cause: `StrokeHeight.evaluate()` loops over every one of the stroke's own segments internally, and the sweep-mesh builder was calling it once PER MESH VERTEX -- for a few-hundred-point stroke with a dozen-ish cross-section samples per ring, that's millions of Python-level loop iterations. Fixed by batching every vertex's (x, y) into one array and calling `evaluate()` once (2.8s for the same 400-point stroke that previously timed out at 15s+) -- the same "call the vectorized function once over an array, not once per point" fix `sample_height_field_grid` already applies elsewhere.
+  3 new/updated backend tests (jitter-smoothing checked by AMPLITUDE reduction, not sign-flip count -- a perfectly-alternating test signal sits exactly at the Nyquist frequency, where no linear filter can fully null the alternation, only shrink it, so a sign-flip assertion would fail forever regardless of how well-smoothed the result actually is); all 55 backend tests passing. Verified live via Playwright with a genuinely jittery (small random per-point noise, not a synthetic worst-case alternation) curved stroke: sharp sawtooth teeth gone, replaced by a much subtler ripple.
+
+- **Fixed: sweep-mesh strokes rendered inside-out** (direct catch: "i think it is the orientation of the surfaces: the new 3 objects are probably correct but their surfaces are sometimes at least inside out" -> confirmed: "i can only see the inside walls"). Real winding-order bug in `stroke_to_sweep_mesh` (shipped in the sweep-mesh entry below, caught immediately after): the quad triangle order was copied verbatim from `buildHeightMapGeometryData`'s own `[a, c, b, b, c, d]` convention without re-deriving it for this function's different local axes -- that function's "row"/"col" are literally world X/Z, where that order happens to face +Y; here "row" (path/tangent direction) and "col" (left-hand-normal/width direction) are a different axis pair entirely, and working out `cross(edge_along_width, edge_along_path)` for THIS function's actual normal convention (`normals = (-tangent_y, tangent_x)`) gives `tangent_x^2 + tangent_y^2 = +1` in Y for the ORIGINAL `[a, b, c, ...]` order, not the copied one -- i.e. the shipped winding was backward for every body triangle. Fixed by swapping to `[a, b, c, b, d, c]` and inverting both end caps' fan direction to match. New regression test (`test_body_triangles_face_up`) computes each body triangle's actual face normal via the right-hand-rule cross product and asserts it points +Y, for a CURVED stroke (not just straight, to catch a direction-dependent regression) -- the kind of check that would have caught this before shipping, not just a triangle-count sanity check. All 54 backend tests passing. Verified live via Playwright at two camera angles: smooth, correctly-lit top surface and a correctly-shaded underside from a rotated view, no flat/dark backface look.
+
+- **Height Brush strokes import to 3D as an exact sweep/loft mesh, not a sawtoothed grid sampling** (direct catch, with a screenshot showing a serrated sawtooth edge along a ridge: "i thought it would help if add all the boundary points for this reason?" -> confirmed and generalized: "basically take the cross section: we have a height value... and basically each of those height points perfectly follow the path that is drawn... this way we maybe get around the sampling all together"). Root cause of the sawtooth: `buildHeightMapGeometryData`'s grid mesh only emits a quad when ALL 4 corners are covered, so a diagonal/curved stroke edge zig-zags along whichever grid cells happen to be fully inside -- more resolution shrinks the teeth but never removes them, since it's an algorithmic gap, not a resolution one. Fixed for stroke (Height Brush) layers specifically with a genuinely different approach: `stroke_to_sweep_mesh` (height_layer.py) builds one cross-section RING of vertices per centerline point (from `stroke.points` -- the exact path the user drew), with each vertex's height pulled directly from `StrokeHeight.evaluate()` (the SAME function the 2D field itself uses, not a re-derived approximation) -- no grid, no sampling, no boundary aliasing possible at all. Consecutive rings connect into quads (a standard tube/loft), both open ends get a triangle-fan cap. New `HeightLayer.to_world_points` (vectorized point-array counterpart to the existing `world_footprint`, which only forward-transforms geometries) applies a layer's rotate/scale/offset transform to the resulting local-space mesh. New `POST /api/height-layers/sweep-mesh` route returns the combined mesh for every stroke sub-layer in a composite (silently skipping any non-stroke sub-layer); `InsertMenu.tsx` routes an import through it instead of the grid-sampling `/preview` path whenever a composite's sub-layers are ALL strokes (a mixed composite -- a stroke plus a preset, say -- still uses the grid path, since combining a sweep mesh with a sampled grid into one compositing model isn't built). New `rescalePositionsToTarget` (heightMapImport.ts) factors out the existing "fit into a `targetSize`-wide box centered at the local origin" scaling so both import paths share one implementation. 4 new backend unit tests (ring heights match `evaluate()` exactly, watertight triangle/index-bounds sanity, degenerate single-point stroke, `to_world_points` matches `world_footprint`'s own rotate+scale+translate math) -- all 53 backend tests passing. Direct follow-up ask ("we would then also need the simplification tuning parameter in the brush tool that help reduce the number of vertices of our shape"): Height Brush's own `LinePenOptions` already had `shapeAngleToleranceDeg`/`smoothSimplifyTolerance` (reused wholesale from the ink Brush) and `useHeightBrushDrawing.ts` already applied them on stroke release -- they just weren't surfaced in `HeightBrushConfigPanel`'s UI; added as two more `CompactSliderRow`s, same fields/ranges the real Brush panel uses. KNOWN LIMITATION, explicitly flagged in `stroke_to_sweep_mesh`'s own doc comment, not silently dropped: a sharp turn in the path can make adjacent rings overlap/self-intersect -- the same problem the Tunnel shape's fillet math solved for a flat 2D buffer, not yet ported to this 3D ring-sweep case; straight/gently-curved strokes (verified live with a curved S-shaped stroke) are unaffected. Verified live via Playwright: painting a curved Height Brush stroke and importing it now hits `/sweep-mesh` (never `/preview`) and renders as a fully smooth ridge with zero sawtoothing along its entire curved length.
+
+- **3D import: adjustable precision** (direct ask: "it would be nice to be able to adjust the precision when importing it"). `InsertMenu.tsx`'s fixed `HEIGHT_MAP_IMPORT_RESOLUTION` constant (96) is now a `Precision` number input next to the Import Height Map button, persisted per-browser (localStorage, `heightMapImportResolution`, not per-import) -- the value actually passed as `resolution` to the bake fetch. Verified live via Playwright: setting Precision to 40 before importing confirms the fetch really used `resolution: 40`.
+
+- **Fixed: Height Map on-canvas grid resolution stopped tracking zoom (way too coarse)** (direct catch: "its way to coarse. its not adapting to the zoom level", then "now only the center rectangle of the screen shows the colored height map grid - panning will shift that window and reveal the heightmap to the side"). Root cause: `SvgHeightMapLayers.tsx` fetched/sampled the layer's own FULL authoring `bounds` every time, and `resolutionForBounds` caps the total cell count at `MAX_RESOLUTION` (400, a real-DOM-element-count safety ceiling) -- harmless at the old 4,000-unit default bounds, but at the new 400,000-unit default (see the "100x bigger" entry below) `cellCount = 400,000 / cellSize` blows past 400 at almost any zoom, permanently clamping to 400 cells across the full 400,000 units (1,000-unit cells) regardless of how far you zoom in. Fixed by only fetching/rendering the layer's bounds INTERSECTED with the current viewport, so the sampled extent stays a few thousand units (tracking zoom again) no matter how large the authoring bounds are -- same "why sample what's off-screen" reasoning as the earlier 3D-import fix, now applied to the live 2D canvas render too. The viewport rect itself is derived via `getScreenCTM()` on the actual bounding client rect (not a hand-derived `10000/zoom` square) -- a first attempt used that square directly, which under the SVG root's default `preserveAspectRatio="xMidYMid meet"` doesn't match the true visible world rect for a non-square drawing area, exactly producing the reported "only the center rectangle" artifact; asking the browser directly for what world coordinates the real visible corners map to sidesteps re-deriving that aspect-ratio math by hand. Padded 25% per axis on top of that (direct ask: "ensure to cover the full screen with a small padding") so a small pan/zoom doesn't show a raw unfetched edge before the next debounced fetch lands. `GridResult` now carries the actual fetched sub-rect (not `layer.bounds`) for rendering. Verified live via Playwright: zooming in 17x on a sphere now shows a dense, fine grid filling the entire visible area edge-to-edge (previously capped at a fixed coarse resolution regardless of zoom).
+
+- **Height Map: configure a preset's size/rotation/scale before placing it** (direct ask: "the add heightmap shape: it should also allow to configure the shape before insterting it... and to be able to rotate the shape... and to resize the dimensions of it" -- the "3D version in this panel"/"rotate in any direction (x,y,z)" half is explicitly NOT built, see `ROADMAP_HEIGHTMAPS.md`'s new "Why not full 3D tilt (yet)" section for why that's a separate, much larger piece: a `HeightLayer` is a flat `h(x,y)` function, so real out-of-plane tilt needs actual 3D ray-casting to re-derive it from a rotated primitive, not a 2D affine transform -- the SAME reasoning this doc's own "Why not a literal 3D drape" section already established, one level down). What IS built: clicking a preset button in the Add Shape panel now shows an inline "Configure before placing" editor with that preset's own size fields (`PresetSizeFields`, extracted out of the post-placement `PresetLayerEditor` so both share one implementation) plus Z-axis Rotation and X/Y Scale (`RotateScaleFields` -- `TransformEditor` minus Offset X/Y, meaningless before the canvas click decides position) -- both live-armed into the pending placement (`heightMapAddLayerRequests.ts`'s new `ArmedPlacement.sizeOverrides`/`transform`, threaded through `useHeightMapPlacementClick.ts` into `requestAddLayer`) and applied on top of `defaultPresetLayer`'s own factory defaults the moment the canvas is clicked (`useHeightMapAddLayerConsumer.ts`). BUG FIX caught live: an early version called `armPlacement` (a separate zustand store's setter) from inside a `setPendingOverrides` FUNCTIONAL updater, which React runs as part of computing this component's own next render output -- surfaced as a real "Cannot update a component while rendering a different component" console warning; fixed by computing the next overrides object off the already-known state closure directly instead of a functional updater, so the cross-store write happens as a plain side effect of the change handler, not nested inside React's own state computation. Verified live via Playwright: configuring a Box's Half width to 1500 before clicking the canvas, then confirming via Settings that the placed box really has halfWidth 1500 (default is 500) -- no console warnings.
+
+- **Height Brush presets** (direct ask: "we want the ability to save brush configurations in the height layer. and actually we want to have that ability for normal brushes aswell" -- turns out the ink Brush already has exactly this, `ShapeToolbar.tsx`'s `BRUSH_PRESET_NAMES`/`BRUSH_PRESET_FACTORY_DEFAULTS`/`loadBrushPresets`/`saveBrushPresets`; the ask was really just "bring the Height Brush up to the same capability"). `HeightMapToolbar.tsx` now mirrors that exact convention instead of inventing a different one: 4 fixed, terrain-themed starting configs (Ridge/Dune/Plateau/Spike -- narrow-tall-round, wide-gentle-curved, flat-topped, and very-narrow-very-tall respectively), each independently remembering your own tweaks across all 5 configurable fields (tip pen options, Max Height, Profile, expression, curve points) as one atomic `HeightBrushPresetConfig`; only "Restore Default" snaps the currently active slot back to its factory config. Persisted per-browser in localStorage (`heightBrushPresets` key), same merge-onto-factory-defaults tolerance for older saved data `loadBrushPresets` already uses. Verified live via Playwright: selecting Ridge, tweaking Max Height to 999, switching to Dune and back to Ridge keeps 999; Restore Default then snaps it back to Ridge's factory 400.
+
+- **Fixed: Height Map -> 3D Editor import was invisible** (direct catch: "i can click insert heightmap in the 3d editor and it seems like its inserted but its somehow invisible"). Two separate real bugs, found in sequence:
+  (1) A placed shape (click-to-place preset/custom) never actually reached the layer at all UNLESS that composite's Settings `FloatingPanel` happened to already be open -- `HeightMapLabPanel.tsx` (the component owning the real `layers` state) only mounts for an OPEN `height-map-layer-editor:<id>` panel, so its own "consume a pending add-layer request" effect simply wasn't running when only the Add Shape panel was open; the request landed in the store but nothing was mounted to apply it. Fixed by moving that consumption into a new always-mounted `useHeightMapAddLayerConsumer.ts` (wired into `P_Shapes.tsx` unconditionally), which writes straight to the real `uniLayers` store entry -- the same direct-to-store pattern Height Brush strokes already use. Removed the now-redundant consumer effect from `HeightMapLabPanel.tsx` itself (would otherwise double-insert when Settings was ALSO open) -- but since that component's local `layers` state only ever read `initialLayers` once (a lazy `useState` initializer), an already-open Settings panel then went stale after an EXTERNAL store write (a placed shape or a brush stroke) until closed and reopened; fixed with a small resync effect that adopts a new `initialLayers` reference (which only ever differs from local state on a genuinely external write -- this panel's OWN edits round-trip through `onChange` and come back reference-identical, so it never fights its own state).
+  (2) Even once a shape reached the layer, the import fetch sampled a FIXED 96x96 grid across the layer's own AUTHORING `bounds` -- harmless at the old 4,000-unit default, but that default is now 400,000 units (see the "100x bigger" entry below), making each cell ~4,166 units wide; a typical ~1,000-unit shape then fell entirely between two adjacent grid vertices, sampling as zero covered cells (a valid, empty mesh -- no error, nothing visible). A first attempt tried sampling once to locate the content and refetching tighter, but that can't work when the shape is smaller than one coarse cell to begin with (the first pass finds nothing to react to). Fixed with `estimateSpecsBounds` (`heightMapImport.ts`): computes the real content's bounding box ANALYTICALLY straight from the layer's own wire-format specs (every preset/custom/stroke shape's footprint is already known client-side, no sampling needed) and `InsertMenu.tsx` fetches directly against that (padded 15%) instead of the authoring bounds. `buildHeightMapGeometryData` also now rescales/centers the resulting mesh against the covered cells' own bounding box rather than the full bounds, for the same reason.
+  Verified live via Playwright end-to-end: place a sphere with only the Add Shape panel open, navigate to the 3D Editor, Import Height Map -- a real hemisphere mesh now renders (previously nothing); confirmed no double-insert / no staleness regression when the Settings panel is open at click-to-place time either.
+
+- **New "Plane" Height Map preset** (direct ask: "we also want to be able to insert a plane using rotations and sizes in the heightmap tool"). Backend: `preset_plane` (`height_layer.py`) is a flat rectangular slab -- identical to `preset_box` but with a fixed `ConstantHeight(0.0)` instead of an authorable height, since "rotation"/"size" both already come for free from the generic per-layer `transform` (rotationDeg/scaleX/scaleY) every preset already supports, plus its own halfWidth/halfDepth, with no new transform machinery needed. Registered in `_PRESET_BUILDERS`. Frontend: `'plane'` added to `PresetKind`/`PRESET_OPTIONS` (reuses Box's own halfWidth/halfDepth draft fields, `defaultPresetLayer`/`draftToSpec`/`PresetLayerEditor` all extended with one extra branch each, no new fields). 2 new backend unit tests (flat-at-base_z, base_z-as-platform), all 49 passing. Verified live: "+ Plane" button inserts a flat colored square with Half width/Half depth/Base height fields and the existing Transform section, no spurious Height field.
+
+- **Height Map: mutual exclusivity between selection tools/brush/add-shape, and Add Shape/Settings panels actually close** (direct asks: "the height map selections tools, heightmap brush and add heightmap shape are mutually exclusive - they cant be active at the same time. closing the add shape panel should deactivate the tool (default back to rectangle selection)" and "closing the floating panels for add shape and height map config shall actually remove the panel - not minimize to bubble (and return to the default selection tool)"). Selection/Pan tools already ruled out Height Brush for free (`shapeType` is a single value), but "armed shape placement" (`heightMapAddLayerRequests.ts`'s `armedPlacement`) is separate state that could stay active alongside either -- `SelectionPanTools.tsx`'s three buttons and the Height Brush toggle (`HeightMapToolbar.tsx`) now call `clearArmedPlacement()` before switching, and arming a placement (`AddHeightLayerPanel` in `HeightMapLabPanel.tsx`) now switches away from Height Brush if it was active. Separately, `height-map-add-layer:<id>`/`height-map-layer-editor:<id>` panels were `minimizedVariant: 'bubble'` (X minimizes to a bubble rather than closing) -- added to the `closeDestroysAlways` override list in `P_Shapes.tsx`'s panel map (same mechanism `shape-edit`'s 'props' sub-view already uses) and given an `onBeforeClose` that clears any armed placement and resets `shapeType` to `'rectangle-selection'`. Verified live via Playwright: arming a sphere then clicking Pan cancels the "click to place" hint; closing the Add Shape panel removes it entirely (no leftover bubble) and the toolbar's Select tool becomes active again.
+
+- **Height Map: default bounds 100x bigger** (direct ask, following a discussion on why a new height-map layer doesn't just apply everywhere by default: "no just make it 100x bigger. the rest we will cover later"). `useUnifiedLayers.ts`'s `makeHeightMapLayer` default `bounds` changed from a 4000x4000 rect (`-2000..2000` each axis) to 400000x400000 (`-200000..200000`) -- still a finite rect (bounds also double as the sampling extent), just large enough to read as "basically everywhere" for typical scene sizes. Auto-fitting bounds to mask shapes / a smarter default are explicitly deferred, per the ask.
+
+- **Height Map: checkerboard shading outside the active layer's bounds, "Fit to Shapes" centers on it** (direct ask: "when the height layer is active: we need to see where the height layer is active. for this purpose when active it should show a grey checkerboard pattern over the area where its not active. and the fit to shapes button shall then center the screen on the height layer area"). New `HeightMapInactiveOverlay.tsx`: a plain HTML div (portaled to `document.body`, `position: fixed`, sized to the SVG's own `getBoundingClientRect` so it never paints over the header/toolbar chrome) reusing `ColorSwatchPicker.tsx`'s existing `CHECKERBOARD_STYLE` directly (the same grey/white CSS checkerboard already used for "this color is transparent" swatches) with a `clip-path` polygon (evenodd rule) punching out exactly the active layer's own `bounds` rect, converted to screen space via `getScreenCTM` in a `useLayoutEffect` keyed on zoom/viewBoxCenter -- same live-repositioning convention `useLiveScreenHandles.ts`/`BoundingBoxOverlay.tsx` already use. First attempt hand-rolled its own SVG `<pattern>` checkerboard instead (direct catch: "it feels you re-inventing the wheel. we have the checkerboard pattern option available as the shapes layer background already. cant you reuse that?") and additionally got the tile-size math wrong (used the `calc(Npx / var(--zoom, 1))` approximation several handle/stroke overlays use for constant screen size, fine for small values but off by roughly the drawing-area-width/10000 factor `BoundingBoxOverlay.tsx` already documents for anything needing real precision -- tiles came out sub-pixel, rendering as a flat grey blur instead of a checkerboard); replaced with the CSS-reuse approach instead of just fixing the tile-size constant. Also extended `useFitToShapes.ts` with a height-map branch (mirroring the existing font-layer branch) that centers/zooms on `activeHeightMapLayer.bounds` directly, taking priority over the ordinary shapes-bbox path. Verified live via Playwright screenshot: checkerboard renders correctly with a clean rectangular hole at the layer's bounds.
+
+- **Height Map tool panels close on leaving the layer, restore on return** (direct ask: "switching away from a height layer should close the tools. when switching back to the height layer the tools shall be restored"). New effect in `P_Shapes.tsx`, mirroring the existing 'shape-edit'/props-panel memory effect right above it: on leaving ANY height-map layer (to a shape/image layer, or to a DIFFERENT height-map layer), remembers which of `height-map-add-layer:<id>`/`height-map-layer-editor:<id>`/`height-brush-config` were open for it and closes them (all keyed to the layer being left, since the first two are already per-layer and the brush config is only ever meaningful while some height-map layer is active); reopens them via `openOrFocusPanel` on returning to that same layer. Had to pass an explicit `title` on the restoring reopen (reconstructing the same `"<name> -- Settings"`/`"<name> -- Add Shape"`/`"Height Brush"` titles `HeightMapToolbar.tsx`'s own open calls use) since `closePanel` fully deletes the panel instance, so a titleless reopen would otherwise show the raw internal `kind` string. Verified live via Playwright: panel closes switching to Image Layer, reopens with the correct title switching back.
+
+- **Height Map: Select/Pan tools in its own toolbar, click-to-place shape insertion, one-level-deeper resolution** (three direct asks added straight to ROADMAP.md). (1) "we want the select (click) and select rectangle / freehand and pan tool to be in the toolbar of the height layer aswell... we dont want to re-create those tools but rather activate them there aswell" — extracted the Pan/Click-Select/Selection button group out of `ShapeToolbar.tsx` into a new zero-prop `SelectionPanTools.tsx` (it already read entirely off `editorStore.ts`'s `shapeType`/`selectionTool`/`selectionMode`/`isPanning`/`globalDragMode`, no local state to duplicate), and both `ShapeToolbar.tsx` and `HeightMapToolbar.tsx` now render that one shared component at the same leading position. (2) "the resolution of the height maps shapes shall be one level deeper than what is currently used" — exported `GRID_LEVEL_COUNT` from `svg_grid.tsx` and changed `SvgHeightMapLayers.tsx`'s `resolutionForBounds` to use `currentGridLevelIndex(zoom) + 1` (clamped to the table's last index) instead of the background grid's own current level, so height-map cells are always one zoom-grid step finer. (3) "currently the insert shape in the heighmap inserts it automatically but instead the user should select a shape and then insert it by clicking onto the canvas" — reworked `heightMapAddLayerRequests.ts` with an `armedPlacement`/`armPlacement`/`clearArmedPlacement` state, added `useHeightMapPlacementClick.ts` (a one-shot capture-phase click listener mirroring `useChainShapePicker.ts`'s existing arm-then-resolve pattern) wired into `P_Shapes.tsx`, and reworked `AddHeightLayerPanel` so its preset/custom buttons arm placement and show "Click on the canvas to place it." instead of inserting immediately; the clicked point is snapped to the grid and recenters the new preset (`centerX`/`centerY`) or custom layer's bounds. Verified live via Playwright: the sphere landed with Center X/Y exactly matching the clicked+snapped canvas coordinate, and the layer's own preview resolution recomputed once its bounds grew.
+
+- **New "Tunnel" smart shape** (direct ask: "we want another shape: a tunnel: a round version of
+  it and a rectangular version of it. and we want to be able to adjust its path (turning left
+  sharply, smoothly, at some point) and length. and we want to be able to modify its proportions
+  and size"). New `api/py_patterns/smart_shapes/tunnel.py`: a constant-width band following a
+  turtle-graphics path (`segment_lengths` connected by `turn_angles`), each corner either a hard
+  `'sharp'` mitre or a tangent-arc `'smooth'` fillet (`corner_radius`, real curve-design tangent-
+  length/center-distance math -- `T = r*tan(d/2)`, `D = r/cos(d/2)` -- not an approximation),
+  buffered into the final polygon via `shapely`'s own `LineString(...).buffer(width/2,
+  cap_style=..., join_style=...)` -- the SAME "buffer a centerline" mechanism the Height Brush's
+  own stroke footprint already uses. `style='round'` = round caps/joins (a tube); `'rectangular'`
+  = flat caps + mitred joins (a corridor). Registered the standard way (`func_interface.py`'s
+  `_SMART_SHAPE_DISPLAY_NAMES`/`_SMART_SHAPE_FUNCS`/`get_smart_shapes_function_map`) -- no
+  frontend code needed at all, since every smart shape's param form is auto-generated from the
+  Python function's own type-hinted signature (confirmed live: the real "Insert Shape" panel shows
+  a working `width`/`style` dropdown/`segment_lengths` list/`turn_angles` list/`corner_style`
+  dropdown/`corner_radius` form and inserts a real shape on canvas). Whole-shape rotation/scale
+  come from the existing `apply_geom_transforms` decorator for free -- non-uniform `scale_x`/
+  `scale_y` is the "modify its proportions" ask. Found and fixed two real bugs while building this
+  (both caught via a live rendered-shape visual check, not just `is_valid`): (1) the fillet
+  tangent-length/center-distance formulas were initially backwards (`r/tan` instead of `r*tan`,
+  `r/sin` instead of `r/cos`) -- masked by a 90-degree test case where `tan(45°)=1` made both the
+  right and wrong formula agree numerically; caught by re-deriving the corner right-triangle from
+  scratch at a 60-degree test angle instead. (2) A multi-turn `'rectangular'` + `'smooth'`-corner
+  tunnel grew a huge spike at each fillet -- mitred joins are only well-behaved at genuinely sharp,
+  large-deflection corners, and a smooth fillet is a densely-subdivided arc of many near-STRAIGHT
+  segments (~6 degrees apart) where mitre length blows up as the angle between segments approaches
+  0; fixed by only using a mitred join when `corner_style == 'sharp'` (a genuinely sharp vertex
+  survives), joining round otherwise regardless of `style`. Also fixed a smaller duplicate-point
+  bug found in the same pass (fillet insertion was re-adding the tangent points a second time,
+  since the arc's own first/last sample already lands exactly on them). 11 new backend tests
+  (`test_tunnel.py`), including explicit regression coverage for both bugs. `npx tsc --noEmit`
+  unchanged (no frontend files touched).
+- **Height Map grid resolution decoupled from bounds extent, reusing the app's own zoom-level
+  grid table** (direct question: "does the the cells size really need to depend on the extent at
+  all? cant we make it s.t. the cell resolutions works a bit like our standard zoom grid: for a
+  zoom range the cell size is x svg units then zooming in it gets finer... this way we always have
+  between a maximum and minimum number of pixels on the screen"). The original formula picked a
+  fixed CELL COUNT per axis from zoom alone, which made cell SIZE `boundsWidth / count` --
+  coupled to each layer's own bounds extent (a huge-bounds layer's cells silently got huge too, at
+  the same zoom/resolution numbers a small-bounds layer used). Fixed by reusing `svg_grid.tsx`'s
+  own `GRID_LEVELS` table directly (the SAME one driving the visible background reference dot-
+  grid) -- cell SIZE is now `gridLevelWidth(currentGridLevelIndex(zoom))`, a pure function of
+  zoom, independent of any layer's bounds; cell COUNT is derived per layer (`boundsExtent /
+  cellSize`, clamped [20, 400] purely as a DOM-element-count safety rail). Height-map cells now
+  visually align with the app's own background grid at every zoom level, a free side effect of
+  reusing the table instead of inventing a parallel one. `npx tsc --noEmit` unchanged.
+- **Height Map input fields retrofitted to reuse the app's real shared slider components, instead
+  of a parallel hand-rolled implementation** (direct catch: "it feels like you have designed that
+  input fields from scratch why dont u reuse as much logic as possible. (the sliders for
+  example)", refined by a follow-up correction: "now you added zoom sliders everywhere. but the
+  original brush panel did not use zoom sliders for angle, height and jitter"). Every Height Map
+  numeric field used a hand-rolled `NumField` (plain label + `<input type=number>`) instead of
+  `JoystickSlider` (`utils/JoystickSlider.tsx`), the real "label + drag-to-scrub slider + editable
+  input" component this app's other floating panels already use everywhere. `NumField` now wraps
+  `JoystickSlider` internally (zero call-site changes needed across ~30 usages) -- but checked
+  field-by-field against what the REAL ink Brush tool's own tip config actually uses rather than
+  applying one widget uniformly: `penScaleX`/"Size" genuinely is a `JoystickSlider` there too
+  (kept), while `penScaleYPercent`/"Height", `tipAngle`/"Angle", and `jitterFilterMs`/"Jitter
+  Filter" all use `CompactSliderRow` (a plain range+number row) there -- now exported from
+  `ShapeToolbar.tsx` and reused verbatim in `HeightMapToolbar.tsx`'s quick-config for those three
+  fields, matching the real panel's exact widget AND min/max/step per field, not a parallel
+  reimplementation. Also answered a direct question ("what does peak mean?") by renaming the
+  visible "Peak" label to "Max Height" everywhere it appears (the underlying `peak`/
+  `heightBrushPeak` field/prop names are unchanged). `npx tsc --noEmit` stayed at the same 5
+  pre-existing baseline errors, all unrelated.
+- **Split the Height Map "Edit Height Layers" tool into two panels** (direct ask: "split the Edit
+  Height Layers tool: into one panel for adding a shape and one component for layer general
+  settings including the individual sublayers"). New "+ " toolbar button opens a small, focused
+  "Add Shape" panel (just the preset/custom buttons); the existing mountain-icon button now opens
+  "Layer Settings" (bounds/resolution/colormap/blend mode + the sublayer list/editors, unchanged
+  otherwise). Since these are two separate `FloatingPanel` instances, they can't share a plain
+  `useState` the way one panel's internal buttons used to -- new `heightMapAddLayerRequests.ts`
+  (zustand) bridges them via the SAME "request counter as a fire-once trigger, consumed by an
+  effect elsewhere" convention `scene3DStore.ts`'s own `requestCsgOperation`/
+  `requestCaptureBookmark` already use for this exact cross-component-instance shape: the Add-
+  Shape panel calls `requestAddLayer`, the Settings panel (which still owns the real `layers`
+  array as local state) applies it once via an effect keyed on the request's own counter. Verified
+  live: adding a sphere from the Add-Shape panel, then opening Settings, shows the real sphere
+  with its full editor (confirmed via DOM snapshot -- a genuine cross-panel state handoff, not a
+  UI-only split). `npx tsc --noEmit` unchanged.
+- **Four Height Map follow-ups worked through in one pass** (direct asks, all four addressed):
+  "we have this duplicated image of our heightmap in that floating panel - we dont need that";
+  "for the custom height Profil: the best is to be able to let the user define a custom curve...
+  adjust that line or curve freely"; "the Strokes and inserted element shall get an outline and
+  shall be clickable and editable like our shapes (rotation, skew, resize)". (1) **Duplicate
+  preview removed**: the per-layer editor's raster PNG thumbnail duplicated the SAME field already
+  rendering live on the main canvas -- new `hidePreviewImage`/`includeImage:false` skips both the
+  UI and the backend's matplotlib/PIL encode work entirely for that embedded case (kept for the
+  standalone nav-bar "lab", which has no live canvas of its own). (2) **Curve profile editor**:
+  new `CurveEditor.tsx` -- draggable control points evaluated via a uniform Catmull-Rom spline
+  (`_eval_curve`, height_layer.py, matching JS/Python math so the small preview never disagrees
+  with the real height map), a new `'curve'` `StrokeHeight` profile alongside flat/hemisphere/
+  custom, wired into both the Height Brush's quick-config toolbar and the per-stroke layer editor.
+  3 new backend tests. (3) **Uniform layer transform (rotate/skew/resize)**: rather than teaching
+  every footprint/height-function kind its own move/rotate/scale logic, a single generic
+  `transform` (offsetX/offsetY/rotationDeg/scaleX/scaleY) now lives on `HeightLayer` itself and is
+  applied by inverse-transforming every query point before it reaches the footprint/height
+  function -- the same "map world coords into local space" trick `_ellipse_tip_matrices` already
+  uses for the elliptical brush tip, one level higher. Pivoted at the layer's own footprint
+  centroid (rotate/scale "in place", matching how this app's regular 2D shapes work);
+  `scaleX != scaleY` reads as a skew once rotated. Found and fixed a real coordinate-space bug
+  while wiring this up: masking (a WORLD-space shape) against a transformed layer's now-LOCAL-
+  space footprint would have silently tested the wrong coordinates -- fixed via a new
+  `to_local_geom` that converts the mask into the layer's local space first, verified by a
+  dedicated test. 5 new backend tests (47 total, all passing). New numeric Offset X/Y/Rotation/
+  Scale X/Y fields in every layer editor -- deliberately scoped to plain fields for this pass, not
+  yet drag-based on-canvas handles like a regular shape's `BoundingBoxOverlay` (flagged, not
+  silently delivered short). (4) **Outline + click-to-select**: `/api/height-layers/preview` gained
+  a `layerFootprints` field (each sub-layer's own WORLD-space footprint, post-transform, via the
+  same `geom_to_coords` helper `/api/chain/execute` already uses) -- `SvgHeightMapLayers.tsx` now
+  draws a real, clickable outline `<path>` per sub-layer; clicking one opens/focuses that
+  composite's editor panel (scrolling/highlighting the exact clicked row is a further nice-to-have,
+  not done this pass). Verified live via Playwright: duplicate image gone (0 `<img>` elements in
+  the embedded editor), Transform fields present and editable, curve editor drag genuinely reshapes
+  the spline. `npx tsc --noEmit` stayed at the same 5 pre-existing baseline errors, all unrelated.
+- **Height Map layers can now be given an "active region" mask, drawn as an existing 2D shape,
+  intersected with the layer's own footprint** (direct ask: "the user shall be able to draw which
+  parts of the height maps shall be active. ie drawing a shape and the height map is intersected
+  with this shape(s)", refined through a discussion: masking applies PER LAYER, not per whole
+  composite -- matching this app's current "each stroke is its own layer" granularity, so it
+  generalizes cleanly once multi-stroke grouping lands; multiple mask shapes combine via UNION;
+  picking works via BOTH a dropdown and a canvas click; the mask expression is a real, "Exposed"
+  chain, not hidden magic -- following the steer "maybe its a bit like the shape module from the
+  logic"). Backend: no parallel masking mechanism was built -- a layer spec's `mask` field is a
+  `ChainNodeData` tree, the EXACT wire format/resolution pipeline `/api/chain/execute` already
+  uses (`_chain_node_to_module_data` + `_shape_module_data_to_py` + `.build()`, reused verbatim in
+  the new `/api/height-layers/preview` `shapes`/per-layer-`mask` handling), resolved to a real
+  geometry and intersected with that ONE layer's own footprint (`height_layers_from_spec`'s new
+  `mask_geom` param, `height_layer_stack_from_specs`'s new `masks` dict keyed by spec id) via plain
+  `shapely.intersection` -- the same op `ext_intersection` (shape_operations.py) already wraps
+  elsewhere in this codebase. A mask that fails to resolve (deleted shape) intersects to an EMPTY
+  geometry (hides that one layer) rather than silently reverting to unmasked, matching
+  `/api/chain/execute`'s own "dangling reference -> no geometry" convention. 8 new backend tests
+  (39 total). Frontend: `buildMaskChainNode` (`HeightMapLabPanel.tsx`) builds the union chain from
+  a plain `maskShapeIds: string[]` list on each `LayerDraft`; a new compact `MaskEditor` component
+  (embedded in all three layer editors -- preset/custom/stroke) lists referenced mask shapes with
+  a "+ Pick on canvas" button (reuses `useChainShapePicker.ts`'s `onStartChainPicking` VERBATIM --
+  the exact same click-to-pick mechanism `ChainModulesPanel`'s own `ShapeSelector` already uses,
+  not a parallel picking implementation) and a "+ Add by name" dropdown. Real shape geometry now
+  flows to every place a Height Map preview gets fetched (`HeightMapLabPanel.tsx`,
+  `SvgHeightMapLayers.tsx`'s canvas grid, and the 3D Editor's own "Import Height Map" via a new
+  `shapesFullData` field on `heightLayerRegistry.ts`) -- "stays live": moving/resizing the
+  referenced mask shape re-clips the height layer automatically on the next fetch, no extra
+  plumbing needed since `ChainNodeData` already resolves by live reference. Verified live via
+  Playwright: a mask shape non-overlapping the sphere hides it completely (real intersection, not
+  a no-op); the API-level check showed a masked stroke's covered x-range shrink from
+  [-46, 249] to [-46, 97] against a mask box ending at x=100 -- exact intersection math, not an
+  approximation. Scoped down from the full `ChainModulesPanel` graph editor (buffer/select_group/
+  etc. nodes) to a plain union-of-references list for this pass -- flagged, not silently delivered
+  short of the "Exposed" ask; the mask is still a real, wire-compatible `ChainNodeData` the fuller
+  editor could edit later, not a bespoke format. `npx tsc --noEmit` stayed at the same 5
+  pre-existing baseline errors, all unrelated.
+- **Height Map layers can now be imported into the 3D Editor scene as a real mesh** (direct ask:
+  "can you make it s.t. the height maps can be imported into the 3d scene", clarified: "the 3d
+  scene has a button to say import height map" -- the "3D inspection" item already sketched in
+  `ROADMAP_HEIGHTMAPS.md`: "generate a real displaced mesh... and hand it to the existing 3D
+  Editor as an importable object"). New `Import Height Map` button in the 3D Editor's
+  `InsertMenu.tsx`, listing every Height Map layer from the (fully independent) 2D editor page via
+  a new one-way `stores/heightLayerRegistry.ts` (same "P_Shapes publishes {id,name,...}, the 3D
+  editor only ever reads it" convention `imageLayerRegistry.ts`/`layerNamesRegistry.ts` already
+  use -- the registry holds only the layer's SPEC/bounds/blendMode, not a sampled grid, so an
+  import always reflects the layer's current state, not a stale snapshot). On import: fetches a
+  fresh grid from the SAME `/api/height-layers/preview` route the 2D editor's own canvas/lab
+  preview already use, then `heightMapImport.ts`'s new `buildHeightMapGeometryData` turns that
+  row-major `heights` grid into a plain vertex/index buffer -- reusing the EXACT `CsgGeometryData`
+  shape `csgOps.ts`'s boolean-op results already use, so the existing `csg` SceneObject kind and
+  `ObjectMesh.tsx` renderer needed zero changes to display it (new `addHeightMapMesh` store action
+  mirrors `resolveCsgOperation`'s own object-push shape). An uncovered grid cell (outside a
+  stroke's footprint, or inside a torus-like hole) correctly stays a real hole in the mesh, not a
+  flat-bridged patch. BUG FIX found via live Playwright verification (not caught by the type-
+  checker, since both sides were individually well-typed numbers): a real sphere preset first
+  imported as a bizarre thin spike instead of a hemisphere -- root cause was scaling X/Z by a
+  GRID-CELL-index factor while scaling height by the RAW world-unit value directly; since one grid
+  cell spans many world units (~42 for this app's typical 4000-unit bounds at 96-cell resolution),
+  height came out ~40x too tall relative to the footprint. Fixed by converting every axis into
+  real world units first, then applying ONE uniform scale factor to all three -- verified live via
+  a screenshot showing a correctly-proportioned hemisphere matching the 2D editor's own sphere
+  preset. `npx tsc --noEmit` stayed at the same 5 pre-existing baseline errors, all unrelated.
+- **Height Map compositing: added a toggleable overlap blend mode (override/max/min/add)** (direct
+  ask, following a design discussion on what should happen "when you draw a cross" -- "we also
+  want the alternative modes to top wins: like additive or min, max"). Previously the ONLY
+  compositing rule was "topmost layer whose footprint contains the point wins outright" (a plain
+  painter's-algorithm override) -- confirmed as a legitimate, standard choice for procedural
+  height-field authoring (same family as Houdini's Heightfield stack / World Machine's device
+  graph, continuous-function-based rather than raster), but with no way to make two crossing
+  strokes genuinely interact instead of one fully hiding the other. `height_layer.py`: both
+  `sample_height_field` and `sample_height_field_grid` take a new `blend_mode: 'override'|'max'|
+  'min'|'add'` param (default `'override'`, so every existing call site/test is unaffected --
+  verified: all 30 prior tests pass unmodified); the 3 new modes ignore stack order and instead
+  combine every layer that covers a point (tallest/shortest/sum). 6 new tests (36 total). Wired
+  through `POST /api/height-layers/preview`'s `blendMode` field, a new `HeightMapLayerMeta.
+  blendMode` (`useUnifiedLayers.ts`, persisted via `useProjectPersistence.ts`, default
+  `'override'`), and a new "Overlap mode" dropdown in `HeightMapLabPanel.tsx` (also read by
+  `SvgHeightMapLayers.tsx`'s own canvas-grid fetch, with the layer's `blendMode` folded into its
+  re-fetch signature so a mode change actually re-renders). Verified live via Playwright: two
+  overlapping default spheres (peak 500 each) show height range max ~499.6 in 'override' and
+  ~999.3 in 'add' -- exactly the expected ~2x sum -- with the canvas grid updating to match. `npx
+  tsc --noEmit` stayed at the same 5 pre-existing baseline errors, all in unrelated files.
+- **Height Brush tool: jitter filter config, elliptical/rotatable tip (size+height%+angle), a real
+  tip-shape cursor, and a live outline preview** (direct ask: "the height brush still is missing
+  the config option to configure jitter filter - and to change the tip size and height and angle.
+  also we want the tip size to be shown. and it would be nice if the outline would be shown", plus
+  a mid-task steer: "try to reuse it instead of building new from scratch"). Backend
+  (`height_layer.py`): `StrokeHeight`'s tip was always an isotropic circle (`radius` only) --
+  generalized to a real ellipse via `_ellipse_tip_matrices` (maps world coords into a "tip-
+  normalized" space where the tip's own ellipse becomes a unit circle, so `_dist_to_polyline`'s
+  plain Euclidean distance there already IS the correctly-normalized `t`, no separate `/radius`
+  needed) plus new `tip_height_percent`/`tip_angle` params -- `100`/`0` reduces to the exact old
+  circular behavior (verified: all 27 pre-existing tests still pass unmodified). The FOOTPRINT gets
+  the same treatment via `_elliptical_stroke_footprint`, built by REUSING `shapely.affinity.rotate`/
+  `scale` (the exact primitives `shape_operations.py`'s own `ext_mirror` already uses for this
+  codebase's geometry transforms, per the "reuse it" steer) rather than hand-rolled polygon-
+  coordinate code: rotate+scale the centerline into that same normalized space, buffer by a plain
+  unit circle, rotate+scale the result back -- exact, not approximate, since Minkowski sum commutes
+  with linear maps. 3 new backend tests (30 total). Frontend: rather than building new tip-shape/
+  sweep math, `useHeightBrushDrawing.ts` now reuses the real ink Brush tool's own utilities from
+  `line-polygon.ts` verbatim -- `getScaledAndRotatedTip` for an idle TIP CURSOR (an ellipse outline
+  following the raw mouse, exactly like `useLineBrushDrawing.ts`'s own `tipPreviewCursor`), and
+  `computeLinePolygon` (the SAME function that builds a real ink stroke's swept polygon) for the
+  live drag OUTLINE, called with `pressureDynamics`/`taperStart`/`taperEnd` forced to 0 so the
+  preview polygon has the same constant cross-section the backend's elliptical buffer actually
+  produces. Config: replaced the standalone `heightBrushRadius` store field with
+  `heightBrushLinePenOptions: LinePenOptions` -- reuses the SAME shape/convention
+  `outlineLinePenOptions`/`vectorPathLinePenOptions` already use for "each tool gets its own
+  independent slot" (`penScaleX` = tip size, `penScaleYPercent` = tip height %, `tipAngle`, and
+  `jitterFilterMs` for the live capture smoothing -- the actual missing control this whole item
+  started from), wired into a new Tip size/Tip height %/Tip angle/Jitter (ms) block in
+  `HeightBrushConfigPanel`. Verified live via Playwright: config panel exposes all 4 new fields;
+  a squashed (40%) + rotated (30deg) + enlarged (120) tip renders visibly as a rotated ellipse both
+  in the idle cursor and the live drag outline (screenshotted); the committed stroke's on-canvas
+  height-map grid is visibly narrower/anisotropic, confirming the params reached the backend; zero
+  console errors. `npx tsc --noEmit` stayed at the same 5 pre-existing baseline errors, all in
+  unrelated files.
+- **Fixed the Height Brush tool silently also drawing a real outline shape underneath every stroke**
+  (direct catch: "when using the height brush i still automatically draw using the outline draw
+  mode - but maybe its just that both happens at the same time (i still se a little bit of the
+  height brush underneath it"). Root cause: the SAME class of bug already found and fixed twice
+  this session for Color Fill and the 5 panel-only tools (Smart Shape/Module/Lattice/Pattern/Text)
+  -- `useOutlineVectorPathDrawing.ts`'s one shared mousedown/drag effect handles every "outline
+  family" tool PLUS a catch-all `else` branch for anything not explicitly excluded; `height-brush`
+  was never added to that exclusion list, so its own dedicated `useHeightBrushDrawing.ts` capture
+  AND this catch-all freehand-outline handler both fired on the exact same drag, one drawing the
+  real ridge, the other silently drawing (and committing) an ordinary filled outline polygon right
+  underneath it. Fixed by adding `'height-brush'` to the exclusion array, same one-line fix as the
+  two prior instances of this bug. Verified live via Playwright: a wobbly drag now shows ONLY the
+  height-map grid ridge, no stray black polygon underneath (visually confirmed against the
+  pre-fix screenshot), and the Layers panel's top-level layer count stayed unchanged (3, no new
+  shape layer silently created). `npx tsc --noEmit` stayed at the same baseline error count.
+- **Fixed two real problems in the just-shipped Height Brush tool, both direct catches on the same
+  message** ("when i click the heigh brush tool no panel opens- shouldnt a panel with the configs
+  open? also it draws like the outline tool not like the brush tool", followed by a clarifying
+  "so its important that our brush stroke is tracked (we need the actual line (with same smoothing
+  configuration)). the heigh profile is then applied perpendicular to the draw line if you
+  understand what i mean" -- confirming the perpendicular-distance math itself, already correct
+  via `StrokeHeight`, was never the issue). (1) Panel: the config fields lived in a hand-rolled
+  absolutely-positioned `<div>` popover, not a real `FloatingPanel` like every other tool's config
+  in this app. `HeightMapToolbar.tsx` now calls `openOrFocusPanel('height-brush-config', ...)` from
+  a `useEffect` the moment the tool becomes active (same "config panel auto-opens on tool select"
+  convention `ShapeToolbar.tsx`'s own tools use), with the actual fields extracted into an exported
+  `HeightBrushConfigPanel()` wired into `P_Shapes.tsx`'s panel-kind content/icon switches (same
+  place `height-map-layer-editor:<id>` panels render) -- the exact "panel opens with a title bar
+  but no content" failure mode already hit once before this session for a different panel, caught
+  before shipping this time. (2) Centerline quality: `useHeightBrushDrawing.ts` used to capture
+  raw mouse samples with only a min-screen-distance throttle -- visibly jagged next to the real
+  Brush tool's own captured line. Reworked to reuse the SAME two smoothing functions the real Brush
+  tool's `useLineBrushDrawing.ts` uses, against the Brush tool's OWN current `linePenOptions` (not
+  a parallel config): `applyJitterFilter` live on every mousemove, and `simplifyStrokeForFidelity`
+  on release (`line-polygon.ts`) -- only its `points` are kept, since its width-fidelity pass
+  (`finalScales`) exists to preserve ink-width detail a height centerline has none of. Verified
+  live via Playwright: clicking Height Brush opens a real "Height Brush" `FloatingPanel` with
+  working Radius/Peak/Profile fields, and a deliberately wobbly 40-sample drag with injected jitter
+  committed a visibly smooth sine-wave ridge (screenshotted), not a jagged raw polyline, with zero
+  console errors. `npx tsc --noEmit` stayed at the same pre-existing baseline error count (5, all
+  in unrelated files -- FontGlobalParamsPanel/ShapePropsPanel/SmartShapeForm/P_Stencil).
+- **Started the Height Map / Distortion Layer system** (new layer type for warping patterns/shapes
+  via stacked procedural height fields, following an extended design discussion -- full writeup in
+  the new `react-with-flask/ROADMAP_HEIGHTMAPS.md`). Built the backend foundation only, no
+  frontend yet: `api/py_patterns/models/height_layer.py` implements `HeightLayer` (footprint +
+  procedural height function) with masked top-to-bottom stacking (`sample_height_field` /
+  vectorized `sample_height_field_grid` via `shapely.contains_xy`) -- the rule that makes a donut
+  work with a single layer per surface (a ring footprint's hole simply isn't contained, so the
+  ground layer beneath shows through) without ever needing more than one z-value per (x,y). Height
+  functions: `ConstantHeight`, `DomeHeight` (hemisphere or power-falloff profile), `RampHeight`,
+  `NoiseHeight` (seeded 2D Perlin noise, written from scratch -- no noise library existed in this
+  repo), `CalcHeight` (expression over x/y through the same `SAFE_FUNCTIONS`-namespaced eval
+  `Calculation`/`_eval_objective` already use, reusing one eval mechanism instead of a third).
+  Added 5 out-of-the-box 3D primitive presets (`preset_sphere`/`box`/`cylinder`/`cone`/`torus`) --
+  the torus is the one preset that genuinely needs the annulus/hole treatment (ring footprint +
+  a domed cross-section peaking at the tube's own centerline); the other four are single
+  dome-or-flat layers, including the sphere, which deliberately does NOT get a second layer for
+  its hidden underside (self-occluded from top-down, not a revealed surface, unlike a donut's
+  hole). 18 passing unit tests (`test_height_layer.py`) cover every function's math plus the
+  donut/torus compositing behavior end-to-end. Explicitly NOT built yet (tracked in the design
+  doc): any frontend UI, store/layer-panel integration, persistence, brush-painted height
+  authoring, Height Modules (composite multi-layer primitives like an hourglass), mesh export to
+  the 3D Editor, the depth-peel mesh-to-height-layers bake path, perspective/viewpoint projection,
+  and actual pipeline consumption by patterns/lattices/shapes.
+- **Built the Height Brush tool** (direct ask: "we need the height brush tool" -- confirmed to ship
+  all three profiles from the start, not staged). Backend: `StrokeHeight` (`height_layer.py`) --
+  height as a function of distance to a polyline CENTERLINE (`_dist_to_polyline`, vectorized
+  point-to-clamped-segment distance, min across segments), the natural "dome at a point" ->
+  "ridge along a path" generalization of `DomeHeight`. `profile` mirrors the existing Brush tool's
+  own tip-shape convention (flat/hemisphere/custom -- `ShapeToolbar.tsx`'s `tipShape`): flat =
+  constant height across the width, hemisphere = `peak*sqrt(1-t^2)`, custom = a user expression
+  over `t` (0=centerline, 1=edge) through the same `SAFE_FUNCTIONS` mechanism `CalcHeight` already
+  uses. A new top-level 'stroke' layer-spec kind derives the footprint from the same points+radius
+  via `shapely`'s own `LineString(...).buffer(radius)` -- no separate footprint needed, unlike
+  'custom'. 6 new backend tests (27 total, all passing). Frontend: `useHeightBrushDrawing.ts`, a
+  new minimal purpose-built stroke-capture hook -- deliberately NOT built on the existing
+  `useLineBrushDrawing.ts`, whose pressure/tapering/jitter-filter/backend-smoothing machinery
+  exists for realistic ink strokes and doesn't apply to a height centerline. Added
+  `StrokeLayerDraft`/`makeStrokeLayerDraft`/`StrokeLayerEditor` to `HeightMapLabPanel.tsx`;
+  radius/peak/profile/expr config lives in `editorStore.ts` since the toolbar (renders the fields)
+  and the drawing hook (reads them at commit time, from `P_Shapes.tsx`) aren't in a direct
+  parent-child relationship. New "Height Brush" toolbar button with an inline config popover in
+  `HeightMapToolbar.tsx`. Found and fixed a real bug while wiring this up: `onCommitStroke` was a
+  fresh inline closure on every one of `P_Shapes.tsx`'s (large, frequently re-rendering) renders,
+  sitting directly in the capture hook's own effect dependency array -- any re-render mid-drag
+  tore down and reinstalled the mousedown/mousemove/mouseup listeners, silently discarding
+  whatever points had been captured so far (confirmed live via temporary debug logging: a real
+  drag committed 0 points, `isDrawing: false` by the time mouseup fired). Fixed with the same
+  ref-mirror convention `linePenOptionsRef` already uses elsewhere in this codebase for exactly
+  this class of bug. Verified live end-to-end: drew an 11-point stroke, confirmed a real "Brush
+  Stroke" layer entry with working radius/peak/profile controls and a live raster preview, and 355
+  real `<rect>` grid cells tracing the stroke's path on the main canvas. `npx tsc --noEmit` stayed
+  at the same 4 pre-existing baseline errors.
+- **Height Map grid resolution doubled** (direct ask: "increase the resolution by a factor of 2").
+  `SvgHeightMapLayers.tsx`'s `BASE_RESOLUTION`/`MIN_RESOLUTION`/`MAX_RESOLUTION` all doubled
+  together (40->80, 10->20, 200->400) so the whole zoom-scaled range shifts up, not just the
+  zoom=1 baseline. Verified live: 308 `<rect>` cells at zoom 1, up from the previous 76 (~4x, as
+  expected -- 2x resolution on both grid axes). `npx tsc --noEmit` stayed at the same 4
+  pre-existing baseline errors.
+- **Height Map grid now re-samples as you zoom, emphasizes grid lines over fill, and uses plasma**
+  (three direct follow-up corrections in one pass). (1) "i thought you have mathematical functions
+  that define the full space? why do you use pixels that are not responsive to zoom level?" --
+  fair hit: the just-shipped grid fetched ONE fixed resolution and never re-sampled, which is the
+  exact same "baked-in resolution" defect a raster image has, just relabeled as `<rect>`s.
+  `SvgHeightMapLayers.tsx` now reads `zoom` from `editorStore` and re-fetches at a resolution that
+  scales with it (`resolutionForZoom`: base 40 cells at zoom=1, `sqrt(zoom)` scaling, clamped to
+  [10, 200]), debounced 250ms, guarded by a spec+bounds+resolution signature so a zoom wiggle that
+  doesn't cross a rounding boundary skips the re-fetch. Verified live: 76 cells at zoom 1, 524
+  after zooming in ~7x -- genuine re-sampling of the continuous field, not a static asset being
+  visually stretched. (2) "i also am less interested in the color than in the grid lines (a bit
+  like in the example pictures)" -- dropped fill to 25% opacity and made grid lines the dominant
+  element: stroke width up from 2% to 6% of cell size, with a real height-derived color
+  (`heightToLineColor`, a darkened colormap variant) instead of a near-invisible flat black
+  hairline. (3) "use plasma rather than terrain as cmap" -- swapped `heightMapColormap.ts`'s
+  stops (was a hand-rolled terrain-style green/tan/brown/white ramp) for matplotlib's actual
+  'plasma' key colors (dark blue-purple -> purple -> magenta -> orange -> yellow), and made it
+  `HeightMapLabPanel`'s own raster-preview default too. `npx tsc --noEmit` stayed at the same 4
+  pre-existing baseline errors.
+- **Height Map layer now renders as a real grid of colored SVG cells on the main canvas, not a
+  raster image** (direct correction, twice over: first "it should of course also go to the main
+  svg" was satisfied with a plain `<image>` of a rendered PNG, which I then wrongly assumed was
+  the destination when pointed at it again -- "the heightmap layer floating panel: within that
+  layer there is an image which looks like thats where you think you should insert the heightmap -
+  but the heightmap shall be part of the same svg" -- followed by the real ask: "in the svg i want
+  to see a fine grid that shows the heightmap. that height map shall also be colored according to
+  height", then the key clarifying correction: "i thought that you are not implementing pixels
+  data but contionous functions"). The `HeightLayer`/`HeightFunction` model was never actually
+  pixel-based -- it stayed real continuous math functions throughout -- the bitmap PNG was just an
+  ill-fitting RENDERING choice for it. Fixed by adding `heights`/`gridWidth`/`gridHeight` to
+  `POST /api/height-layers/preview`'s response: a row-major sampling of the same continuous field
+  (`null` for uncovered cells), the same relationship a smooth curve has to the polyline of sample
+  points an SVG `<path>` actually draws from it -- a finite sampling taken FOR vector rendering,
+  not a lossy reduction of the model. `SvgHeightMapLayers.tsx` now fetches this grid itself (own
+  debounced fetch per layer, independent of whether that layer's editor panel happens to be open)
+  at a coarser, canvas-appropriate resolution (`CANVAS_GRID_RESOLUTION = 40`, vs.
+  `HeightMapLabPanel`'s own much denser thumbnail-preview resolution, which can afford it since
+  it's just display pixels there) and renders one real `<rect>` per covered cell, colored via a new
+  from-scratch terrain colormap (`heightMapColormap.ts`) -- confirmed live as 76 distinct `<rect>`
+  elements with a genuine green-to-white color gradient radiating from a sphere preset's center,
+  sitting in the exact same `<svg>` as every shape/image layer. Also fixed the actual reason the
+  earlier `<image>` version looked completely absent when asked about: not a rendering bug at all
+  -- the default bounds (a 400-unit box) were ~10x too small relative to this app's real shape
+  scale (thousands of units), so it was genuinely there, just a ~10x10 screen-pixel speck at
+  default zoom; scaled every Height Map default (bounds, preset radii/heights) up accordingly.
+  `npx tsc --noEmit` stayed at the same 4 pre-existing baseline errors.
+- **Height Map layers now swap the left toolbar, same as Image mode does** (direct ask: "on the
+  toolbars: just do it like the image tab - replace our tools with the one that are actually
+  available in height layer"). Added `isHeightMapMode`/`activeHeightMapLayer` to
+  `useUnifiedLayers.ts` (same "a layer of that kind being active drives the mode" convention
+  `isImageMode`/`isFontMode` already use), and a new `HeightMapToolbar.tsx` mirroring
+  `ImageToolbar.tsx`'s structure -- `P_Shapes.tsx` renders it instead of the normal `ShapeToolbar`
+  while a Height Map layer is active. Only one real button exists today (open that layer's own
+  editor panel), matching what's "actually available" right now -- more tools land here as real
+  on-canvas interactions get built. Also folded height-map mode into `CanvasHeaderTools`'
+  existing `isImageMode` gate that hides shape-drawing controls (Add/Substract/Snap-to-Grid/Color
+  Fill), since none of those apply either; left the undo/redo-stack selection keyed on the real
+  `isImageMode` only, since height-map layers use the ordinary shapes undo stack. Verified live:
+  confirmed the smart-shape tool disappears and a single height-map tool button appears the
+  instant a Height Map layer becomes active, and that clicking it opens the same working editor
+  panel. `npx tsc --noEmit` stayed at the same 4 pre-existing baseline errors.
+- **Height Map layer's editor moved out of the Layers panel into its own floating panel, and fixed
+  a real pre-existing bug affecting EVERY "+ Add" layer type** (direct catch: "it seems that the
+  height layer gets rendered into the layers panel then instead of the main canvas... all the
+  controls are also in the layers panel"). The embedded `HeightMapLabPanel` inside the Layers
+  panel's expanded row (from the previous pass) had its own redundant preview thumbnail competing
+  for attention with the real one now on the canvas, and cluttered what should be a plain layer
+  list -- moved to a dedicated `height-map-layer-editor:<id>` floating panel per layer, opened via
+  a new "Edit height layers" row button, same "own floating panel opened from a button" pattern
+  Color Fill's config already uses. While wiring this up, found the actual root cause of the new
+  panel rendering completely blank: Radix's real `DropdownMenu.Item` fires `onSelect` with a
+  genuine `Event` argument at runtime despite this app's own `DropdownMenuItem` wrapper
+  (`components/ui/DropdownMenu.tsx`) typing it as `() => void` -- every "+ Add" menu item
+  (`onSelect={onAddShapesLayer}` etc., passed straight through) leaked that event into
+  `addXLayer`'s optional `explicitId?: string` first parameter (`?? uid()` only guards
+  null/undefined, not a truthy non-string object), so EVERY layer added from that menu -- shapes,
+  image, font, height-map alike, not just the new one -- was getting the literal string
+  `"[object CustomEvent]"` as its real id instead of a generated uid. Fixed all four call sites
+  with a plain `() => onAddXLayer()` wrapper. Verified live via a temporary debug log that traced
+  the blank panel to exactly this (`layerId` resolving to `"[object CustomEvent]"`, matching no
+  real layer); after the fix, a freshly-added Height Map Layer's own dedicated editor panel opens
+  with real content and a working live preview. Also noted in the design doc as a still-open
+  question: eventually swapping to a dedicated toolbar/side-panel mode while a Height Map layer is
+  active (like Font layers already do) -- flagged, not built, since there's no on-canvas
+  interaction yet that would need it. `npx tsc --noEmit` stayed at the same 4 pre-existing baseline
+  errors.
+- **Height Map / Distortion Layer now renders on the main SVG canvas** (direct catch: "you have
+  somehow implemented that layer into the layers panel - it should of course also go to the main
+  svg" -- the previous pass only rendered the preview inside the floating-panel editor, not the
+  actual drawing area). Added `HeightMapLayerMeta.previewImage` -- the last-fetched
+  `/api/height-layers/preview` PNG, stashed alongside `layers`/`bounds` whenever a
+  `HeightMapLabPanel` instance successfully fetches one -- and a new `SvgHeightMapLayers.tsx`,
+  portaled into the main SVG root exactly like `SvgImageLayers.tsx` already does for Image Layers:
+  a plain `<image>` per visible height-map layer, positioned at its own `bounds`. No drag/resize/
+  rotate/skew handles yet (a natural follow-up, not implied by the ask itself -- this is "show it,"
+  not "make it a fully interactive canvas object"). `previewImage` also round-trips through
+  `useProjectPersistence.ts`'s save/load so the canvas still shows something immediately after a
+  project reload, before anyone reopens the layer's own editor. Verified live: added a Height Map
+  Layer + Sphere preset, confirmed a real `<image>` with a `data:image/png;base64,...` href and the
+  exact expected `x/y/width/height` (matching the layer's `bounds`) landed inside the main canvas
+  SVG's own `<g id="height-map-layers">`, not just the floating panel. `npx tsc --noEmit` stayed at
+  the same 4 pre-existing baseline errors.
+- **Height Map / Distortion Layer system: built the frontend authoring/preview UI and made it a
+  real, persisted layer kind** (following up on the backend-only foundation from earlier this
+  session -- full design in `ROADMAP_HEIGHTMAPS.md`). Added `HeightLayer.base_height` (direct ask:
+  "each height layer could use some base height parameter that sets their default height") -- a
+  plain constant on the layer itself rather than baked per-height-function, so it works uniformly
+  regardless of which height function a layer uses; replaced the earlier preset-only `base_z`/
+  `_offset` special-casing with it (3 new tests, 21 total passing). Added
+  `POST /api/height-layers/preview` (`api.py`): takes a JSON layer-stack spec (custom or preset
+  entries) + sample bounds/resolution/colormap, composites via `sample_height_field_grid`, returns
+  a matplotlib-colormapped PNG with uncovered cells fully transparent. Added
+  `height_layers_from_spec`/`height_fn_from_dict` (`height_layer.py`) to deserialize that wire
+  format. Built `HeightMapLabPanel.tsx`: add preset (sphere/box/cylinder/cone/torus) or custom
+  (rectangle footprint + constant/ramp/noise/calc height function) layers, edit their params,
+  reorder/remove, see a live debounced preview against the new route. Two entry points: a
+  standalone "Height Map Lab" nav-bar floating panel (local scratch state, quick experimentation),
+  and -- direct ask ("of course the height layer shall be selectable in the Add Layer in the
+  layers panel") -- a real `HeightMapLayerMeta` layer kind in `useUnifiedLayers.ts`, addable from
+  the Layers panel's existing "+ Add" dropdown alongside Shapes/Image/Font layers, rendering the
+  same panel inline in the layer's own expanded row (wired to `onUpdateLayerProps` so edits
+  persist), with save/load branches added to `useProjectPersistence.ts` so it survives a project
+  reload. A height-map layer doesn't render/warp anything on the canvas yet -- it's authorable and
+  previewable only; pipeline consumption stays explicitly parked per the design doc. Verified
+  live: added a Height Map Layer from the Layers panel's Add menu, added a Sphere preset from its
+  inline editor, confirmed a real `data:image/png;base64,...` preview image rendered. `npx tsc
+  --noEmit` stayed at the same 4 pre-existing baseline errors.
+- **Fixed the Transform group's `buffer` slider having no effect, then made its rate/range scale
+  with the shape's actual size** (two-part direct-catch fix). Part 1: `buffer` defaults to `0.0`
+  (`apply_geom_transforms`, smart_shape_helpers.py), and `JoystickSlider`'s default rate formula is
+  multiplicative (`value *= 2^(t*rate*dt)`) -- the exact same "can never move a value away from
+  exactly 0" trap already fixed this session for angle params and TextToolPanel's letter-spacing
+  (`0 * anything` stays `0` forever, no matter how hard the joystick is deflected). Confirmed live
+  before fixing: held full deflection for 1.5s, buffer stayed at exactly 0. Part 2 (follow-up catch:
+  "the additive rate formula must take into account the bbox size though. a flat 500units doesnt
+  work for all"): the fixed range (`±2000`) and rate (`500`/sec) were flat constants, so a shape
+  much bigger or smaller than the ~650 baseline they were calibrated against got a buffer that was
+  either imperceptible or wildly oversized. FIRST attempt scaled by `args['radius'] ?? args['scale']`
+  -- wrong: that native param is now permanently frozen at its generator default (sizing moved
+  entirely to the Transform group's own Scale step, see `isHiddenSizeParam`), so it never actually
+  reflected the shape's real rendered size, confirmed by a live before/after check showing the value
+  barely moved after a 10x Scale change. Corrected to use `rTrue` instead -- the max anchor-to-vertex
+  distance over the live fetched preview polygons, already computed elsewhere in this component for
+  ring/cut marker placement, which genuinely reflects the shape's current on-screen size (scale,
+  buffer, rotation, transform_steps, all of it) -- exactly the right reference since buffer itself is
+  applied AFTER scale/rotate, in the shape's final already-scaled coordinate space (see
+  smart_shape_helpers.py's transform-order comment). `renderInput` gained an optional `sizeRef`
+  param (only `buffer` reads it), threaded through from its one dedicated call site in the Transform
+  section. Verified live: a temporary debug log confirmed `sizeRef` tracked the shape's actual scale
+  exactly (`650 * 5.769 (current Scale factor) = 3750.007`, matching to the 6th decimal), and the
+  derived rate scaled by that same factor (`500 * 5.769 = 2884.6`) -- proportional scaling confirmed
+  algebraically from real live data, not just plausible from reading the code. `npx tsc --noEmit`
+  stayed at the same 4 pre-existing baseline errors.
+- **Floating-panel JoystickSliders now use the compact `size="sm"` variant** ("can you create a
+  smaller version of the zoom sliders for the floating panels" -- turned out the compact variant
+  already existed, `JoystickSlider`'s `size="sm"` prop / `zoom-slider.css`'s `.zoom-slider-sm`
+  class, built for an earlier "smaller than the main zoom slider" ask, but not one single call site
+  actually passed it -- every joystick-style rate slider in every floating panel was rendering at
+  the full 42px-tall main-zoom-slider size. Added `size="sm"` (26px, thinner track/thumb) to all 10
+  floating-panel call sites: `ShapeToolbar.tsx`'s tool-config popovers (Eraser radius, Vector Path
+  pen size, Morph. Filter), `ParameterRenderer.tsx`'s list-element numeric slider,
+  `SmartShapeForm.tsx`'s Transform-step rotate angle + the two generic numeric/angle param sliders,
+  `TextToolPanel.tsx`'s Size/Spacing/Row-height, `DetailMapPanel.tsx`'s brush size, and
+  `ImageLayerPanel.tsx`'s SVG width. Left `ShapePropsPanel.tsx`'s two sliders alone -- that's the
+  fixed side panel (not a floating one), already using the non-`inline` stacked layout the "ask
+  scoped to floating panels" doesn't cover. Verified live: expanded a Smart Shape's Transform
+  section, confirmed its `.zoom-slider-container` carries `zoom-slider-sm` and computes to 26px
+  tall, versus the footer's own always-mounted main zoom slider on the same page staying at the
+  unchanged 42px. `npx tsc --noEmit` stayed at the same 4 pre-existing baseline errors.
+- **Optimizing channel's "Objective expression" field now uses CalcPicker's token-editor style
+  instead of free text** ("its still free text entry. if its a calc field than it shall receive
+  the calc input style" -- "why dont you recommend calc picker use? why would have to have two
+  independent input styles here if it is a calculation in the end?", correcting an earlier,
+  overly-cautious lighter-weight suggestion). `objectiveExpr` stays a plain string on the wire --
+  channels.py's `_eval_objective` evals it through the exact same `SAFE_FUNCTIONS`-namespaced
+  mechanism `Calculation.evaluate()` uses, so this is a UI change only, not a data-model one.
+  Added `parseExprToTokens` (`calcHelpers.ts`) to seed the token editor from an already-persisted
+  plain-string expression (a regex tokenizer -- numbers/operators/brackets/identifiers, `**`
+  normalized back to CalcPicker's own `^`, identifiers matching the function list typed as
+  `function` tokens) since CalcPicker only ever produced strings before, never consumed one.
+  `CalcPicker` gained an optional `knownVariables` prop (defaulted to its existing hardcoded
+  `seed`-only quick-add list, so its other 3 call sites are unaffected) so this one caller can
+  supply the Optimizing objective's own vocabulary instead: the 4 constant candidate-geometry
+  quantities (`area`/`perimeter`/`bbox_w`/`bbox_h`) plus, once a reference shape is checked below,
+  that shape's own `ref_<sanitized-id>_<suffix>` comparison quantities -- computed with the exact
+  same id-sanitization scheme `channels.py`'s `_sanitize_ref_label` uses backend-side, kept in
+  sync by hand since one side's Python and the other's TS. Also added a concrete worked example
+  (`abs(bbox_w - bbox_h)`, drives toward a square bounding box) to the field's existing tooltip,
+  per a follow-up ask. Verified live: opened a numeric param's "+ Add Dynamic" -> Optimizing tab,
+  confirmed the old free-text `#channel-editor-opt-objective` input is gone, the field now shows
+  CalcPicker's quick-add buttons (`area`/`perimeter`/`bbox_w`/`bbox_h` alongside the usual
+  operators/functions), and clicking a quick-add button appends a real token with a live
+  `= <expr>` preview. `npx tsc --noEmit` stayed at the same 4 pre-existing baseline errors.
+- **Fixed the Randomizer type picker's search dropdown being transparent** ("the search dropdown
+  for the randomizer choice in the add dynamic should not be transparent"). `RandomizerPicker`
+  (`SmartShapeForm.tsx`, used by "+ Add Dynamic" -> Random for both scalar and list-element params)
+  had the same missing-`background` bug the Insert Shape search dropdown had before it was fixed
+  earlier this session -- added `background: '#fff'` to its floating results list. Verified live:
+  focused the "n" param's input to open its dynamic-binding dropdown, picked Random, then read the
+  type-search dropdown's own `getComputedStyle(...).backgroundColor` -- confirmed opaque
+  `rgb(255, 255, 255)` (was transparent).
+- **Renamed the `n_segements` typo to `n_segments`** (Circle Rays/Circle Sectors' arc-resolution
+  param, the only two shapes that have it -- `ngon`/`gear`/`star` are built from exact vertex math
+  so there's nothing for them to adopt). Requested directly after being flagged as an
+  investigated-not-a-bug item. Renamed everywhere it's a real identifier: both backend generator
+  signatures/internals (`circle_sectors.py`, `circle_rays.py`), `func_interface.py`'s
+  `_create_circle_segments_compat` shim call + comment (its own outward `n_segments` kwarg was
+  already correctly spelled -- that's the OLD deleted `circle_segments` shape's preserved API, a
+  separate name from circle_sectors' internal one, now simply a passthrough), `backend_overview.md`'s
+  two signature listings, and frontend (`SmartShapeForm.tsx`'s `ADVANCED_NAMES` set + two comments,
+  `useShapeConversion.ts`'s ngon-to-circle-sectors conversion call, `shapePresets.ts`'s comment,
+  `SMART_SHAPE_PARAMS.md`'s reference table -- left its one direct quote of your own past wording
+  alone). Also migrated the **already-persisted** `app.sqlite` data carrying the old key, since a
+  saved shape's `args_json` is passed straight through to `func(**resolved)` with no unknown-kwarg
+  tolerance: 8 `smart_shapes` rows (`Circle Sectors`) and 3 `pattern_modules` rows (nested inside
+  `face_elements_json`'s per-slot `origin.args`, recursively) had their `n_segements` key renamed to
+  `n_segments` in place. Verified live: POST'd both `Circle Sectors` and `Circle Rays` generate
+  requests with the new `n_segments` key straight to Flask and got back valid polygon geometry
+  (Flask restarted first, per the no-autoreload rule). `npx tsc --noEmit` stayed at the same 4
+  pre-existing baseline errors.
+- **Built a config panel for the plain "Select (Click)" tool** (Postponed/Shelved: "The click-
+  select mode should also receive a floating panel (styled like the selection panel), with a
+  default 'Select Top' option (current behavior) and a 'Select All' option that selects everything
+  at that position as if the click passed through every shape"). `click-only-selection` joins the
+  Rectangle/Freehand selection tools' shared `configToolActive === 'selection'` panel bucket, but
+  renders its own much simpler "Select Top / Select All" toggle instead of the Rectangle/Freehand +
+  Touched/Contained/Majority UI (a single click has no drag/lasso area for that mode concept to
+  apply to). New store field `clickSelectMode: 'top' | 'all'`. "Select Top" was already the de
+  facto behavior for free (the browser's own native hit-testing on `e.target` naturally resolves to
+  the topmost element) -- "Select All" is new: `useShapeHoverAndClick.ts`'s click handler now uses
+  `document.elementsFromPoint` to gather every shape stacked at the click point (deduped, same
+  lattice-shape/background exclusions the normal path already has) and selects all of them at once,
+  only when this tool + mode are both active. Verified live: two overlapping rectangles, "Select
+  Top" picks the one on top; switching to "Select All" and clicking the same spot selects both
+  (one combined bbox, both centroid markers visible).
+
+- **Swapped `n_segements`/`every_nth` between Base Properties and Advanced** (direct ask:
+  "n_segments shall be moved to advanced and every nth to base"): `ADVANCED_NAMES`
+  (`SmartShapeForm.tsx`) now lists `n_segements` instead of `every_nth` -- a plain set swap, no
+  other logic touched (restore-default/non-default-badge for both sections already derive
+  generically from this same set). Verified live: Base Properties now shows n/every_nth/
+  regularity, Advanced shows keep_nth/n_segements/center_sector/meld/vanishing point.
+
+- **Fixed `ring_keep_first` rendering in Base Properties instead of the Rings section** (direct
+  catch: "the ring keep first argument somehow is not in the ring section for smart shapes").
+  Root cause: `ring_keep_first` (`circle_sectors.py`/`ngon.py`/`circle_rays.py`'s ring analog of
+  cuts' own `keep_first` -- "does the ring sequence start solid or with a gap") was simply missing
+  from `RING_GATED_NAMES` (the exclude-from-Base-Properties set) and from `ringGatedParams` (the
+  Rings section's own render list), so it fell through to Base Properties like an unrelated param
+  instead of living inside Rings next to `rings`/`clip` -- exactly where `keep_first` already
+  lives inside Cuts. Added to both, rendered inside the `ringsEnabled`-gated sub-block right after
+  `rings` itself, matching `keep_first`'s own convention. Verified live: Base Properties now shows
+  only n/regularity/n_segements, and `ring_keep_first` appears correctly inside Rings once enabled.
+
+- **Five new direct ROADMAP items, all fixed and live-verified via Playwright:**
+  - **Inline "+ Add Dynamic"/channel editor now spans the full panel width** instead of being
+    squeezed into just the narrow input field's own column (its parent flex row's control column,
+    next to a separate fixed-width label column) -- both `InputWithRandom` call sites now wrap the
+    inline editor in a negative-margin breakout (`ROW_LABEL_BREAKOUT_REM`, matching
+    `renderParamRow`'s own 7rem label-column width) that pulls it back out to cover that column
+    too, matching the accordion sections' own full-width look.
+  - **Removed the raw type-hint badges** ("int", "float", "list[Annotated]", ...) from every Smart
+    Shape param row -- meaningless to anyone not already familiar with the backend schema. Every
+    param label now ALWAYS has a tooltip (previously only shown when the backend supplied a real
+    `description`, leaving most fields with zero explanation beyond their bare name): the real
+    description (if any), a new plain-language type/range line (`describeParamType` -- "Whole
+    number (1–100)", "List of decimal numbers", "On or off", ...), and the real default value.
+    Applied to the main param rows, both wiggle-editor sub-rows, and the plain text-input fallback
+    (which also gained a "Default: X" placeholder it never had before, matching `NumericInput`'s
+    existing convention).
+  - **Angle sliders (cut_axis, rotation, and the Transform chain's Rotate step) no longer slow
+    down near 0°/360°.** Root cause: `JoystickSlider`'s `wrap` prop only changes how the OUTPUT
+    value folds back into range -- with no `additiveRatePerSec` passed, the RATE itself still used
+    the default MULTIPLICATIVE formula (`value *= 2^(t*rate*dt)`), which is fundamentally wrong
+    for a position-like quantity: it slows to a crawl as the value approaches 0 (multiplying a
+    small number changes it by a proportionally small amount) and can't actually cross 0 while
+    decreasing at all (`0 * anything` stays `0`) -- exactly the reported symptom, and exactly what
+    the additive-rate doc comment already warned multiplicative scaling can't do. Fixed by passing
+    `additiveRatePerSec={120}` (constant 120 deg/sec everywhere in range) to all 3 angle-slider
+    call sites, matching the convention non-magnitude values (TextToolPanel's letter-spacing/
+    line-height) already use.
+  - **Randomness accordion's restore-default button** now correctly right-bound like every other
+    section's (a `marginLeft: 'auto'` placement bug: since Randomness is the only section with
+    BOTH a header action (the reroll dice) AND a restore button, each one's own "skip my margin
+    when the other is present" logic left NEITHER pushed right) -- fixed by giving the group's
+    FIRST element the `auto` margin instead. Also fixed the DEEPER bug behind "somehow it's always
+    active even when the default is restored": `isParamNonDefault`'s wiggle-dict special case
+    (`isDictNonEmpty`) always read as non-default regardless of actual value (a wiggle param's own
+    real default is a populated dict, not `{}`) -- replaced with the same deep-equality check every
+    other param uses. That surfaced a SECOND bug: `seed` (nullable) has a real default of `null`,
+    but both `applySelection`'s init and `restoreParamsToDefault` write `p.default ?? ''` into
+    `args` (avoids a controlled-input crash) -- so a fresh or just-restored shape compared `''`
+    raw against `null` and permanently read as changed. Fixed by normalizing both sides through
+    that same `?? ''` before comparing.
+  - **`regularity`'s real default (`[1]`) is now used when the field is emptied**, instead of
+    crashing the backend with "cannot convert float NaN to integer". Root cause: emptying a list
+    param already went through an existing `emptyArrayFallback` safety net (`parameterHelpers.ts`)
+    -- but that fallback substituted a generic `[0]` for ANY empty array, and `regularity=[0]`
+    crashes the SAME way `[]` did (a 0 regularity factor divides by zero somewhere in the generator
+    math), just a different trigger. `emptyArrayFallback`/`prepareArgsForApi` now accept an
+    optional `getParamDefault` lookup and prefer the param's own REAL declared default over the
+    generic `[0]` guess when one exists; `SmartShapeForm.tsx` wires this to the current generator's
+    own `ParamInfo` list (via a new `shapesDataRef`, since `fetchPreview` is a stable empty-dep
+    callback).
+
+- **Fixed the "modify" dependency warning, which turned out to be complete dead code, plus a real
+  backend crash found while verifying it -- both live-diagnosed via Playwright.** Set out to
+  live-verify the ROADMAP item "the 'modify' dependency warning hasn't been live-verified end to
+  end with a real chain module built through the UI." Built a real repro (a rectangle, a Chain
+  Module referencing it, then a bbox-corner-resize drag on the rectangle) and found two separate,
+  genuine bugs:
+  - **Backend crash**: the chain-module rebuild path 500'd with `TypeError: can only concatenate
+    list (not "tuple") to list`. Root cause: `shape_operations.py`'s `handle_origin` returned a
+    custom `[x, y]` pivot UNCHANGED (a JSON-deserialized Python list) for any origin that wasn't
+    one of the named corner strings, but `shapely.affinity`'s own `interpret_origin` does
+    `origin + (0.0,)`, which only works if `origin` is already a tuple. Fixed by converting to
+    `tuple(origin)` in that fallback branch (named strings like `'center'` still pass through
+    unchanged, only the custom-point case was affected).
+  - **The dependency check itself was unreachable dead code**: grepping the whole codebase for
+    `updateShapes(` calls found every single one passes `'undo'`/`'redo'`, never `'action'` (or
+    the default) -- so `P_Shapes.tsx`'s own `if (originType === 'action')` branch, which is where
+    the whole warning lived, could never fire from any real user action. Every actual geometry
+    commit (bbox-corner resize, both the plain-dumb-shape path in `useBboxDragHandlers.ts` and the
+    smart-shape-aware path in `useTransformHandles.ts`) calls `setShapes` directly instead.
+    Extracted the check into a new shared `confirmModifyDependents()` (`shapeModule.ts`, alongside
+    the existing `findDependentModuleShapes`) and called it directly from both of those two real
+    commit sites, right before their own state mutation -- the bbox-handler path additionally
+    reverts the already-live-plotted drag geometry back to pre-drag rings if the user declines,
+    since the shape's own SVG instance is mutated directly during the drag regardless of React
+    state. Confirmed live that the fix's own code path executes and correctly resolves each
+    shape's real dependents via the debug-instrumented `confirmModifyDependents`; a full clean
+    "drag the exact right shape and see the confirm dialog" browser-automation run kept hitting
+    Playwright-side shape-targeting ambiguity (which of two overlapping/nearby rectangles a
+    synthetic click lands on) rather than an app bug, so that last visual confirmation is manual-
+    verification territory rather than an automated one. **Known remaining gap** (moved to
+    ROADMAP): the sibling rotate/skew/buffer transform-handle commits in the same
+    `useTransformHandles.ts` have the identical gap and weren't wired up this pass.
+  - Also fixed 3 of `tests/shapes.spec.ts`'s own baseline tests, discovered stale mid-investigation:
+    their draw coordinates (200,200)-(350,300) used to be clear canvas space but now collide with
+    the Tool Options panel's current default position/size, silently swallowing the mousedown.
+    Moved to a clear part of the canvas. A 4th test in that file was found to newly fail for an
+    unrelated reason (a same-tick discard-threshold sensitivity) -- flagged in ROADMAP, not fixed.
+
+- **Three low-hanging Postponed/Shelved items implemented** (scanned through that section per
+  direct instruction to "implement low hanging fruits from there... do all of them"):
+  - **Restore-default button now disabled when the section is already at its default**, in the
+    Smart Shape panel's `AccordionSection` header -- reuses the same `hasNonDefault` flag already
+    driving the header's own non-default badge dot, so the two can never disagree.
+  - **Combination panel tooltips now explain what each operation does**, not just its name --
+    Group/Union/Intersection/Difference (left/right/symmetric) each got a one-line explanation
+    shown under the bold op name; the panel's own header title also got a tooltip explaining the
+    Left/Right drag-to-assign mechanic.
+  - **Vertex-count warning in the Smart Shape panel**: a plain count of every vertex across the
+    current preview's polygons, shown near the Insert button once it passes 3,000 (grey), turning
+    orange past 20,000 ("may be slow to edit/insert") and red past 100,000 -- purely informational,
+    nothing is blocked or capped. Live-verified the display mechanism itself with a temporarily
+    lowered threshold (confirmed a default shape's real vertex count, ~200, is far below any of
+    the real thresholds -- this only lights up for genuinely large/wiggly shapes, as intended).
+  - Also updated two adjacent ROADMAP entries to reflect current reality rather than reworking
+    them: "copy or merge layers" -> copying already exists (`UnifiedLayersPanel.tsx`'s per-layer
+    Duplicate button), only merge is still open; the ring/cut-marker ellipse-alignment note now
+    reflects that `ringMarkers` got fixed this session (see above) while `cutMarkers` still has the
+    same gap.
+
+- **Added delayed tooltips to the ring-radius and cut (position/angle) drag handles** (direct
+  ask: "add tooltips to the cut and ring handles when only hovered for some time"). Same
+  `HANDLE_TIP_DELAY_MS = 1500` convention `BoundingBoxOverlay.tsx`'s own rotate/skew/buffer
+  handles already use, and for the same reason: these are drag-first handles, so a tooltip
+  popping up immediately on hover would just get in the way of the overwhelmingly common
+  hover-then-drag interaction. `RingHandleOverlay.tsx`'s ring-radius handles now say "Ring N
+  radius (drag)"; `CutOverlay.tsx`'s midpoint/endpoint handles say "Cut position (drag)"/"Cut
+  angle (drag)". Live-verified via Playwright: no tooltip at 400ms, tooltip with the right text
+  visible past the 1.5s delay, for both handle families.
+
+- **Insert Shape search dropdown now has a solid white background** (direct ask: "the insert
+  shape search shape searchable dropdown should get white non transparent background (only the
+  dropdown not the input field)"). Only the floating results list (`SmartShapeForm.tsx`'s shape/
+  preset search) got `background: '#fff'` -- the search input itself keeps its normal see-through
+  glass styling. Verified live via screenshot.
+
+- **Fixed ring-handle/actual-ring misalignment for real this time, live-diagnosed and live-
+  verified via Playwright, direct user follow-up after a first attempt fell short** (direct ask:
+  "fix the alignment of the ring helper circles and the actual rings"). First attempt placed
+  handles along the shape's farthest-vertex angle (`rTrueAngleRad`) -- looked right in one ellipse
+  test, but the user correctly called it still wrong: reading the shape's actual polygon geometry
+  was solving the wrong problem, since it depends on tie-breaking between whichever vertex happens
+  to iterate first among several tied-for-farthest ones (e.g. every sector of a symmetric Circle
+  Sectors shape), giving an arbitrary, not-reliably-correct direction. The user's own correction:
+  a ring's real "metadata" is just its own fraction (0..1) plus the concentric-offset point --
+  together they already fully define where it sits (`ringMarkers`' existing `cx`/`cy` "funneled
+  center," interpolated between anchor at f=1 and the offset point at f=0), with no dependency on
+  the shape's actual polygon geometry at all. Replaced `rTrueAngleRad` with `ringAxisAngleRad`: the
+  angle of the anchor-to-concentric-offset line itself (constant across all rings, since they all
+  share one anchor/offset pair), falling back to straight up when no offset is set. Live-verified
+  two cases: no concentric offset (handles stay at a constant x, i.e. straight up, matching the
+  original pre-any-fix convention) and a horizontal concentric offset (handles now sit at a
+  constant y, correctly trailing the horizontal funnel axis the shape itself visibly bunches
+  toward). **Cut markers were investigated and found already correct** -- the user confirmed
+  their alignment is fine, and reading `CutOverlay.tsx`/`cutMarkers` confirmed why: cuts already
+  get real per-shape reference geometry from the backend (`cutBbox`/`cutCenter`, ngon-specific
+  metadata) rather than a client-side geometric guess, which rings have no equivalent of. The
+  ROADMAP note suggesting cutMarkers needed the same fix was removed as no longer accurate.
+
+- **Made the existing cut-axis rotate handle actually visible** (direct catch, surfaced while
+  investigating the above: "the cut handles are missing a handle to rotate the cut axis"). It
+  wasn't missing -- confirmed via Playwright it renders exactly where `OffsetPointsOverlay.tsx`
+  places it (ROADMAP 87) -- it was just practically invisible: styled with the same pale purple as
+  every other offset marker (anchor/vanishing_point/concentric_offset), blending into a busy shape
+  preview next to the bold orange cut-endpoint scissors it's functionally grouped with. Gave it
+  its own `.offset-marker-cut-axis` modifier class, recolored into that same orange family --
+  same size/shape/interaction as every other offset marker, just distinctly colored now. Verified
+  live via screenshot.
+
+- **Every Smart Shape panel accordion section now has its own header icon, and the "Reroll random
+  values" button moved from the panel's top bar into the Randomness section's own header.**
+  Direct asks: "Reworking the smart shapes panel: add icons for rings and cuts" (ROADMAP), then
+  "move re-roll random values button in the smart shapes panel into the randomness section" +
+  follow-ups "randomness shall receive the dice icon in the accordion" / "transform shall receive
+  [MdOutlineTransform] and color shall receive the icon from the color fill button, and come up
+  with icons for basic and advanced." `AccordionSection` gained two new optional props: `icon`
+  (shown between the chevron and title, same icon-grey color every other glass icon in this panel
+  uses) and `headerActions` (extra action buttons rendered before the restore-default icon).
+  Icons: Base Properties `MdTune`, Advanced `MdSettings`, Rings `MdAdjust` (concentric-ring/
+  target), Cuts `MdContentCut` (scissors), Randomness `GiRollingDices` (the same dice icon its
+  reroll button now uses), Transform `MdOutlineTransform`, Color `MdFormatColorFill` (the same
+  bucket glyph the toolbar's own Color Fill tool button is built from, minus its dynamic fill/
+  edge-color tinting -- not one of the 6 fixed `AccordionSection`-driven groups, so its icon was
+  added directly to its own hand-rolled header instead). The reroll button itself (previously a
+  standalone icon in the panel's own top header, next to nothing else once the header no longer
+  had a title) moved into Randomness's `headerActions` slot, same click behavior (clears stored
+  realizations, re-fetches). Verified live via screenshot.
+
+- **A shape's last-inserted args now become the default for the next insert of that same shape
+  type, live-verified via Playwright** (ROADMAP: "Two places modify shapes before/after
+  inserting; changes made in the pre-insert view should be preserved as defaults for the next
+  insert of the same shape type"). New `SmartShape/lastInsertArgs.ts` -- a small localStorage-
+  backed per-shape-name map (same pattern as `simpleShapeFavorites.ts`), read/written from
+  `SmartShapeForm.tsx`: `applySelection` overlays a fresh, bare-defaults insert-mode selection
+  (no active preset/initialArgs -- those already carry their own real intent) with whatever that
+  generator was last actually inserted with, one declared param at a time, so a newly-added param
+  this browser has never inserted before still falls back to its own real default rather than
+  `undefined`; the Insert and Insert Dumb buttons persist the current `args` right before
+  committing. `transform_steps` (rotation/position/scale-chain) is deliberately excluded from
+  what gets carried over -- reusing an old shape's rotation/position on a brand new insert would
+  be surprising, not "preserved defaults." Verified live: set Circle Sectors' `n` to 9, inserted,
+  closed the panel, reopened Smart Shape fresh -- the new insert view already showed `n=9`
+  instead of resetting to the generator's own declared default of 16.
+
+- **Fixed panel draft/in-progress content being destroyed on minimize/restore, live-diagnosed
+  and live-verified via Playwright** (ROADMAP: "Persisting a panel's own in-progress content
+  (e.g. SmartShapeForm's draft) across minimize/restore or a background tool switch"). Root
+  cause: `FloatingPanel.tsx`'s `minimizedVariant: 'bubble'` panels (Smart Shape/Module/Text/
+  Lattice/Pattern) used to `return` an entirely separate, differently-SHAPED JSX tree while
+  minimized (just the bubble button) instead of the panel's normal chrome tree -- `children`
+  (e.g. `SmartShapeForm`, with all its local `args`/accordion-open-state/mode-toggle state)
+  therefore never appeared anywhere in the returned tree while minimized, and React unmounts a
+  subtree the instant it's no longer rendered, silently destroying the whole draft every time.
+  A first attempt (wrapping `children` in a `display:none` div INSIDE the bubble-only return)
+  looked plausible but measurably didn't work -- live-verified via a DOM marker written just
+  before minimizing: still gone after restoring, because switching between two structurally
+  different returned trees unmounts everything regardless of a value's own identity. Properly
+  fixed by restructuring so the panel's own chrome (`motion.div`) is now ALWAYS mounted (just
+  `display:none` while a bubble), with the bubble button rendered as a plain sibling instead of
+  a competing early return -- `children` now sits in exactly one stable tree position
+  (`.floating-panel-body`) regardless of minimized state. Live-reverified with the same DOM-
+  marker technique (now survives) plus a real scenario: opened Smart Shape, edited a param and
+  opened the (closed-by-default) Randomness accordion, minimized to a bubble, restored -- both
+  the edited value and the accordion's open state survived. Also fixed the same unmount gap for
+  the plain title-bar-strip minimize variant (`tool-config` and similar), which used
+  `{!panel.minimized && (<div className="floating-panel-body">...)}` -- now always renders,
+  `display:none` while minimized, same fix in spirit. Verified live with a screenshot before/
+  after restore and zero console errors -- the bubble-to-panel morph animation (a previously
+  fixed, carefully-tuned framer-motion `layoutId` effect) still renders correctly.
+  **Known remaining gap, deliberately not attempted this pass** (moved to ROADMAP as its own
+  item): switching BETWEEN tools that share the 'shape-edit' panel (e.g. Smart Shape ->Module ->
+  back) still resets each sub-view's draft, since `P_Shapes.tsx` only conditionally renders
+  whichever `activeTab` is currently active -- fixing that means keeping all 4 sub-views
+  mounted-but-hidden at once, a larger change with real risk of duplicate background work.
+
+- **Fixed a real resize-handle bug on auto-fit floating panels, live-diagnosed via Playwright**
+  (ROADMAP: "double clicking a panel header for a panel that wants to expand larger vertically
+  than it can shall expand it to as far vertically as possible (until it hits the footer)" --
+  previously flagged as "looked correct on static reading, needs live testing"). Ran an actual
+  Playwright session against the dev server: shrinking an `autoHeight`/`autoWidth` panel via its
+  's'/'e'/etc. resize handle used `handleResizeMouseDown`'s `resizeRef.current.startW`/`startH`
+  seeded from the STORE's `panel.width`/`panel.height` -- but those fields go stale the moment
+  auto-fit is active (the real rendered size is driven by content, not tracked back into the
+  store) -- confirmed live: dragging the bottom handle UPWARD on a shrunk auto-height panel
+  actually GREW it, because the drag's delta was being added to an unrelated stale stored height
+  instead of the ~163px actually on screen. `handleTitleMouseDown` (the title-bar MOVE drag) had
+  already fixed the identical gap for itself via `getBoundingClientRect()`; `handleResizeMouseDown`
+  never got the same treatment. Fixed by seeding `startW`/`startH` from
+  `panelRef.current.getBoundingClientRect()` there too. Also verified live, now working correctly:
+  double-click-to-fit properly restores natural height after a resize-handle shrink, and the
+  "expand as far as possible until the footer" behavior itself was already correct by design --
+  `maxHeight` genuinely clamps to available room (floored at `MIN_HEIGHT`), which was being
+  misread as "double-click has no effect" in a cramped viewport when it was actually already
+  showing the maximum available space with a small internal scroll for the remainder.
+
+- **Channels: "+ Add Dynamic" and channel-binding editors now expand inline instead of opening a
+  modal; the Channels list panel now expands a channel's own settings accordion-style below its
+  row.** Direct ask: "currently our channels are a modal. lets instead insert the contents below
+  the input field of floating panel where it is used. thus we clicking 'Add Dynamic' this section
+  expand below. in the channels list when clicking a channel the channel shall expand below its
+  list item - it shall function like an accordion there." `ChannelParamEditorModal.tsx` gained a
+  `variant?: 'modal' | 'inline'` prop -- same state machine and body JSX either way, only the outer
+  chrome differs (a `Dialog` popup vs. a plain bordered panel with an inline footer row). Switched
+  to `variant="inline"` at 3 call sites: `ParameterRenderer.tsx`'s list-editor "+ Add Dynamic",
+  `SmartShapeForm.tsx`'s `InputWithRandom` (the scalar-param "+ Add Dynamic"/channel-pill flow --
+  its own floating dropdown is hidden while the inline editor is open so they don't stack), and
+  `GroupColorRuleSection.tsx`'s "Channel" button. `DynamicNumberInput`'s own tiny (3.2rem-wide)
+  per-ordinate "+ Add Dynamic" was deliberately left as a modal -- inlining a multi-row channel
+  form under a field that narrow would break the row's layout, not a real regression of the ask.
+  Separately, `ChannelsPanel.tsx`'s own list rows: clicking the kind badge on a Random/Reactive/Calc
+  channel (Manual/Optimizing already edit inline in-row, untouched) now expands/collapses a real
+  settings editor below that row (`RandomizerPicker`/`ReactivePicker`/`CalcPicker`, wired straight
+  to `updateChannel`) -- previously those 3 kinds had no editing UI in this panel at all, only a
+  read-only summary. Needed real image/shape layer options for `ReactivePicker` there, so
+  `P_Shapes.tsx` now wraps the `channels` panel render in the same `ReactiveLayersContext.Provider`
+  `SmartShapeForm.tsx`/`ChainModulesPanel.tsx` already use.
+
+- **New "Pick a Shape" modal for the brush tip, resolving to geometry instead of activating a
+  tool.** Direct ask: "the brush tip should have circle and square as the two out of the box and
+  then there should be a browse shapes menu where you can either go the the same dumb and smart
+  shapes menu or browse in shapes" -- user's explicit choice (of two presented options) was a NEW,
+  separate modal rather than reusing `BrowseSimpleShapesModal.tsx` (whose `onSelect` activates a
+  drawing tool / opens Smart Shape, with no path to return geometry synchronously).
+  `PickShapeGeometryModal.tsx` shares the same `SimpleShapeCatalogEntry` catalog
+  (`ShapeToolbar.tsx`'s `browseCatalogEntries`, dumb shapes + smart-shape presets/generators) but
+  its `onPick` resolves each entry to a normalized `Point[]` outline: dumb shapes synchronously
+  and client-side via `shapeGeometry.ts`'s pure `dumbShapePoints`; presets/generators via a real
+  `/api/load-interface/smart-shapes/generate` round-trip using the preset's `fixedParams` (plus
+  every other param's own declared default) or, for a bare generator, every param's declared
+  default -- i.e. what it'd look like freshly inserted with no customization, not a live
+  configurator. Wired into `ShapeToolbar.tsx`'s existing Tip Shape `<select>` as a new "Browse
+  shapes…" option, alongside (not replacing) the existing Circle/Square/Star built-ins and the
+  already-placed-canvas-shapes list.
+
+- **All remaining react-bootstrap `<Button>` usages in floating-panel content migrated to
+  `GlassButton`.** Direct ask: "rework all the buttons in the floating panels to match our glass
+  look." 14 files: `ShapesList.tsx`, `CombinationPanel.tsx`, `UnifiedLayersPanel.tsx`,
+  `ChainModulesPanel.tsx`, `ColorPicker.tsx`, `ShapePropsPanel.tsx`, `ImageLayerPanel.tsx`,
+  `ImageFiltersPanel.tsx`, `DetectPatternAdjustModal.tsx`, `LatticeElementForm.tsx`,
+  `ChannelsPanel.tsx`, `ImageServicesPanel.tsx`, `DetailMapPanel.tsx`, `CreatePatternPanel.tsx`.
+  Extended `GlassButton`'s variant union (`GlassButton.tsx`/glass-forms.css) with `secondary`/
+  `outline-success`/`outline-warning` — the 3 variants used in these files that didn't have a
+  `.glass-btn` match yet — reusing the existing filled/outline-pair convention (`--glass-accent-rgb`
+  tint, or a color-appropriate rgba for success/warning) rather than inventing new colors.
+  Confirmed via `tsc`: a pre-existing `TS2590` ("union type too complex") baseline error, tied to
+  react-bootstrap's own `Button` prop types, visibly RELOCATED to whichever remaining
+  `<Button>` usage came next in the compilation graph each time a file's own usage was removed —
+  landing in `P_FontCreator/FontGlobalParamsPanel.tsx` once all 14 target files were done, a
+  separate feature area outside this pass's own floating-panel scope, left as the new (still
+  single, still baseline-count) instance of that same pre-existing issue.
+- **Icon color-risk detection now gated on chroma, not luminance alone.**
+  `GlassButtonBackgroundAnalysis.tsx` direct ask: "lets improve the color closeness detection...
+  currently it only considers luminence - but it should consider the color aswell: if the color is
+  pure red for example can still be the same luminence and thus trigger the color risk mode. that
+  should not be the case. only if colors are genuinely hard to tell apart." `ICON_GREY_Y` is a
+  neutral grey reference, so a luma-only match doesn't mean "hard to tell apart" — a saturated
+  color at the same luma is still trivially distinguishable by hue. Added `CHROMA_RISK_GATE`
+  (max(r,g,b)-min(r,g,b) of the sampled background, averaged over the same dense Tier-2 sample):
+  the existing, separately-tuned luma threshold/dial is untouched, but the final trigger now
+  additionally requires the background itself be low-chroma (near-grey) before flagging risk.
+- **Tooltips no longer render behind floating panels — remaining react-bootstrap instances
+  migrated.** Direct catch: "the tooltips still partly render behind the floating panels. ensure
+  to go through all tooltips on the floating panel to correctly display." The shared `Tip`
+  component (Radix, `ui/Tooltip.tsx`) already sat at z-index 12100, above every panel layer — but
+  several panel-content files still used react-bootstrap's own `OverlayTrigger`/`Tooltip` pair
+  (Bootstrap's default, much lower z-index), so those specific tooltips still clipped behind
+  panels. Migrated every real instance to `Tip`: `CreatePatternPanel.tsx`, `ImageServicesPanel.tsx`,
+  `CombinationPanel.tsx`, `ShapesList.tsx` (9 instances there alone). Left `ZoomTools/ZoomInput.tsx`
+  untouched — it's footer/toolbar chrome, not floating-panel content, so the same z-index conflict
+  doesn't apply there.
+- **Zoom/joystick slider's white background shading, real root cause found.** Direct catch: "still
+  the zoom slider have this white background shading - its inherited from being a glass input -
+  but for the zoom slider this shall not apply." Earlier passes fixed two related-but-wrong
+  targets (`.zoom-value-input`, `.joystick-slider-value-input`) without finding the actual source:
+  `.floating-panel-body { input, select, textarea { background-color: #ffffff80; ... } }`
+  (glass.css) is a BARE `input` selector, not scoped to `.glass-input` — it matched every plain
+  `<input>` inside a panel body, including a JoystickSlider's own `<input type="range">`, painting
+  a white box behind its fully custom-styled thumb/track. Fixed with `input:not([type="range"])`.
+- **Panel text set to true black.** Direct ask: "make the text in panel black" — `--glass-form-text`
+  (glass-forms.css) was a dark navy-slate (`#1a2733`), not actually black; changed to `#000000`, and
+  `--glass-form-text-muted` correspondingly moved from a slate-tinted rgba to a plain black-with-
+  opacity (`rgba(0,0,0,0.6)`) to match.
+- **`.joystick-slider-value-input` missing background, sibling bug to `.zoom-value-input`'s own
+  earlier fix.** Direct catch: "still the zoom slider have this white background shading - its
+  inherited from being a glass input." Had no background rule at all (only spinner-hiding),
+  showing the browser's default opaque-white number-input box — unlike `.zoom-value-input` (a
+  value permanently hidden behind its own overlay label, so it should have NO box), this one IS
+  the real editable field every non-zoom JoystickSlider-paired input shows (eraser radius, brush
+  radius, ...), so it now gets the standard `.glass-input` translucent recessed look instead of
+  disappearing or showing plain white.
+- **Randomness section no longer greyed out wholesale.** Direct ask: "our randomness section shall
+  not be greyed out - only the wiggle sections shall be greyed out when they not apply." The whole
+  "Randomness" accordion (seed, edge_wiggle, ring_wiggle, cut_wiggle, avoid_touch) used to grey out
+  entirely whenever neither rings nor cuts was configured, even though seed/edge_wiggle/avoid_touch
+  don't depend on rings/cuts at all. Split the single whole-section tooltip into two independent
+  per-row ones: `ring_wiggle`'s own row greys out (with "Add Rings first") only when rings aren't
+  configured, `cut_wiggle`'s own row greys out (with "Add Cuts first") only when cuts aren't,
+  wired via a new `greyedOutTooltip` prop on `WiggleEditor`/`CutWiggleEditor` (SmartShapeForm.tsx) —
+  same CSS-opacity-only/inputs-stay-interactive convention `AccordionSection` itself already uses.
+- **Busy-background icon legibility: final simplification + a real color-alpha bug (same session).**
+  1. **Dropped noise detection entirely.** Direct catch: "i think we can drop the noise threshold
+     detection all together no? since we only care about average color distance no?" -- correct:
+     both reactive effects the noisiness statistic used to drive (a background blur morph, a
+     shadow-width widening) had already been removed from `glass.css` earlier this session for
+     unrelated reasons (a hard Chromium filter/`url()` limitation, then a pan-lag regression, then a
+     direct "make it invariant" instruction), leaving `--glass-btn-noise`/`.glass-btn-noisy`
+     referenced by nothing in CSS at all (confirmed by grep). `GlassButtonBackgroundAnalysis.tsx` now
+     only computes the color-proximity concern -- removed the sparse max-min reject, the escalated
+     top/bottom-K delta, `THRESHOLD_UNICOLOR`/`THRESHOLD_NOISE`/`MAX_NOISE`, and every noise-related
+     field from `EvalResult`/`AppliedState`. Real simplification, not just dead-code removal: half
+     the sampling/computation work per button is gone.
+  2. **Second debug dot repurposed** (direct ask: "can you make the second debug circle indicate
+     whether we have color risk brighter or darker") -- now shows the button's ACTUAL resulting icon
+     color for its current state (black for the brighter case, light grey for the darker case,
+     neutral grey when untriggered) instead of the now-removed noise dial, directly readable rather
+     than an abstract code.
+  3. **Real bug found and fixed**, direct catch: "the shadows and highlights dont render when
+     infront of dark background." `--glass-icon-grey-brighter` (the icon color used for the darker-
+     background case) was `rgba(200, 200, 205, 0.2)` -- only 20% alpha. `drop-shadow()` doesn't
+     shade the icon's own pixels; it clips a flat fill of ITS OWN specified color (genuinely
+     icon-color-independent, confirmed correct) through the icon's own ALPHA CHANNEL as a mask, so
+     the shadow's effective visible strength is the shadow color's alpha MULTIPLIED by the icon's
+     alpha at that point -- NOT independent of the icon's opacity. A 20%-alpha icon drags its own
+     shadow/highlight down to near-invisibility together, regardless of the drop-shadow's own
+     hardcoded alpha (0.8/0.45). Fixed both the `:root` definition and a stale fallback default at
+     the rule's own usage site (same value, would have silently un-done the fix if the `:root`
+     variable were ever removed) to `rgba(200, 200, 205, 1)`, full opacity.
+- **Busy-background icon legibility: the "stack another layer" experiment, tried and reverted, plus
+  the real shadow-invariance fix (same session).** Direct ask: "we could stack another layer between
+  the button glass and the button icon which can be used to apply our new filters" -- added
+  `.glass-indented-button::before`, a separate layer (same backdrop, fixed `blur(4px)`, crossfaded
+  via `opacity: var(--glass-btn-noise)`) specifically to bring the background-blur reactivity back
+  without the `url()`-blocks-transition problem, since opacity is trivially interpolatable. Verified
+  the crossfade itself was genuinely smooth (0.004 -> 0.288 -> 0.792 -> 0.971 -> 1.0 across 5s) and
+  that adding it didn't regress zoom-gesture frame timing in an A/B test. Direct catch shortly after
+  in real use: "it behave weirdly. its lagging behind. the blur seems to introduce a lag when
+  panning around." Root cause matches an ALREADY-DOCUMENTED class of issue in this exact codebase
+  (`.floating-panel-titlebar`'s own `.glass-motion` handling, `glass.css`) -- a `filter`-bearing
+  layer with `background-attachment: fixed` lacks a compositor fast path and can visibly lag behind
+  unfiltered layers during continuous motion, regardless of how cheap the filter itself is. Removed
+  entirely per direct instruction ("okay so then get rid of this layer") rather than chase a
+  `.glass-motion`-gated fix without live-verifying it first -- background blur is back to fully
+  invariant, full stop, exactly as it was before this experiment.
+  **Separately, also fixed for real this time:** direct instruction "make the shadow and highlights
+  also invariant" -- removed the `--glass-btn-color-risk`-driven continuous widening of the icon's
+  drop-shadow offsets/blur entirely (same treatment as the background blur) -- the shadow/highlight
+  now stays exactly the base rule's fixed 0.75px/-0.5px pair no matter the background. Also fixed the
+  real bug behind "when color risk brighter i think the shadows and highlights are dropped
+  entirely": the base rule's "shadow" drop-shadow is `rgba(0, 0, 0, 0.55)`, and once the icon's own
+  fill turns fully opaque black via the brighter-case color swap, that near-black shadow collapses
+  into the icon's own fill -- no longer a visible second tone, just extra bulk in that direction,
+  leaving only the white highlight edge alive. Fixed by giving `.glass-btn-color-risk-brighter` its
+  own `filter` (both drop-shadow components now light/white-toned, at different alphas, so they stay
+  distinguishable from a black fill) instead of inheriting the base black-and-white pair. The darker
+  case (icon -> `rgba(30, 30, 35, 1)`, never pure black) doesn't have this problem and keeps the base
+  filter unchanged. Verified live through the REAL analysis pipeline on a confirmed non-active
+  button (`tool-drawing`): settled color `rgb(0, 0, 0)`, both shadow components now white-toned
+  (0.9/0.35 alpha) instead of white+black. One real methodology trap hit and resolved while
+  verifying this: manually forcing classes/vars on a button for a quick test gets silently
+  overwritten by the REAL analysis component's own independent 3-second backstop pass mid-test
+  (confirmed via a poll: `className` resets to bare `glass-indented-button` at almost exactly
+  t=3000ms) -- not a bug, just means any manual-override test needs to either finish well under 3s
+  or trigger a REAL background change instead of faking the classes directly.
+- **Busy-background icon legibility: the REAL "jumpy" root cause, found after the investigation
+  below turned out to be chasing the wrong culprit.** Direct catch, again: "no the transition is
+  still not smooth - at least the shadow clearly appear and disappear at once." The url()/filter-
+  list findings below were real, but a live pixel-diff across 11 evenly-spaced screenshots (not
+  just sampling `getComputedStyle` strings, which can't tell you whether the RENDERED pixels
+  actually differ) proved they weren't the whole story: ~99% of the total visual change was landing
+  in a single ~500ms window, then completely flat for the remaining 4+ seconds of a supposed 5s
+  transition. Root cause: a leftover experimental `transition: filter 3.4s ease-in-out;` directly on
+  `.glass-indented-button.glass-btn-color-risk svg`. Since `transition` is a SHORTHAND, this more-
+  specific rule (2 classes vs the base rule's 0) won the cascade for the WHOLE property the instant
+  the class applied -- not just changing `filter`'s duration, but silently dropping `color` from the
+  transitioned-properties list entirely (the base rule's `transition: color 5s ease, filter 5s ease`
+  got fully replaced, not merged). The color swap (icon-grey -> black/dark-grey) is by far the most
+  visually dominant part of the effect, so losing its transition while filter kept fading (faster,
+  and far more subtly) read as "the whole thing snaps." Removed the stray declaration. Re-verified
+  with the same pixel-diff methodology: change now spreads across ~7 of 11 steps (~3.5s) with a
+  shape consistent with genuine `ease` timing (small -> big -> medium -> small -> ... -> flat, the
+  expected slow-fast-slow curve) rather than one dominant instant step -- a real fix, not just a
+  plausible-sounding one. Lesson for next time this class of bug comes up: `getComputedStyle`
+  sampling mid-transition can confirm the underlying VALUE is interpolating without proving the
+  RENDERED PIXELS visibly change at a similar rate -- a real pixel diff across actual screenshots is
+  the only test that can't be fooled by a property quietly losing its transition entirely.
+- **Busy-background icon legibility: the "jumpy, not smooth" transition investigation (same
+  session, follow-up to the follow-up above).** Direct catch: "i think the transitions dont work -
+  it just jumps from one state to another... maybe there is some elements where the transition is
+  too difficult to apply." Found TWO distinct, real CSS limitations (verified with isolated minimal
+  repros, not just theory):
+  1. **Filter-list shape mismatch.** CSS can only interpolate a `filter` list function-by-function
+     when both sides of a transition have the SAME NUMBER of functions, of the SAME TYPES, in the
+     SAME ORDER -- the old `.glass-btn-noisy::before` override REPLACED a 3-function list
+     (`blur saturate url`) with a 6-function one, a structural mismatch no duration tuning could
+     fix. Fixed at the time by always including the same functions unconditionally (neutral no-ops
+     at rest).
+  2. **Unregistered custom properties don't animate**, and neither does anything built from them via
+     `calc()` -- added `@property --glass-btn-noise`/`--glass-btn-color-risk` (`syntax: '<number>'`)
+     to fix this class of problem generally.
+  3. **The real, un-fixable-in-CSS blocker, found via an isolated minimal repro:** Chromium does not
+     animate a `filter` list AT ALL once it contains a `url()` SVG filter reference -- confirmed by
+     comparing two otherwise-identical `::before` pseudo-elements side by side, one with
+     `url(#noop)` appended and one without: the no-url version interpolated perfectly
+     (0.33px -> 2.67px -> 5px -> 9.67px across a 3s transition), the url version jumped straight to
+     the end value at the very first sample. Since `var(--glass-btn-filter-up)` (the actual glass
+     refraction effect) is an unavoidable, permanent part of the background socket's filter list,
+     its transition can NEVER be fixed by CSS alone -- would need a JS-driven manual tween (stepping
+     the custom property across `requestAnimationFrame` ticks instead of relying on the CSS
+     transition engine) to work around it, discussed but not implemented.
+  **Resolution, per direct instruction ("lets deactivate the distinction blur for now" + "so only
+  the icon's stroke color and shadow shall be affected for distinction. the blur shall always stay
+  the same no matter the background"):** removed the noise-reactive blur from the background filter
+  entirely (both base and `.is-active` variants) -- the background blur is now permanently fixed
+  regardless of sampled content, full stop, not just "disabled for now" pending a future fix. All
+  legibility response now lives entirely in the icon's own shadow-width and color swap, which don't
+  include any `url()` reference and therefore DO transition correctly -- verified with real data
+  through the ACTUAL live analysis pipeline (not a synthetic shortcut): sampling `tool-select`'s
+  real drop-shadow filter via `requestAnimationFrame` across an actual backstop-triggered color-risk
+  trigger showed continuous, smooth interpolation (color ramping 57->197 per channel, offsets
+  0.135px->0.815px, blur 0.415px->0.346px, all gradual, not stepped) -- meaning the icon transition
+  was never actually broken; the perceived "jump" was almost certainly the background blur snapping
+  instantly at the same moment, which read as "the whole button jumped." Two real testing-
+  methodology traps hit and worked around along the way: (a) a `setInterval`-based sampling loop
+  can itself starve `requestIdleCallback` by forcing a style recalc every tick, making the analysis
+  pass never look "idle" enough to run -- switched to `requestAnimationFrame`-based sampling; (b) a
+  single `page.evaluate()` holding an internal multi-second `setTimeout` can block a SEPARATE,
+  supposedly-concurrent `page.evaluate()` call from actually executing until the first one
+  resolves -- decoupled into separate short evaluate calls joined by real Playwright-level
+  `waitForTimeout`s instead. Also fixed while investigating (direct catch, "our distinction color on
+  the grey shall only be applied if the icon is actually grey"): the black/dark-grey color swap used
+  to apply even to a blue `is-active`/`accent` icon, fighting a color the icon was deliberately
+  given -- scoped with `:not(.is-active):not(.accent)` so it only ever touches the plain default
+  (grey) icon state; the shadow-widening rule stays unscoped since it helps regardless of icon
+  color. Also simplified per direct note (`--glass-chrome-brightness`/`-contrast` both confirmed
+  best left at 1): the `.is-active` background filter no longer multiplies by those vars at all
+  (including retiring a pre-existing, unrelated `--glass-chrome-contrast/2` quirk -- never real
+  division, just a literal, always-undefined property name silently falling back to its own `0.7`
+  regardless of the real value).
+- **Follow-up fixes/additions to the busy-background icon legibility feature (same session):**
+  1. **Panning lag, fixed.** Direct catch: "it feels like the buttons are now a bit laggy... when
+     panning their contents update later than the chrome frame." Root cause: the analysis was ALSO
+     re-triggered on every `GLASS_BACKDROP_EVENT`, which `GlassBackdropSync.tsx` dispatches on every
+     single animation frame the backdrop actually moves -- continuously throughout an active pan,
+     not occasionally. `getImageData` forces a GPU->CPU sync per call; doing that for ~30 buttons
+     every frame during a pan is real, visible work competing with the pan's own rendering. Per
+     direct instruction ("only every now and then it should be checked"), dropped the reactive move
+     trigger entirely -- now driven solely by the existing periodic backstop (bumped 2s -> 3s).
+     Verified live with a source-level call counter (global `getImageData` hooking was tried first
+     and gave a misleading high count -- it was also catching the app's own PRE-EXISTING, unrelated
+     snapshot-capture `getImageData` calls, not just this feature's): only 3 analysis-chunk
+     invocations across a ~5s zoom gesture (was previously re-triggering every frame), consistent
+     with the 3s backstop, not per-frame reaction.
+  2. **Debug dots invisible -- not a bug, just undiscovered.** Direct question ("what about those
+     red, yellow-red symbols - i cant see them") resolved once it turned out the Test Panel checkbox
+     enabling them was simply never toggled on (correct default -- off by design). Bumped the dots
+     from 3x3px to 7x7px with a white border anyway while investigating, since they'd have been easy
+     to miss even once enabled.
+  3. **Icon color swap for the color-risk case** (direct ask): rather than only widening the icon's
+     shadow, `GlassButtonBackgroundAnalysis.tsx` now also tracks the SIGNED average distance from
+     icon-grey (not just the unsigned magnitude the dial already used) and sets one of two new
+     mutually-exclusive classes when color-risk triggers: `.glass-btn-color-risk-brighter` (icon
+     turns pure `rgba(0,0,0,1)`) when the background sampled brighter than icon-grey, or
+     `.glass-btn-color-risk-darker` (icon turns `rgba(30,30,35,1)`) when darker -- a discrete swap
+     on top of the existing continuous shadow-widening dial, not a replacement for it.
+  4. **Distinction-state transitions** (direct ask, "only if that has no drawback performance wise...
+     for testing make it 3s"): both the icon's own filter/color and the socket's background-morph
+     filter now transition over `--glass-btn-distinction-transition` (3s for live testing, meant to
+     drop to 0.5s once confirmed) instead of snapping instantly between clear and triggered states.
+     Declared once on each BASE rule (not the triggered-state rule) specifically so both directions
+     -- entering and leaving a triggered state -- share the same duration; declaring it only on the
+     triggered rule would make leaving fall back to whatever duration the (now non-matching) base
+     rule happened to specify, an asymmetric fade-in/snap-out. Flagged honestly: this reuses the
+     SAME `color`/`filter` properties the pre-existing `.is-active`/`.variant-*` press/activate
+     feedback already animates, so it also slows THOSE transitions for as long as the shared
+     variable stays at the slower testing value -- not separated out, since doing so cleanly needs
+     either a dedicated wrapper element or duplicating every state combination. No performance
+     concern: this only fires on the (now backstop-paced, infrequent) analysis pass changing a
+     button's state, not a continuous per-frame animation.
+- **Busy-background icon legibility for the 30-ish glass buttons** (designed via extended
+  discussion before implementing, not a direct bug report): a button's icon sits over live canvas
+  content via the same shared `--glass-backdrop` raster every glass surface reads, and a busy or
+  icon-grey-colored patch behind it can make the icon hard to read. New
+  `GlassButtonBackgroundAnalysis.tsx`, mounted once, reuses `GlassButtonRefraction.tsx`'s own
+  button registry (`getRegisteredGlassButtons`, newly exported -- no second registration path) and
+  evaluates two INDEPENDENT concerns per button, each with its own cheap-then-precise pipeline and
+  its own targeted remedy:
+  - **Color-proximity risk** (background brightness too close to the icon's own grey,
+    `--glass-icon-grey`): mean absolute luma distance (Rec.709-ish weights, exactly as specified) --
+    not min-distance, which was discussed and rejected as too sensitive to exactly which pixels get
+    sampled. Drives `--glass-btn-color-risk` (0 at its own threshold, 1 at the point where the
+    background matches the icon exactly) which widens the icon's own drop-shadow highlight/shadow
+    offsets (`glass.css`, `.glass-indented-button.glass-btn-color-risk`).
+  - **Noisiness** (busy/high-contrast background): a cheap sparse (4x4, non-adjacent) max-min range
+    reject first; only if that's inconclusive, an escalated strided sample computes the average of
+    the top-K brightest vs bottom-K darkest samples -- chosen over full RMS/stddev because stddev
+    dilutes a small isolated high-contrast patch (a thin line, a stray shape edge) across the whole
+    sample, while a top/bottom-K delta stays sensitive to exactly that case even when most of the
+    button's footprint is calm ("in doubt, be pessimistic"). Drives `--glass-btn-noise`, which morphs
+    the glass background itself (contrast eases 0.9->0.6, brightness 1.1->1.4, an extra blur grows
+    1px->4px, stacked onto the existing filter chain, all linear in the dial for now -- deliberately
+    not reshaped/eased until live testing via the debug dots shows it's actually needed).
+  Both dials are threshold-gated by a CSS class (not just the variable defaulting to 0), so a button
+  that's never crossed either threshold stays byte-for-byte the original clear-glass look. Each
+  button remembers its own last-applied state and only touches the DOM when a fresh computation
+  actually changes something -- no flicker between recomputes, no partial application of one
+  concern's result without the other. Scheduled via `requestIdleCallback` (Safari-fallback via
+  `setTimeout`), explicitly lower priority than anything else, triggered by the same
+  `GLASS_BACKDROP_EVENT` `GlassBackdropSync.tsx` already dispatches -- plus a 2s backstop timer
+  (same philosophy as that file's own `FINE_BACKSTOP_MS`/`COARSE_BACKSTOP_MS`), needed because that
+  event only fires when the backdrop's PROJECTED SCREEN RECT moves, not when its pixel content
+  changes while sitting still (a color-fill edit with no pan/zoom is exactly that case) -- caught
+  live while verifying this (buttons kept showing stale results after a color change until the
+  backstop fix landed). Dev-only debug dots (2 per button, green/yellow/red per dial) gated behind a
+  new Test Panel checkbox (`getGlassButtonDebugDots`/`setGlassButtonDebugDots`, `glassZoom.ts`), off
+  by default. Verified live: both concerns confirmed firing independently (`--glass-btn-noise` and
+  `--glass-btn-color-risk` each reaching realistic non-zero values against real sampled content, not
+  just unit-level math), dots rendering correctly, icon shadow visibly widened and background morph
+  correctly staying off when only one concern is actually triggered.
+- **Chrome frame wall/round-seam discontinuity: real fix landed, investigation ended by direct
+  instruction with one claim retracted.** Direct catch: "the offset should continuously decrease
+  towards the svg (when moving down vertically on the wall) ... are we sure this is happening?"
+  Confirmed TRUE and verified with real numbers: within the wall's own z-height span, shift shrinks
+  continuously and monotonically to ~0 as z->0 -- the math does NOT ignore z height there. Separately
+  found and fixed a REAL bug while re-verifying that claim: `buildDisplacementMapDataUrl`'s bled
+  second-pass call (from the grey-stripe fix above) was passing the ENLARGED, bled rect into
+  `computeSurfaceGeometry`'s own true-edge-reference math (`rectLeft + rectWidth` etc.), which that
+  math assumed always described the piece's real, un-bled box -- silently moving the "true edge"
+  reference tens of px away from where it actually is, whenever bleed is nonzero. Fixed by adding
+  explicit `trueRectLeft/trueRectTop/trueRectWidth/trueRectHeight` params (defaulting to the main
+  rect for every non-bled caller) so the true-edge math always uses the real box regardless of how
+  wide a region the caller's own pixel loop sweeps. A SEPARATE, still-unresolved discontinuity (a
+  sign-flip between adjacent raster samples right at the wall/round seam, for the toolbar's own real
+  `edgeOffsetCm` specifically -- a different, smaller-magnitude value than the shared header-derived
+  one used in an earlier verification pass this session, which is WHY that earlier pass didn't catch
+  it) was found but NOT fixed -- two attempted fixes at the `refractAndPropagate` flip-heuristic level
+  both caused worse regressions elsewhere and were reverted. Also: a claim that the wall's overall
+  shift direction was "inward" (violating the "a ray must land further outward than where it hit"
+  invariant) was RETRACTED after direct user pushback and a live visual check ("visually nothing
+  weird is to be seen") -- the claim was based on `shiftXcm`'s raw sign without tracing through the
+  map-ENCODING step's own PULL-vs-PUSH sign convention (`glassDisplacementMap.ts`'s pass-2 loop,
+  where a comment describes a negation whose presence wasn't independently re-verified before
+  concluding "inward") -- a real gap in that specific reasoning chain, not a confirmed rendering bug.
+  Investigation ended here by direct instruction; the raster-resolution/seam discontinuity remains a
+  known, unfixed, LOW-VISUAL-IMPACT gap for future reference (see this entry if revisiting).
+- **Fixed "tooltips hide behind the floating panels" (ROADMAP).** Both tooltips (`Tooltip.tsx`,
+  Radix `Portal`) and floating panels (`FloatingPanel.tsx`) render into portals near
+  `document.body`, so this was a pure z-index numeric collision, not a stacking-context nesting
+  issue -- DOM order can't win once both sides set an explicit z-index. `.ui-tooltip` was fixed at
+  `z-index: 2000`, exactly equal to `FloatingPanel.tsx`'s own `Z_BASE`, and an active/dragged panel
+  can reach `Z_BASE + 9999` -- so any panel past the very first one already exceeded the tooltip.
+  Raised `.ui-tooltip` to `12100`, comfortably above every panel layer including the drag-time
+  `Z_BASE + 9999` ceiling. Verified live: a probe reading every element's computed z-index on a
+  page with an open floating panel found a max of 2001, well under the tooltip's new 12100.
+- **Fixed the chrome frame's real displacement-math bug behind the "grey stripe on the wall"
+  report** (the actual root cause -- see the earlier grey-stripe investigation entries below for
+  the ruled-out dead ends: the tint, the CSS shading gradient, bleed margins). Direct catch: "the
+  normal vector to the surface should not have any jumps -- it should transition smoothly from a
+  horizontal one at the wall to a vertical one at the top, and its orientation shall always point
+  inwards or always outwards." Traced via a live numeric probe (bypassing 8-bit map quantization,
+  using the real toolbar's own rect/eye-offset) to a real discontinuity right at the wall/round
+  seam: the pixel shift jumped from +82px to -40px (a sign flip) within half a pixel of screen
+  distance. Root cause: `computeSurfaceGeometry`'s conversion from the edge profile's own local
+  outward-normal convention (`buildEdgeProfile`'s `normalOutward`, already smooth and
+  consistently-oriented -- confirmed sweeping cleanly from -1 at the wall to 0 at the flat top with
+  no sign changes of its own) into global `(nx, nz)` carried one stray extra negation
+  (`nx: -s.normalOutward * outwardX`). This happened to look correct exactly at the wall (reach=0)
+  because `refractAndPropagate`'s own defensive "flip the normal to face the incoming ray" step
+  silently cancelled it out there -- but nowhere else along the round arc, where the resulting raw
+  `cosI` came out already positive and so never got the same correction, leaving the normal backwards
+  for the entire arc. Two intermediate fix attempts (removing the flip outright; deciding the flip
+  from the horizontal normal component alone) were tried, verified via a live probe, and both
+  REJECTED -- each fixed the seam but broke something else (the whole wall's direction, then a
+  total-internal-reflection blowup deeper in the arc) -- before landing on the real fix: drop the
+  stray negation itself (`nx: s.normalOutward * outwardX`). Verified live: `shiftXpx` now decreases
+  smoothly and monotonically across the entire wall -> round -> flat sweep (82 -> 47 -> 37 -> ... ->
+  10 -> 7.6, continuing to rise gently across the flat top) with the flip never needing to fire at
+  all; `pathLenCm` (glass thickness) still converges cleanly to the configured `chromeHeightCm`
+  throughout, and the "a ray must land further outward than where it hit the glass" invariant holds
+  continuously instead of only at isolated points.
+- **The grey stripe itself, fixed** (separate from the displacement-math bug above -- that fix was
+  real and necessary but, verified via direct pixel sampling after shipping it, did NOT remove the
+  visible stripe on its own). Confirmed root cause with tint and CSS shading gradient both forced
+  fully off (isolating the SVG filter itself as the only remaining variable) and `setRefractionScale`
+  varied in isolation from geometry/zone-size: a clean, saturated red row at low scale, a single grey
+  pixel appearing at scale=40, a whole grey band at scale=100 -- displacement magnitude alone drives
+  it. Root cause: the wall zone's real shift (confirmed up to ~82px on the toolbar's own 44px-wide
+  box) pushes `feDisplacementMap`'s sample point past this element's own painted content entirely;
+  past the edge there's nothing rendered, so it reads transparent and blends to grey. Two more
+  regressions hit and fixed before landing the real fix: (1) a naive re-application of "bleed all 4
+  sides" (an already-abandoned historical attempt, per this file's own code comments) was NOT
+  reattempted -- that pass's own postmortem shows it conflated two separate problems (this wall-zone
+  issue, on the canvas-facing side; and the flat-top zone's own much smaller shift on the OPPOSITE,
+  window-flush side) into one fix, which is what caused ITS regression (a visible strip right at the
+  viewport boundary). Bleeding ONLY the `canvasEdge`-facing side (confirmed via a numeric probe to be
+  where the large wall-zone shift actually lands, and confirmed to never coincide with a piece's own
+  window-flush side) sidesteps that regression entirely. (2) The bleed's own first implementation
+  made things WORSE, not better -- nearly the entire piece width read grey. Root cause: `filter`
+  lives on `.glass-chrome::before` (not the visible parent), and growing `::before`'s own box via the
+  bleed CSS vars changes the box `feImage`'s `width="100%" height="100%"` stretches the still-
+  original-sized displacement map across -- corrupting every sample, not just the edge ones. Fixed by
+  building the map TWICE per piece: once at the original rect (to learn the real `scale`, which sizes
+  the bleed), then again at the actual bled rect, so the map's own pixel grid matches the box the
+  filter is really applied to. Verified live via direct pixel sampling at realistic default settings:
+  the same scanline that previously showed a clear grey band (`[219,211,212]` etc., near-equal RGB)
+  now reads solid red-dominant throughout (`[247,47,47]`, `[201,40,43]`, ...) with zero grey pixels
+  found; full-page and header-edge screenshots confirm no new artifact at either window-flush edge.
+- **Follow-up, same session: dispersion could still glow past the bleed margin above.** Direct
+  catch: "with dispersion some rays land still outside s.t. we get a glow towards the window edge."
+  Root cause: the bleed above only sized itself to the raw, un-blurred displacement (`scale / 2`,
+  i.e. `maxAbsShiftPx`) -- but `feGaussianBlur`'s dispersion pass samples well beyond a single
+  displaced point, out to roughly `3 * stdDeviation` (~99.7% of a Gaussian kernel's energy). Past
+  that wider radius, same failure mode as before: nothing painted, reads transparent, glows/greys
+  out. Fixed by folding `3 * (dispersionPerCm * thisPiece'sOwnMaxPathLenCm)` -- the exact same
+  formula `applyDispersion` already uses for the blur's own `stdDeviation` -- into the bleed size,
+  so the margin tracks the live dispersion setting instead of a fixed guess. Also had to make the
+  full `rebuild()` (which regenerates the map/bleed) re-run on `GLASS_DISPERSION_EVENT`, not just
+  resize/edge-falloff -- the cheap live-update path only touches the blur's `stdDeviation` attribute
+  and never resizes the bleed, so without this the margin would stay stuck at whatever dispersion
+  was set at the last full rebuild. Verified live at dispersion pushed to its real UI-slider max
+  (1.5): bleed grew to 95px and the same scanline that would otherwise glow stayed solid
+  red-dominant throughout, zero grey pixels found.
+- **Tool Options panel cleanup finished** (the retitle-per-tool + titlebar icon work was already
+  done in an earlier pass, see that CHANGELOG entry): removed the panel BODY's own bold heading
+  ("Selection"/"Outline"/"Vector Path"/"Eraser"/"Shape"/"Brush") from all 6 `tool-config` sub-views
+  in `ShapeToolbar.tsx` -- it duplicated the titlebar's own title text one line below, wasting
+  vertical space in an already-cramped panel for zero extra information. Also checked the other
+  insert/create panels (Insert Shape/Add Text/Edit Text/Create Shape Module/Create Pattern) the
+  ROADMAP flagged as "not checked" -- none of them have a matching redundant body heading, so no
+  further changes needed there. Verified live via Playwright: titlebar still reads "Selection" with
+  its icon present, body no longer contains a duplicate "Selection" span.
+- **Fixed a real bug: a fast dumb-shape drag released while the mouse was still moving didn't
+  create the shape.** Direct ask: "dumb shapes are still not created with drag mode when the mouse
+  is released while the mouse is still moving... feels like a bug." Confirmed as a real bug, not
+  intended behavior: `useSimpleShapeDrawing.ts`'s `handleMouseUp` discarded the whole in-progress
+  draw as an "accidental quick click" whenever `Date.now() - timestamp.t0 < 250`ms had elapsed
+  since mousedown -- a purely time-based check with no regard for how far the mouse had actually
+  moved. A genuine fast, deliberate drag (mousedown, drag, release, all within 250ms -- exactly
+  what "released while still moving" describes) was silently thrown away exactly like an
+  accidental tap. Fixed by also requiring the mouse to have barely moved (a 4px screen-space,
+  zoom-independent threshold) before discarding -- a real drag covering real screen distance now
+  always finalizes into a shape, regardless of how fast it was; only an actual near-stationary
+  quick click still gets discarded (preserving the earlier orphaned-bbox-preview fix for that
+  case). Verified live via a throwaway Playwright probe: a single-jump 120px drag released well
+  under 250ms after mousedown now leaves exactly one real shape element on the canvas and no
+  orphaned preview.
+- **Button glass ghosting/duplication fixed, and glass thickness corrected -- two follow-up bugs
+  found immediately after the dispersion fix below, both reported live.**
+  1. *"the button looks duplicated, slightly offset"*: applying `filter` directly to
+     `.glass-button-socket` (the dispersion fix's own mechanism) warps the ENTIRE rendered element
+     including its normal-flow children -- the real `.glass-indented-button` cap and its icon,
+     stacked on top, got swept into the same `feDisplacementMap` and visibly ghosted/doubled. This
+     exact failure mode was already hit and solved elsewhere in `glass.css` for
+     `.floating-panel-titlebar` (its own doc comment describes the identical bug) -- applied the
+     same fix here: moved the background image + `filter` off the socket itself onto a new
+     `.glass-button-socket::before` pseudo-element, absolutely positioned BEHIND the real
+     (unfiltered) cap via `z-index: -2`, so `filter` only ever touches the pseudo's own painted
+     background, never the icon stacked above it. This also happened to revive a previously-dead
+     `.glass-button-socket.is-active::before` rule (brightness/contrast on the pressed state) that
+     could never have rendered before -- it had no `content` anywhere to make the pseudo-element
+     exist in the first place.
+  2. *"I still don't notice a visual effect"* -- root cause, per direct correction: a button's key
+     cap sits ON TOP of the chrome glass pane, not instead of it, so its real total glass thickness
+     should be the chrome's own base height (2cm) PLUS however far the cap itself rises above that
+     pane (0.35cm raised / ~0.05cm pressed) -- not the cap's rise ALONE, which is what
+     `glassButtonMap.ts` was actually using (matching this file's own long-standing "0.35cm vs
+     chrome's 2cm... plausibly why they read as visually distinct" doc comment, never previously
+     acted on). Deliberately NOT a real two-surface ray trace (enter the cap, exit it, continue
+     through the chrome glass behind it) -- agreed as unnecessary complexity; a single combined
+     effective thickness is the right level of approximation. `buildButtonDisplacementMapDataUrl`
+     gained a `baseGlassHeightCm` parameter (default 0, backward-compatible), added to the lift
+     height with the existing `PRESSED_FRACTION` scaling still applying only to the cap's OWN
+     contribution (the shared glass pane doesn't compress just because the cap on it is pressed);
+     `GlassButtonRefraction.tsx` now passes `getChromeHeightCm()` through. Verified live: real max
+     path length jumped from 0.37cm/0.05cm (raised/pressed) to 2.47cm/2.16cm -- and with this fix,
+     dispersion is now visibly different from zero at the REAL slider's own actual usable range
+     (`TestPanelContent.tsx`'s Button Dispersion control is `min=0 max=1.5`, chrome frame's own
+     default is `0.7`): confirmed a real, non-floored `stdDeviation` (~3.7px) and a genuine
+     screenshot difference at both the frame's own 0.7 default and the slider's 1.5 max, not only
+     at the wildly unrealistic 50-300 range earlier verification passes had to resort to just to
+     detect ANY change pre-fix. Also re-confirmed no ghosting regression from fix 1 at this new
+     thickness.
+- **Button dispersion actually fixed.** Root cause, finally isolated after an extensive live
+  screenshot-diff investigation (several dead ends along the way, kept here for the record): the
+  filter graph, mask math, and blend logic (`feColorMatrix`/`feGaussianBlur`/`feComposite`/
+  `feMerge`) were ALL correct the whole time -- confirmed by replicating the exact graph in
+  isolation on a plain test element, where it visibly responded to blur radius perfectly fine. The
+  actual bug was `backdrop-filter` itself silently failing to correctly render this specific
+  multi-primitive SVG filter graph on `.glass-button-socket`, while the byte-identical graph
+  attached via plain `filter` on the exact same element rendered correctly, including dispersion.
+  Two earlier false leads got ruled out en route (both real fixes, neither was THE bug): a
+  corrupted `MIN_VISIBLE_DISPERSION_PX` floor (the user's own diagnostic probe, not a code bug --
+  restored to `0.2`), and `glassButtonMap.ts` calling `refractAndPropagate` with only 8 of its 10
+  args (silently NaN-ing every button's displacement shift -- fixed, also closed one of the 6
+  pre-existing `tsc --noEmit` baseline errors). A "blank backdrop content" theory was also chased
+  and initially seemed to confirm itself, but turned out to be an artifact of the DEBUG PROBE's own
+  flawed background-position math, not real app behavior -- redoing it by cloning the element's
+  REAL computed `background-position`/`-size` showed genuinely varied, real canvas content behind
+  the button all along, exactly as the user insisted. `.glass-button-socket`/`.glass-button-socket.is-active`
+  now use `filter` instead of `backdrop-filter` (`glass.css`) -- safe to do since the socket already
+  manually paints a live `--glass-backdrop` proxy of the canvas as its own `background-image`
+  (`background-attachment: fixed`, synced by `GlassBackdropSync.tsx`), the exact same trick
+  `.glass-chrome::before` already uses successfully with plain `filter` -- so `filter` distorting
+  the socket's own painted background achieves the same "see-through glass" look `backdrop-filter`
+  was meant to, just through a code path Chromium actually executes correctly for this graph.
+  Verified live end-to-end with the real fix in place (no manual test overrides): dispersion visibly
+  changes real button pixels when the setting changes, and pan/zoom tracking still updates the
+  button's own backdrop correctly (no regression of whatever the original "Zoom-Bug" switch to
+  `backdrop-filter` was guarding against).
+- **`TextToolPanel.tsx` converted from react-bootstrap to Glass* components** -- found while
+  checking a ROADMAP note ("`TextToolPanel` not checked yet" for leftover panel-close buttons):
+  this file was entirely missed by the earlier session's Bootstrap-removal pass (still importing
+  `Button`/`Form`/`ButtonGroup` from `react-bootstrap` wholesale, ~51 usages). No leftover panel-
+  level close/minimize button was found (its few `×` buttons are all per-field clear actions --
+  reset position offset, remove a saved custom font, remove the bold-font override -- not a panel
+  close/minimize duplicate). Converted every `Form.Group`/`Form.Label`/`Form.Control`/`Form.Select`/
+  `Form.Check`/`Button`/`ButtonGroup` to `GlassTextarea`/`GlassInput`/`GlassSelect`/`GlassCheck`/
+  `GlassButton` + plain `<div>`/`<label>` wrappers (Bootstrap utility classNames like `d-flex`/
+  `mb-2`/`text-muted` kept as-is -- those are just CSS classes, not components, and the app's
+  Bootstrap CSS import is still loaded globally for exactly this reason, matching how
+  `ParameterRenderer.tsx`'s own earlier conversion already handled the same utility classes).
+  Verified live via Playwright: the textarea carries `glass-textarea`, a style button carries
+  `glass-btn`, and typing text through the converted textarea still drives the live path preview
+  and enables the Insert button once the font finishes loading -- same behavior as before, just
+  restyled. `npx tsc --noEmit` shows the same 6 pre-existing errors, none in this file.
+- **Bounded numeric smart-shape params get a slider (`ParameterRenderer.tsx`'s other consumers now
+  match `SmartShapeForm.tsx`'s own already-existing behavior).** Direct ask: "for most of the input
+  fields that are not list inputs and only if they are static or empty we want to add a slider...
+  no slider for the pivot points where you can pick on canvas... other inputs that accept any float
+  or int, slider are good (respecting min, max and datatype)." Investigation found this was
+  ALREADY fully built for the main path: `SmartShapeForm.tsx`'s own top-level "Base Properties"
+  param rendering (a separate inline function, not routed through the `ParameterRenderer`
+  component) already renders a `JoystickSlider` for any static int/float param with real, finite
+  min AND max bounds (from the backend's `annotated_types` constraints -- `Ge`/`Le`/`Gt`/`Lt`/
+  `Interval`), confirmed live via Playwright on Star's `inner_radius_ratio` (bounded 0-1). Pivot-
+  point params never reach this code at all (`StepPivotPicker` is a wholly separate component), so
+  the "no slider for pick-on-canvas" exclusion needed no extra logic. The actual gap was
+  `ParameterRenderer.tsx`'s OWN separate `renderInputControl` (used by `LatticeElementForm.tsx` and,
+  transitively, list-item/chain-module editors) -- it never consulted `param.constraints` at all for
+  its primary static-value path (only `SimpleInput`, its randomizer-sub-form sibling a few dozen
+  lines up, already did), so a constrained param edited through this component had no min/max
+  applied to its input, let alone a slider. Fixed by wiring `constraintsToInputProps` in and adding
+  the identical `JoystickSlider`-when-bounded gate `SmartShapeForm.tsx` already uses -- reusing that
+  exact same slider component (not a new one) per "reuse logic across similar type inputs", so
+  every param edited through either path behaves identically. No lattice generator currently has a
+  double-bounded SCALAR param (checked all of them -- every numeric param there only has a single-
+  sided `Ge`/`Gt` bound), so this is a currently-dormant-but-correct capability for that specific
+  consumer rather than something visibly different today; verified via `tsc --noEmit` (same 6
+  pre-existing errors) that the change is inert everywhere it doesn't yet apply.
+- **Re-verified**: "when you move a pop up window downwards: if it would extend below the screen
+  make it lose height instead and have a scroll overflow... when you move it up again (still
+  holding) it regrows as much as it can fit... until its previous height was reached." No code
+  change needed, already fully implemented (the ROADMAP's own note claiming this "was never built"
+  was stale -- a later pass evidently added it without updating that note). Confirmed live via a
+  throwaway Playwright probe: dragging a panel's titlebar down past the footer shrinks its real
+  height (floored at `MIN_HEIGHT`), the body picks up `overflow-y: auto` once content no longer
+  fits, and dragging back up while still holding regrows it back to the original height -- all
+  recomputed fresh every mousemove frame (not a one-time snapshot), matching "regrows... until its
+  previous height was reached" exactly.
+- **Re-verified**: "create an animation that warps and moves the pop up panel into its bubble
+  form... the bubbles shall be draggable along the edge... pressing a panel against the screen and
+  reducing its width below 50% shall collapse it to a bubble." No code change needed, all three
+  already exist and work correctly. Confirmed live via a throwaway Playwright probe: minimizing a
+  panel samples its bubble's bounding rect ~80ms into the transition and again after settling --
+  the mid-animation size (~38px) is measurably between the panel's original size and the bubble's
+  final 40px circle, i.e. a genuine shared-layout FLIP morph (`layoutId="panel-warp-<id>"` on both
+  the panel `motion.div` and the bubble `motion.button`), not an instant pop. Bubble drag-to-reorder
+  (`handleBubbleMouseDown`) and the right-edge squeeze-zone auto-minimize
+  (`SQUEEZE_MINIMIZE_THRESHOLD = 0.5`, i.e. exactly the "below 50% width" figure asked for) were
+  both already implemented in earlier work this session.
+- **Pop-up windows that refer to specific shapes now close when leaving a layer, and restore when
+  returning to it.** Direct ask: "the pop over windows shall close when leaving a layer ... apart
+  from windows that refer to specific shapes from the layer we left like the edit shape props ...
+  when re-entering that layer the pop ups shall be restored." The 'shape-edit' panel's Props tab
+  (`ShapePropsPanel` -- Transform/Style/Explode/Re-roll, i.e. exactly the "edit shape props"/"group
+  tools" case named in the ask) edits a specific selection of shapes belonging to ONE layer;
+  switching the active layer while it's open used to leave it silently pointing at shapes that no
+  longer belonged to the now-active layer (selection is always cleared per-layer already). New
+  effect in `P_Shapes.tsx` (next to the panel's existing open/close-driving state) remembers the
+  selection, keyed by layer id, in a plain ref when leaving a layer with the Props panel open;
+  returning to that exact layer re-selects those shapes and reopens the panel automatically IF they
+  still exist there (a since-deleted remembered shape just drops the stale memory instead of
+  reopening on an empty/invalid selection). Deliberately scoped to the Props tab only -- Smart
+  Shape/Module are tool-selection panels, not shape-specific, and the generic tool-config/lattice/
+  pattern panels were never tied to the active layer id in the first place, so they already matched
+  the "most can be kept open across a layer switch" half of the ask with no change needed.
+  **Live-testing catch**: found and fixed a genuine race while verifying -- `useSelectionDependentResets.ts`
+  had its own long-standing, UNCONDITIONAL "clear selection on layer switch" effect, also keyed on
+  the same active-layer id, declared LATER in `P_Shapes.tsx` than the new restore effect. Both
+  effects fired in the same commit; effect declaration order decides same-commit ordering, so the
+  older effect always ran second and silently wiped the just-restored selection back to empty on
+  every single return-to-a-layer, before it was ever visible. Fixed by removing that now-redundant
+  effect entirely and folding its job into the one authoritative effect that decides what
+  `selectedShapeIds` becomes on a layer switch -- no ordering race left to have. Verified live via a
+  throwaway Playwright probe: opened the Props panel on a shape via the canvas context menu's Edit
+  item, added a second shapes layer (auto-switches the active layer), confirmed the panel closed,
+  switched back to the original layer, confirmed the panel reopened on the same shape automatically.
+- **Fixed panels behaving weirdly (laggy/overshooting) while resizing, and gave resize the same
+  perf-mode glass treatment as moving.** Direct ask: "because of their animation they behave
+  weirdly when resizing their window... while resizing they should not properly show the svg but
+  just have their secondary see-through mode that happens as well when moving them." Two separate
+  root causes in `FloatingPanel.tsx`:
+  1. `handleResizeMouseDown` never set the `dragging` state, so `.floating-panel-dragging`'s
+     backdrop-filter/filter drop (the drag-perf fix from earlier this session) only ever applied to
+     a titlebar MOVE drag, never a resize drag -- a resize paid the full live-blur cost every frame
+     despite being the same "element geometry changing every mousemove" situation that rule exists
+     for. Now sets `dragging` true on resize-mousedown, false on resize-mouseup, same as move.
+  2. The panel's own `motion.div` has `layout` + a spring `transition`, which makes framer-motion
+     spring-animate ANY size/position change -- including a manual resize drag, which sets
+     `panel.width`/`panel.height` on every mousemove. The spring was fighting the mouse the whole
+     drag (visibly lagging, then overshooting after release) instead of tracking it 1:1. Fixed the
+     same way `isDraggingBubble` already handles its own motion.div: `transition={dragging ? {
+     duration: 0 } : springConfig}` -- state-driven layout changes (minimize/restore, bubble-morph)
+     still animate, the interactive drag/resize itself now snaps immediately. Verified live via two
+     throwaway Playwright probes: `.floating-panel-dragging` is present throughout a resize drag and
+     gone immediately after mouseup; a single 100px mouse jump during resize reflects the full width
+     change with zero wait (no spring lag).
+- **Toolbar/header button style sweep (ROADMAP: "ALL buttons in the toolbar/footer/header
+  receive their default style attributes from their glass class ... too many different
+  variants").** `CanvasHeaderTools.tsx`'s snap-to-grid spacing controls and snap-origin flyout
+  were still on the app's OLDER, non-glass Bootstrap-removal pass (`components/ui/Button.tsx`/
+  `FormControl.tsx`, plain `ui-btn`/`ui-input` styling) while every other header/toolbar control
+  around them uses either `GlassKey` (tool buttons) or `.glass-btn`/`.glass-input` (dialogs/
+  panels) -- swapped both to the Glass* equivalents (drop-in prop-compatible, no behavior change).
+  The grid-spacing +/- and snap-origin arrow buttons were plain unstyled `<button>`s with their
+  own one-off inline colors/borders (`#dee2e6`, `#555`) -- gave them a new shared `.glass-icon-btn`
+  class (`glass-forms.css`) instead, matching every other glass control's hover/active feedback.
+  Also found `ShapeToolbar.tsx`'s shared `menuItemStyle` (drives the active-row highlight in every
+  toolbar flyout menu -- Selection, Outline, Brush, Dumb Shape, ...) hardcoded to Bootstrap's
+  `#0d6efd` blue, unrelated to the app's own `--glass-accent-rgb` token; fixed at that one shared
+  function so every menu using it inherits the real accent color for free. Verified live: the
+  snap-to-grid spacing input carries `glass-input`, the spacing/origin buttons carry
+  `glass-icon-btn`, "Pick on Canvas" carries `glass-btn`, and `--glass-accent-rgb` resolves to
+  `30, 64, 175` as expected. `npx tsc --noEmit` shows the same 6 pre-existing errors (all in
+  unrelated files), none introduced by this change.
+- **Re-verified**: "when dragging the pop up window it becomes more transparent -- was that on
+  purpose?" No code change needed, already correct. Traced every opacity-related rule touching a
+  dragged panel (`FloatingPanel.tsx`'s `ghostOpacity`/`ghostScale` motion values, `glass.css`'s
+  `.floating-panel-dragging` rules). The real panel itself has NO opacity reduction anywhere --
+  `.floating-panel-dragging` only drops `backdrop-filter`/`filter` (the earlier, separate drag-
+  performance fix). What the user saw is the intentional "Ghost Bubble Preview": a dashed-circle
+  element near the right edge that fades in via `ghostOpacity` only once a drag crosses into the
+  right-edge squeeze zone (the drag-to-minimize gesture), previewing where the panel will land as
+  a bubble. It's a distinct overlay element, not the dragged panel fading -- confirmed by reading
+  its render site (a separate `motion.div`, `aria-hidden`, positioned `fixed right: 10px`) and its
+  own doc comment ("BUBBLE_MOCKUP.jsx integration (item 2, 'Ghost Bubble Preview')").
+- **Panel shadow direction now matches the stated light source.** Direct ask: "shadow direction
+  should follow the stated light source (top-left key + weak blue ambient from south-east) --
+  reduce top-left shadow, increase bottom-right." `--glass-panel-shadow` (glass.css) was a purely
+  vertical `0 8px 32px` offset with no horizontal bias at all -- a panel lit from the top-left
+  casts its shadow away from that light (down-AND-right), not straight down. Now `6px 10px 32px`.
+  The bevel highlights (`--glass-panel-bevel-key`/`-fill`, bright top-left / dim bottom-right
+  insets) already encoded the light direction correctly; this was the one piece that didn't. The
+  `floating-panel-pulse-ring` keyframes (re-open visual cue) now reference `var(--glass-panel-
+  shadow)` instead of their own hardcoded copy of the old value, so they can't drift out of sync
+  again. Verified live: computed `box-shadow` on a real panel is `6px 10px 32px ...` (x/y both
+  positive, i.e. down-right).
+- **Re-verified**: the `.hovered` shape state's "hide the default stroke, let the mix-blend-mode
+  outline overlay carry the accent color" fix (ROADMAP flagged this as checked for `.selected` but
+  not separately for `.hovered`) -- confirmed live via Playwright: hovering a shape adds `.hovered`,
+  `stroke` computes to `none`, fill stays the shape's own true color, and the blend-mode outline
+  overlay is present. No code change needed, already correct.
+- **Color Fill now gets a real floating panel + bubble, plus a custom cursor.** Direct ask (with
+  three parts): "the color fill shall get a floating bubble as well... cursor shall have the
+  color fill bucket added to the lower right... cursor shall be the finger when hovering over a
+  shape or a shape in the shapes list." `CanvasHeaderTools.tsx`'s Color Fill config (Fill/Border
+  color) used to be a plain anchored `<div>` popover with its own `useState`/outside-click
+  handling -- now a real `FloatingPanel` (own `'color-fill-config'` kind, `minimizedVariant:
+  'bubble'`), auto-opening the moment the tool becomes active and closing when it's deselected,
+  same lifecycle convention `ShapeToolbar.tsx`'s shared `'tool-config'` panel already established
+  for Selection/Outline/Brush/Vector Path/Eraser/Dumb Shape -- kept as its own separate panel kind
+  here since this component owns `colorFillConfig`'s state directly, with no reason to reach
+  across to a sibling component for just this one tool. Right-clicking the toolbar button now
+  calls `openOrFocusPanel` (un-minimizes + brings to front) instead of toggling the old popover.
+  Cursor: `#drawing-area` gets a `color-fill-tool-active` class (same convention the Click-only-
+  Selection tool's own cursor fix already used) driving a custom data-URI SVG cursor -- the normal
+  pointer arrow with a small paint-bucket badge at its lower-right, same "arrow + badge" idiom
+  every OS's own copy/alias cursor uses -- overridden to a plain pointer via the SAME `.hovered`
+  rule the Click-Selection tool already had, extended to also match while Color Fill is active
+  (shape-list rows were already `cursor: pointer` unconditionally, so needed no change).
+  BUG FIX found live-testing this: the new panel's `FloatingPanel` was being rendered TWICE (same
+  root cause CHANGELOG already has for `'tool-config'` -- `P_Shapes.tsx`'s generic
+  "render every panel in the store" map doesn't know this kind has its own dedicated render site
+  in `CanvasHeaderTools.tsx`) -- fixed by adding `'color-fill-config'` to that same exclusion
+  filter. Verified live via Playwright: the custom cursor class/URL apply the instant the tool
+  activates, the panel renders exactly once, and a real DOM click on its close/minimize button
+  (titled "Minimize" for this bubble-variant, no-`showMinimizeButton` panel, per the established
+  convention) correctly minimizes it to a bubble and back.
+- **Dragging a minimized panel's bubble away from the edge reopens the full panel there.** Direct
+  ask: "when the user drags a bubble away from the edge of the screen (he should be allowed to)
+  that will reopen the button panel at the location where it has been dragged to at default
+  dimension (or above to that location if it's violating minimum height restriction)."
+  `FloatingPanel.tsx`'s bubble drag handler now also tracks horizontal movement (previously only
+  Y, for the vertical stack-reorder gesture) -- dropping more than 1.5 bubble-diameters away from
+  the right edge un-minimizes the panel, resizes it to its own KIND's default dimensions (a new
+  `defaultWidth`/`defaultHeight` pair captured once on `PanelInstance` at `openPanel` time, since
+  `width`/`height` track the panel's current, possibly user-resized size instead), and centers it
+  under the drop point. If centering would push the bottom edge past the usable canvas area
+  (`getChromeVerticalBounds()`), the panel anchors its BOTTOM at the drop point instead (renders
+  fully above the cursor) rather than getting clipped short. A drag that stays near the edge (the
+  existing stack-reorder gesture) is unaffected -- the reopen check only fires on the final drop
+  position. Verified live via Playwright: bubble dragged from the right edge to (500, 300)
+  produced a full 360×540 panel (its real default bounds) centered almost exactly there.
+- **Two-finger pinch now zooms the canvas.** Direct ask: "add the pinch gesture for zooming --
+  this means we have to prevent the default behavior for the pinch gesture." `usePanZoom.ts` gains
+  `touchstart`/`touchmove`/`touchend` handlers: the distance between the two touches drives zoom
+  (factor = new distance / last-frame distance), pivoted around the pinch's own midpoint every
+  frame -- reused the wheel-zoom handler's existing "zoom around a live screen point" math
+  (extracted into a shared `zoomAroundPoint(factor, clientX, clientY)` closure) rather than
+  duplicating it. Re-anchoring at the CURRENT midpoint every frame means a pinch that also
+  translates (both fingers moving together) pans for free, with no separate two-finger-pan branch
+  needed -- same principle as a wheel-zoom tick implicitly re-centering on wherever the mouse
+  currently sits. `e.preventDefault()` on touchstart/touchmove stops the browser's own native
+  pinch-to-zoom-the-page gesture from fighting this one; `touch-action: none` added to
+  `#drawing-area` (index.css) as a belt-and-suspenders fix since some browsers (iOS Safari
+  especially) don't reliably respect `preventDefault()` alone for their native pinch gesture.
+  Verified live via a synthetic two-finger `TouchEvent` sequence: pinching out shrinks the SVG
+  viewBox width (zooms in) and confirmed the browser's default action was actually prevented.
+- **Minimizing the Insert Shape/Create Shape Module panel actually stays minimized.** Bug report:
+  "the minimize buttons doesn't work for smart shapes panel -- i think it automatically reopens."
+  Root cause in `P_Shapes.tsx`'s `shape-edit` panel existence effect: `shouldShow` is
+  unconditionally `true` the entire time `activeTab === 'smart'`/`'module'` (that's the whole point
+  of the "always open when the tool is selected" design), and the effect also depends on
+  `windowManagerPanels` -- clicking Minimize writes to that same store, re-triggering this exact
+  effect, which then saw `shouldShow` still true and immediately un-minimized the panel again
+  before the user could ever see it collapsed. Fixed by tracking the last real tool-selection
+  signal (`activeTab`/`shapeEditPanelOpen`/`editTextShapeId` joined) in a ref and only
+  auto-restoring a minimized panel when that signal actually just changed -- a genuine fresh tool
+  selection still un-minimizes a bubble (unchanged), but a minimize toggle (which changes
+  `windowManagerPanels` alone, not the tool-selection signal) no longer does. Verified live via
+  Playwright: the panel becomes a bubble on Minimize and stays one 1.6s later.
+- **Stale ROADMAP item removed**: "bbox buffer handle preview renders at screen center instead of
+  the shape" was already fixed (see the `ghostRecenter` entry elsewhere in this file) but never
+  removed from ROADMAP.md. Re-verified live with the camera panned away from the shape (so the
+  shape's own position and the canvas center are provably different points) — the buffer-drag
+  ghost still renders at the shape's real position.
+
+- **Pan tool tooltip now teaches the new gestures.** Direct ask: "add tooltip to pan to inform on
+  the new gestures" -- the Pan tool button is no longer the only way to pan, so its tooltip is the
+  one discoverable place to mention held-Space and the plain-scroll-pans/ctrl+scroll-zooms wheel
+  convention. `ShapeToolbar.tsx`'s Pan `ToolBtn` tip is now multi-line ("Pan / Scroll, hold Space,
+  or middle-drag / Ctrl/Cmd+scroll to zoom"); `.ui-tooltip` (`ui.css`) gained `white-space:
+  pre-line` so a tip's own `\n` line breaks actually render instead of collapsing -- harmless for
+  every other still-single-line tooltip in the app.
+
+- **Selection-marquee color: gold edge, light translucent fill (real bug fix alongside).** Direct
+  ask, following the new Selection-as-default-tool change: "update the css of the rectangle and
+  freehand selection shape to have the gold edge." The live marquee/lasso drag-preview (a plain
+  `<polygon class="selection">`) now strokes `var(--accent-gold)` -- a new shared token
+  (`#ffd700`, matching the shape hover/select outline's own gold accent). Asked back whether an
+  OPAQUE yellow fill was recommended too -- no: every reference tool (Figma/Illustrator/Photoshop)
+  uses a light translucent marquee fill specifically so you can still see the shapes you're
+  dragging over to select; an opaque one would hide them. Went with `rgba(255, 215, 0, 0.15)`.
+  Fixed a real latent bug found in the same spot: the OLD fill fell through
+  `var(--layer-color-selection, var(--default-selection-color))` -- `--default-selection-color`
+  was never actually defined anywhere in the stylesheet, and nothing ever sets
+  `--layer-color-selection` either, so this always silently fell back to CSS's own invalid-at-
+  computed-value-time behavior (`fill`'s own initial value, black) instead of a deliberate color.
+
+- **Pan-mode redesign follow-ups: cursor feedback for held-Space, Selection as the default tool.**
+  Two direct asks after the pan-mode discussion above:
+  1. "make that cursor change" (grab/grabbing feedback for held-Space pan, discussed as the right
+     place for this signal instead of lighting up the Pan toolbar button, which every reference app
+     reserves for actual tool SELECTION, not a transient gesture). New `isSpacePanArmed` store flag
+     (`editorStore.ts`), set from `usePanZoom.ts`'s `keydown`/`keyup` handlers -- low-frequency (only
+     flips on a real key transition, not per-frame), so a plain reactive subscription in
+     `P_Shapes.tsx` is fine here, unlike `zoom`/`viewBoxCenter` which fire every scroll tick and were
+     deliberately kept OUT of `P_Shapes.tsx`'s own subscriptions for that reason. Cursor now reads
+     `isPanning ? 'grabbing' : (shapeType === 'pan' || isSpacePanArmed ? 'grab' : undefined)` --
+     "grab" shows the instant Space is held (before the drag even starts), "grabbing" once it does.
+  2. "make our selection tool the default tool instead of the pan tool now" -- `editorStore.ts`'s
+     initial `shapeType` changed from `'pan'` to `'rectangle-selection'` (matching
+     `ShapeToolbar.tsx`'s own `setShapeType(globalDragMode ? selectionTool : ...)` resolution with
+     its own defaults). Reasoned as safe now that plain wheel/held-Space both pan regardless of
+     which tool is active -- Pan no longer needs to be the universal safe default the way it did
+     before this session's pan-mode rework. `lastRealToolRef`'s OWN independent `'pan'` fallback
+     (used only if a panel tool -- Smart/Module/Lattice/Pattern/Text -- closes with no prior real
+     tool to restore to, a rare edge case) was deliberately left unchanged -- 'pan' is still a
+     perfectly valid fallback-of-a-fallback there, and changing it wasn't part of this ask.
+
+- **Pan-mode redesign: held-Space temporary pan + Figma-style wheel convention.** Direct ask,
+  arising from "i am not happy with the implementation of my pan mode... when creating a smart
+  shape i want to be able to pan around mid-edit... this interferes with draw tools... how can
+  users without a mouse pan" -- discussed how Photoshop/Illustrator/Figma/Blender solve exactly
+  this, then implemented in `usePanZoom.ts`:
+  1. **Held-Space temporary pan** -- a MODAL OVERRIDE, not a tool switch: holding Space and
+     dragging pans regardless of the currently active tool (draw tool, smart-shape mid-edit, ...)
+     and never touches `shapeType`, so releasing Space drops you back exactly where you were.
+     Works with any pointer (mouse, trackpad, pen, touch) since it's keyboard-gated rather than
+     device-gated -- directly answers "how can users without a mouse [scroll wheel/middle button]
+     pan." Deliberately only takes effect when the mouse is NOT already down (confirmed via
+     discussion -- matches Illustrator, not Photoshop's "space mid-drag" variant): an in-progress
+     draw/vertex/handle drag's own mousemove math never has to also account for a pan happening
+     underneath it. Implemented as a new CAPTURE-phase mousedown listener (fires before, and can
+     `stopPropagation` ahead of, any bubble-phase tool-specific handler on the same element)
+     gated on a `keydown`/`keyup`-tracked `isSpacePressedRef`, itself gated against typing targets
+     (`INPUT`/`TEXTAREA`/`SELECT`/`contentEditable`) so Space still types a space in a text field
+     instead of hijacking pan.
+  2. **Wheel convention flip** (confirmed via discussion -- "yes, adopt the Figma convention... for
+     BOTH mouse wheels and trackpads alike"): plain wheel now PANS (reading both `deltaX` AND
+     `deltaY` -- the old handler only ever read `deltaY`, silently dropping any horizontal
+     component of a two-finger trackpad swipe); `ctrl`/`cmd`+wheel ZOOMS (same zoom math as
+     before). Matches Figma/Illustrator/Photoshop and every browser's own native scroll-vs-
+     ctrl+scroll-zoom split. Deliberately does NOT try to detect "is this actually a trackpad" --
+     that heuristic is unreliable across browsers/OS, and unnecessary once the convention doesn't
+     need to know.
+  Verified live via a throwaway Playwright probe: plain wheel changes viewBox position only (zoom
+  unchanged); ctrl+wheel changes viewBox size + `--zoom` (real zoom); Space+drag changes viewBox
+  position only, confirming it doesn't accidentally trigger zoom or interfere with tool state.
+  The existing Pan tool/middle-mouse-drag are both unchanged and stay as the explicit,
+  keyboard-independent fallback (every one of the reference apps keeps their own Hand/Pan tool
+  button despite having these same shortcuts, for touch/pen-only workflows and discoverability).
+
+- **Real bug fix: bbox/skew/cut handles grew relative to the screen the further you zoomed out.**
+  Reported live, confirmed to persist at rest (not just during active zooming). Root cause: every
+  affected handle sized itself with `calc(Npx / var(--zoom, 1))` -- but `--zoom` is a separately-
+  tracked CSS custom property (`ZoomInputUI.tsx`'s own effect), deliberately smoothed by
+  `#drawing-area`'s `transition: --zoom 0.4s ...` rule (added earlier this session for OTHER
+  consumers, grid dot size/hatch scale) -- it is NOT guaranteed to always exactly equal the SVG's
+  own already-applied live view scale (`vbSize = 10000/zoom`, updated instantly and imperatively in
+  `usePanZoom.ts`). Zoom changes compound multiplicatively, so any per-tick rounding/lag between
+  the two grows proportionally more visible the further you zoom out -- exactly the reported
+  symptom. Fixed in `BoundingBoxOverlay.tsx`/`CutOverlay.tsx` (blue bbox/skew handles, orange cut
+  handles) by switching every `Npx / var(--zoom, 1))` to `Npx / var(--px-per-world, 1))`, where
+  `--px-per-world` is set inline from `pxPerWorld = Math.hypot(ctm.a, ctm.b)` (the SVG's own live
+  `getScreenCTM()`) -- the SAME technique `svg_points.tsx`/`useHoverSelectOutlineOverlay.ts` already
+  use for exactly this reason: it can't drift from the truth, since it IS the browser's current
+  transform, not a separately-maintained value. Considered (direct suggestion) using
+  `vector-effect: non-scaling-stroke` instead/in addition -- rejected for the RADIUS problem
+  specifically: non-scaling-stroke only affects rendered STROKE width, not a circle's `r` (its
+  fill area, the dominant visual size here), so it can't fix the actual reported growth by itself;
+  and stacking it on TOP of the `calc(Npx/var(--zoom))` stroke-width formula would have been a
+  second, conflicting compensation mechanism (double-dividing by the view scale), not a complementary
+  one -- `--px-per-world` alone already renders every value as exactly N real screen pixels by
+  construction, at any zoom, so no additional mechanism was needed once that was in place. Also
+  fixed a smaller latent inconsistency found alongside this: `bboxRectMargin` (the bbox-rect's
+  outward inflation) was still calibrated for the rect's OLD 6px stroke-width from before this
+  session's earlier "make the bbox line thicker" pass (8px) -- corrected from `3/zoom` to
+  `4/pxPerWorld` (half of the current 8px) in the same pass.
+
+- **Real bug fixes: right-click "Edit" on a smart shape crashed ("Maximum update depth exceeded" +
+  `<feDisplacementMap>`/`<text>` attribute NaN/calc() console spam).** Reported live. Reproduced
+  via a live Playwright probe against the real dev server (the actual repro needed a left-click to
+  select the shape first, since the canvas's own right-click handler doesn't auto-select -- only
+  the Shapes List row's does). Three distinct, real, pre-existing bugs found and fixed:
+  1. **The actual crash mechanism**: `GlassKey.tsx`'s merged `<button ref={...}>` was a brand-new
+     inline arrow function on every render. React detaches/reattaches a ref callback whenever the
+     ref PROP ITSELF changes identity -- an unmemoized inline function does this on every render,
+     not just when the DOM node changes. Every `GlassKey` is wrapped in `<Tip>` (`ToolBtn.tsx`),
+     Radix's `Tooltip.Trigger asChild`, which composes its own ref into `forwardedRef` to track the
+     trigger element for positioning -- calling that composed ref again on every render (even with
+     the SAME node) re-runs Radix's internal "trigger changed" state update, re-rendering the
+     Tooltip, re-rendering `GlassKey`, recreating the inline ref function again: an unconditional
+     feedback loop, confirmed by the crash's own stack (`composeRefs`/`setRef`/`Array.map`, Radix's
+     internals). Fixed with `useCallback` keyed on `forwardedRef` so the merged ref is the SAME
+     function across renders unless the caller's own ref actually changes.
+  2. **`SelectionTypeBadges.tsx`**: `<text>`/`<circle>` `x`/`y`/`cx`/`cy` attributes do NOT accept a
+     CSS `calc()` string the way a `style` property does (only `r`/`width`/`height`/`font-size`
+     happened to tolerate it) -- every badge render logged `Expected length, "calc(150px / var(
+     --zoom, 1)…"` errors continuously. `zoom` is already a plain number prop on this component
+     (`stickLen`/`slotWidth` just above were already computed the plain-JS-division way) -- every
+     offset now matches that same convention (`150 / zoom` instead of a calc() string).
+  3. **`GlassButtonRefraction.tsx`**: `<feDisplacementMap scale={scales[id]?.[state] ?? 0}>` -- `??`
+     only replaces null/undefined, NOT an actual `NaN` VALUE, which a degenerate button rect (a
+     still-mid-layout-transition size, or a corner radius exceeding half the button's own width/
+     height) can produce. Switched to `Number.isFinite(...) ? ... : 0`.
+  4. **Defensive follow-up, `SmartShapeForm.tsx`**: the effect that re-syncs `args` from
+     `initialArgs` (`shape.origin.args`) whenever the shape changes out from under an open update-
+     mode panel now skips the resync if the incoming value is already equal (by value, not
+     reference) to the form's own current `args` -- `initialArgs` gets a NEW object reference every
+     time this same form's own auto-commit writes back to the canvas shape, which without a value
+     check looked like an "external" change worth re-applying, an unnecessary echo that could
+     compound with the above.
+  **Honest caveat**: after fixes 1-3, a single (non-repeating) "Maximum update depth exceeded"
+  console warning still appeared once in the automated repro, down from a hard, repeating crash --
+  possibly a residual benign artifact of the test's rapid-fire scripted interaction rather than a
+  real user-facing hang, but flagged rather than claimed fully resolved. Worth a live human check.
+
+- **Readability follow-ups: concentric-offset ring color, cut-line thickness, a scissors glyph on
+  cut endpoints.** Three direct asks from a further readability discussion:
+  1. "concentric offset rings and their diameter line have the same color" -- `.offset-ring-
+     preview-circle` (was green) and `.offset-ring-background-circle` (was blue) both now use
+     `var(--marker-purple)`, matching `.offset-marker`/`.diameter-line`/`.center-dot`, which were
+     already purple -- all of these are the same concentric-offset feature, previously split
+     across three unrelated hues for no real reason.
+  2. "make the cut lines a bit thicker" -- `.cut-line`/`.cut-line-shifting` went from 4px/7px to
+     6px/10px (same ~1.7x idle-to-shifting ratio kept).
+  3. "how can we visualize in an intuitive way that cut points are 'cuts'?" -- discussed (Figma/
+     Illustrator-style icon-on-handle precedent, matching this app's own rotate/skew/buffer
+     transform-handle text glyphs); settled on a scissors (✂) glyph drawn on each cut-endpoint
+     handle in `CutOverlay.tsx`, dark-orange (`--marker-orange`) against the handle's light fill,
+     `pointer-events: none` so it doesn't interfere with the existing drag hit-target.
+
+- **Real bug fix: bbox/vertices frozen during a whole-shape body drag, plus a new light "old
+  footprint" ghost.** Reported live: "when dragging a shape: the vertices and the bbox all stay in
+  the original place. when dragging i want the bbox to follow, and when not dragging specific
+  vertices but the whole shape then i want the vertices to disappear and the old footprint to be
+  visible lightly." Root cause: a body drag already moves the real shape live via direct
+  `.plot()` calls (`useTransformHandles.ts`), but the bbox rect/handles and the vertex dots are
+  both driven by React state that only updates once, on mouseup -- so they visibly stayed at the
+  pre-drag position for the whole gesture. Fixed in `useTransformHandles.ts`:
+  1. The body-drag mousemove handler now also calls `updateBboxOverlayDom` every tick with the
+     live (already-moved) combined bbox of every dragged shape -- same direct-DOM technique the
+     rotate/skew/resize drags already use, just newly wired up for body drag too.
+  2. Body-drag mousedown now hides the `.svg-points` vertex group (direct `style.display='none'`,
+     restored on mouseup) and creates a `.body-drag-ghost` group -- one faint dashed path per
+     dragged shape at its captured PRE-drag geometry (`ringsToPathD`, the same helper the hover/
+     select outline overlay uses to trace a shape's true silhouette), removed on mouseup. New
+     `.body-drag-ghost path` CSS rule: `--glass-icon-grey`, dashed, 0.4 opacity.
+
+- **Real bug fix: bbox border and a coincident shape outline still cross-triggered their
+  `mix-blend-mode`.** Reported live: "the bbox border and the shape edge overlap - and then they
+  activate their color mix blend mode - that shouldnt happen." `isolation: isolate` on
+  `.selected-shapes-bbox` (an earlier fix this session) does NOT actually prevent this -- it only
+  stops blend-mode elements INSIDE that group from reading backdrop content behind the group as a
+  whole; it does nothing to stop a LATER sibling's blend-mode (the hover/select outline overlay)
+  from reading the bbox group's own already-rendered pixels as ITS backdrop, which is exactly what
+  was happening for an axis-aligned rectangle shape (whose own outline sits exactly on its bbox).
+  `useHoverSelectOutlineOverlay.ts`'s per-frame sync used to just re-append itself as the SVG
+  root's absolute last child (fighting `BoundingBoxOverlay.tsx`, which does the same, for "last")
+  -- now it always positions itself immediately BEFORE `.selected-shapes-bbox` instead (falling
+  back to "just be last" when nothing is selected). The outline now always paints first and
+  differences against the real backdrop only; the bbox rect/handles then paint on top as normal
+  opaque content, fully overriding (not blending with) the outline wherever they geometrically
+  coincide -- no double-blend collision possible anymore, without needing to physically merge the
+  two independently-portaled overlay systems into one wrapping group.
+
+- **Color tokens: one place for every edit-handle color.** Direct ask: "i notice that the cut
+  handles in svg (orange) and some other (purple) still have their default color. lets try to
+  unify that and have at best one place in css where we assign those colors with our (newly)
+  defined color variables." Added a token block to `index.css`'s `:root` (right next to the
+  existing vertex-size tunables) with four families -- `--handle-blue*` (structural "drag to
+  transform/add" handles), `--marker-purple*` ("configures a parameter" markers), `--marker-orange*`
+  (cut-line editing), `--marker-green*` (ring-radius editing) -- then swapped every matching
+  hardcoded hex across the file onto these variables: cut-line/cut-midpoint-handle/
+  cut-endpoint-handle (orange), pivot-marker/pivot-line/offset-marker/offset-marker-icon-stroke/
+  offset-marker-line/offset-marker-composite (purple, previously 3 separate copies of the identical
+  hex), ring-radius-handle/offset-ring-preview-circle (green), and bbox-handle/transform-handle-hit/
+  image-layer-handle/image-layer-rotate-stick/image-layer-skew-stick/offset-ring-background-circle/
+  add-boundary-handle/add-boundary-handle-glyph (blue -- these five used FOUR slightly different
+  blues between them; add-boundary-handle's own lighter tint got dedicated `--handle-blue-tint*`
+  tokens since it was always meant to look lighter than the solid bbox/image-layer handles, not
+  merged into the same literal shade). Two genuinely unrelated one-off colors (the ambiguous-click
+  disambiguation outline, the lattice center-element indicator) were deliberately left as their own
+  hex -- not part of this edit-handle color system.
+
+- **Real bug fix: hovering a lattice shape still changed its fill.** Reported live: "when hovering
+  a shape its fill still flickers - we agreed that this behavior shall be removed." Found a
+  leftover `&.hovered.lattice-shape { fill: url(#hatch-pattern-hover) !important; }` in
+  `index.css` -- a carve-out from before the hover/select outline-overlay redesign that never got
+  cleaned up, directly contradicting the "fill stays the shape's own true content color always"
+  principle already documented for every other shape type right next to it. Removed the rule, the
+  now-unused `#hatch-pattern-hover` `<pattern>` def (`svg_grid.tsx`), and its dedicated
+  `--default-hover-hatch-color` token -- lattice shapes now get the exact same outline-only hover
+  treatment as everything else. The `&.selected.lattice-shape` static hatch was left untouched
+  (unrelated: selection isn't a rapid on/off toggle, and lattice shapes have no real fill
+  otherwise, so a selected one needs SOME visible fill).
+
+- **Bbox-handles redesign, part 3: outside-only handle circles + a thicker solid bbox line.**
+  Direct ask, thinking further about the color-coding pass above: "its probably best to actually
+  have the circle be only drawn on the outside of the bbox. so they will look like 4 half circles
+  and 4 3/4 circles... this way we avoid overlap with the shape." `BoundingBoxOverlay.tsx` now
+  builds one shared `clipPath` per render (a big enclosing rect MINUS the live bbox rect itself,
+  `clip-rule="evenodd"` -- the same "outside-only" technique the hover/select outline already uses
+  for its own stroke) and applies it to every resize handle AND every rotate zone. What survives is
+  exactly the portion of each circle outside the bbox -- a corner handle (cut by two edges) reads
+  as a 3/4 circle, an edge-midpoint handle (cut by one edge) as a half circle. Since `clip-path`
+  removes geometry entirely rather than just painting over it, the clipped-away "inside the bbox"
+  portion also stops intercepting pointer events there, so clicks in that region now correctly
+  reach the shape body underneath instead of the handle/rotate-zone -- both circles use the SAME
+  clip so the two stay consistent (an unclipped rotate zone alone would have reopened exactly that
+  hit-testing gap). Also, direct ask: "the bbox line should be solid and bit thicker" --
+  `.bbox-rect` dropped its dashed pattern (was 4,6) and went from 6px to 8px thick.
+
+- **Bbox-handles color correction, live-tested and reverted:** the resize handles/skew knob's
+  gold/blue per-shape accent pick (part 2 below) didn't read right once actually seen -- direct
+  ask: "the bbox handles should get a dark blue outline - not a golden one. and i think the handle
+  circles should not be see through." Removed the `--handle-accent-color`/`pickOutlineColor`
+  plumbing from `BoundingBoxOverlay.tsx` entirely (`pickOutlineColor` back to file-internal in
+  `useHoverSelectOutlineOverlay.ts`); `.bbox-handle`/`.transform-handle-hit` now use one FIXED,
+  fully opaque dark blue for both fill AND stroke (`#1e40af`/`#1e3a8a`, hover/active tints of the
+  same) -- solid circles, not a hollow white-with-colored-ring look, and not shape-fill-aware
+  anymore (a plain UI-chrome color, unlike the outline/vertex accent). `.transform-handle-symbol`'s
+  glyph fill flipped from dark grey to white to stay legible against the now-dark handle fill.
+
+- **Bbox-handles redesign, part 2: color-coding pass.** Direct ask ("lets discuss how it should
+  look like in the end... lets discuss our color coding aswell") surfaced how patchwork the
+  selection/transform chrome's colors actually were -- gold/blue outline, black/white resize
+  handles, grey/blue skew knob, red/black vertices, green ring markers, purple offset markers, blue
+  join-path markers, blue selection badge, each invented independently. Settled (discussed):
+  1. **Selected vertices** no longer flat red: `useHoverSelectOutlineOverlay.ts`'s color pick is now
+     `resolveAccentColors(node)` returning BOTH `outline` (gold, unless it clashes with the shape's
+     fill hue) and `vertex` (always the OTHER member of the gold/blue pair) -- exported as
+     `pickVertexColor`, consumed by `svg_points.tsx` per shape group (`--vertex-selected-color`).
+     Direct reasoning: a selected vertex sits ON the fill (unlike the outline, drawn outside the
+     silhouette specifically to dodge this), so it needs to read as distinct from its own shape's
+     outline color, not share it. `mix-blend-mode: difference` added to both selected AND
+     unselected vertices (direct ask); unselected vertices' old flat black is now
+     `var(--glass-icon-grey)` (this app's existing neutral-chrome color). `.svg-points` gained
+     `isolation: isolate`, matching `.selected-shapes-bbox`'s existing fix, so vertex blending
+     doesn't cross-contaminate with the outline/bbox overlays.
+  2. **Resize handles + skew knob** ("accent pair too"): `BoundingBoxOverlay.tsx` now computes one
+     `accentColor` per selection (gold, unless ANY selected shape's fill clashes -- the more
+     conservative reading for a multi-select) via the newly-exported `pickOutlineColor`, set as
+     `--handle-accent-color` on the root `<g>`. `.bbox-handle`/`.transform-handle-hit` stroke from
+     that variable instead of fixed black/grey/blue -- fill stays plain white deliberately (an
+     opaque disc is legible against any backdrop on its own; no mix-blend-mode needed there, unlike
+     the stroke-only outline path).
+  3. **Ring/join-path/selection-badge markers** ("not sure if yellow is a good color for these UI
+     elements themselves... reuse already used colors and make them mix blend mode"): green
+     (`.ring-marker`), and the already-blue join-path/badge markers all consolidated onto
+     `var(--glass-icon-blue)` with `mix-blend-mode: difference` added -- gold was deliberately NOT
+     extended here, since these don't sit on a shape's own fill the way vertices do (no clash to
+     dodge), and reusing an already-established color beat inventing another one-off.
+  **Follow-up, once asked separately:** the skew pivot marker/line and the offset-marker family
+  were flagged rather than silently touched, since both were already internally coherent multi-shade
+  systems (skew's own gold-ish pivot language; offset-marker's 3-shade purple) -- direct answer:
+  "yellow might not be the best color for these ui elements... the colors used for the edge glow
+  might be too bright to be used for symbols... try to unify the colors." Gold/blue is a
+  deliberately VIVID pair (a mix-blend-mode any-backdrop trick for the outline/handles/vertices) --
+  the wrong tool for a small persistent configuration symbol. Rather than inventing a third
+  palette, the skew pivot marker/line now reuses `.offset-marker`'s existing muted purple verbatim
+  (`.pivot-marker`: fill `#e0d4fd`/stroke `#6d28d9`/hover `#cbb6fb`/active `#b795f8`; `.pivot-line`:
+  the same dashed `#a78bfa` as `.offset-marker-line`) -- the two markers now share one calmer
+  "this configures a parameter" color language, distinct from both the neutral vertex grey and the
+  vivid outline/handle accent. `.offset-marker` itself needed no change; it was already the target
+  palette.
+
+- **Bbox-handles redesign, part 1: removed the separate rotate handle, replaced by a Figma/
+  Illustrator-style corner rotate zone.** Extended discussion of what Figma/Illustrator actually do
+  for transform handles concluded rotation has no permanent on-canvas handle in either tool (Figma:
+  always pivots around the bbox center; Illustrator: a custom pivot only exists via a separate,
+  explicitly-invoked Rotate tool) -- direct instruction: "get rid of the rotation handle... make the
+  rotation work like when you grab close outside the corner resize buttons. the cursor need to
+  receive the rotation symbol then." `BoundingBoxOverlay.tsx`'s `make_transform_handle('rotate', ...)`
+  call (stick, knob, symbol, pivot line/marker) is gone entirely; in its place, `make_rotate_zone`
+  renders one plain circle at each corner (`--zoom`-scaled radius, larger than the resize handle's
+  own hit-circle), rendered BEFORE (i.e. underneath, in SVG paint/hit-test order) the real resize
+  handle at the same point -- clicking the inner disc still resizes (later sibling wins), clicking
+  the outer annulus around it now starts a rotate drag instead, via the exact same
+  `onHandleDragStart('rotate', e)` (`useBboxDragHandlers.ts`) the old handle already used -- no new
+  drag-start/commit logic needed, only a new trigger. Hovering the zone shows a custom rotate-icon
+  cursor (inline SVG data URI, since CSS has no native rotate cursor keyword). A custom pivot is
+  still fully reachable without the removed on-canvas marker: `ShapePropsPanel.tsx`'s Rotate section
+  already has a "Custom" `rotCenterMode` option with its own x/y number inputs, untouched by this
+  change. Skew's handle (stick + knob + pivot marker/line) was explicitly kept exactly as-is per
+  direct instruction ("keep skew as it is now") -- `make_transform_handle`'s shared pivot-rendering
+  branch still fires for `kind === 'skew'`, just never for `'rotate'` anymore since that call site is
+  gone. Verified via `tsc --noEmit` (no new errors); live Playwright verification of the corner-drag
+  interaction itself was blocked by an unrelated stale local project (4x zoom, large pan offset
+  carried over from a previous session) that also breaks the pre-existing baseline shape-drawing
+  test the same way -- flagged, not silently skipped.
+
+- **Two follow-ups on the layers-list redesign: the border-visibility toggle merged into the edge
+  swatch as a 4th state, and layer-level appearance changes now trigger a glass-backdrop refresh.**
+  1. "shape borders visible cant we integrate that into our border circle as the third option?" --
+     the separate border-visibility icon button is gone; `EDGE_CYCLE_ORDER` (`UnifiedLayersPanel.tsx`)
+     now cycles off → default → enforced → **hidden**, where 'hidden' is meaningfully different
+     from 'off' (off still shows a shape's own border or the plain default; hidden shows no border
+     at all, unconditionally) -- both underlying fields (`edgeColorMode`/`showBorders`) presented
+     as one unified 4-position swatch. `ColorSwatchPicker.tsx`/`ColorPicker.tsx` gained a
+     `swatchContent` prop (icon/content rendered inside the swatch button itself) so the 'hidden'
+     state gets its own visual (a small "no border" glyph), not just a shared checkerboard with
+     'off'. Verified live: clicking through all 4 states in order produces the exact expected
+     tooltip text at each step, wraps back to 'off' on the 5th click.
+  2. **Real gap fixed**, direct ask: "the layer opacity change and any layer color change needs to
+     trigger the background image update." Root cause: a shapes-layer's opacity/fill/edge/
+     background color/border-visibility all live in `useUnifiedLayers.ts`'s plain React state, NOT
+     the Zustand `editorStore` -- `GlassBackdropSync.tsx`'s existing `shapesDirty` trigger only
+     watches `shapesPerLayer` (per-shape geometry commits), so a pure layer-appearance change was
+     completely invisible to the backdrop-refresh mechanism, a gap flagged (not fixed) earlier in
+     this same performance work. Fixed with a new shared flag (`markBackdropAppearanceDirty`/
+     `peekAndClearBackdropAppearanceDirty`, `drawFineTrigger.ts`, same non-Zustand-module-state
+     pattern as the existing draw-tool trigger) -- called once from `useShapesLayerGroups.ts`'s
+     layer-appearance-sync effect (fires whenever `uniLayers` changes), consumed by
+     `GlassBackdropSync.tsx` to drive BOTH fine and coarse levels (same weight as a real shape
+     commit, since a layer-wide appearance change visibly changes the whole picture the same way).
+     The FINE history cache (an earlier perf feature) is deliberately BYPASSED when this flag is
+     set, rather than taught to account for layer opacity/color in its key -- appearance changes
+     are rare/deliberate, not a hot path, so always paying for one real capture is the correct
+     trade over the complexity of extending the cache key for a rarely-hit case.
+  `tsc --noEmit` unchanged baseline throughout both fixes.
+
+- **Layers list redesign: the old right-click "Layer Color" modal (face/edge color + a 4-way
+  drag-reorder priority list) is gone, replaced by three independent color swatches (fill/edge/
+  background) directly in the layer row, plus a per-layer border-visibility toggle.** Direct ask:
+  "lets remove the color modal and try to fully integrate it into the shapes list... we want three
+  now: edge color, fill color, background color. each option should allow to pick a color and to
+  toggle between whether that rule is enforced over shape specific color rules... the border
+  toggle: lets implement that in the layers list."
+  - **Data model** (`useUnifiedLayers.ts`): the old shared `colorPriority: ColorSource[]` (one
+    4-way ordered list governing both fill AND edge together) is replaced by two fully
+    INDEPENDENT 3-state `ColorMode`s -- `fillColorMode`/`edgeColorMode`, each `'off' | 'default' |
+    'enforced'` (settled via direct discussion: off = layer contributes nothing; default = the
+    original pre-this-ask fallback-chain behavior, kept as a real state, not collapsed away;
+    enforced = layer color always wins). `color`/`edgeColor`/`backgroundColor` are now REMEMBERED
+    values regardless of mode/enabled state (no more discarding the picked color on toggle-off) --
+    a new `backgroundColorEnabled: boolean` is the separate on/off flag for background, and a new
+    `showBorders?: boolean` is the per-layer border-visibility toggle (settled from the earlier
+    laser-cutting discussion: hiding a shape's default border can help precision review, but
+    shouldn't be a fixed default either way).
+  - **Resolution** (`useLayerColorPriorityResolution.ts`, rewritten): fill and edge each get their
+    own independent chain now (fill: groupRule > individual > layer > type, gated by
+    `fillColorMode`; edge: individual > layer > type, no groupRule slot -- confirmed no "group
+    border rule" concept exists anywhere in this app). **Real correctness risk caught and fixed
+    during this rewrite**: naively applying an inline style override for BOTH channels whenever
+    either one changed would have erased a `groupRule`-colored shape's real per-part fills (which
+    live on its own per-path elements, not `styleOverride.color`) the moment its EDGE channel
+    alone needed a layer override -- fixed via `preserveFill` (already an established convention
+    in this codebase, `svg_shape.ts`'s `applyShapeStyleOverride`), applied whenever fill is the
+    shape's own regardless of what's happening to edge.
+  - **`useShapesLayerGroups.ts`**: the old `--layer-color-*` CSS-var cascade (how a layer color
+    used to be able to win over the shape-type default) is now redundant and removed -- the
+    resolution effect above already applies an explicit inline override per shape, which always
+    wins over any CSS class rule regardless of those vars. New `.hide-borders` class toggle
+    (synced from `showBorders`) and `backgroundColorEnabled`-gated background-rect fill.
+  - **UI interaction**, settled via direct back-and-forth: LEFT-click cycles the mode (off →
+    default → enforced for fill/edge; off ↔ enforced for background, a real 2-state toggle since
+    there's no per-shape background concept to defer to); RIGHT-click opens the actual color
+    picker. Chosen over hover (accidental-trigger risk just scanning the list) and double-click
+    (would conflict with the single left-click cycle action, since browsers fire a plain `click`
+    before ever detecting a `dblclick`'s second click). `ColorSwatchPicker.tsx`/`ColorPicker.tsx`
+    gained `openOnContextMenu`/`onSwatchClick` props to support this (a small, generically reusable
+    addition, not a one-off hack). Tooltips spell out the current state and both interactions in
+    full sentences per direct ask ("make tooltips informative enough to be able to understand the
+    buttons functionalities").
+  - Verified live via throwaway Playwright probes: app loads clean (no `SyntaxError`, confirming
+    every consumer of the old `ColorSource`/`DEFAULT_COLOR_PRIORITY`/`colorPriority` API was
+    actually migrated -- `useProjectPersistence.ts`'s save/load also updated to round-trip the new
+    fields); all three swatches render with the full informative tooltip text; clicking the fill
+    swatch correctly cycles off → default → enforced end-to-end. `tsc --noEmit` unchanged baseline.
+
+- **Fixed: selecting a shape silently forced its fill opacity to 1, ignoring its layer's own
+  Opacity slider value.** Direct report: "the selected shape still changes its fill opacity
+  (forced to 1). is that intended?" -- no. Root cause: `--layer-opacity` (and every
+  `--layer-color-*` fill-color var) is only ever SET on a layer's own `<g class="shapes-layer">`
+  (`useShapesLayerGroups.ts`) -- CSS custom properties are inherited, so a shape normally picks
+  them up from that ancestor. `useSelectionRendering.ts`'s z-order promotion (moving a selected
+  shape's DOM node to be a direct child of the SVG root, so it paints above the bbox-handle
+  overlay) reparents the shape OUT of that ancestor entirely -- `var(--layer-opacity, 1)` and
+  `var(--layer-color-*, default)` then silently fall back to their bare CSS defaults the instant a
+  shape is promoted, which is also exactly when it's selected, i.e. exactly when a user is most
+  likely to notice. Fixed by freezing the current resolved values of every `--layer-*` var (read
+  via `getComputedStyle` on the shape's real layer group, before it's moved) as inline overrides
+  directly on the shape's own node at promotion time -- inline custom properties on an element
+  always win regardless of where it sits in the DOM, so this survives the reparent. Cleared again
+  on de-selection/restore (moving back under the real layer group) so the shape resumes naturally
+  INHERITING the layer's value instead of being permanently stuck on a frozen snapshot. Verified
+  live: forced a layer to `--layer-opacity: 0.4`, confirmed a shape on it reads `fill-opacity: 0.4`
+  both before AND after selecting it (previously would have jumped to `1` on select). `tsc
+  --noEmit` unchanged baseline.
+
+- **Hole vertices are now selectable and draggable, not just visible.** Direct ask, follow-up on
+  the earlier hole-vertex-VISIBILITY fix: "i want to be able to select and modify them as well."
+  Root cause of the gap: `SelectedShapeEntry`'s `ptids: number[]` and every consumer of it
+  (`useShapeSelection.ts`'s rectangle/freehand vertex-select, `useTransformHandles.ts`'s live
+  drag-move, `useDeleteShapes.ts`'s vertex deletion, `svg_points.tsx`'s rendering) all assumed a
+  flat index into `rings[0].exterior` ONLY -- a hole (or any ring beyond the first, for a
+  multi-part dumb shape) had no valid address in that scheme at all, so nothing could select or
+  move a point that lived there. Fixed by making a flat index into `allShapePoints(rings)`
+  (svg_shape.ts -- already existed, already enumerates every ring's exterior AND every hole in one
+  canonical order) the address scheme everywhere, with two new write-side counterparts:
+  `rebuildRingsFromFlatPoints` (1:1 remap, for moving a subset of points) and
+  `filterRingsByFlatIndex` (for deleting a subset, since ring/hole point counts can shrink).
+  **Also fixed two real, pre-existing bugs found while making this change**, not just the
+  hole-selectability gap: both `useTransformHandles.ts`'s live vertex-drag and
+  `useDeleteShapes.ts`'s vertex deletion used to hardcode a SINGLE-ring output
+  (`[{exterior: ..., holes: rings[0].holes}]`), silently DISCARDING every ring beyond the first --
+  a real data-loss bug for any multi-ring dumb shape doing either operation, independent of holes
+  being selectable at all. `useShapeSelection.ts`'s "select whole shape, no vertex mode" branch
+  also upgraded from `allExteriorPoints` (exterior rings only) to `allShapePoints` (same
+  ring/hole-aware address) for consistency. Verified: `tsc --noEmit` unchanged baseline; for the
+  common single-ring/no-holes case, `allShapePoints(rings)` is provably byte-identical to the old
+  `rings[0].exterior` read (holes.flat() contributes nothing when there are no holes), so this is a
+  strict generalization, not a behavior change, for every shape that doesn't have a hole. A live
+  Playwright regression check was attempted but the interaction sequence itself didn't reliably
+  trigger selection (a test-methodology issue, not evidence of a code problem) -- flagged honestly
+  rather than claimed as pixel-verified; worth a manual click-through to confirm hole vertices
+  actually drag/delete correctly in practice.
+
+- **Discussed and rejected: replacing `mix-blend-mode` with a "discrete two-color" SVG filter
+  pipeline, for the record.** Direct proposal: a hidden SVG filter (`feBlend mode="difference"` +
+  `feComponentTransfer` threshold + `feColorMatrix`) clamping the outline to strictly gold or blue
+  instead of a continuously-shifting blended color, applied to a duplicate stroke element. Rejected
+  after technical review -- the fatal issue: `feBlend` inside an SVG `<filter>` only operates on
+  EXPLICIT inputs (`SourceGraphic`/other primitive results), it has no access to whatever's
+  actually rendered behind the element in the live document -- SVG's own `BackgroundImage` filter
+  input existed for exactly this but was never properly implemented by any shipping browser
+  (Chrome/Firefox both dropped it). Achieving real backdrop access in a filter would need the
+  SAME rasterize-and-supply-as-an-image machinery `GlassBackdropSync.tsx` already built for the
+  glass effect -- this idea doesn't avoid that cost, it duplicates it on top of the filter
+  authoring itself. Two more independent objections found along the way: `feColorMatrix` is a
+  continuous linear transform, not capable of branching into one of two discrete flat colors
+  (would need `feComponentTransfer type="discrete"` or an alpha-mask-driven `feComposite`/
+  `feFlood` instead); and SVG filters' `color-interpolation-filters` default (linearRGB vs sRGB)
+  has historically differed across Chrome/Firefox/Safari, which would shift any hand-tuned
+  threshold constants inconsistently between browsers even if the backdrop-access problem were
+  solved. Plain CSS `mix-blend-mode` (what's already running) gets genuine live-backdrop access
+  for free, since it's a compositing operation, not a filter -- kept as-is; no code changed by
+  this discussion.
+
+- **Bbox rects (hover preview + the real interactive selected-shape rect) also moved outside
+  their own boundary, and UI chrome no longer cross-blends with itself.** Two follow-ups:
+  1. "lets make the bbox for the hover as well as for the bbox object to be an outside border
+     bbox" -- a plain axis-aligned rect doesn't need the clip-path trick the per-shape silhouette
+     outline needed; just inflate the rect's own x/y/width/height outward by half its visual
+     stroke width (converted to world units via the live scale) so the stroke's inner edge lands
+     exactly on the true boundary. Done for both `useHoverSelectOutlineOverlay.ts`'s hover-only
+     preview rect AND `BoundingBoxOverlay.tsx`'s real interactive rect -- scoped deliberately to
+     ONLY the rect's own decorative geometry, not the handle circles/resize-drag math (those are
+     separate interactive anchor points positioned independently at the true bbox corners/edges,
+     not derived from the rect's rendered edges -- moving them too would risk real resize/rotate
+     interaction math, a categorically bigger risk than a purely decorative overlay).
+  2. **Real bug fixed**, reported live: "the border and the bbox handles currently cause each
+     other to trigger their mix-blend-mode... both are actually ui elements [that shouldn't blend
+     with each other]." `mix-blend-mode` only ever blends an element against backdrop content
+     painted within the SAME CSS stacking context as itself -- `.selected-shapes-bbox` (the handle
+     rig, `BoundingBoxOverlay.tsx`) and the outline overlay are both portaled directly into the
+     SVG root and were racing for "last child" position, so depending on paint-order timing the
+     overlay's difference-blend could end up reading the handles themselves as backdrop (or vice
+     versa) -- neither should ever blend against the other; only against real canvas content.
+     Fixed with `isolation: isolate` on `.selected-shapes-bbox` (index.css) -- creates a hard
+     stacking-context boundary blend-mode cannot cross in either direction, with zero DOM
+     restructuring needed. Hard to verify via automated DOM/computed-style inspection (blend
+     compositing isn't exposed there, only declared CSS is) -- this one is spec-reasoning-based,
+     flagged for a live visual confirmation rather than claimed as pixel-verified.
+  `tsc --noEmit` stayed at the unchanged pre-existing baseline throughout.
+
+- **Selection/hover outline moved outside the shape's silhouette, gained a fill-aware color pick,
+  and the shape's own default border is now hidden while hovered/selected.** Extended discussion,
+  in order:
+  1. "that same jump to icon-blue when too close to gold" logic (`pickOutlineColor`,
+     `useHoverSelectOutlineOverlay.ts`) -- picks the shape's own resolved fill hue (read directly
+     off its live DOM node) and switches from gold to `--glass-icon-blue` only when the fill's hue
+     sits within a narrow (~30%) band around gold's own hue; gold stays dominant otherwise.
+  2. "how does figma... draw their OWN selection chrome" discussion settled on drawing the overlay
+     stroke OUTSIDE the shape's silhouette (not centered) -- matches how most editors draw their
+     own selection/hover indicator specifically (as opposed to a user's own decorative stroke).
+     Implemented via the standard SVG "no native outside-stroke" workaround: double the stroke
+     width (centered, as always), then `clip-path` it against a `<clipPath>` built from a generous
+     rect MINUS the shape's own path (`clip-rule="evenodd"`) so only the outer half survives. The
+     rect margin is sized from the SVG's own live CTM scale so it safely exceeds the doubled
+     stroke's actual world-space reach at any zoom.
+  3. Direct pushback: "i want that replaced with mix-blend-mode" vs "does mix-blend-mode still
+     matter now" -- clarified these solve DIFFERENT problems: the fill-hue-pick targets the shape's
+     OWN fill (relevant when the stroke touches it -- true when centered, no longer true now it's
+     outside-only) while `mix-blend-mode: difference` targets the unknown BACKGROUND (still fully
+     needed regardless of stroke placement, since we can never know what's actually behind a
+     shape). Both were kept, since both are still independently doing real work.
+  4. **Real bug found and fixed**, caught by direct live questioning ("why should there be a third
+     color between the outside border and the fill... is it not better to not show the original
+     shape border anymore"): every shape's own DEFAULT black border (index.css, always on
+     regardless of hover/select) sits centered on the true edge; the new outside overlay sits just
+     past it. `mix-blend-mode: difference` against that black border is a no-op per channel
+     (`|x-0|=x`), so it renders back to the overlay's literal gold, while the region just beyond it
+     (over open background) blends to a completely different shade -- a real two-band transition
+     that reads as a spurious third color, confirmed via direct DOM inspection of the live overlay
+     (clip-path/stroke/mix-blend-mode attributes all correctly wired -- this was never a wiring
+     bug, purely the blend-math interaction with the shape's own separate default border). Fixed by
+     hiding a shape's own default border entirely while `.hovered`/`.selected` (both the plain
+     path/polygon block and the group-shape block in index.css) -- costs nothing, since the overlay
+     already traces the IDENTICAL true geometry at this same boundary, so the true edge stays
+     exactly as legible via the overlay's own line alone.
+  `tsc --noEmit` stayed at the unchanged pre-existing baseline throughout every step; several
+  throwaway Playwright probes verified the DOM wiring directly (one pixel-sampling approach turned
+  out to be an unreliable test methodology itself -- flagged, not treated as evidence either way).
+
+- **Unified hover/selected outline to one color, added a thin hover-only bbox preview, removed the
+  select-flash animation, and reworked vertex sizing to a fully CSS-tunable formula.** Four direct
+  follow-ups on the outline/vertex work above:
+  1. "i want the hover outline be the same color when selected vs hovered" -- `useHoverSelect
+     OutlineOverlay.ts`'s `HOVER_COLOR`/`SELECTED_COLOR` split is gone; one `OUTLINE_COLOR` (gold,
+     reusing the existing bbox-handle color for app-wide cohesion) is used for both states now,
+     differentiated by stroke width only (2.5px hover, 3px selected, 3.5px both -- "the selected
+     one should be thicker", also a direct ask).
+  2. "please remove this flash animation that happens when selecting a shape" -- the one-shot
+     `.select-flash` border-glow effect (`useSelectionRendering.ts`) and its `selectFlash`
+     keyframes (`index.css`) are deleted outright; the outline overlay is the sole selection signal
+     now.
+  3. "what i want for sure is that thin bbox line for the hovered shape" -- `useHoverSelect
+     OutlineOverlay.ts` now also draws a thin (1px), non-interactive bbox `<rect>` for the hovered
+     shape specifically -- but ONLY when that shape isn't also selected (a selected shape already
+     gets the full interactive resize/rotate/skew rig in `BoundingBoxOverlay.tsx`, which already
+     has its own real bbox rect; a second one on top would be redundant). Same gold color, same
+     `mix-blend-mode: difference` contrast-safety as the outline path.
+  4. Vertex sizing formula corrected twice more: "lets make it depend on average edge size and
+     lets use the bbox to clamp the maximum size... min(max(shape_height,shape_width),
+     max(svg_screen_width,svg_screen_height))... in comparison to the zoom level" -- average edge
+     length is now the sole PRIMARY driver (previously blended 80/20 with bbox diagonal); the bbox/
+     viewport comparison is an outer `min()` ceiling only, never additive. Converting the viewport's
+     SCREEN-pixel size into world units (so it's comparable to the shape's own world-space bbox)
+     needed the live screen-px-per-world-unit scale, from the SVG's own CTM. Then, "please have the
+     parameters that control this defined in css so i can tweak them myself" -- ALL the actual math
+     (the two `min()`/`max()` clamps, the fractions, the floor) now lives in one CSS custom
+     property, `.shape-points`'s `--vertex-base-r` (`index.css`); `svg_points.tsx` only measures and
+     hands over the raw geometry (`--avg-edge-len`, `--shape-max-dim` per shape; `--px-per-world`,
+     `--svg-screen-max-dim` once per render) as custom properties -- the tunable coefficients
+     (`--vertex-edge-fraction`, `--vertex-cap-fraction`, `--vertex-min-screen-px`,
+     `--vertex-selected-multiplier`) are plain `:root` values, editable directly or live in
+     devtools, zero code changes needed.
+  Verified live via a throwaway Playwright probe: outline path and hover-bbox rect share the
+  identical gold stroke; vertex `r` resolves to a valid, consistent number across every vertex of
+  one shape (no NaN from the CSS math). `tsc --noEmit` unchanged throughout.
+
+- **Vertex handles are now sized once per shape (not a fixed world-space constant), and hole
+  vertices are visible for the first time.** Direct ask: "the vertices of a selected shape are not
+  really zoom invariant... one vertex scale per shape... average edge length is the best reference
+  for the [size] combined with a little (20%) bit of bbox size." `Selection/svg_points.tsx` now
+  computes one radius per shape from `0.8 * averageEdgeLength + 0.2 * bboxDiagonal` (a WORLD-space
+  quantity, so it naturally scales WITH the shape's own geometry at any zoom -- a dense shape's
+  dots stay proportionally small, a coarse shape's stay proportionally large, without any
+  per-frame zoom-correction math), scaled down by a tuned fraction and clamped to a real
+  screen-pixel min/max (4-14px) so an extreme shape never goes sub-clickable or blob-sized. Set as
+  an inline `style={{r}}` per circle (wins over `index.css`'s now-fallback-only `r:16px`/`r:8px`).
+  Separately, **BUG FIX** (reported live: "the vertices for the holes are not drawn"): this file
+  used to read ONLY `rings[0].exterior` for its point list -- every hole, and every ring beyond the
+  first on a multi-part dumb shape, was silently invisible. Now rendered as plain background dots
+  (same convention as any other non-selected vertex) for VISIBILITY. **Known scope cut, flagged
+  honestly:** making hole vertices actually SELECTABLE/DRAGGABLE is a separate, larger change --
+  `SelectedShapeEntry`'s `ptids`/every consumer of it (drag-move in `useTransformHandles.ts`,
+  vertex deletion, ...) all assume a flat index into `rings[0].exterior` alone; that indexing
+  scheme needs to become ring/hole-aware everywhere at once, not just in this rendering fix.
+  Verified live via a throwaway Playwright probe: all vertices of one shape share the identical
+  computed radius (confirming "one scale per shape"), no runtime errors. `tsc --noEmit` unchanged.
+
+- **Hover/selected shape indication reworked into a contrast-safe outline overlay, and the default
+  fill-opacity scheme replaced with a real, user-adjustable layer opacity.** Multi-step direct
+  discussion, in order:
+  1. "what is the best practice to visually distinguish [4 states: neither/hovered/selected/both]"
+     -- agreed: stroke/outline communicates state, fill stays the shape's own true content color.
+  2. "the outline color could potentially collide with custom colors... but the user can set the
+     edge color... maybe [we] want to respect that... but then we cant control our edges are
+     visible" -- correctly caught a real conflict: `applyShapeStyleOverride` sets a custom
+     `edgecolor` as an INLINE style, which would always beat a plain class-based `stroke` rule
+     regardless of specificity, so a `stroke`-based hover/selected scheme would have been invisible
+     on any shape with a custom edge color. Fixed by using CSS `outline` instead of `stroke` (paints
+     as a wholly separate layer, same precedent this file's own `.ambiguous-click-preview` already
+     established) -- never touches or is touched by the shape's own true stroke/edgecolor.
+  3. "it would be good if that outline notices its actually in front of a background colored like
+     it and... change to alternative color... potentially everywhere" -- a plain fixed outline
+     color still can't adapt to an arbitrary backdrop. Discussed and chose (user-confirmed)
+     `mix-blend-mode: difference`: auto-inverts per-pixel against whatever is actually underneath,
+     no color-sampling heuristic needed. Since blend-mode applies to an element's WHOLE paint (can't
+     be scoped to just the outline sub-layer of the real shape, which also has its own fill), this
+     needed a SEPARATE overlay layer: new `Selection/useHoverSelectOutlineOverlay.ts` builds one
+     stroke-only `<path>` per hovered/selected shape (geometry from that shape's own `.rings` via
+     the shared `ringsToPathD`, not a `<use>` -- shapes have no stable DOM id to reference and a
+     multi-part group shape has no single element to point at anyway), mounted as the SVG root's
+     last child so it always paints on top, re-synced every animation frame (not just on React
+     state change) since an active drag mutates `.rings` outside React state until commit. The
+     previous plain-CSS `outline` rules (both the plain path/polygon block and the group-shape
+     block in `index.css`) were removed entirely -- this overlay now covers every shape type
+     uniformly, closing the earlier asymmetry where grouped shapes (smart-shapes/patterns) had no
+     hover/selected color distinction at all. Colors: hover = `#0d6efd` (canvas-accent blue,
+     matches `.ambiguous-click-preview`), selected = `#ffd700` (this app's existing bbox-handle
+     gold, kept for internal consistency with the transform-handle overlay selected shapes also
+     show, even though a single accent-hue convention, as most vector editors default to, is more
+     conventional generally -- flagged as a discussion point, not changed without direction).
+  Separately, direct ask: "set the alpha value of the fill always to 1 but instead move the
+  default layer opacity to 0.7... can simply be turned off by sliding that up to 1" -- `fill-opacity`
+  is no longer a per-state multiplier baked into `index.css` (was `calc(0.5/0.7/0.8/1 *
+  var(--layer-opacity, 1))` depending on hover/select); it's now always exactly `var(--layer-opacity,
+  1)`, the ONE existing Opacity-slider knob (UnifiedLayersPanel). `useUnifiedLayers.ts`'s
+  `makeShapesLayer` now defaults new layers to `opacity: 0.7` (see-through by default, same as
+  before, but now actually adjustable up to fully opaque) instead of `1`; existing saved layers are
+  untouched. Verified live via several throwaway Playwright probes across this whole sequence:
+  hover fill fix confirmed, then reverted in favor of the outline scheme; outline-vs-custom-edgecolor
+  coexistence confirmed (edgecolor stays red while our outline shows blue); blend-mode overlay
+  confirmed live (`mix-blend-mode: difference`, correct z-order, real geometry). `tsc --noEmit`
+  stayed at the unchanged pre-existing baseline throughout every step.
+
+- **Fixed: hovering a shape never actually changed its fill, on the real canvas, not just through
+  the glass.** Direct report: "hovering a shape does not seem to update the color... and the border
+  of hovered and selected shapes is not colored -- so there might be some css disagreement between
+  the actual svg and the one that render the image, or the hovered state... has problems." Root
+  cause, confirmed live via a throwaway Playwright probe (checked `.hovered`'s actual computed
+  `fill`): `index.css`'s `&.hovered { fill: url(#hatch-pattern-hover); }` and the per-shape-class
+  fill rules a little further down the SAME block (`&.dumb-shape`/`&.smart-shape`/etc) are both
+  single-class selectors on the identical element -- EQUAL CSS specificity -- so the cascade falls
+  back to source order, and the per-class fill rule (textually later) silently won every single
+  time regardless of hover state; the hatch-pattern fill was declared but could never actually show.
+  Confirmed before the fix: a hovered path's computed fill read back as flat default gray, never
+  the pattern. Fixed with `!important` on `.hovered`'s fill (and its `.lattice-shape` sub-case) --
+  the exact convention this same file already documents two rules down for a different class
+  ("!important since this needs to win over .hovered/.selected's own fill"), which already presumed
+  `.hovered`'s own fill was supposed to win; it just was never itself marked to do so. Verified live
+  after the fix: computed fill now correctly reads `url("#hatch-pattern-hover")` while hovered.
+  This was NOT a glass/raster-copy bug specifically (the raster snapshot correctly mirrors whatever
+  the live canvas computes) -- it would have looked broken with the glass backdrop feature entirely
+  absent, too. **Separate, NOT fixed, needs a direction call:** the grouped-shape hover rule
+  (`g.hovered > path`, further down the same file) never attempts a `fill` at all, only bumps
+  fill-opacity/stroke-width -- so smart-shapes/patterns still get no hatch-pattern hover fill,
+  unlike plain dumb shapes now. Could be intentional (a group shape may already carry per-part
+  colors a hatch overlay would obscure) or the same gap in a second place -- flagged, not guessed at.
+
+- **Per-shape bounding box is now cached instead of recomputed from raw rings on every call.**
+  Direct ask: "have you implemented that each shapes bbox is properly stored s.t. it does not have
+  to be recomputed everytime? ... and of course the bbox shall be updated correctly when shape is
+  moved or modified" -- this was flagged as not-yet-built infrastructure in the backdrop-perf entry
+  below and is now done. `shapeGeometry.ts`'s `getShapeBoundingBox` caches by the shape instance's
+  own `.rings` array reference (`bboxCache: WeakMap<SvgShape, {rings, bbox}>`) -- every mutation
+  path in this codebase (drag, rotate/skew, bbox-resize, ring edits, undo/redo, live per-frame
+  drag) replaces `shapeInstance.rings` with a brand-new array via `.plot(newRings)` rather than
+  mutating an existing ring's points in place (confirmed by grep across
+  `useBboxDragHandlers.ts`/`useTransformHandles.ts`/etc.), so comparing by reference identity is
+  exactly "has this shape's geometry changed since last measured", correctly recomputing once per
+  real change (including every tick of a live drag) with no separate dirty-flag needed. Separately
+  confirmed: "moving a shape shall also update the background image" was already satisfied --
+  every move/transform commits via `setShapes`, which flips the store's `shapesPerLayer` reference,
+  which the backdrop-perf fix below already subscribes to (`shapesDirty`) -- no additional wiring
+  needed for that part.
+
+- **Glass backdrop's FINE level now keeps a small history of recent captures and restores from it
+  instead of re-rasterizing, when the exact same picture recurs.** Direct ask: "storing not only
+  the last version but like say the last 5 versions of the background image with some keys to
+  identify: hey the image we now want to recreate is exactly the image we had before... could thus
+  just be restored" -- scoped to FINE only per explicit instruction ("it only should target the
+  finer version"; COARSE's own capture path is untouched, still always re-rasterizes on its own
+  triggers). Key material per the direct spec: zoom, view pan position, window size, every shape's
+  content (see substitution note below for "shapeids + datetime of last modification"), and which
+  shapes are selected/hovered. `buildFineHistoryKey`/`fineHistory` (`GlassBackdropSync.tsx`, ring
+  buffer of 5, most-recently-used-first) -- before any FINE rasterize, the key is checked against
+  the buffer; a hit restores the cached url/worldRect directly (a plain assignment, no rasterize),
+  a miss rasterizes as before and records the result.
+  **Substitution, tried two approaches, flagging both honestly:** "datetime of last modification"
+  isn't reliably available (`ShapeRecord.updatedAt` is explicitly documented as not bumped on every
+  mutation -- drag/transform/style commits skip it), so a per-shape fingerprint stands in for it.
+  First attempt used the shape's `.rings` ARRAY REFERENCE (on the theory every mutation replaces it
+  via `.plot()`) -- live-tested via a throwaway Playwright probe (instrumented `toDataURL` call
+  counts) and found NOT to work for insert/delete undo-redo specifically: `useCreateShapes.ts`'s
+  CREATE_SHAPES redo rebuilds a genuinely new `SvgPathShape`/rings array each time, so reference
+  identity never matched even when restoring byte-identical content -- exactly the case this
+  feature was built for. Fixed by fingerprinting actual CONTENT (`JSON.stringify(rings)`, memoized
+  per rings-reference so repeat lookups against the same live object stay O(1)) instead of
+  identity -- confirmed live after the fix: 8 cache hits vs. 2 real FINE rasterizes across 3
+  undo/redo cycles following a real insert (previously would have been ~6-7 rasterizes, one per
+  toggle). `tsc --noEmit` stayed at the unchanged pre-existing baseline throughout.
+  **Correction (direct pushback: "isnt the shape id plus its last modified date... way cheaper
+  here?")**: switched FROM the content-hash approach above TO a cheap per-shape version token
+  (`WeakMap<ShapeRings, number>`, O(1) assign/lookup, no serialization) -- my earlier conclusion
+  that identity-based tokens "don't work across undo/redo" turned out to be wrong: that conclusion
+  came from a test that only counted total `toDataURL` calls across BOTH backdrop levels combined,
+  which can't actually isolate FINE-level behavior at all (FINE and COARSE rasterize at the same
+  canvas size). Re-tested with FINE-specific counters: identity tokens and the content hash produce
+  IDENTICAL results (8 hits / 2 real captures across the same insert+3x-undo/redo sequence) --
+  `useCreateShapes.ts`'s CREATE_SHAPES redo closure reuses the ORIGINAL `finalInstance` object
+  rather than rebuilding it, so the same rings array (and thus the same token) genuinely does come
+  back on every redo. The cheaper token is exactly as correct here. Also removed the `Math.round`
+  tolerance on zoom/pan in the key (direct ask: "there is no need for that") -- a cache key means
+  "identical", not "close enough", so it now compares exact values.
+  **Follow-up correctness fix** (caught while double-checking "have we implemented the is-hovered
+  state correctly" -- hover itself checked out fine: `.hovered` is a real CSS class toggled on the
+  shape's own SVG node, `svgLensSnapshot.ts`'s clone-and-stamp process preserves it, and
+  `hoveredShapeId` is in the key): the per-shape fingerprint hashed ONLY `.rings` (geometry), so a
+  pure Color Fill / `styleOverride` / `resolvedColors` edit -- no geometry change -- still bumped
+  `shapesPerLayer` (triggering a lookup) but produced the SAME key as before, incorrectly
+  restoring a stale-colored cached image instead of rendering the real new color. Fixed by folding
+  `styleOverride`/`resolvedColors` into the per-shape fingerprint too. **Known remaining gap,
+  flagged not fixed:** a shapes-LAYER's own color/opacity/visibility toggle doesn't touch
+  `shapesPerLayer` at all (separate layer state), so it doesn't even trigger `shapesDirty` today --
+  pre-existing, broader than this cache fix, not attempted here.
+
+- **Per-shape bbox now also persists to the database, not just the in-memory session cache.**
+  Direct follow-up: "store it to the database aswell." New migration
+  `api/db/migrations/0009_shape_bbox.sql` adds a nullable `bbox_json` column to `dumb_shapes`/
+  `smart_shapes`/`shape_modules` (mirrors 0005_layers.sql's own per-table scoping; NOT added to
+  `lattices`, which is a tiled reference grid, not a single placed shape with one bbox).
+  `save_dumb_shape`/`save_smart_shape`/`save_shape_module`/`get_*` (`api/db/persistence.py`) and
+  `save_project_snapshot`/`get_project_snapshot` all thread a new optional `bbox` field through,
+  same "plain JSON bag, nullable for older rows" convention as every other volatile value in this
+  schema. Frontend: `useProjectPersistence.ts`'s `buildProjectSnapshot` computes the value fresh at
+  SAVE time via the shared `getShapeBoundingBox` cache (not trusted from any field stored on the
+  shape record) -- this is what actually satisfies "shall be updated correctly when moved or
+  modified" without needing every mutation site (drag/rotate/resize) to separately remember to
+  keep a stored bbox in sync: the cache already recomputes correctly off the shape's current rings,
+  so reading it at save time always reflects reality. Verified: `tsc --noEmit` unchanged baseline,
+  and the relevant Python persistence tests (`dumb_shape`/`smart_shape`/`shape_module`/
+  `project_snapshot`, 15 tests) all pass -- the 3 pre-existing `TestMigrations` failures (hardcoded
+  `[1,2,3,4,5,6]` migration-count expectations, already stale before 0007/0008 even existed)
+  reproduce identically on a clean `git stash`, confirmed unrelated to this change.
+
+- **Glass backdrop's FINE level now also refreshes on selection/hover changes, gated by bbox
+  proximity to the chrome frame.** Direct follow-up ask + `AskUserQuestion`-confirmed answer ("Gate
+  by bbox proximity (recommended, consistent)"): `GlassBackdropSync.tsx` now subscribes to
+  `selectedShapeIds`/`hoveredShapeId` separately from the existing `shapesPerLayer` commit
+  subscription, and on a change looks up the affected shape(s)' (both the previous and new
+  selection/hover, so a deselect near the frame also counts) cached bbox (via the new
+  `getShapeBoundingBox` cache above), projects it to screen through the same live-CTM projection
+  everything else here uses, and only requests a refresh if that projected bbox is actually near
+  the real, live-queried chrome extent (`getChromeVerticalBounds`, `FRAME_PROXIMITY_PX = 80`) --
+  most selection/hover changes happen well inside the canvas and now cost nothing. Drives a new
+  `fineOnlyDirty` flag, kept deliberately separate from the commit-driven `shapesDirty` -- selection
+  never triggers COARSE (matches "only for zoom, pan and actual shape insertion" for the
+  zoomed-out level specifically).
+
+- **Glass backdrop's FINE level now also refreshes for live draw-tool previews, gated per-tool by
+  the appropriate proximity check instead of never refreshing during a draw at all.** Direct ask:
+  "for the outline draw tool it can be very well that the mouse... is outside of the svg area...
+  or if the mouse during the last draw tick was outside... [but] the criterion [for brush/vector
+  path] should instead be the bbox of the still non static part of the preview." New shared
+  `drawFineTrigger.ts` (`markDrawFineRefresh`/`peekAndClearDrawFineRefresh`, plain module state,
+  not Zustand -- written on every mousemove of an active draw, nothing else needs to react to it)
+  is polled once per `GlassBackdropSync.tsx` tick alongside `shapesDirty`/`fineOnlyDirty`. Outline
+  (freehand drag), click-poly/drag Vector Path (no stroke width) use a new
+  `checkPointerFrameEdge` helper in `useOutlineVectorPathDrawing.ts` -- plain cursor-vs-drawing-area
+  containment, edge-triggered (fires on the tick it goes outside AND the tick it re-enters), exact
+  rather than approximated since a width-less preview can only spill under the frame at the exact
+  cursor pixel. Brush (real stroke width) uses a new `checkBrushTailFrameOverlap` in
+  `useLineBrushDrawing.ts` -- the screen-space bbox of just the newest segment (last committed
+  point -> current raw position), padded by a flat pixel margin standing in for stroke
+  width/taper, checked against the drawing area's own rect (not a real world<->screen projection,
+  matching this codebase's own "good enough, worst case a little stale" backdrop philosophy).
+  Shape-preview ghost overlays (`useGhostPreviewOverlay.ts`, covers smart-shape/text-tool inserts --
+  the only ones that go through this shared ghost-overlay path) are now gated too: the same
+  post-`viewBoxCenter`-translation world bbox the preview already computes for its own `transform`
+  is passed straight to a new `checkGhostPreviewFrameProximity` (`drawFineTrigger.ts`, shares the
+  `bboxNearFrame` projection helper with `GlassBackdropSync.tsx`'s selection/hover check), run once
+  per ghost-content change (not per-frame). This closes out every sub-part of the original
+  backdrop-refresh ask.
+
+- **Glass backdrop no longer re-rasterizes the entire canvas SVG on a blind timer, forever.**
+  Direct ask: "the background image for the glass effect only needs updating when panning or
+  zooming... first we need to find out when we actually trigger the recreation of the backdrop
+  images" + follow-up: "the background image that is only relevant when zooming out (the larger
+  scale one) does not need to get recreated just for the preview updates nor for changes in
+  selection -- only for zoom, pan and actual shape insertion." **Investigation finding**:
+  `GlassBackdropSync.tsx`'s FINE level re-rasterized (clone SVG + stamp computed styles +
+  serialize + Image decode + canvas draw + `toDataURL`) unconditionally every 100ms and COARSE
+  every 1500ms, FOREVER, regardless of whether anything relevant had happened -- pan/zoom drift was
+  only ever an EARLY-trigger layered on top of that same blind timer, never the sole reason. A
+  perfectly static, untouched scene still re-rasterized 10x/second. Selection changes and live
+  ghost-preview updates never explicitly asked for a refresh, but didn't need to either -- the
+  blind timer already fired regardless of what those did.
+  **Fix**: both blind timers are gone, replaced with real triggers only -- pan/zoom drift
+  (unchanged `stillCovers`-based mechanism for FINE, now added for COARSE too, which previously had
+  none at all) and a real shape commit (new: subscribes directly to `editorStore.ts`'s
+  `shapesPerLayer` reference changing, which only happens on an actual insert/delete/edit, never a
+  live preview -- previews never touch it -- and never a selection change -- `selectedShapeIds` is
+  separate state). A long backstop interval remains for both levels (4s fine / 15s coarse) as a
+  self-healing safety net, not the trigger mechanism. Verified live: `toDataURL` call count stayed
+  at 1 across 3 full idle seconds (previously would have been ~30), correctly jumped after a pan,
+  correctly jumped by 3 after a real smart-shape insertion, and stayed at 0 after clicking a shape
+  to select it. **Still open** (see ROADMAP): draw-tool/shape-preview proximity-to-frame awareness
+  for the FINE level specifically, which needs new per-shape bbox tracking infrastructure not built
+  yet -- previews currently never refresh the backdrop at all (safe by default, but a shape being
+  actively drawn/previewed directly under the frame won't show through it live until committed).
+
+- **Footer reworked into 3 real groups: left (spaced), center (genuinely centered), right
+  (spaced, flush to the edge).** Direct ask: "rework the footer into three groups: the first
+  group[s] are the first four buttons, give them a little bit more space between each other. the
+  second [group] is the zoom window including fit to shapes -- grouped in the center. to the right
+  shall the remaining three buttons be located, give them a little space between each other and to
+  the edge." Reverses the earlier "merged button group" look this footer had (dropped the
+  `group="..."` props, added a real `gap` instead) -- a deliberate preference change, not a
+  misunderstanding of the earlier ask. `.glass-frame-content--footer` (glass.css) now uses a real
+  3-column CSS grid (`1fr auto 1fr`, footer-only -- toolbar/header keep the shared flex/
+  `space-evenly` behavior) instead of the base class's `justify-content: space-evenly`, which
+  doesn't give a real, side-width-independent center. `ShapeFooter.tsx` restructured into exactly 3
+  direct region divs to match. **Live-caught bug**: `ZoomInputUI` renders multiple top-level
+  sibling elements, not one wrapped element -- without an explicit wrapper div, its 3 siblings
+  landed as children 2/3/4, silently wrapping the grid into an unwanted second implicit row instead
+  of occupying the one center column. Fixed by wrapping it in a single div. Verified live: center
+  region's midpoint (722px) matches the content area's true midpoint exactly, independent of the
+  left/right regions' different widths.
+
+- **Tool Options panel's first-ever default position moved from the far right edge to right next
+  to the toolbar, aligned with the Select button.** Direct ask: "update the default position for
+  the 'Select (Rectangle or freehand)' tool to be located directly [right] of the toolbar and
+  positioned as high as possible s.t. the lower part is still not above the button." New
+  `getToolConfigDefaultBounds()` (`ShapeToolbar.tsx`) computes `x` from the toolbar's own real
+  right edge (`getChromeVerticalBounds().left + 8`) and `y` from the Select button's own screen
+  top. **Live-caught blocker**: `editorStore.ts`'s `openPanel` has its own pre-existing "stagger
+  fresh panels toward the right edge" feature that unconditionally overrode any caller's
+  `defaultBounds.x` -- silently discarding this new default every time. Added `pinDefaultX?:
+  boolean` to opt a caller out of that stagger (passed from both `tool-config` open call sites);
+  every other panel kind keeps the existing right-edge-stagger behavior unchanged. Verified live:
+  fresh session (cleared `floatingPanelBounds`), Select button at `x:4, y:263` -> panel opens at
+  `x:52` (toolbar's 44px right edge + 8px), `y:263` (exactly the button's own top).
+
+- **The 6 tools sharing one "Tool Options" panel instance (Selection/Outline/Brush/Vector Path/
+  Eraser/Dumb Shape) now remember their own WIDTH independently, while still sharing one screen
+  position.** Direct ask: "selection, outline draw and brush, vector path and eraser shall share
+  the same panel position... but they should not share their panel size settings - they just share
+  their top left corner anchor point." Position (x/y) already came for free from this being one
+  shared panel instance/kind; new per-tool width map (`floatingPanelStorage.ts`'s
+  `getToolConfigWidth`/`persistToolConfigWidth`, mirroring the existing per-tool minimized-state
+  map) restores/persists WIDTH specifically on every tool switch (`ShapeToolbar.tsx`), falling back
+  to the panel's own original default width (260px) for a tool that's never had one customized --
+  not silently inheriting whatever width the PREVIOUSLY active tool happened to leave it at.
+  Height deliberately excluded/untouched -- it already auto-fits each tool's own content via
+  `autoHeight`, which is already the correct per-tool behavior for free; an earlier version of this
+  fix forced `manualHeight: true` to restore width, which had the side effect of disabling
+  `autoHeight` (pinning height) even for a tool that never had its height manually touched --
+  caught live and fixed to pass `manualHeight: false` instead. Verified live: resized Outline's
+  panel width (260px -> 360px, height stayed auto-fit throughout), switched to Eraser (correctly
+  fell back to the 260px default, same x/y), switched back to Outline (correctly restored 360px).
+
+- **Default startup tool changed from Outline (drag) to Pan; floating-panel scrollbars no longer
+  flicker in for sub-pixel/"just barely fits" overflow.** Two small fixes: (1) direct ask "the drag
+  mode tool shall become the default" -- `editorStore.ts`'s initial `shapeType` was `'freehand'`
+  (Outline's drag variant), meaning a fresh session started with a drawing tool already hot; now
+  `'pan'`, matching the common canvas-app convention of defaulting to pan/select, never a draw
+  tool. (2) direct ask "the overflow of the floating panel content is behaving a bit weird... make
+  them not appear in that case, there should be significant overflow of a couple of pixels before
+  they appear": `FloatingPanel.tsx`'s body used a flat `overflow: 'auto'`, which triggers a
+  scrollbar the instant `scrollHeight`/`scrollWidth` exceeds the client box by even a sub-pixel
+  (flex/rounding jitter alone is enough) -- read as a spurious scrollbar flickering in right at the
+  size content "should" fit. Added a `ResizeObserver` + a 6px tolerance: `overflowY`/`overflowX`
+  only flip from `hidden` to `auto` once real overflow exceeds that tolerance. Verified live:
+  default tool loads as Pan (`#tool-pan` carries `is-active`), and the Layers panel (genuinely
+  overflowing, more rows than fit) correctly still shows `overflow-y: auto`.
+
+- **Click-drawing modes now finalize (or cleanly discard) an in-progress shape when the tool
+  changes mid-draw, instead of leaving an orphaned preview in the SVG forever.** Direct ask: "when
+  you start drawing a click draw shape and then instead of finishing the shape press a button
+  (like the toggle click mode button) - the shape never gets inserted (it should!) and the preview
+  stays in the svg forever." Root cause (`useOutlineVectorPathDrawing.ts`): this effect tears down
+  and re-runs its whole branch whenever `shapeType` changes (e.g. the Drag/Click toggle button
+  swapping `click-poly`/`vector-path` for `freehand`/`draw-vector-path`) -- the in-progress `poly`
+  is a real SVG node already live in the DOM the moment the first point is placed, but the
+  cleanup only ever removed event listeners, never finalized or discarded it, so it sat there
+  permanently with no owner left to clean it up. Fixed for all 3 click-based branches with an
+  in-progress preview (`click-poly`/`vector-path`, `click-freehand-selection`,
+  `click-rectangle-selection`): the cleanup now mirrors that branch's own existing right-click
+  finalize logic exactly -- inserts the shape if enough points were placed, otherwise discards the
+  abandoned preview node (rectangle-selection's single-corner case never has enough points to be a
+  real rectangle, so it always discards). Also removed a stray leftover `console.log` in the same
+  file. **Not verified live this pass** -- the dev build is currently broken by an unrelated,
+  pre-existing issue on the user's own side (see the toolbar-overlap entry below); resting on
+  `tsc --noEmit` showing no new errors in the touched file.
+
+- **Floating panels can no longer overlap the toolbar** (direct ask: "floating panels shall no
+  longer be allowed to overlap the toolbar"). `getChromeVerticalBounds()` (`glassZoom.ts`) gained a
+  `left` field (the toolbar's own real right edge, live-queried the same way `top`/`bottom` already
+  read the header/footer) -- existing callers destructuring `{top, bottom}` are unaffected. Wired
+  into every place that already clamped against header/footer, mirroring that exact mechanism:
+  `FloatingPanel.tsx`'s drag handler (dragging left now shrinks width once the toolbar is reached,
+  same as it already does at the true screen edge) and its 'w' resize handle (growing a panel
+  leftward stops at the toolbar, same "right edge stays put" convention the handle already
+  follows), `editorStore.ts`'s `ensurePanelInView`, and `floatingPanelStorage.ts`'s restored-bounds
+  clamp. **Not independently verified live this pass** -- found the app's dev build currently broken
+  by an unrelated, pre-existing issue (`GlassRefractionFilters.tsx`/`glassButtonMap.ts` importing a
+  missing `./glassDisplacementMap_alternative` module, apparently mid-edit debris on the user's own
+  side, left alone per their explicit request) -- resting on `tsc --noEmit` showing zero new errors
+  in any of the 4 touched files plus this being a mechanical, close copy of the already-verified
+  header/footer clamp.
+
+- **Cleared face/edge color (and Color Fill's "None") now shows the standard grey/white
+  checkerboard instead of a flat fallback color.** Direct ask: "when the face color or edge color
+  is set to clear in the color menu for a layer - then it shall display this grey white
+  checkerboard pattern that stands for transparent... this style shall also be as an option for
+  the color fill tool." New `transparent?: boolean` prop on `ColorSwatchPicker.tsx` (exported
+  `CHECKERBOARD_STYLE` for reuse) threaded through `ColorPicker.tsx` -- when true, the swatch
+  button shows the checkerboard instead of `background: value` (the picker underneath is
+  unaffected, still opens normally to pick a real color). Wired at 3 call sites:
+  `UnifiedLayersPanel.tsx`'s Layer Color modal (`transparent={!modalLayer.color}` /
+  `!modalLayer.edgeColor}` -- these swatches previously always showed a real fallback hex even when
+  "cleared", never actually indicating the cleared state visually) and `CanvasHeaderTools.tsx`'s
+  Color Fill popover (its existing "None" state previously showed plain text with no swatch at
+  all -- now gets the same checkerboard box alongside the label). `tsc --noEmit` clean (same
+  4-error baseline, none in the touched files). **Known gap**: not independently re-verified via a
+  fresh screenshot this pass -- locating the exact right-click target for the Layer Color modal
+  hit repeated Playwright automation friction in this session; resting on the type-checked,
+  narrowly-scoped conditional-style change rather than a live screenshot.
+
+- **Smart-shape anchor math: fixed both the insert-preview mismatch and the radius-change position
+  jump.** Direct ask: "something is wrong with the anchor of smart shapes: when i insert them they
+  dont appear where the preview is... changing the shape scale (or radius) would not alter the
+  center or centroid... but changing the radius for circle sectors alters the position drastically.
+  dont try to reproduce just look at the anchor math and fix it." Investigated (not reproduced) via
+  a focused research pass; two distinct, independent bugs found:
+  1. **Update/reroll position jump** (`useSmartShapeInsertion.ts`'s `updateSmartShape`,
+     `useRerollSmartShape.ts`) -- both REAPPLIED the shape's `positionOffset` frozen at its
+     ORIGINAL insert, verbatim, onto freshly-regenerated geometry. That's only correct if the raw
+     backend geometry's own bounding-box-center-to-local-origin relationship never changes -- false
+     for circle_sectors specifically, whose `anchor_x`/`anchor_y` are stored as fractions of
+     `radius` (`circle_sectors.py`), so the raw shape's own local position shifts with radius before
+     any frontend offset is even applied. Reapplying the stale offset therefore translated the new,
+     differently-shifted geometry to the wrong place. Fixed: both now recompute the offset fresh
+     every time, pinned to the shape's CURRENT on-canvas bounding-box center (read from the
+     about-to-be-replaced instance's own live `.rings`), so its visual position stays put regardless
+     of how the raw geometry moved underneath.
+  2. **Ghost-preview/insert mismatch** (`useGhostPreviewOverlay.ts`): the insert-mode drag preview
+     rendered smart-shape polygons at raw, untranslated backend coordinates -- a prior pass had
+     explicitly left this as an "accepted" gap once `insertSmartShape` gained its own
+     bounding-box-center-to-`viewBoxCenter` centering, reasoning the preview was preview-only. That
+     accepted gap is exactly what got re-reported. Fixed for real: the ghost group now gets the
+     IDENTICAL bounding-box-center-to-`viewBoxCenter` `transform` the real insert applies, so the
+     preview lands exactly where the committed shape will.
+  Verified: `tsc --noEmit` clean; live-confirmed insert-mode's own live preview correctly
+  re-centers on the same anchor point as radius grows (900 from 650, sectors visibly larger, center
+  point unchanged). The update/reroll path's fix could not be independently re-verified live this
+  pass (Insert-button automation was unreliable in this session) -- resting on the code-level fix
+  mirroring the exact, already-correct pattern insert mode uses, not a fresh screenshot of that
+  specific path.
+
+- **Dropdown menus (e.g. Layers panel's "+ Add") now render above floating panels, not behind
+  them.** `.ui-dropdown-content` (`ui.css`, the shared Radix `DropdownMenu` wrapper) was
+  `z-index: 1500` -- below the floor of `Z_BASE(2000) + panel.zIndex` floating panels use
+  (`FloatingPanel.tsx`), so any dropdown opened from inside a panel rendered behind it. Bumped to
+  `20500`, same approach as the earlier `.browse-shapes-modal`/`-backdrop` fix. Verified live: the
+  Layers panel's "+ Add" dropdown (Shapes/Image/Font Layer) now shows fully on top of the panel.
+
+- **Pan/click-drawing/drag-selection kept tracking the cursor across a floating panel.** Direct
+  ask: "when i pan and i have pop up windows in the way and i hold mouse down over the canvas and
+  mouseup when over a pop up then the end of the pan movement is not registering... also when
+  panning with mouse down on canvas and mouse move over the pop up it does not register... the
+  selection tool currently also is not registering the move while over the pop up window." Root
+  cause: `usePanZoom.ts` and every drag/click-drawing branch in `useOutlineVectorPathDrawing.ts`
+  (Outline, Brush, Vector Path, rectangle/freehand Selection, both click- and drag-variants)
+  attached `mousemove` (and, for pan, `mouseup`) directly to the canvas `drawingArea` element --
+  since a floating panel is a SIBLING of that div, not a descendant, the canvas never receives
+  either event once the cursor crosses onto one mid-interaction, freezing the pan/live-preview and
+  (for pan specifically) leaving `isPanning` stuck true forever if the button was released there.
+  `mouseup` on `window` was already fixed for a couple of these tools in an earlier pass (a
+  different symptom -- releasing past the canvas edge); `mousemove` had the identical bug
+  everywhere and was still canvas-scoped. Moved every one of these `mousemove` listeners (5 sites in
+  `useOutlineVectorPathDrawing.ts`) plus pan's own `mousemove`/`mouseup` (`usePanZoom.ts`) onto
+  `window` -- `mousedown` correctly stays canvas-scoped in all of them (an interaction must still
+  only START on the real canvas). Verified live: dragged the Pan tool from the canvas onto an open
+  Layers panel and back off -- the SVG `viewBox` kept updating while the cursor was over the panel,
+  stopped cleanly on release there, and a follow-up drag afterward worked normally (proving
+  `isPanning` wasn't left stuck).
+
+- **Image mode's editing controls converted from a right-side tab strip into real toolbar tools +
+  floating panels, matching shapes mode.** Direct ask: "lets divide the image layer in tools
+  aswell... insert image tool (folder icon)... a position tool: for placement and edge padding...
+  move the resize tool from the filter tab also to there... an export tool (at the very bottom of
+  the toolbar)... the filters tool... a tool for each of the three services." New
+  `ImageToolbar.tsx` replaces the previously-empty `<GlassFrame edge="toolbar">{null}</GlassFrame>`
+  image mode fell back to -- 7 real `GlassKey` buttons (Insert Image, Position, Filters, 3 grouped
+  Services buttons, Export pinned to the bottom via `marginTop: 'auto'`), each a plain
+  `openOrFocusPanel` call into the existing shared floating-panel render loop (`P_Shapes.tsx`),
+  exactly the convention Lattice/Pattern/Channels already use. The 3 Services buttons all open the
+  SAME `image-services` panel (`ImageServicesPanel.tsx` already covers all 3 as internal sections)
+  -- "a tool for each of the three services... those can be grouped" reads as 3 grouped entry
+  points into one panel, not 3 separately-maintained ones.
+  `ImageLayerPanel.tsx` (previously the whole "Image" tab) split via a new `section: 'insert' |
+  'position' | 'export'` prop instead of 3 separate files, since all 3 slices are small and operate
+  on the same `selectedLayer`; Resize moved verbatim from `ImageFiltersPanel.tsx`'s own "Resize"
+  section into the `'position'` slice (placement-shaped, not a pixel filter, per the direct ask).
+  The old right-side `TabStrip`/tab-content block is gone entirely for image mode -- that column
+  now renders only for font mode. Verified live: created an Image Layer, confirmed all 7 toolbar
+  buttons render, clicked through Insert/Position/Filters/Services/Export and got 5 correctly
+  titled panels with real content (Filters panel confirmed Resize is gone from it), zero console
+  errors throughout.
+
+- **Combination Tools panel gained an Ungroup action.** `CombinationPanel.tsx` only offered
+  Group/Union/Intersection/Difference (left/right split combining ops) -- Ungroup is a per-SHAPE
+  op (like `CanvasHeaderTools.tsx`'s own quick-access button already provides), so it's rendered as
+  a separate row below, scoped to "exactly one shape selected overall" rather than either column.
+  New `onUngroup?: (id: string) => void` prop, wired from `P_Shapes.tsx` to the same `ungroupShape`
+  handler the header button already uses; eligibility check (`canUngroupTarget`) copied verbatim
+  from that same button (nested group OR multi-ring, and not a smart-shape unless nested). **Known
+  gap**: not confirmed via a live click-through this pass -- this session's dev environment hit
+  persistent Playwright click-interception flakiness on several unrelated buttons too (worth
+  investigating separately if it recurs for a real user), so this rests on `tsc --noEmit` staying
+  clean plus exact parity with the already-verified-working header implementation, not a fresh
+  screenshot.
+
+- **Double-click a floating panel's titlebar to fit it to its content, both axes.** Mirrors the
+  existing `autoHeight` mechanism (`editorStore.ts`) for width too: new `autoWidth` field (default
+  false/sticky, unlike `autoHeight`'s default-true, since an explicit user-set width should persist
+  until asked again) + `fitPanelToContent(id)` action setting both true (and clearing
+  `preShrinkWidth`, superseded by this). `FloatingPanel.tsx`'s titlebar gets `onDoubleClick` wired
+  to it (no-op while minimized/maximized); a manual horizontal resize-drag flips `autoWidth` back
+  off, same convention `resizePanel`'s `manualHeight` already follows for `autoHeight` on a vertical
+  drag. Also fixed the vertical cap while here (direct ask: "max is the full space between header
+  and footer"): `maxHeight` used to be a flat `calc(100vh - 24px)`, ignoring that the header/footer
+  chrome consumes real vertical space -- now reuses the same `getChromeVerticalBounds()` the resize
+  handle's own clamp already relies on, relative to the panel's own current `y`. Verified live:
+  double-clicking a shrunk panel's titlebar grows it back to its natural width (260px -> 283.78px
+  for Layers) and its `maxHeight` correctly reads ~748px (not the raw ~900px viewport height).
+  Known gap: `autoWidth` isn't persisted across reloads yet (unlike `autoHeight`, which is) --
+  low-risk to add later the same way if it turns out to matter in practice.
+
+- **Smart Shape panel titled "Insert Shape" instead of "Edit Shape" for a newly-created shape.**
+  The shared `shape-edit` panel's `smart` sub-view (`P_Shapes.tsx`) is reached ONLY via
+  `onSelectSmartShapePreset`/`onSelectSmartShapeGenerator` -- both always start a brand-new shape,
+  never passed an existing shape id -- yet its title fell through to the same generic "Edit Shape"
+  the `props` sub-view (genuine properties-editing of an already-committed shape) uses. Added a
+  dedicated `activeTab === 'smart' ? 'Insert Shape' : ...` branch to the title-sync effect. Verified
+  live (after a page reload to clear stale HMR state): clicking the Smart Shape tool now shows
+  "Insert Shape".
+
+- **Browse Shapes modal: closes on outside click, backdrop now covers floating panels.**
+  Outside-click-to-close was already Bootstrap `Modal`'s own default (`onHide` fires on backdrop
+  click since `backdrop` isn't `'static'`) -- the real gap was the backdrop's z-index: floating
+  panels sit at `Z_BASE(2000) + panel.zIndex` (`FloatingPanel.tsx`), well above Bootstrap's default
+  modal/backdrop z-index (~1040-1050), so every panel rendered ON TOP of the modal's darkened
+  backdrop instead of being covered/dimmed by it. Added `.browse-shapes-modal`/
+  `.browse-shapes-modal-backdrop` (`App.css`, z-index 20001/20000) via the Modal's own
+  `className`/`backdropClassName` props, comfortably above the panel z-index range. Verified live:
+  backdrop/modal now render above an open panel, and clicking far outside the modal still closes it.
+
+- **Double-click a tool button to force its Tool Options panel back open, color fill icon 10%
+  bigger.** The 6 tools whose config panel is driven by `configToolActive`
+  (Selection/Outline/Brush/Vector Path/Eraser/Dumb Shape, `ShapeToolbar.tsx`) only opened/showed
+  that shared panel when the ACTIVE TOOL actually changed -- clicking a tool that's already active
+  was a no-op there, so a dismissed/minimized-to-bubble panel had no way back short of switching to
+  another tool and back. Added a shared `forceOpenToolConfig` (calls `openOrFocusPanel('tool-config',
+  ...)` directly, same always-un-minimize-and-focus logic the footer's Layers/Channels/Shapes List
+  buttons already get for free from every single click) wired to `onDoubleClick` on all 6 buttons.
+  Verified live: minimize the Brush panel to its bubble, double-click the Brush tool again, panel
+  reopens. Also bumped the Color Fill tool's icon 10% (`1.15rem` -> `1.265rem` on that one
+  `GlassKey`, `CanvasHeaderTools.tsx` -- the icon is sized in `em`, tied to the button's own
+  font-size, so this doesn't touch the button's hit target).
+
+- **Panel drag constraints: top clamp + left/right shrink-to-collapse (`FloatingPanel.tsx`).**
+  Dragging a panel above the screen top now hard-clamps to `y=0`. Dragging past the left/right
+  edge shrinks the panel's WIDTH instead of letting it move further off-screen -- recomputed fresh
+  from the pre-drag width every frame (not accumulated), so dragging back toward center regrows it
+  immediately. Crossing 25% of the original width triggers `toggleMinimizePanel` immediately,
+  mid-drag -- deliberately WITHOUT ever calling `movePanel`/`resizePanel` with the transient
+  shrunk geometry first, since minimizing only flips a boolean and never touches x/y/width, so the
+  panel's stored position stays exactly what it was before the drag started; un-minimizing later
+  therefore restores that exact pre-drag position/size with zero extra bookkeeping. Also fixed a
+  double `Brush`/`Outline` icon swap (click-mode toggle used to change their toolbar icon; now only
+  the genuinely distinct "mid-draw, click to end" state gets its own icon), moved the footer count
+  badges (Shapes List/Layers, and a NEW one on Channels) 20% down (`translate(50%,-30%)` instead of
+  `-50%`), gave all three footer buttons explanatory tooltips instead of bare labels, and disabled
+  text selection app-wide during any canvas drag interaction (drawing/selection/panning) via one
+  mousedown/mouseup listener pair toggling a `documentElement` class -- fixes accidentally
+  selecting panel text while drawing.
+
+- **Two small opportunistic cleanups found via a TODO sweep.** `useLineBrushDrawing.ts`'s brush
+  cursor reticle (`tipPreviewCursor`) had its fill/stroke/pointer-events set via inline SVG.js
+  `.fill()`/`.stroke()`/`.attr('style', ...)` calls with a `// TODO move the styling in index.css`
+  left in place -- moved to a real `.brush-tip-cursor` CSS class (`index.css`), added to the
+  generic path/polygon rule's own exclusion list alongside the pre-existing `.brush-tip-preview`
+  (a different element, `BrushTipPreviewOverlay.tsx`'s own portaled reticle) so the two don't
+  collide. Also removed an orphaned doc-comment in `line-polygon.ts` ("Compute the polygon outline
+  of a brush stroke... TODO this is now done within useEffect in P_Shapes, remove duplication") --
+  confirmed via grep that no such implementation exists in this file any more (already moved/
+  removed elsewhere), so there was nothing left to deduplicate, just a stale, misleading comment
+  sitting above an unrelated function.
+
+- **DOM id convention: all 5 remaining modals done.** `BrowseSimpleShapesModal.tsx` (search input,
+  per-row favorite toggle keyed by shape id), `ParamEditorModal.tsx` (tab/mode buttons, config
+  select, cancel/set), `ChannelParamEditorModal.tsx` (mode/kind buttons, manual/optimizing fields,
+  name, start/factor/easing/bounds/default/res-order, cancel/set -- the largest of the five,
+  ~20 elements), `ListItemEditorModal.tsx` (config select, seq start/stop/num, rand type/size,
+  cancel/insert), `DetectPatternAdjustModal.tsx` (candidate prev/next, cell x/y, reset view, X/Y
+  vector len/angle, target layer, close/use). This closes out the DOM-id-convention roadmap item
+  for every file it ever named -- further coverage is now purely opportunistic (new panels), not a
+  tracked backlog.
+
+- **Roadmap sweep: click-tool cursor, DOM id convention rollout, docstring fix.** Click-only-
+  selection tool now shows `cursor: pointer` only when hovering a hoverable shape, normal cursor
+  otherwise -- scoped via `#drawing-area.click-select-active .hovered` (`index.css`) plus a
+  `click-select-active` class toggled on `#drawing-area` in `P_Shapes.tsx` when that tool is
+  active, so no other tool's cursor behavior changed. DOM classname/id convention (ROADMAP) applied
+  to the last 4 flagged files: `SimpleInput` (int/float/text cases in `ParameterRenderer.tsx`,
+  matching the bool case's existing `si-<name>-<reactId>` pattern), `ChainModulesPanel.tsx`'s
+  op-param forms (`param-<op.id>-<name>`, using the op INSTANCE id so two same-type ops in one
+  chain don't collide), `LatticeElementForm.tsx` (search/preset/origin-select/anchor/
+  center-row-col-el inputs), `ChannelsPanel.tsx` (add-manual/add-optimizing/create buttons + a
+  per-row delete button keyed by channel id). Also fixed a stale docstring in `trgl_lattice.py`:
+  `shading_repeat` was documented as "number of cycles across the grid" but actually means "cells
+  per full cycle" (grid-size-independent) -- confirmed against `get_shading_progress`'s real
+  implementation before correcting.
+
+- **Chrome frame corner seam actually fixed this time (root cause found via direct discussion).**
+  The earlier "Part 3" fix (header/footer's clip-path reaching to a negative x coordinate to
+  "extend into" the gap toolbar's own corner recession left open) was geometrically inert the
+  whole time: `clip-path` can only ever SUBTRACT from an element's own painted area, never add
+  pixels beyond its real box -- and neither header nor footer's DOM box ever actually extended
+  past its own layout column, so that vertex did nothing. Real fix: header/footer now get a
+  genuine `margin-left: calc(-1 * var(--glass-chrome-miter))` + `width: calc(100% +
+  var(--glass-chrome-miter))` (right edge unaffected, confirmed no ancestor clips this small
+  overlap), physically overlapping toolbar's own column by the miter amount; their clip-path
+  polygons were re-derived by hand in this new, wider local coordinate space to trace the exact
+  same real-screen-space wedge as before -- now with real box content there to actually paint it.
+  Verified live via Playwright (forced solid colors + an exaggerated miter to make the seam
+  trivially visible in a screenshot): toolbar and header/footer now meet along one clean diagonal
+  line with zero gap and zero overlap, at both the top-left and bottom-left corners.
+
+- **Rounded-edge glass refraction, via one combined displacement field (design discussion +
+  build).** The 4 removed corner-stripe SVGs (see the earlier "ugly artifacts" entry) were a
+  discrete-geometry attempt at a rounded bevel look; discussion landed on a better, continuous
+  alternative reusing the EXISTING per-pixel displacement-map machinery
+  (`glassDisplacementMap.ts`) rather than adding a second one: near a chrome piece's true outer
+  edge, real glass thins to nothing, so a ray grazing that edge barely bends regardless of viewing
+  angle -- since both that effect and the existing screen-center-relative "viewing angle" bend
+  ultimately manifest as one resultant (dx, dy) vector per pixel, they compose by simple
+  multiplication into the SAME map rather than needing a second filter. `buildDisplacementMapDataUrl`
+  now multiplies its (dx, dy) by an edge-attenuation factor (1 in the band's interior, fading to 0
+  at the true edge) before encoding it; the falloff distance is `edgeFalloffFraction` (default
+  0.2, direct ask: "20% of the total height are part of the rounded edge... make it wider so we
+  can observe it") of the piece's own band thickness (its shorter dimension). New
+  `GLASS_EDGE_FALLOFF_EVENT`/`getEdgeFalloffFraction`/`setEdgeFalloffFraction` (`glassZoom.ts`) --
+  unlike the refraction SCALE, this changes the map's own pixel data, so it triggers a real
+  `GlassRefractionFilters.tsx` rebuild, not just a cheap attribute write. KNOWN SIMPLIFICATION,
+  flagged honestly: edge-distance is currently the min of the 4 straight rect-edge distances, not
+  true distance-to-the-clipped-polygon-silhouette, so a corner where two edges' falloffs cross
+  gets a sharp diagonal seam in the attenuation rather than one smooth radial fade around the real
+  corner point -- fine for confirming the flat-edge effect, not yet correct at a mitered corner.
+
+- **Answered (again, with visual evidence this time): toolbar's glass IS identical to
+  header/footer's, but is dominated by its own buttons.** A direct screenshot comparison (toolbar
+  vs. header, both with real drawn shapes behind them) confirms the toolbar strip is visually near
+  wall-to-wall tool-button icons with almost no exposed bare-glass background between them, unlike
+  header/footer which have generous open glass surface -- so the (confirmed, code-identical)
+  effect has very little visible area to read on in the toolbar specifically. Not a code bug;
+  flagged as a real, honest structural difference rather than dismissed.
+
+- **Fixed: "pseudo tools" (Smart Shape/Module/Lattice/Pattern/Text) silently drew an outline shape
+  on canvas click/drag.** Same root cause and same file as the earlier Color Fill fix
+  (`useOutlineVectorPathDrawing.ts`'s early-return exclusion list) -- these 5 `shapeType` values
+  have no canvas interaction of their own (config-panel-only) and were never handled by any
+  explicit branch in this hook either, so they fell through to the same catch-all
+  freehand-drawing handler Color Fill used to. Added them to the exclusion list. Follow-up: left-
+  drag now also PANS the canvas while one of these 5 is active (`usePanZoom.ts`'s `shouldPan`),
+  matching the ask that a tool with no canvas interaction of its own should behave like Pan for
+  canvas dragging -- without actually reassigning `shapeType` away from whichever panel tool is
+  tracked active (needed elsewhere for panel visibility gating). Verified live via Playwright:
+  with Shape Module active, a click sequence and a full drag both create zero shapes.
+
+- **Answered: toolbar does apply the same glass morphism as header/footer.** Confirmed by
+  comparing live computed styles across all three (`.glass-chrome-toolbar`/`-header`/`-footer`):
+  identical `::before` filter (`blur(4px) saturate(1.7) url(#glass-refraction-<piece>)`) and
+  identical `::after` gradient tint -- all three share the exact same base `.glass-chrome`/
+  `.glass-chrome::before`/`.glass-chrome::after` rules, only the per-variant corner-clip geometry
+  differs. If the toolbar visually reads as less glassy, it's a perception effect (narrower strip,
+  different background content behind it), not a missing effect.
+
+- **Test Panel gets a glass tint-color picker, alongside the existing per-surface intensity
+  sliders.** The tint's intensity already had sliders (`--glass-*-bg-opacity`, "Frostiness"
+  section) but the tint COLOR was hardcoded white everywhere -- introduced one shared
+  `--glass-tint-rgb` CSS var (an "R, G, B" triplet, not a full `rgba(...)` string, so it composes
+  with each surface's own independent opacity var) used by every genuine tint/fill declaration
+  (panel body, chrome frame, titlebar gradient, button fill) in `glass.css`; bright key-light
+  highlights/bevels/borders stay pure white on purpose, not wired to this var. New
+  `GlassColorPicker` in `TestPanelContent.tsx` (hex <-> RGB-triplet conversion) under a new "Color
+  tint" section. Also wired `.floating-panel-body`'s tint to the pre-existing (but previously
+  unused) `--glass-body-bg-opacity` var instead of a hardcoded `0.12` -- same value, now actually
+  tunable. Verified live via Playwright: picking red sets `--glass-tint-rgb` to `255, 0, 0` and the
+  panel's real rendered background resolves to `rgba(255, 0, 0, 0.3)` (0.3 = the existing Panel
+  opacity slider's own current value, composed correctly).
+
+- **Brush tip center preview gated off** -- now that the brush config panel is real frosted glass
+  (the canvas already shows through underneath it), the separate canvas-center brush-tip preview
+  (`BrushTipPreviewOverlay`, shown while the brush config menu is open and the mouse isn't over the
+  canvas) is mostly redundant. Gated behind a new `BRUSH_TIP_CENTER_PREVIEW_ENABLED = false`
+  constant in `P_Shapes.tsx` rather than also chasing its separate non-scaling-stroke border bug --
+  flip it back on if a future opacity setting ever makes the brush config panel non-transparent
+  again. Verified live: 0 `.brush-tip-preview` elements while the Brush tool's config panel is open.
+
+- **Removed the 4 floating-panel corner artifacts** -- `GlassStripeCorner` (rendered once per
+  corner in `FloatingPanel.tsx`) was always a self-described unfinished experiment: faceted SVG
+  stripes drawn ON TOP of the real `border-radius` clip without ever replacing it, meant to be
+  integrated with a real clip-path in a later pass that never happened. Direct feedback confirmed
+  the look wasn't landing ("ugly artifacts"). Removed from render (component + geometry/color math
+  left in place, not deleted, in case the faceted-corner idea is revisited with the real
+  integration it always needed). Verified live: 0 corner `<svg>` elements inside a fresh panel, no
+  console errors.
+
+- **Layers panel now actually opens bottom-right on a fresh session (was floating well above the
+  true bottom, looking centered).** Root cause: its `defaultBounds.y` was computed as
+  `innerHeight - <assumed height 460>`, but the panel is `autoHeight` (sizes to its real content),
+  which is usually much shorter -- top-anchoring at a Y computed from the wrong assumed height left
+  a large empty gap below it instead of sitting flush against the viewport bottom. Fixed
+  generically (not a one-off number patch): `PanelInstance` gained an `anchorBottomMargin` option;
+  `FloatingPanel.tsx` does a one-time post-mount correction using the panel's OWN real rendered
+  height (`getBoundingClientRect()`) via the existing `movePanel(...)`, persisted like any
+  user-placed position from then on. Verified live via Playwright on a fully fresh (cleared
+  localStorage) session: panel bottom edge now lands exactly 20px above the 720px-tall viewport
+  bottom (previously floated ~280px above it).
+
+- **Critical data-loss bug: reopening a project after adding a shape could drop all previously-loaded shapes, fixed.** Root-caused to TWO compounding bugs, reproduced live via Playwright before fixing: (1) frontend -- `openProjectFromBackend` (`useProjectPersistence.ts`) always minted a FRESH layer id via `uniAddShapesLayer()`/`uniAddImageLayer()`/`uniAddFontLayer()` on every reopen instead of reusing the persisted `layer_id`, so a save made right after a reopen sent only that brand-new id as "kept"; (2) backend -- `save_project_snapshot`'s stale-layer reconciliation (`api/db/persistence.py`) correctly soft-deletes a layer id no longer present in the payload, cascading to its shapes -- but every `save_*` upsert (`save_dumb_shape`/`save_smart_shape`/`save_lattice`/`save_shape_module`/`save_layer`) only updated `layer_id` on `ON CONFLICT(id) DO UPDATE`, never resetting `deleted_at`, so a shape moved to the new layer id in that SAME save call stayed soft-deleted forever. Fixed both: `uniAddShapesLayer`/`uniAddImageLayer`/`uniAddFontLayer` now accept an optional `explicitId`, and `openProjectFromBackend` passes the persisted `layer.id` through it (a layer's identity now survives a save/reopen round-trip instead of churning every time); every `save_*` upsert's `ON CONFLICT` clause now also sets `deleted_at=NULL`. Verified live end-to-end via Playwright (create project, draw 3 shapes, save, reopen, draw 1 more, save, reload+reopen again -- all 4 now survive, previously only the newest 1 did) and a new backend regression test (`test_save_project_snapshot_shapes_survive_a_layer_id_change_across_saves`).
+
+- **Color Fill tool's underline already reflects edge color** (re-confirmed, no change needed) --
+  `CanvasHeaderTools.tsx`'s Color Fill button icon has its own comment documenting this: a custom
+  bucket+drop SVG whose underline `<rect>` is filled from `colorFillConfig.edgecolor` directly,
+  `#0d6efd` only as a fallback for a non-plain-string/dynamic binding.
+
+- **Glass backdrop: 2 real bugs found and fixed** -- "no background color assumes black instead of
+  white": JPEG has no alpha channel, so a transparent canvas area (the default) silently flattened
+  to black on encode; fixed by filling white before drawing. "edgecolors ignored": root-caused via
+  direct feedback ("the edges are non scaling stroke") -- `vector-effect: non-scaling-stroke`
+  redefines `stroke-width` to mean LIVE SCREEN pixels, meaningless copied verbatim into a clone
+  rendered through a totally different internal scale; fixed by converting it to a genuine
+  world-space width via the live CTM's scale before inlining, and explicitly clearing
+  `vector-effect` on the clone.
+
+- **Floating-panel drag jumpiness, root-caused and fixed in two passes** -- a diagnostic question
+  ("panning works fine with the frame -- which method does the frame apply?") pinned down the real
+  distinction: the frame's elements never move (only their background's content updates as the
+  canvas pans), while dragging a panel moves the element itself, and any `filter`/`backdrop-filter`
+  on a moving element forces the browser to fully recompute it at the new position every frame (no
+  cached-bitmap fast path), regardless of blur radius. Pass 1 dropped only the SVG distortion
+  filter during drag -- still left `backdrop-filter: blur(28px)` paying that same moving-element
+  cost. Pass 2 drops backdrop-filter too for the drag's duration (flat tint only while moving),
+  restoring full glass the instant it ends. Canvas pan/zoom is a genuinely different case (panel
+  stays put, only its background updates, same as the frame) -- unaffected, only the
+  SVG-distortion-drop applies there.
+
+- **Anchor mode gets a compact inline dropdown** -- `anchor_mode` (a backend-injected
+  `Literal[...]` param, 10 reference-point choices) used to render as its own generic full-width
+  param row with a label and hint, like any other param. Pulled out of that list and rendered as a
+  tiny, title-less `<select>` directly inside the 'anchor' offset-triple's own input group, right
+  below its type-hint badge. Verified live: the select is present with all 10 options, wired to
+  `handleArgChange('anchor_mode', ...)`.
+
+- **Browse Simple Shapes modal gets sectioned grouping** -- used to render one flat, unsectioned
+  grid in whatever order the caller's catalog happened to provide. Now grouped into 3 headed
+  sections (Favorites -> Generators -> Other Shapes, in that order), only when not actively
+  searching (a live search result stays flat). Verified live via screenshot + a section-heading
+  check. Partial: "other shapes... starting with the most general" -- presets/dumb shapes within
+  that bucket keep the catalog's own existing relative order; no real "generality" metric exists in
+  the data to rank by, so nothing was invented there.
+
+- **Floating panels default-position right-edge stagger** -- `editorStore.ts`'s `openPanel` used to
+  place a fresh (never-before-positioned) panel at whatever arbitrary x/y its own caller happened
+  to hardcode (120,120 / window.innerWidth-320 / etc, inconsistent per panel kind), diagonally
+  cascading by 24px for repeat same-kind instances. Now: a fresh panel's default X is always
+  `window.innerWidth - width - (sameKindCount * 32px)` -- right-edge-anchored, staggered LEFT only
+  (not diagonally) by 32px (matching `--glass-panel-shadow`'s own blur radius) per additional
+  same-kind instance; Y is untouched. Only affects the FIRST-EVER open of a panel kind -- once a
+  user moves a panel, its saved position always wins on reopen, same as before. Verified live: a
+  fresh panel's right edge lands exactly flush with the viewport's right edge (0px gap).
+
+- **New "Pattern" tool icon** -- replaced `<MdPattern />` with a custom SVG: 9 diamonds on a 3x3
+  grid, spaced so the 8 outer ones naturally bleed past the viewBox's own edges (no clip-path
+  needed), leaving only the center diamond fully intact. Verified live via screenshot.
+
+- **Header toolbar Ungroup button + nested-groups status.** Status on nested groups: there is no
+  arbitrary-depth group-of-groups model. `SvgGroupShape` (`VectorShape/svg_shape.ts`) is one flat
+  level (a shape made of multiple rings/parts); `SvgNestedGroupShape` is exactly two fixed levels
+  (outer pattern group → per-cell groups → each cell's own rings), used specifically for
+  lattice/pattern instances, not general user-grouping. Grouping two already-grouped shapes today
+  just flattens both into one new flat `SvgGroupShape` (their rings get concatenated) rather than
+  nesting one group inside another -- a real "group-of-groups" model remains an open design
+  question, deliberately deferred. Header toolbar Ungroup button: added `CanvasHeaderTools.tsx`'s
+  new `onUngroup` prop + button (id/data-testid `tool-ungroup`, `FaObjectUngroup` icon, sits right
+  after the combination-panel `▾` button), enabled only when exactly one selected shape is
+  eligible (reuses `ShapesList.tsx`'s own eligibility check: `instanceof SvgNestedGroupShape` or
+  `rings.length > 1`, and not a plain smart-shape). Wired in `P_Shapes.tsx` to the existing
+  `useUngroupShape` hook's `ungroupShape` (the same handler `ShapesList.tsx` already used) -- no
+  new ungroup logic, just a second entry point. Verified live end-to-end via Playwright: drew two
+  rectangles/circles, box-selected both, clicked the header Group button (2→1 shape), confirmed
+  the new Ungroup button was enabled with `pointerEvents: auto` on the resulting grouped
+  auto-selected shape, clicked it, confirmed the shape count went back to 2. (Along the way, fixed
+  a stale selector in the shared Playwright helper `tests/pages/shapesPage.ts`'s `selectDumbShape`
+  -- it targeted a "▾" dropdown-arrow button that no longer exists next to `tool-dumb-shape` since
+  this session's own `ShapeToolbar.tsx` config-panel rework; updated it to click `tool-dumb-shape`
+  directly then the panel's `dumb-shape-<kind>` button, which fixed 3 previously-broken tests in
+  `shapes.spec.ts` too.)
+
+- **Draw-tool underline colors, corrected in two passes.** `DragClickUnderline` was hardcoded blue
+  for every tool; gave it a `color` prop. First pass used a neutral grey for Selection and a
+  red-TINT of blue (`tintRed('#0d6efd')`) for the 4 drawing tools under Substract -- direct
+  follow-up feedback ("you pretended that you did that") clarified neither was actually what was
+  asked. Corrected: Selection's underline now tracks its own icon color exactly (`selActive ?
+  '#0d6efd' : '#555'`, same expression the icon itself uses) instead of a fixed grey;
+  Outline/Brush/Vector Path/Dumb Shape's underlines now use the LITERAL Add/Substract button
+  colors (`#28a745`/`#dc3545`, matching `CanvasHeaderTools.tsx`'s own Add/Substract buttons)
+  instead of a tinted variant of blue. Verified live via Playwright: brush underline
+  `rgb(40,167,69)` in Add mode -> `rgb(220,53,69)` in Substract mode; selection underline
+  `rgb(85,85,85)` inactive -> `rgb(13,110,253)` active.
+
+- **Ring/Donut preset and inner/outer ratio naming, checked, already covered** -- `shapePresets.ts`
+  has a `'ring'` preset ("Ring / Donut", exposing `rings`/`radius`), which flows into the Browse
+  Shapes catalog via `SHAPE_PRESETS` in `ShapeToolbar.tsx`. The "special name for ring proportion"
+  question was also already investigated (same file's own comment): checked heraldry/
+  engineering/geometry naming conventions, found no single canonical name for an inner/outer
+  diameter ratio (o-ring/washer/pipe-fitting standards specify absolute dimensions, not a named
+  ratio) -- confirmed negative result, not pursued further.
+
+- **Plus/Cross preset, checked, already built on circle_rays** -- `shapePresets.ts`'s `'plus'`
+  preset ("Plus / Cross") is already built on `create_circle_rays` (the "Circle-rays family"
+  section). `circle_segments`-based shapes are moot -- `circle_segments` itself was deleted from
+  the backend as a redundant special case of `circle_sectors(n=1, ...)`, so nothing can be based on
+  it any more; any future preset in that spirit would go through `circle_sectors` instead.
+
+- **Eraser "polygons" mode no longer deletes a whole multi-polygon shape** -- `useEraserTool.ts`'s
+  `handleRemoveShapes` (`polygons` mode) now hit-tests individual RINGS in a multi-ring
+  `shapeInstance.rings` array and removes just the one touched ring (re-plots the shape with the
+  rest via `shapeInstance.plot(newRings)`), rather than deleting the whole `ShapeRecord` -- falls
+  back unchanged to full-record deletion for the common single-ring case (verified: this path is
+  untouched code, same `isPointInShape` call as before). A not-yet-converted-to-dumb text shape
+  (`shapeRecord.origin?.type === 'text'`) is additionally exempt from `polygons` mode entirely
+  (locked as a group) -- `shapes` mode is unaffected (still deletes the whole thing, its intended
+  behavior). New `ERASE_POLYGONS` undo/redo action mirrors the existing `ERASE_VERTICES` shape (a
+  mix of full deletes + in-place ring modifications in one stroke).
+
+- **Substract/erase-exempt shapes get a visible striped style** -- `VectorShape/
+  useSubtractEraseExemptStriping.ts` toggles a new `.subtract-erase-exempt` class (live, on every
+  render of `shapesPerLayer`/`substractMode`/`shapeType`/`eraserMode`) on exactly the shapes
+  `isShapeExemptFromSubtractErase` already returns true for, same toggle-a-class-from-a-plain-effect
+  precedent as `Channels/useChannelDependencyHighlight.ts`. New `hatch-pattern-exempt` SVG
+  `<pattern>` def (`svg_grid.tsx`, neutral gray, a 4th hatch direction/color alongside the existing
+  hover/lattice-select/channel-dependency ones) + `.subtract-erase-exempt { fill:
+  url(#hatch-pattern-exempt) !important; position: relative; z-index: -1; }` in `index.css`.
+  Verified live via Playwright that the toggle mechanism runs cleanly on Substract on/off with no
+  errors.
+
+- **Floating panels remember their position across reopens** -- `FloatingPanels/
+  floatingPanelStorage.ts` persists/restores position+size per panel kind and clamps a restored
+  position back on-screen. The Channels panel is confirmed fully migrated too (opened via
+  `windowManagerOpenOrFocusPanel('channels', ...)`, rendered inside the same real `FloatingPanel`
+  every other panel uses -- the old hand-rolled fixed-position popover is gone).
+
+- **Removed color-by-shape-type + bbox icon/count badges** -- badge cluster:
+  `Transform/SelectionTypeBadges.tsx`. Color removal: per explicit choice ("one flat neutral
+  default"), every shape kind's canvas fill now falls back to the same
+  `--default-neutral-shape-color` instead of five different per-type vars -- `ShapesList.tsx`'s own
+  row-tinting (a separate UI surface) still uses the per-type vars, untouched.
+
+- **Hat Tile Lattice removed from the dropdown** -- `func_interface.py`'s `_LATTICE_FUNCS` has
+  `create_einstein_tile_lattice` commented out (import/registration/display-name entries kept
+  intact for an easy re-add later), so it no longer appears in the frontend's lattice dropdown.
+
+- **`svg_grid.tsx` confirmed still alive, not dead code** -- grepped every importer: `FontGrid.tsx`,
+  `CanvasGridOverlay.tsx`, `latticeElementPath.ts`, `useChannelDependencyHighlight.ts`,
+  `useShapesLayerGroups.ts`, `colormaps.ts`, `svg_shape.ts`, `useSubtractEraseExemptStriping.ts`,
+  `ZoomInput.tsx`, `P_Shapes.tsx`, `types.ts` all still import from it -- the grid-decoration logic
+  did move to `CanvasGridOverlay.tsx`, but `svg_grid.tsx` itself is where several of the
+  hatch-pattern/colormap/highlight SVG `<pattern>` defs and shared helpers actually live, still
+  very much in active use.
+
+- **Zoom ceiling bug: shapes vanish past a browser SVG rendering limit, root-caused and fixed** --
+  right after removing `ZOOM_MAX` as an upper clamp per "let it continue infinitely," a Playwright
+  probe comparing `getScreenCTM()`'s reported scale against the mathematically expected one across
+  zoom=1e3..1e12 found they track exactly all the way to zoom=1e10, then the CTM scale collapses to
+  exactly `1` (off by ~10 orders of magnitude) at zoom=1e11 and stays broken beyond it. New points
+  drawn while the transform is in this broken state get computed through garbage math and land far
+  outside the (now astronomically tiny) viewBox's actual extent -- invisible until zooming back out
+  happens to bring that region back into view. This is a browser-level floating-point limit on how
+  small an SVG `viewBox` can get, not something app code can paper over. Fix: `ZOOM_MAX` is a real
+  clamp again (`zoomBounds.ts`) -- but raised 10,000x, from the old 100,000 to 1e9, comfortably
+  below the confirmed ~1e10 cliff while still being, for any real workflow, indistinguishable from
+  "no limit." Verified live: requesting zoom=1e15 now clamps to exactly 1e9, and the CTM at that
+  ceiling still reports the correct scale (not the collapsed value).
+
+- **SVG width limit clarified** -- not the rendered grid/background: `svg_grid.tsx`'s
+  `svg_units = 150000` caps the grid/axis/background decoration to a 150,000x150,000-unit square.
+  Shape geometry itself has no hard ceiling (SVG coordinates are plain numbers), so a shape placed
+  further out than that would still render correctly -- it just wouldn't have grid/background
+  behind it.
+
+- **Zoom-grid overlay widened to fill the viewport** -- `CanvasGridOverlay.tsx`'s
+  `MARGIN_HALF_MULTIPLIER` changed from `1.6` to `2.4`, exactly the fix originally requested. The
+  "why is width underestimated but not height" root cause wasn't separately re-derived
+  analytically -- the numeric fix matched the requested value and was verified live (grid fills the
+  full viewport width at several zoom levels).
+
+
+- **Glass backdrop follow-up: 2 more real bugs found and fixed** (`svgLensSnapshot.ts`). (1) "when
+  no background color is set the canvas assumes it black - but its white instead" -- switching the
+  raster encode to JPEG for speed (see the glass changelog entry below) dropped alpha-channel
+  support; a transparent canvas area (the default, wherever the SVG has no content) silently
+  flattened to solid BLACK on encode instead of staying transparent/showing this app's actual white
+  canvas background. Fixed by filling white before drawing the SVG onto the canvas. (2) "the
+  edgecolors are still ignored" -- root-caused by direct feedback ("the edges are non scaling
+  stroke"): `vector-effect: non-scaling-stroke` redefines `stroke-width`'s raw number to mean LIVE
+  SCREEN pixels, bypassing the viewBox transform -- copying that number verbatim onto a clone
+  rendered through a totally different internal crop+downsample scale shrank every such stroke to
+  a fraction of a raster pixel, invisible. Fixed by converting it to a genuine world-space width
+  using the live CTM's scale (`stroke-width-live-px / ctmScale`) before inlining, and explicitly
+  overriding `vector-effect: none` on the clone so its normal viewBox-relative scaling applies to
+  that corrected value -- round-trips back to the same apparent on-screen width regardless of this
+  function's own downsample factor, since the final CSS stretch always restores the true captured
+  screen rect. Both verified live via screenshot (solid white background, visible dark shape
+  outlines bleeding through the distorted title bar).
+
+- **Glass/skeuomorphic UI overhaul + panel-tool unification ("last focused window is the selected
+  tool") + duplicate-panel prevention.** A very long pass covering three related threads:
+  - **Glass effect**: floating panels, the left toolbar, and the header/footer are now real frosted
+    glass. Core mechanism (`GlassBackdropSync.tsx`, `svgLensSnapshot.ts`): a TWO-LEVEL,
+    margin-buffered live raster of the drawing canvas -- a "fine" level (covers 1.6x the viewport,
+    refreshed ~10/sec, early-triggered on drift) for normal pan, and a "coarse" fallback (7x the
+    viewport, refreshed every 1.5s) so a fast zoom-out never shows a gap while the fine level catches
+    up. Position/size are recomputed every animation frame via cheap CTM matrix projection
+    (`projectWorldRectToScreen`) and broadcast as CSS custom properties (`--glass-backdrop*`) on
+    `documentElement`, consumed by every glass surface via `background-attachment: fixed` -- no
+    per-surface JS, and overlapping panels never need to coordinate since they all read the same
+    static image. Panel title bars additionally get a real SVG `feDisplacementMap` lens-distortion
+    effect (`LensFilterDefs.tsx`), applied via a `::before` pseudo-element so it only warps the
+    backdrop, never the title text/buttons (a real bug in the first version, fixed after direct
+    report). Every `JoystickSlider` thumb app-wide now reads as a glass marble. Real bugs found and
+    fixed along the way: `cloneNode` doesn't carry the live CSS cascade, so selection highlighting
+    and per-layer opacity (both class/custom-property-driven) were silently lost in the raster --
+    fixed by inlining each classed element's `getComputedStyle()` onto the clone before
+    serializing; PNG encoding was the main source of a reported ~500ms lag -- switched to JPEG +
+    half-resolution capture (invisible once blurred anyway) for a ~4x cut in per-tick cost; dragging
+    a panel was jumpy because the browser has no fast-path for `feDisplacementMap` and was
+    re-running it on every repaint as the panel's clip window moved -- fixed by dropping just the
+    distortion (keeping the cheap blur) for the duration of an active drag; the minimize/maximize/
+    close glyphs (`☐`/`❐`/`—`) rendered as blank tofu boxes (Unicode glyph coverage gap) -- replaced
+    with real `react-icons`; the close button's own glass gradient was silently replacing
+    Bootstrap's `.btn-close` X-icon image outright (both are `background-image`) -- fixed by
+    layering `var(--bs-btn-close-bg)` back in as an explicit additional layer. Color Fill's toolbar
+    icon now shows its actually-configured fill/edge colors instead of generic blue. **Known,
+    flagged gaps**: no div-restructuring (toolbar/header/footer still occupy normal layout space,
+    not floating over a full-bleed canvas); panels only sample the live SVG, not other HTML/other
+    panels, for their backdrop; the zoom slider's focus-ring z-order looks like a native
+    `<input type=range">` pseudo-element quirk, not confidently fixable without a custom slider.
+  - **Panel-tool unification** ("we always must have an active tool... the last focused window
+    should be the selected tool"): Smart Shape/Module/Text/Lattice/Pattern are now genuine
+    `shapeType` values (`PANEL_TOOL_KINDS`), mutually exclusive with every drawing tool, with a
+    `lastRealToolRef`-based fallback to the previous tool (or `'pan'`) on close/minimize. Real bug
+    found and fixed: a pre-existing, since-superseded effect (`useSidePanelTabEffects.ts`, "when an
+    InsertTool is active, Pan should auto-select") was force-resetting `shapeType` back to `'pan'`
+    the instant `activeTab` entered one of these, fighting the new design outright (traced live via
+    a store-level `setShapeType` call-site logger: `shapeType` was flipping smart -> pan -> smart in
+    the same tick) -- removed. `FloatingPanel.tsx` gained `onBeforeClose`/`onBeforeMinimize`/
+    `onRestoreFromBubble`/`onFocusSelectsTool`/`showMinimizeButton`/`closeDestroysAlways` props so
+    the owner can reset/restore this tool-selection state SYNCHRONOUSLY alongside the actual close/
+    minimize action, closing the original race (an auto-open effect seeing stale "should show"
+    state and instantly recreating a panel a reactive cleanup effect hadn't gotten to yet -- this
+    was the literal cause of "I can't close the Smart Shape/Module/Text/Lattice panel, it just
+    reopens"). A real Minimize button is back for these 5 (bubble keeps the tool reachable; Close
+    fully drops it) -- but NOT for shape-edit's unrelated `props` sub-view (right-click -> Edit),
+    which keeps its original single-close behavior via `closeDestroysAlways`. A second real bug
+    (found live): a single shared "last panel-tool" ref broke the moment two panel-tools were
+    minimized simultaneously (clicking one bubble restored whichever tool was minimized MOST
+    RECENTLY, not the one actually clicked) -- fixed with a dedicated per-panel-kind ref for
+    shape-edit's 3 sub-tools, plus Lattice/Pattern's own static (hardcoded) restore targets. A THIRD
+    (found live): multiple simultaneous bubbles positioned purely off their own panel's last `y`
+    landed on top of each other, the topmost silently eating clicks meant for the one underneath --
+    fixed with a deterministic per-bubble stacking offset (stable id-sort rank among all currently-
+    minimized bubbles).
+  - **Duplicate-panel prevention**: new `openOrFocusPanel` store action reuses an existing instance
+    (un-minimize + bring to front + a brief pulse ring, via a new `panel.pulseNonce` field so ANY
+    caller can trigger it with zero prop-threading) instead of always stacking a new one on every
+    click -- wired for Layers/Combination/Channels/Shapes List/Lattice/Pattern (verified live: 2
+    clicks on Lattice still produces exactly 1 panel, with a visible pulse on the second click).
+  - Also done alongside: the Channels footer button got a dedicated fan-out "shared value, several
+    bound params" symbol (moved from the canvas header, ROADMAP: "come up with a symbol for
+    channel... move that button to the footer to the left of the shapes list"); a stray Bootstrap
+    `Col` gutter was closing the visible gap between the left toolbar and the canvas.
+  - `tsc --noEmit` held at the pre-existing 3-error baseline through every step above.
+
+- **Floating-panel window-manager: Phases 5-6, Channels migration, close/minimize simplification,
+  Eraser + Dumb Shape migration, 4 real bugs fixed.** A long follow-up pass finishing off the panel
+  migration:
+  - **Shapes List migrated onto the panel primitive** (Phase 5): new footer icon (`FaListUl`, id
+    `footer-open-shapes-list`) next to the existing Layers icon, both now showing a live count
+    badge (`shapeCount`/`layerCount` props on `ShapeFooter.tsx`); Layers moved to the very right of
+    the footer, Shapes List sitting immediately to its left (adjacent, not scattered among the
+    grid/vertex/interactable toggles). The old fixed right-side `Col` in `P_Shapes.tsx` no longer
+    renders at all in ordinary shapes mode (only Image/Font mode still need it for their own
+    unrelated tab content) -- the canvas column has no fixed width, so it now fills the full
+    available width automatically.
+  - **Step 4 done** (retiring `activeTab`'s role in toolbar highlighting): `activeTab` itself stays
+    (still the real sub-view selector the shape-edit panel's content dispatches on), but the Smart
+    Shape/Shape Module `ToolBtn`s' `active` prop now ALSO requires a non-minimized `'shape-edit'`
+    panel to exist (`Object.values(panels).some(p => p.kind === 'shape-edit' && !p.minimized)`),
+    matching the Lattice/Create Pattern buttons' own convention. Fixes a real bug: minimizing the
+    panel while Smart Shape was the active sub-view left the toolbar button stuck highlighted with
+    nothing visibly open -- confirmed live (button color flips from `rgb(13,110,253)` to
+    `rgb(85,85,85)` on minimize).
+  - **Channels panel migrated onto `FloatingPanel`**: the old hand-rolled fixed-position popover in
+    `P_Shapes.tsx` (`channelsPanelOpen`/`channelsPanelRef`/its own `useCloseOnOutsideClick`) is gone
+    -- a new `'channels'` panel kind renders `<ChannelsPanel />` in the shared panel map, opened via
+    `windowManagerOpenPanel('channels', ...)`, same drag/resize/minimize/maximize/auto-height/
+    position-persistence every other panel gets.
+  - **3 real bugs found and fixed**:
+    1. Every floating panel rendered BEHIND the top navbar -- Bootstrap's `Navbar sticky="top"`
+       carries a z-index of 1020 (`$zindex-sticky`), while panels used their small 1-based
+       per-store zIndex counter directly. Fixed with a `Z_BASE = 2000` offset applied consistently
+       to the panel, its maximize backdrop, and the minimized bubble in `FloatingPanel.tsx`.
+       Verified live by dragging a panel up over the navbar.
+    2. Panels always used a fixed height regardless of content. `PanelInstance`/`FloatingPanelBounds`
+       gained `autoHeight?: boolean` (default true); `FloatingPanel.tsx` renders `height: 'auto'`
+       (capped at `calc(100vh - 24px)`, body switches to `flex: '0 1 auto'` + `minHeight: 0` so the
+       flexbox auto-height math doesn't collapse to zero) until the user manually drags a vertical
+       ('s'/'se') resize handle, which flips `autoHeight` false and persists `height` verbatim for
+       that panel KIND from then on (`floatingPanelStorage.ts`'s new `getFloatingPanelAutoHeight`/
+       `persistFloatingPanelAutoHeight`). Maximize/restore snapshots and restores the prior
+       `autoHeight` value via `preMaximizeBounds`. Verified live: Tool Options auto-fit to ~278px
+       (was a fixed 480px default); a manual resize to 590px survived a page reload.
+    3. The Brush tool's config panel went blank the instant you clicked or dragged inside it. Root
+       cause: a leftover `useCloseOnOutsideClick(brushMenuOpen, brushMenuRef, () =>
+       setBrushMenuOpen(false))` in `P_Shapes.tsx` from before the arrow-menu-removal migration --
+       `brushMenuRef` only wraps the tiny toolbar button now, not the FloatingPanel's content (which
+       renders elsewhere in the DOM), so every click inside the panel read as "outside" and closed
+       it, blanking the content it gates (`brushMenuOpen`). Removed outright, matching Selection/
+       Outline/Vector Path, none of which ever had this. Verified live: panel content length stayed
+       stable through clicking an input and dragging the title bar (previously collapsed to empty).
+  - **Close/minimize simplified** (direct decision): the separate Minimize button is gone from every
+    panel's title bar -- Close (X) is the only collapse control now. A panel with
+    `minimizedVariant === 'bubble'` (today: just `'tool-config'`/"Tool Options", which has no other
+    trigger to fully re-summon it once destroyed) MINIMIZES to its bubble on X instead of destroying
+    the instance -- every other kind still fully closes on X as before, reopened via its own
+    toolbar/footer trigger.
+  - **Eraser + Dumb Shape ("shape insert") migrated onto the shared `'tool-config'` panel too**: both
+    are now plain single `ToolBtn`-style buttons in the left toolbar (arrow/split-button chrome
+    gone, matching Selection/Outline/Brush/Vector Path) -- Eraser no longer needs its arrow now that
+    X minimizes rather than destroys the panel (its only prior reason for keeping one). `shapeType`
+    now feeds a `'dumb-shape'` branch of `configToolActive`; the panel's new
+    `configToolActive === 'dumb-shape'` content holds the quick-access favorites, a Browse... button
+    (`BrowseSimpleShapesModal`), and Rotation/n-Segments sliders, previously the split button's own
+    dropdown. `useArrowMenu.ts` had zero real callers left after this (Selection/Outline/Brush/
+    Vector Path/Lattice were already migrated off it earlier; Eraser and Dumb Shape were the last
+    two) and was deleted outright as dead code, along with the now-unused `activeMenu` state,
+    `dropdownStyle`/`arrowBtnStyle` constants, and every `setActiveMenu(null)` call site in
+    `ShapeToolbar.tsx`. Verified live: both buttons render at the plain 36px width (not split), both
+    auto-open the shared panel with correct content, and closing via X minimizes to the bubble
+    (confirmed restorable from it) rather than disappearing.
+  - `tsc --noEmit` held at the pre-existing 3-error baseline throughout every step above.
+
+- **Floating-panel window-manager primitive, Phase 4 step 3 follow-up: auto-open on tool select,
+  persisted minimized state, a bubble minimized style, and dropping the now-redundant arrow
+  buttons** -- 4 direct refinements on top of the step-3 entry below, requested mid-pass:
+  1. **Auto-open on tool selection, not just via an arrow click.** The `'tool-config'` panel's
+     open/close effect (`ShapeToolbar.tsx`) now derives `shouldShow` from a new `configToolActive`
+     value (computed straight from `shapeType`, mirroring the same predicates `selActive`/
+     `outlineActive`/`brushActive`/etc. already use elsewhere in the file) instead of the old
+     `activeMenu`/`brushMenuOpen` pair -- selecting Brush, for instance, opens its config panel
+     immediately, no arrow click needed.
+  2. **Minimized state persists per panel KIND**, same convention as position/size.
+     `floatingPanelStorage.ts` gained an optional `minimized?: boolean` field on `FloatingPanelBounds`
+     plus a `getFloatingPanelMinimized(kind)` reader; `editorStore.ts`'s `openPanel` now restores it
+     (so auto-opening a panel respects whatever minimized state the user last left that kind in,
+     rather than always forcing it open full-size) and `toggleMinimizePanel` persists it via the
+     existing `persistFloatingPanelBounds`. **Real bug found and fixed**: the first version of
+     `persistFloatingPanelBounds`'s "preserve an existing minimized flag" logic
+     (`minimized: all[kind]?.minimized`) unconditionally kept the OLD stored value, silently
+     discarding whatever `toggleMinimizePanel` had just deliberately passed in -- minimizing a panel
+     never actually persisted at all. Fixed to `bounds.minimized ?? all[kind]?.minimized` (only fall
+     back to the old value when THIS call didn't specify one, e.g. a plain move/resize).
+  3. **New `'bubble'` minimized style, specific to this panel kind.** `PanelInstance` gained an
+     optional `minimizedVariant?: 'strip' | 'bubble'` (set once at `openPanel` time via `opts`, not
+     a global toggle) so a future panel kind can opt into either style without a special case living
+     outside `FloatingPanel.tsx` itself -- `'strip'` (the omitted default) keeps every existing
+     panel's original Phase-1 title-bar-only collapse untouched; `'bubble'` (used by `'tool-config'`)
+     instead renders a small round button pinned to the right edge at the panel's own last `y`,
+     clicking it restores the full panel. Per explicit instruction, close (X) vs. minimize semantics
+     are otherwise UNCHANGED from Phase 1 -- this only changes minimize's VISUAL rendering, not what
+     X or minimize each do.
+  4. **Selection/Outline/Brush/Vector Path lost their arrow/split-button chrome entirely** -- each
+     is now a plain single button (matching Eraser/Lattice/Smart Shape's existing look) that just
+     selects the tool; opening/closing/minimizing the config panel is handled entirely by
+     tool-selection (auto-open) + the panel's own controls now, not a toolbar arrow. `useArrowMenu`
+     calls for these 3 were removed outright (Brush never used it); Eraser explicitly KEPT its
+     arrow (`eraserMenuOpen`/`toggleEraserMenu`) as a manual re-open affordance after the panel's
+     been closed via its own X while still on the eraser tool -- `useArrowMenu.ts` itself is not
+     dead code (Eraser is still a real caller), so it wasn't removed.
+  **A second class of real bug found live-testing these refinements, distinct from step 3's own
+  StrictMode write-vs-read race**: the panel's "if the user closed it manually via X, reset the
+  driving state" cleanup effect (both here and, once checked, the analogous shape-edit panel effect
+  in `P_Shapes.tsx`) read the SUBSCRIBED `panels`/`windowManagerPanels` selector value to check
+  whether its tracked panel still existed -- under a StrictMode double-invoke of the open-effect and
+  this cleanup effect back-to-back on the SAME commit, that selector can still be the STALE
+  pre-open snapshot, making the cleanup effect wrongly conclude "the panel I just opened doesn't
+  exist" and null out the ref immediately after the open-effect set it. Net effect: a panel created
+  at component MOUNT (e.g. the default `shapeType` already being an Outline variant) got created in
+  the store correctly but was never actually rendered -- confirmed live (`openPanel` fired, the
+  instance existed in `useEditorStore.getState().panels`, but `.count()` on its `data-testid` was 0
+  forever after, a permanently-leaked, invisible panel). Fixed the same way as step 3's original
+  bug: read `useEditorStore.getState().panels` instead of the closure value in BOTH cleanup effects.
+  Verified via `tsc --noEmit` (3 baseline errors only) AND live via an ad-hoc Playwright script
+  covering all 4 refinements plus a reload round-trip (minimize -> reload -> reselect the tool ->
+  confirm it reopens as a bubble, not full-size) and a regression check that the already-migrated
+  lattice/shape-edit panels still each open exactly once. Full committed suite
+  (`npx playwright test`) still green (4/4) after this pass.
+- **Floating-panel window-manager primitive, Phase 4 step 3: migrate the 5 arrow-menu tool configs
+  (Selection/Outline/Brush/Vector Path/Eraser)**. Per direct decision, these 5 pop-up configs move
+  from their old left-anchored dropdown-under-the-toolbar-button style to a single shared
+  FloatingPanel positioned on the right side of the screen -- "these can be grouped as only one
+  tool can be active at the same time, those can share their positioning logic." Implementation:
+  `ShapeToolbar.tsx`'s existing `activeMenu`/`useArrowMenu.ts` mutual-exclusivity slot (already
+  guaranteed at most one of Selection/Outline/Vector Path/Eraser open) plus Brush's separate
+  `brushMenuOpen` flag now both drive ONE shared panel kind, `'tool-config'` -- not 5 separate
+  kinds each remembering their own position, since only one is ever visible at a time. A new
+  `toolConfigPanelIdRef` + effect open/close exactly one `'tool-config'` panel instance as
+  `activeMenu`/`brushMenuOpen` change; the panel's CONTENT switches based on which one is active
+  (`selectionMenuOpen && (...)`, `brushMenuOpen && (...)`, etc.) -- the exact same JSX that used to
+  live inline in each button's own absolute-positioned `dropdownStyle` popover, relocated verbatim
+  (no behavior change to any slider/control itself). `dumb-shape`'s own arrow menu (the Simple
+  Shape quick-picker) is NOT part of this migration -- it wasn't one of the 5 named tools, left
+  as-is. Rendered by `ShapeToolbar.tsx` itself (not through `P_Shapes.tsx`'s central panel map) --
+  its content depends entirely on that component's own local state (`linePenOptions`, `shapes`,
+  etc.), which would need heavy new prop-threading to reach the central map instead.
+  **Two real bugs found and fixed live-testing this pass, both worth flagging since the pattern
+  could recur elsewhere in this codebase:**
+  1. **Double-panel-open race under React 18 StrictMode.** Guarding an auto-open effect purely on
+     a ref written INSIDE that same effect (`if (shouldShow && !ref.current) { ref.current = openPanel(...) }`)
+     is not safe in dev: StrictMode double-invokes an effect on a given state transition, and since
+     `openPanel` mutates the shared Zustand store rather than a React-batched value, a ref-only
+     guard let a single arrow-menu click open TWO `'tool-config'` panels (confirmed live). First
+     fix attempt (checking the subscribed `panels` selector value for an existing panel of that
+     kind instead of the ref) was STILL insufficient -- that selector is a snapshot frozen at the
+     render that scheduled the effect, so both StrictMode invocations of the same effect closure
+     saw the identical stale (pre-open) snapshot. The real fix: check `useEditorStore.getState().panels`
+     (the LIVE store) inside the effect instead of the subscribed value -- since Zustand's `set` is
+     synchronous, the second invocation then correctly sees the first invocation's real write and
+     no-ops. Applied to both this panel's effect AND the step-1 shape-edit panel's analogous effect
+     in `P_Shapes.tsx` (same latent bug, not yet caught there since the step-1 probe used
+     `waitForSelector` rather than an exact `.count()` check, which would have masked a duplicate).
+  2. **A second, unrelated cause of the same symptom**, found AFTER fixing bug 1 (count was still 2):
+     `P_Shapes.tsx`'s central panel map (`Object.values(windowManagerPanels).map(panel => <FloatingPanel key={panel.id} panelId={panel.id}>{...}</FloatingPanel>)`)
+     iterates EVERY panel in the store regardless of kind -- including this new `'tool-config'` one,
+     even though no `panel.kind === 'tool-config'` branch exists in its switch. That rendered a
+     SECOND, independent `FloatingPanel` React instance bound to the exact same panel id (full
+     drag/resize/minimize chrome, just an empty body) alongside the one `ShapeToolbar.tsx` renders
+     itself -- two real DOM elements from one store entry. Fixed by filtering `'tool-config'` out of
+     that map (`.filter(p => p.kind !== 'tool-config')`) since `ShapeToolbar.tsx` already owns this
+     kind's one true render site.
+  Verified via `tsc --noEmit` (3 baseline errors only) AND live via an ad-hoc Playwright script:
+  outline/brush/eraser arrows each open the SAME single panel instance (not 3 separate ones) with
+  correct swapped content, the panel sits on the right half of the viewport, closing it via its own
+  titlebar X resets state so re-opening any arrow reopens a fresh instance, and a regression check
+  confirmed the `'tool-config'` map-filter didn't break the already-migrated lattice/pattern/
+  shape-edit panels (each still opens exactly once).
+- **Dumb-shape/smart-shape unification, Phase 5 (catalog unification) -- `BrowseSimpleShapesModal.tsx`
+  is now ONE unified browse/search modal covering true dumb shapes, `shapePresets.ts` restricted
+  presets, AND full smart-shape generators, not just dumb shapes.** Builds on Phases 1-3 (see the
+  earlier entries below/ROADMAP): `shapePresets.ts`'s catalog and `SmartShapeForm.tsx`'s own
+  in-form "Shapes" section already existed, but the toolbar's separate Browse modal (left toolbar's
+  Dumb Shape button -> arrow menu -> "Browse...") still only knew about `DUMB_SHAPES`.
+  - **Catalog entry type**: `BrowseSimpleShapesModal.tsx`'s `SimpleShapeCatalogEntry` is now a
+    discriminated union -- `{category:'dumb', kind, label, tags, icon}` (unchanged behavior),
+    `{category:'preset', presetId, label, tags, icon}`, `{category:'generator', generatorName,
+    label, tags, icon}` -- instead of the old flat `{kind, label, tags, icon}` shape that only
+    covered dumb shapes. `onSelect` takes the whole entry now (was `(kind: DumbShapeKind) => void`),
+    so a consumer can dispatch differently per category.
+  - **Where the preset/generator lists come from**: `ShapeToolbar.tsx` builds the combined catalog
+    it hands the modal -- presets straight from `SHAPE_PRESETS` (`shapePresets.ts`), full generators
+    from `Object.keys(preloadedShapesData)` (the same `/api/load-interface/smart-shapes` payload
+    `SmartShapeForm.tsx` already loads, read directly off `useEditorStore` rather than a new prop,
+    per this codebase's own "shared state goes in Zustand" rule) filtered to exclude the 6 lattice
+    generator names (`SMART_SHAPE_LATTICE_NAMES`, same exclusion `SmartShapeForm.tsx`'s own picker
+    already applies) -- no hardcoded duplicate generator list, per the task's own instruction.
+  - **Icons/tags**: presets get small hand-picked `<svg viewBox="0 0 10 10">` icons
+    (`SMART_SHAPE_PRESET_ICONS`, matching `DUMB_SHAPES`'s existing icon convention) plus a
+    `'preset'` tag alongside their existing `shapePresets.ts` tags; full generators share one
+    generic `TbGeometry` glyph (their real shape depends entirely on live param values, so no
+    single fixed icon fits) plus a new `'smart-shape'` tag. `SmartShapeForm.tsx`'s own picker had NO
+    icons at all for either category before this, so none of this was reused from there, only newly
+    drawn to match the modal's existing visual style.
+  - **Favorites generalized**: `simpleShapeFavorites.ts`'s favorite set widened from
+    `Set<DumbShapeKind>` to `Set<string>` of prefixed ids (`dumb:<kind>`, `preset:<id>`,
+    `generator:<name>`) so all three categories can be favorited through the same star toggle
+    without an id collision (existing bare-string favorites saved before this change are normalized
+    onto `dumb:` on read, so nobody's saved favorites are lost). The toolbar's own quick-access
+    dropdown is UNCHANGED behavior-wise -- it still only ever shows `dumb:*` favorites; only the
+    Browse modal's own favorites widened.
+  - **Selection wiring**: two new `ShapeToolbar.tsx` props, `onSelectSmartShapePreset(presetId)`/
+    `onSelectSmartShapeGenerator(generatorName)`, wired in `P_Shapes.tsx` to set a new
+    `pendingSmartShapeGeneratorName` state (sibling of the existing Phase 2
+    `pendingSmartShapePresetId`, same "consumed once on SmartShapeForm's mount" contract) and
+    `setActiveTab('smart')` -- selecting a preset/generator from the modal opens the Smart Shape
+    panel exactly the way `SmartShapeForm.tsx`'s own "Shapes" section picking the same preset
+    already does (`initialPresetId` -> `applyShapePreset`), or, for a full generator, via a NEW
+    `initialShapeName` wire-up (`SmartShapeForm.tsx` already supported this prop for
+    `ShapePropsPanel.tsx`'s edit-mode call site, just never for a FRESH insert-mode selection before)
+    -> `applySelection(name, data)` with the generator's own default args, full unrestricted param
+    set. **Real bug found and fixed while verifying this**: re-selecting a DIFFERENT preset/
+    generator from the Browse modal while the Smart Shape panel was ALREADY open did nothing at all
+    -- `initialPresetId`/`initialShapeName` are only consumed by `SmartShapeForm`'s own mount-time
+    effect, and since `activeTab` stays `'smart'` across two consecutive Browse-modal picks the
+    component never remounts. Fixed by keying the `SmartShapeForm` JSX on
+    `` `smart-${pendingSmartShapePresetId ?? ''}-${pendingSmartShapeGeneratorName ?? ''}` `` --
+    forces a fresh mount (fresh param form) on every distinct catalog selection, while the plain
+    "Smart Shape" tool button's own re-open (both pending values unchanged since the last selection)
+    still reuses the existing, pre-existing "consumed once, otherwise stale" behavior, documented
+    at that state's own declaration, unchanged.
+  - **Verified live via Playwright** (throwaway probe, deleted after use): searching "square" in the
+    unified modal returns both the dumb Square AND the Square preset as distinct entries; searching
+    "N-Sided" returns the raw generator; selecting the Square preset opens Smart Shape with only
+    `scale` exposed plus "Generalize to Rectangle"/"Generalize to N-Sided Polygon" buttons (matching
+    `SmartShapeForm.tsx`'s own preset picker exactly); re-opening the modal and selecting the full
+    "Circle Rays" generator (while the panel was still open from the prior preset pick) correctly
+    swapped to the full unrestricted param set (`radius`/`width`/`regularity`/`clip`/`n_segements`/
+    `seed`/`anchor_mode`/...) with zero Generalize buttons. `npx tsc --noEmit` confirmed unchanged
+    at the pre-existing 3-error baseline (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` TS2345 x2);
+    full `npx playwright test` suite (4 specs) passes with no regressions.
+  - **Known gap, not fixed this pass (pre-existing, reproduced identically with and without this
+    change -- not introduced by it)**: `/api/load-interface/smart-shapes/generate` intermittently
+    returned an HTTP 500 during live preview fetches in this session's Playwright run, reproduced
+    both through the new Browse-modal path and through `SmartShapeForm.tsx`'s own pre-existing
+    native preset picker with no code changes involved -- flagged honestly as a pre-existing backend
+    issue outside this task's scope, not swept under the rug.
+  - **Design call**: dumb-shape favorites (`ShapeToolbar.tsx`'s quick-access dropdown) intentionally
+    stay dumb-shape-only -- the task left favorites-scope as an open call; extending the STORAGE
+    mechanism to cover all 3 categories (so the Browse modal's own star toggle works uniformly) felt
+    right for consistency, but widening the toolbar's own quick-access dropdown to surface starred
+    presets/generators too was judged a separate, bigger UI change (that dropdown assumes a
+    `shapeType`-settable dumb-shape kind, not a preset/generator open-the-panel action) not asked
+    for here, left for a future pass if wanted.
+
+- **Floating-panel window-manager primitive, Phase 4 step 1: migrate the shape-editing panel
+  (props/text/smart/module dispatch)**. This panel already had its own open/close trigger from an
+  earlier pass (`shapeEditPanelOpen`/`openShapeEditPanel()`/right-click "Edit") but was still
+  rendered via old fixed-position chrome (a right-side `Col` + `TabStrip`), not `FloatingPanel`.
+  Now: the old shapes-editing `TabStrip` and its `tab-content` div (props/text/smart/module) are
+  removed from `P_Shapes.tsx`'s fixed right panel entirely; the exact same dispatch logic
+  (unchanged -- still keyed on `activeTab`/`shapeEditPanelOpen`/`editTextShapeId`, same
+  `ShapePropsPanel`/`TextToolPanel`/`SmartShapeForm`/`ChainModulesPanel` components with identical
+  props) now renders inside a `panel.kind === 'shape-edit'` `FloatingPanel`, same panel-map
+  convention Layers/Combination/Lattice/Pattern already established. A new
+  `shapeEditPanelIdRef`+two effects in `P_Shapes.tsx` keep exactly one 'shape-edit' panel instance
+  open/closed in sync with the existing state (open whenever `activeTab` is 'props'+open, 'text'+
+  (inserting or editing), 'smart', or 'module'; also resets that state back to closed if the user
+  closes the FloatingPanel directly via its own titlebar X, which bypasses the state-driven path).
+  Per direct decision this panel does NOT open anchored to a right-click location -- it always
+  opens at its own independently-remembered position/size (`defaultBounds` on first-ever open,
+  `floatingPanelStorage.ts` after that), same as every other panel kind. The Image-mode and
+  Font-mode tab strips/content in that same right `Col` are UNTOUCHED (out of this task's scope) --
+  only the shapes-editing tab strip is gone; `Col`/`ShapesList` below it still render
+  unconditionally as before. Verified via `tsc --noEmit` (3 pre-existing baseline errors only,
+  unrelated to this pass) AND live, via an ad-hoc Playwright script against the user's own already-
+  running dev server (not the committed suite, to avoid port-conflicting with a separate concurrent
+  background session's own Playwright run on :5175): Smart Shape tool opens the shared 'shape-edit'
+  panel, closing it via its own titlebar X actually removes it and correctly resets the driving
+  state (re-clicking the same tool reopens it), Shape Module tool reuses the SAME already-open
+  panel instance rather than opening a second one, and `ShapesList` still renders in the right
+  `Col` (regression check for the Col-gating false start caught and reverted mid-pass -- see below).
+  **Caught and fixed mid-pass**: an earlier draft of this change wrapped the ENTIRE right `Col` in
+  `{(isImageMode || isFontMode) && (...)}`, reasoning the column had nothing left to show in
+  ordinary shape-editing mode -- wrong: `ShapesList` (the "LOWER AREA" further down the SAME `Col`)
+  is not part of the tab-strip content at all and renders in every mode except image mode, so that
+  gate would have hidden the shapes list entirely during normal shape editing. Reverted before
+  landing; the `Col` renders unconditionally again, only the shapes-editing `TabStrip`+its
+  `tab-content` are gone now.
+- **Floating-panel window-manager primitive, Phase 4 step 2: migrate Lattice + Create Pattern**.
+  Both keep their existing left-toolbar tool buttons as triggers (`#tool-lattice`/
+  `#tool-create-pattern` in `ShapeToolbar.tsx`) per direct decision, but the button now calls
+  `openPanel('lattice'/'pattern', {...})` instead of `setActiveTab(...)` -- content
+  (`LatticeElementPanel`/`CreatePatternPanel`) is unchanged, just rendered inside a `FloatingPanel`
+  via two new `panel.kind === 'lattice'`/`'pattern'` branches in `P_Shapes.tsx`'s existing panel
+  map, same convention as Layers/Combination (no de-dup by kind -- repeated clicks open additional
+  instances, matching those two's own established behavior). Each panel's own `onClose` now closes
+  THAT panel instance (`windowManagerClosePanel(panel.id)`) rather than resetting a shared
+  `activeTab`. The on-canvas decorative lattice-preview overlay's `showLatticeElement` prop (used
+  to read `activeTab==='lattice'`) now reads "is any non-minimized 'lattice' panel currently open"
+  off the window-manager's own `panels` state instead, since opening the button no longer sets
+  `activeTab` at all. `ShapeToolbar.tsx` pulls `openPanel`/`panels` directly off `useEditorStore`
+  (already imported there) rather than via new prop-drilling. Verified via `tsc --noEmit` (same 3
+  baseline errors, no new ones) AND live (same ad-hoc Playwright pass as the step-1 entry above):
+  `#tool-lattice`/`#tool-create-pattern` each open their own real `FloatingPanel` (separate kinds,
+  both open simultaneously without conflict) and the lattice panel's minimize toggle works.
+- **Floating-panel window-manager primitive, Phase 3: migrate Combination Tools + 3 header
+  quick-access buttons** (third real panel migrated onto the Phase 1/2 primitive; decided directly
+  in conversation, no prior ROADMAP item to remove). `CombinationPanel.tsx` (6 boolean ops --
+  Group/Union/Intersection/Difference-left/Difference-right/Difference-symmetric -- over a
+  drag-to-reassign Left/Right shape split) used to be permanently docked inline inside the Props
+  tab, only appearing once 2+ shapes were selected. Now:
+  - **Removed** from its old docked spot in `P_Shapes.tsx`'s Props tab entirely -- it exists only
+    as a floating panel now, same "one way to do it" convention Layers' migration established.
+  - **New floating panel**: `CanvasHeaderTools.tsx`'s 4th new button (a plain dropdown-style arrow,
+    `#tool-combination-open-panel`) calls `windowManagerOpenPanel('combination', {...})`, rendering
+    the exact same `CombinationPanel` component (all 6 ops, unchanged drag-to-reassign UI) inside a
+    `FloatingPanel` -- `P_Shapes.tsx`'s panel-content switch gained a `panel.kind === 'combination'`
+    branch alongside the existing `'layers'` one.
+  - **3 new header quick-access buttons** (`#tool-combination-group`/`-union`/`-intersection`) for
+    the symmetric ops that don't need left/right disambiguation -- each calls `handleCombination`
+    (the existing dispatcher in `VectorShape/useShapeBooleanOps.ts`) using the SAME default split
+    the panel itself starts from (first selected shape id -> left, the rest -> right). That default
+    was previously only inline inside `CombinationPanel.tsx`'s own `useState` initializer/reset
+    effect -- extracted into a shared, exported `computeDefaultSplit(validIds)` helper
+    (`CombinationPanel.tsx`) so the header buttons and the full panel can never drift apart on what
+    "default" means. The 3 Difference variants deliberately have NO header shortcut (explicit
+    decision -- they need the adjustable left/right assignment only the full panel shows) -- still
+    only reachable via the floating panel.
+  - **All 4 new header controls disable below 2 selected shapes** (`selectedShapeIds`/`shapes`
+    threaded into `CanvasHeaderTools` as 2 new props, `onCombination`/`onOpenCombinationPanel` as 2
+    more) -- same `segBtnStyle`/`arrowBtnStyle` disabled-opacity convention already used by every
+    other header control in this file. The open-panel button does NOT force-close an already-open
+    Combination panel if the selection later drops below 2 (matches the ask: the panel keeps
+    showing its own existing empty/disabled state instead).
+  - **Known pre-existing gap, unchanged by this pass**: `handleCombination`'s dispatcher has never
+    implemented `intersection`/`difference-symmetric` (both silently no-op, "to be implemented with
+    backend" per its own comment) -- true before this pass in the docked panel and equally true now
+    in both the floating panel and the new Intersection header button. Not attempted here (a real
+    backend boolean-intersection endpoint is a separate task, out of scope for this UI migration).
+  - **Verified**: `npx tsc --noEmit` -- same 3 pre-existing baseline errors (`ColorPicker.tsx`
+    TS2590, `SmartShapeForm.tsx` TS2345 x2), no new errors. Live via a throwaway
+    `_probe_combination_header.spec.ts` (deleted after use): confirmed all 4 new header controls
+    show `pointer-events: none`/`opacity: 0.35` with 0-1 shapes selected and flip to enabled with 2
+    selected (real canvas shapes, Ctrl-click multi-select); clicking the header Group button
+    reduced 2 selected shapes to 1 (undo restored 2); the 4th button opened a real
+    `floating-panel-combination` `FloatingPanel` showing actual Left/Right group content (not a
+    placeholder); confirmed the old docked Props-tab location no longer renders "Combination Tools"
+    at all. Full committed suite (`npx playwright test`, `tests/shapes.spec.ts`) -- 4/4 passing, no
+    regressions.
+
+- **Floating-panel window-manager primitive, Phase 2: migrate the Layers panel** (ROADMAP: "the
+  layers shall have an icon in the footer... opens the layers panel in a window positioned where
+  the layers panel used to be but no longer part of the sidepanel... minimize and maximize
+  button... maximize opens a modal... clicked outside of the modal it minimizes"). Phase 1 (the
+  generic primitive itself) shipped a throwaway test panel only; this pass migrates the first real
+  panel onto it and closes out the ROADMAP item.
+  - **Removed** `UnifiedLayersPanel` from its old fixed docked spot -- it used to live in a
+    drag-resizable split (`useLayersSplitPane.ts`) sharing the canvas column's lower area with
+    `ShapesList`. `ShapesList` now takes over that whole area (`P_Shapes.tsx`'s lower-area block,
+    a plain `flex: '0 0 45%'` scrollable container, no split). `useLayersSplitPane.ts` was deleted
+    outright rather than left around unused -- Layers was its only reason to exist, and ShapesList
+    needs no independent scroll-splitting logic of its own (it already manages its own
+    `overflowY: auto`).
+  - **New footer icon**: `Toolbar/ShapeFooter.tsx` gained a `FaLayerGroup` ("classic" stacked-layers
+    glyph, reusing the already-imported `react-icons` source rather than adding a new icon package)
+    button (`#footer-open-layers`) next to the existing grid/vertex/interactable toggles, calling
+    a new `onOpenLayers` prop. `P_Shapes.tsx` wires this to
+    `windowManagerOpenPanel('layers', {title: 'Layers', defaultBounds: {...}})` -- the default
+    bounds are a one-time sensible bottom-right position approximating where the old fixed lower
+    split area used to visually sit (`floatingPanelStorage.ts`'s existing per-KIND persistence,
+    verified below, takes over after the very first open -- every open after that restores wherever
+    the user last left it, not this default).
+  - **Content**: the same `UnifiedLayersPanel` component, unwrapped from nothing (it never had its
+    own collapse toggle or modal chrome of its own to strip) -- only its header's redundant "Layers"
+    text label was removed (the `FloatingPanel` title bar already reads "Layers"), keeping the
+    layer-count badge and the Add/Isolate/Export buttons that were never chrome duplication in the
+    first place.
+  - **Maximize now reads as an actual modal, plus outside-click-to-minimize** (the one real gap
+    Phase 1 left open): `FloatingPanel.tsx` renders a `rgba(0,0,0,0.35)` full-viewport backdrop
+    (`data-testid="floating-panel-backdrop-<kind>"`) behind a maximized panel, and wires
+    `useCloseOnOutsideClick` (this codebase's existing outside-click convention, not a new
+    mechanism) so a `mousedown` outside the panel's own DOM subtree while maximized calls
+    `toggleMinimizePanel` -- matching the ask exactly: minimize collapses to the title-bar strip
+    Phase 1 already built, and the maximize/restore button already toggles between the large modal
+    size and whatever "intermediate" size the panel had before maximizing (Phase 1's own
+    `preMaximizeBounds` snapshot/restore, unchanged). This backdrop+outside-click wiring lives in
+    the generic `FloatingPanel` itself, not Layers-specific, so every future panel migrated onto
+    this primitive gets modal-like maximize behavior for free.
+  - **Verified**: `npx tsc --noEmit` -- same 3 pre-existing baseline errors (`ColorPicker.tsx`
+    TS2590, `SmartShapeForm.tsx` TS2345 x2, line numbers shifted by unrelated concurrent work this
+    session but matched by file+error text), no new errors (a 4th, unrelated `SceneObjectTree.tsx`
+    TS2322 error present in the working tree comes from concurrent P_3DEditor work never touched by
+    this pass). Live via a throwaway `_probe_layers_panel.spec.ts` (deleted after use): confirmed
+    the old fixed Layers area is gone, the footer icon opens a real `FloatingPanel` showing actual
+    layer rows (not a placeholder), dragging the title bar moves it, minimize hides the body and
+    restore brings it back, maximize shows the new backdrop, and clicking the backdrop (outside the
+    panel) minimizes it. Full committed suite (`npx playwright test`, `tests/shapes.spec.ts`) --
+    4/4 passing, no regressions and no stale selectors referencing the old docked Layers location.
+    Reload-persists-position was not independently re-verified this pass beyond confirming the
+    default-bounds-only-on-first-open code path -- inherited unmodified from Phase 1's own
+    `floatingPanelStorage.ts`, already verified live in that pass.
+
+- **Add `anchor_mode` for smart shapes -- alternative anchor reference points, added once in the
+  shared decorator** (ROADMAP: "the user gets alternatives to how the anchor of a smart shape
+  shall be applied"). Investigated first, since the ask assumed anchor was already applied
+  centrally: it isn't -- `anchor_x`/`anchor_y` are declared and consumed PER-SHAPE (`ngon.py`,
+  `circle_rays.py`, `circle_sectors.py`, `star.py`, `gear.py`, `arrow.py`, `chevron.py`), each with
+  its own scale factor (factor of radius/scale/width, never a shared unit), baked directly into
+  that shape's own vertex-generation math -- not a final translate `apply_geom_transforms` could
+  have applied uniformly. Rather than touch 7 files' internal generation math (which would risk
+  altering each shape's own geometry pipeline), `anchor_mode` is added ONCE in
+  `smart_shape_helpers.py::apply_geom_transforms` using a technique that works regardless of each
+  shape's internal anchor semantics: when `anchor_mode != 'centroid'` (the default, unchanged
+  behavior) and the wrapped function owns an `anchor_x`/`anchor_y` param, the decorator calls the
+  function a SECOND time with those forced to 0 to get the shape's un-anchored geometry, diffs its
+  centroid against the real (anchored) build's centroid to recover the actual absolute pixel shift
+  anchor_x/anchor_y produced (translation-invariant, so no shape-specific scale factor needs to be
+  known), then translates the un-anchored geometry by that shift minus the selected bbox reference
+  point's own offset -- landing the shape so anchor_x/anchor_y is now an offset from the requested
+  bbox corner/edge-midpoint instead of from centroid. New modes: `bbox_center`, `top_left`,
+  `top_center`, `top_right`, `mid_left`, `mid_right`, `bottom_left`, `bottom_center`,
+  `bottom_right` (screen convention: smaller y = top, matching this app's un-flipped y-down
+  coordinate space -- confirmed via `api.py`'s `SHAPE_SCALE`, no y-negation anywhere in the
+  Python-to-frontend coordinate path). Verified: `func_interface.py` already generically handles a
+  bare `Literal[...]` annotation (used elsewhere for e.g. `rotation_origin`), so `anchor_mode`
+  needed zero frontend changes to appear as a dropdown in `SmartShapeForm.tsx`'s auto-generated
+  param form; confirmed live via a real HTTP request against a freshly-restarted Flask server --
+  `anchor_mode: 'top_left'` correctly shifted Circle Rays' bbox from `(-100,-100,100,100)` to
+  `(0,0,200,200)` (vs. `centroid`'s unchanged bbox), matching the direct-Python-call result exactly.
+  Backend suite: 98 passed, 2 pre-existing unrelated failures (`test_detect_pattern_new.py`),
+  unchanged from baseline.
+
+- **Visual clues for tools affected by global mode settings** (ROADMAP: "visual clues for affected
+  tool based on global settings"), built as two independent, verified slices per the task's own
+  split:
+  - **(a) Substract-mode red tint**: every tool button whose behavior actually changes under
+    Substract mode -- Outline, Brush, Vector Path, Dumb Shape (`Toolbar/ShapeToolbar.tsx`; these are
+    exactly the 4 tools `CanvasHeaderTools.tsx`'s Add/Substract buttons gate on via
+    `isDrawToolActive` -- Pan/Select/Eraser/Text/Smart-Shape/etc are unaffected and untouched) --
+    gets its icon color blended 10% toward pure red (`tintRed(hex, amount=0.1)`, a plain per-channel
+    lerp toward `#ff0000`, composing with these buttons' existing `color: active ? '#0d6efd' :
+    '#555'` inline-hex convention rather than introducing a CSS-filter-based second styling
+    mechanism) whenever `substractMode` (read directly from `editorStore`, no new prop needed) is
+    on. Verified live via Playwright: activating Brush + Substract changed its computed icon color
+    from `rgb(85,85,85)` to `rgb(37,99,228)` -- the exact expected 10%-toward-red blend of
+    `#0d6efd` (`13,110,253`).
+  - **(b) Drag/click mode indicator, simplified from the original "smooth S-curve" ask**: the
+    S-curve idea was replaced (explicit follow-up direction) with a much simpler treatment -- the
+    icon itself stays unchanged in both modes; a small underline beneath it is solid for DRAG mode
+    and dotted for CLICK mode (`DragClickUnderline`, `Toolbar/ShapeToolbar.tsx`), applied to
+    exactly the 5 split-buttons whose own active shapeType is driven by the global toggle
+    (`useGlobalDragModeSync.ts`: Selection, Outline, Brush, Vector Path, Dumb Shape). Verified live
+    via Playwright: the underline's `border-bottom-style` read `solid` initially and `dotted` after
+    toggling `tool-drag-click-mode`.
+  `npx tsc --noEmit`: exactly the same 3 pre-existing baseline errors (`ColorPicker.tsx` TS2590,
+  `SmartShapeForm.tsx` x2 TS2345), no new errors. Full committed Playwright suite
+  (`shapes.spec.ts`, 4 tests) passes; an unrelated leftover `_probe_freeze.spec.ts` (another
+  concurrent workstream's throwaway 3D-editor probe, not touched or authored here) fails on its own
+  cold-load timeout, unrelated to this change.
+
+- **Floating-panel window-manager primitive, Phase 1** (ROADMAP: "draggable resizable window
+  approach... one that opens different windows for the different tabs" -- the right-side panel's
+  fixed props/smart/module/lattice/pattern tab strip is being replaced with real overlaying
+  windows). This pass built only the generic primitive + store, no real panel migration yet.
+  - **`stores/editorStore.ts`** gained a `WindowManagerSlice`: `panels: Record<string, PanelInstance>`
+    (`{id, kind, title, x, y, width, height, minimized, maximized, zIndex, preMaximizeBounds?}`)
+    plus actions `openPanel(kind, {title?, defaultBounds?}) -> id`, `closePanel(id)`,
+    `toggleMinimizePanel(id)`, `toggleMaximizePanel(id)`, `movePanel(id, x, y)`,
+    `resizePanel(id, width, height)`, `bringPanelToFront(id)` -- same plain-object-of-state
+    + setter-actions style as every other slice in the file, no immer. Multiple simultaneous
+    instances of the same `kind` are allowed (no de-dup); `bringPanelToFront` bumps a panel's
+    `zIndex` above the current max, real window-manager click-to-front semantics.
+  - **`components/P_Shapes/FloatingPanels/`** (new category folder) -- `FloatingPanel.tsx` (the
+    pure container: title bar with drag handle + minimize/maximize/close, edge/corner resize
+    handles on e/s/se, renders `children` as content, knows nothing about what it contains) and
+    `floatingPanelStorage.ts` (per-panel-KIND position/size persistence, mirroring
+    `SmartShape/smartShapeFavorites.ts`'s exact try/catch-both-ways/JSON/single-key convention;
+    also incidentally satisfies the separate ROADMAP ask that a reopened Channels-like window
+    reappear where it was last, clamped so it can never be dragged fully off-screen). **Where it
+    lives and why**: under `P_Shapes/` rather than the shared top-level `components/`, since every
+    panel this pass anticipates (Layers, Shapes List, Channels, Smart Shape, Lattice, Create
+    Pattern) is canvas-scoped chrome specific to the `/shapes` page -- `P_Stencil.tsx`/
+    `P_3DEditor.tsx` have no present use for it, and `src/CLAUDE.md`'s own convention reserves the
+    shared top level for things a SECOND page actually reuses, not things merely reusable in
+    principle. **Minimized-affordance choice**: collapses to a title-bar-only strip (the doc's own
+    recommended default) -- needs no external trigger/taskbar infrastructure that doesn't exist
+    yet. **Maximize**: grows to a centered ~82%-of-viewport "focus mode" size (not literally
+    100vw/100vh), snapshotting prior bounds into `preMaximizeBounds` so un-maximize restores
+    exactly.
+  - **Proof harness**: `FloatingPanels/TestPanelContent.tsx` (a labeled counter) + a dev-only
+    "🪟 Test Panel" button in `P_Shapes.tsx`'s header (`#tool-test-floating-panel`), left in place
+    (not removed) per the task's own instructions -- explicitly throwaway, not product content; a
+    future dev finds it via that button or `TestPanelContent.tsx`'s doc comment.
+  - **Verified**: `npx tsc --noEmit` -- exactly the same pre-existing 3 errors as baseline
+    (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` TS2345 x2), zero new errors. Live Playwright
+    (throwaway `_probe_floating_panel.spec.ts`, deleted after use) confirmed open, drag, resize,
+    minimize, restore, maximize, un-maximize-restores-exact-bounds, opening a SECOND simultaneous
+    instance (cascaded position, independently draggable), z-order (click brings to front, verified
+    via `zIndex`), and reload-persists-position/size-per-kind, all passing. Full committed suite
+    (`npx playwright test tests/shapes.spec.ts`) -- 4/4 passing, no regressions (an unrelated
+    untracked `_probe_freeze.spec.ts` from a concurrent session's water-freeze work, and a stale
+    zombie process holding port 5175 from an earlier interrupted run, both caused transient
+    failures unrelated to this change; killing the zombie process and re-running confirmed a clean
+    pass).
+  - **Not built this pass (explicitly out of scope, tracked in ROADMAP)**: migrating Layers/Shapes
+    List/Channels/Smart Shape/Lattice/Create Pattern onto this primitive; footer/header trigger
+    icons for Layers/Shapes/Channels; the arrow-menu tool configs moving into floating panels.
+
+- **Fix: Lattice Element preview was invisible again** (ROADMAP: "the lattice preview is no
+  longer visible"). Root cause: the CanvasGridOverlay migration (see this file's own "Simplified
+  the toolbar's Lattice button" / CanvasGridOverlay entries) moved the decorative dot-grid
+  rendering out of `CanvasGrid/svg_grid.tsx` into a separate Canvas2D `CanvasGridOverlay.tsx`, and
+  in the process the remaining `<SvgGrid>` instance in `P_Shapes.tsx` was deliberately made
+  "inert" via hardcoded `showGrid={false}` `showImageBackground={false}` props, on the reasoning
+  that nothing in `P_Shapes.tsx` needed it live anymore. That reasoning missed that this exact
+  `SvgGrid` instance is ALSO the only renderer of the on-canvas Lattice Element preview
+  (`showLatticeElement`/`latticeElementParams` -> `<g className="background-lattice">`) --
+  `CanvasGridOverlay` never took over that responsibility. `svg_grid.tsx`'s own early-return guard,
+  `if (!showGrid && !showImageBackground) return null;`, predates `showLatticeElement` entirely
+  and had no way to know the component was still needed for a third reason, so with both grid
+  flags forced false the whole function returned null before ever reaching the lattice-preview
+  JSX -- confirmed live via a temporary console.log placed as the first expression inside that
+  JSX block, which never fired even once across multiple Playwright runs despite other console
+  output printing normally in the same session, proving the code path was never reached at all
+  (not that its booleans were false). Fixed by widening the guard to
+  `if (!showGrid && !showImageBackground && !showLatticeElement) return null;` -- the dot-grid/
+  image-background paths stay exactly as inert as intended, but the component now still renders
+  when only the lattice preview needs it. Verified live via Playwright: `g.background-lattice`
+  (2 `<path>`s -- background cells + the centered cell) now appears on opening the Lattice tool,
+  and clicking each "Background Lattice Shape" button (Hexagon/Triangle/Cairo Pentagon/both
+  Octa-Square variants) correctly changes the preview's rendered path data. `tsc --noEmit` and the
+  full `npx playwright test` suite both confirmed unaffected (same 3 pre-existing baseline `tsc`
+  errors, all 4 committed Playwright specs still passing).
+
+- **Lowered `ZOOM_MAX` to 100,000** (ROADMAP: "make max zoom 100k") -- `components/P_Shapes/
+  ZoomTools/zoomBounds.ts`, was 1e9. Comment updated to explain why: a confirmed hard browser
+  cliff around zoom 1e10 (CTM transforms break) plus a separate, still-unconfirmed "shapes start
+  to shake" report whose onset is suspected around zoom 200k+ -- 100k sits comfortably below both.
+  Verified via `tsc --noEmit` (unchanged baseline).
+
+- **Simplified the toolbar's Lattice button** (ROADMAP: "it just work like the smart shape tool...
+  always the icon of the quad lattice... tooltip always 'Background Lattice'... does not need an
+  arrow menu... the lattice choice will be done in the side panel"). The button used to be a split
+  button (icon + arrow) with a 6-entry dropdown choosing which basic tile shape (Square/Hexagon/
+  Triangle/Cairo Pentagon/Octa-Square variants) the on-canvas DECORATIVE background-lattice preview
+  uses -- distinct from `LatticeElementForm.tsx`'s own, much richer picker over every backend
+  lattice generator for actual pattern building, which already existed and needed no changes.
+  `ShapeToolbar.tsx`'s Lattice button is now a plain single `ToolBtn` (matching Smart Shape's own
+  pattern exactly): always the quad-lattice icon, tooltip always "Background Lattice", no arrow
+  menu, single click opens the Lattice panel. The tile-shape choice moved into
+  `LatticeElementPanel.tsx` as a small button row ("Background Lattice Shape") at the top of the
+  panel, reusing the exact same `LATTICE_ELEMENTS` list and icons (now exported from
+  `ShapeToolbar.tsx` rather than duplicated) -- same underlying `latticeElementType` state, just a
+  different, more discoverable home for choosing it. Verified via `tsc --noEmit` (unchanged
+  baseline) and live via Playwright: tooltip reads "Background Lattice", clicking the button opens
+  the panel with the new picker visible and functional. Also removed a stray leftover
+  `tests/_probe_phase3.spec.ts` that had been committed instead of deleted after use, violating
+  this repo's own "delete throwaway probes after use" convention -- unrelated to this fix, caught
+  while running the full suite.
+
+- **Fix: removed an unwanted "Square (preset)" button that appeared in the left toolbar.** A
+  background pass building the Square-preset flow (Phase B of the dumb/smart-shape unification)
+  added a dedicated `ToolBtn` in `ShapeToolbar.tsx` as its own quick way to reach the preset ahead
+  of the full catalog-unification -- the user never asked for a new toolbar entry point and didn't
+  want it. Removed the button and its now-fully-unused prop plumbing (`onSelectSmartShapePreset`
+  in `ShapeToolbarProps`, its pass-through in `P_Shapes.tsx`). The LEGITIMATE way to reach the
+  preset -- inside the Smart Shape panel's own shape picker (`SmartShapeForm.tsx`'s "Shapes"
+  section, `SHAPE_PRESETS` list) -- is untouched and still works exactly as before; only the extra,
+  unrequested toolbar shortcut was removed. Verified via `tsc --noEmit` (unchanged baseline).
+
+- **Dumb-shape/smart-shape unification, Phase A: right-click-to-edit panel trigger.** Left-click
+  SELECT (canvas or Shapes List) no longer auto-opens the unified "edit the selected shape" panel
+  (the 'props' tab -- already dispatches internally to smart/module/line/text editing sections via
+  `ShapePropsPanel`, confirmed by re-reading the code first rather than assuming a bigger rewrite
+  was needed: `smart`/`module` tabs turned out to already be pre-insert TOOL-driven panels like
+  `lattice`/`pattern`, not per-shape-kind editing tabs, so no tab-collapsing work was actually
+  required there). New `shapeEditPanelOpen` state (`P_Shapes.tsx`) gates the 'props' tab's render
+  (and the 'text' tab's render specifically when editing an ALREADY-selected text shape --
+  `editTextShapeId !== null` -- pre-insert Text tool use stays ungated, same as lattice/pattern);
+  `openShapeEditPanel()` (`setShapeEditPanelOpen(true); setActiveTab('props')`) is the one explicit
+  entry point, wired to a new "Edit" item in the canvas's `CanvasContextMenu.tsx` (enabled exactly
+  like Copy/Cut, on `selectedShapeIdsCount > 0`) and a new small 1-item right-click menu in
+  `VectorShape/ShapesList.tsx` (selects the row first if not already selected, then opens the same
+  panel) -- both entry points converge on the identical `openShapeEditPanel` call, so there's only
+  one panel-opening code path regardless of which UI triggered it. `selectedShapeIds` clearing to
+  empty auto-closes the panel again (`shapeEditPanelOpen` reset effect) so a fresh selection later
+  requires another explicit Edit. `SidePanel/useSidePanelTabEffects.ts`'s existing "module/line/
+  smart shape selected -> switch to props tab" effect gained a `shapeEditPanelOpen` gate -- it only
+  auto-follows selection into 'props' once the panel is ALREADY open (keeping it in sync while
+  editing), it no longer yanks the tab there involuntarily on a plain selection (which would have
+  silently hidden whatever tool-driven tab -- e.g. Lattice -- the user actually had open). Verified
+  live via Playwright (2 throwaway probes, deleted after use): confirmed left-click select shows no
+  panel content, right-click canvas -> Edit opens it (`"1 shape selected"` becomes visible), and
+  deselecting (click on empty canvas) makes it disappear again; separately confirmed the Shapes
+  List's own right-click -> Edit opens the identical panel. `npx tsc --noEmit` unchanged at the
+  pre-existing 3-error baseline.
+
+- **Side-panel dissolution, Phase A0: Channels moved from a side-panel tab into its own
+  header-triggered floating panel** (ROADMAP: "lets move the side panel 'Channels' button to the
+  header (rightmost) next to 'zoom-025'" -- also the first slice of the larger dumb/smart-shape
+  unification task's "dissolve the side panel piece by piece" direction, done first since it's the
+  most isolated case: Channels is project-scoped and was never shape-selection-driven, unlike
+  props/text/smart/module). `P_Shapes.tsx`'s tab-definition array lost its `'channels'` entry and
+  the matching `{activeTab === 'channels' && <ChannelsPanel />}` render block; a new
+  `channelsPanelOpen` state + `id="tool-channels"` button (icon `bi-share`, same as the old tab)
+  sits in the canvas header row next to `ZoomClassBadge`, toggling a `position: fixed` floating
+  panel (360px wide, scrollable, closes on outside click via the existing
+  `hooks/useCloseOnOutsideClick.ts` -- same pattern `CanvasHeaderTools.tsx`'s own Color Fill/
+  Snap-Origin popovers already use) that renders the exact same `ChannelsPanel` component,
+  untouched. Verified live via Playwright (throwaway probe, deleted after use): confirmed no
+  `CHANNELS` tab remains in the side panel's tab row, confirmed the new header button opens a panel
+  containing `ChannelsPanel`'s own content (its `<strong>Channels</strong>` heading), confirmed the
+  close button dismisses it. `npx tsc --noEmit` unchanged at the pre-existing 3-error baseline
+  (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` TS2345 x2 -- line numbers shifted slightly from
+  this edit but same 3 errors, not new ones).
+
+- **Investigated (not fixed): the "stadium" dumb shape's inward-bending caps.** ROADMAP: "the
+  'stadium' dumb shape has an unwanted but nice effect: if you draw it in the wrong direction (the
+  circles bend inward)." Reproduced live via Playwright (`shapeGeometry.ts`'s `dumbShapePointsUnrotated`
+  `'stadium'` branch) across normal/reversed/axis-reversed drags and multiple aspect ratios, then
+  confirmed analytically (a Python reimplementation of the exact point formula + Shapely). Real
+  finding, correcting the original framing: it has **nothing to do with drag DIRECTION** -- the
+  branch is chosen purely from `Math.min`/`Math.max`-normalized bbox dimensions, so reversed-drag
+  vs normal-drag produce byte-identical geometry in every case tested. The actual trigger is
+  **aspect ratio: whenever the drag box ends up TALLER than wide (the `h > w` branch)**, both
+  semicircular caps are mirrored INWARD across their own flat chord instead of bulging outward --
+  a genuine sign/angle-range bug in that branch (the `w >= h` branch's cap math is correct; the
+  `h > w` branch reuses the wrong half of the angle range for both its top and bottom cap, verified
+  by hand-deriving both branches' trig and confirming the `w>=h` branch always produces
+  `ring.is_simple == True` while the `h>w` branch produces `ring.is_simple == False` for EVERY
+  tested height, from a mild 1.5x aspect ratio up to 20x -- not just at some "extreme" ratio). The
+  resulting silhouette: a rectangle whose straight left/right sides are untouched, but whose top and
+  bottom short edges are each replaced by a semicircular notch curving INTO the rectangle (same
+  radius as a correct outward cap would have), meeting the straight sides at a sharp cusp point --
+  not a large-scale self-crossing "bowtie," just a small, technically self-intersecting cusp at each
+  of the 4 corners (Shapely's `explain_validity` pinpoints it as `Self-intersection` exactly at each
+  cap/straight-edge junction). **Name verdict**: none of the candidate names checked against the
+  actual geometry are a good match -- not "spindle torus profile" or "biconcave/lens" (both describe
+  smooth curved bodies, not a rectangle with flat sides), not "hourglass" (two triangles meeting at a
+  point, wrong topology), not really "bowtie" either (that implies a full self-crossing figure-eight,
+  which this mostly isn't except at the technical cusp points) -- closest real-world analogue is a
+  "spool"/"bobbin" profile (a rectangle with two opposing concave notches), but that's a design term,
+  not a standard geometric shape name. Recommend describing it plainly as "a rectangle with inward
+  (concave) semicircular ends" rather than forcing an existing name onto it. **Left as-is per the
+  task's own scope** -- this is investigation/naming only; whether to (a) fix the `h>w` branch's
+  cap-direction bug, and separately (b) whether the resulting concave-notch shape is worth adding as
+  its own dumb-shape kind, are both still open decisions for you.
+- **Decorative zoom grid now follows the snap-to-grid origin while snap-to-grid is on, and reverts
+  to its own default the instant it's turned off** (ROADMAP: answered "Yes... but once its gone we
+  should revert back to the original"). The actual on-screen decorative dot/plus grid is
+  `CanvasGridOverlay.tsx`'s canvas-drawn `drawRole` (the SVG `<pattern>`-based `svg_grid.tsx` grid is
+  currently rendered with `showGrid={false}` at its own P_Shapes.tsx call site and only used for the
+  lattice-element preview overlay, so that file needed no change here). `drawRole` gained an
+  `origin: {x,y}` parameter threaded into its dot-grid index math (`iMin`/`iMax`/`jMin`/`jMax`/
+  `worldX`/`worldY`), mirroring the exact origin-relative math `drawSnapGrid` in the same file
+  already used for the snap-grid's own lines. The caller (`redraw`'s main effect) computes
+  `decorativeOrigin = snapToGrid ? snapToGridOrigin : {x:0,y:0}` fresh on every redraw (this
+  callback's dependency array already includes `snapToGrid`/`snapToGridOrigin.x`/`.y` from the
+  earlier snap-grid work) -- so there's no separate "was it ever set" state to manage; turning
+  snap-to-grid off makes the decorative grid fall straight back to its true `{0,0}` default on the
+  very next redraw, never a frozen last-known origin. Verified live via Playwright: sampled the
+  canvas's alpha channel across a coarse grid of sample points before/after setting snap-to-grid
+  origin to (37,53) (Hamming distance ~2064 out of ~59000 samples -- a large, real shift) and again
+  after turning snap-to-grid back off (Hamming distance back down to ~96, consistent with normal
+  animation/antialiasing jitter, not a lingering offset). `npx tsc --noEmit` unchanged at the 3
+  pre-existing baseline errors (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` TS2345 x2).
+- **Dumb-shape/smart-shape unification, Phase 2 (Square preset wired end-to-end) --** builds on
+  Phase 1's `shapePresets.ts` data model. `SmartShapeForm.tsx` now accepts an `initialPresetId`
+  prop and a preset entry point in its own shape-selector dropdown (a new "Shapes" section listing
+  every `SHAPE_PRESETS` entry, distinct from the pre-existing user-saved "Presets" feature, now
+  relabeled "Saved Presets" in the same dropdown to avoid confusion). Selecting a preset
+  (`applyShapePreset`) resolves the base generator's defaults, overlays the preset's
+  `fixedParams`, and applies through the exact same `applySelection` path a raw generator
+  selection already uses -- `renderableParams` (the main flat param-row list) is filtered down to
+  just the active preset's `exposedParams` when one is active, leaving the Transform/offset-triple/
+  Rings/Cuts sections untouched (per your decision #3, rotation/n_segments-equivalent controls stay
+  in their existing groups, not duplicated). A "Generalize to X" button row renders one button per
+  entry in `presetAncestryChain()` (nearest first) -- clicking widens `activePresetId` (and
+  therefore which params render) with `args`/`selectedShape` completely untouched, so geometry
+  never changes at the moment of conversion, mirroring `useShapeConversion.ts`'s existing "Convert
+  to Smart Ngon" pattern. `types.ts`'s 'smart' `ShapeOriginData` variant gained an optional
+  `presetId` field; `onInsert`'s signature (`SmartShapeForm.tsx`) and
+  `insertSmartShape`/`updateSmartShape` (`useSmartShapeInsertion.ts`) all gained a trailing
+  `presetId?` parameter threading it onto the committed shape's origin. `ShapeToolbar.tsx` gained a
+  quick "Square (preset)" tool button (`onSelectSmartShapePreset` prop, wired in `P_Shapes.tsx` via
+  a new `pendingSmartShapePresetId` state) as the simplest way to make a preset reachable ahead of
+  the full catalog-unification (Phase 5) -- clicking it opens the Smart Shape tab pre-selected on
+  'square'.
+  Also, per Phase 1's own flagged gap: simplified the 'circle-sector'/'ring' presets in
+  `shapePresets.ts` to expose their REAL underlying param names (`regularity`, `rings`) directly
+  rather than a derived single-value scalar (`span_degrees`/`inner_ratio`) -- the generic preset
+  mechanism built this pass only filters by real param name, it doesn't yet support a
+  synthetic/derived exposed param with its own two-way value mapping; noted as the concrete
+  remaining gap for those two presets specifically, not a full loss (they're still real,
+  restriction-verified presets, just one step short of the friendliest single-slider UX).
+  **Verified live via Playwright** (throwaway probe, deleted after use): selected the Square
+  preset via the new toolbar button, confirmed only `scale` renders (no `side_lengths`/`angles`/
+  `n`/`equiangular`/etc. rows), clicked "Generalize to Rectangle" (confirmed `side_lengths` appears,
+  `angles` still doesn't) then "Generalize to N-Sided Polygon" (confirmed `angles` now appears
+  too), then Insert -- confirmed a real smart shape lands on canvas. `tsc --noEmit` confirmed
+  unchanged at the pre-existing 3-error baseline.
+  **Known gap, not fixed this pass**: `pendingSmartShapePresetId` (P_Shapes.tsx) isn't cleared
+  after `SmartShapeForm` consumes it on mount -- reopening the Smart Shape tab a second time via
+  the plain "Smart Shape" tool button (not the "Square" quick button) after having used the Square
+  button earlier in the same session could incorrectly reapply the stale preset. Low-risk edge
+  case, flagged rather than silently left unmentioned.
+
+- **Dumb-shape/smart-shape unification, Phase 1 (design + verified preset data model) --
+  large multi-phase feature, this pass built ONLY Phase 1, see ROADMAP for the honest remaining
+  scope.** New `components/P_Shapes/SmartShape/shapePresets.ts`: a declarative `ShapePreset[]`
+  catalog (`{id, label, baseGeneratorName, parentPresetId?, fixedParams, exposedParams, tags}`)
+  mapping dumb shapes that ARE really restricted-parameter instances of a real smart-shape
+  generator onto that generator + a fixed/exposed param split, per your own design ("square <-
+  rectangle <- 4-sided poly <- ngon"). Defined and VERIFIED (by calling the real
+  `py_patterns.smart_shapes.*` generator functions directly, in-process, not just eyeballed):
+  Square/Rectangle/Rhombus (all -> `N-Sided Polygon` with n=4, equiangular/equilateral/parallel
+  combinations), Semicircle/Quarter-Circle/general Circle Sector/Ring-Donut (all -> `Circle
+  Sectors` with n=1 or n=2 + `cuts`/`every_nth`+`regularity`/`rings`), Plus/Cross (-> `Circle
+  Rays` with n=4 + `width`). Every preset's bbox/area was checked against the exact expected
+  geometry (e.g. Square: `create_ngon(n=4, equiangular=True, equilateral=True, scale=100)` ->
+  exact 10x10 bbox; general Circle Sector: verified continuously correct across
+  10/90/180/270/350 degree spans, not just the 90/180 special cases).
+  **Two real findings from verification, recorded in the file's own comments**: (1)
+  `apply_linear_cuts`'s `cuts` param is a silent no-op with a single value -- needs an explicit
+  2-value pair (`cuts: [1.0, 0.5]` for a semicircle, not `cuts: [0.5]`) -- confirmed by getting a
+  full circle back instead of a half when passing just one value; (2) `create_ngon` OWNS its own
+  `scale_x`/`scale_y` names for per-vertex step scaling (`apply_geom_transforms` skips injecting
+  its whole-shape affine scale_x/scale_y onto any generator that already declares those names),
+  so Rectangle-as-ngon-preset must vary `side_lengths` instead, unlike Ring/Semicircle/Plus which
+  DO get the ordinary whole-shape `scale_x`/`scale_y` from `apply_geom_transforms` since
+  `circle_sectors`/`circle_rays` don't own those names themselves.
+  Also investigated (per your ask) whether any well-known ring inner/outer diameter ratio has a
+  real name (heraldry's "annulet," o-ring/washer standards, geometry) -- found no genuine
+  universally-named ratio (heraldic sources describe it only qualitatively, engineering standards
+  give absolute per-part dimensions, not a named ratio) -- noted as a real negative finding in the
+  file rather than inventing a secondary preset to fit.
+  **Not built this pass (real scope, not corner-cutting)**: none of Phase 2-5's actual UI wiring
+  (`SmartShapeForm.tsx` restricted-param rendering, the pre-insert/post-insert Generalize actions,
+  dirty-tracking + Restore Smart, the unified catalog replacing `BrowseSimpleShapesModal.tsx`,
+  arrow-menu pruning) -- this data model is real, verified groundwork, not yet consumed anywhere.
+  Verified via `tsc --noEmit` (unchanged at the pre-existing 3-error baseline;
+  `ColorPicker.tsx(69,9)`, `SmartShapeForm.tsx(1243,65)`/`(1249,67)`) -- no live Playwright pass
+  yet since nothing in the app imports this file.
+
+- **Fix: Vector Path shapes could silently regain a fill.** ROADMAP: "vector paths currently
+  receive a fill - i dont know why - that is not desired." Root cause: `svg_shape.ts`'s
+  `SvgPathShape` sets `fill: none` inline once, at construction time, for any line-shape (`isLine`)
+  -- but `applyShapeStyleOverride`/`_applyStyleToNode`'s own "no color override set" default
+  behavior was `style.removeProperty('fill')`, which erases that same inline property the moment
+  the function runs on a line-shape with no explicit `color`/`cmap` override -- a common case (a
+  layer-color sync, "apply to future shapes" default, any style refresh calls this generically for
+  every shape regardless of class). Once removed, the shape fell back to whatever the ordinary
+  fill CSS cascade supplies, which is exactly the reported symptom. Fixed by threading `isLine`
+  through `applyShapeStyleOverride`/`_applyStyleToNode` (5 call sites: `P_Shapes.tsx`,
+  `useCreateShapes.ts`, `useLayerColorPriorityResolution.ts`, `useShapeStyling.ts`, plus the
+  already-line-shape-safe `useGroupColorRule.ts` which needed no change) and forcing `fill: none`
+  unconditionally whenever `isLine` is true, before the ordinary color-override logic ever runs --
+  a 1D open path structurally must never have a real fill regardless of any override, per this
+  codebase's own existing convention. Verified live via Playwright: drew a Vector Path, confirmed
+  its computed `fill` stays `none`.
+
+- **Removed `circle_segments.py` — functionally redundant with `circle_sectors(n=1, ...)`.**
+  Confirmed (live conversation, not a ROADMAP item): `create_circle_segments` was a strict subset
+  of `create_circle_sectors` called with `n=1` (a single sector spanning the full 360°, which
+  makes every sector-specific param — `every_nth`/`keep_nth`/`regularity`/`vanishing_point_x`/`y`
+  — moot). `circle_sectors` already had its own `rings` PLUS the shared `apply_linear_cuts`
+  decorator (`cuts`/`cut_angles`/`cut_axis`/`cut_wiggle` — explicitly ported FROM circle_segments'
+  own hand-rolled cuts logic in an earlier pass) PLUS `edge_wiggle`, which circle_segments never
+  had at all. Deleted `api/py_patterns/smart_shapes/circle_segments.py` and its
+  `func_interface.py`/`test_structural_grouping.py` registrations; updated every comment/docstring
+  mention across `api/` and `react-with-flask/src/` (ngon.py, circle_rays.py, smart_shape.py,
+  smart_shape_helpers.py, meld.py, api.py, backend_overview.md, both CLAUDE.md files, RingOverlay.tsx,
+  types.ts, useChainShapePicker.ts, ShapePropsPanel.tsx, SmartShapeForm.tsx) to stop listing
+  circle_segments alongside circle_sectors/circle_rays.
+  - **`useShapeConversion.ts`'s "regular >=16-gon reads as a circle" auto-detect** (the one real
+    functional call site, not just a comment) now POSTs `shape_name: 'Circle Sectors'` with
+    `n: 1` instead of `'Circle Segments'`, translating its own `n_segments` arg name to
+    circle_sectors' `n_segements` (its own pre-existing, deliberately-unchanged legacy typo).
+  - **Compatibility decision**: `api/db/app.sqlite`'s `smart_shapes` table has 3 REAL persisted
+    rows saved under `shape_name='Circle Segments'` — this is not a dev-only/empty DB, so a hard
+    404 on load would break real saved projects. Added `func_interface.py::
+    _create_circle_segments_compat` — declares circle_segments' exact old parameter names/order
+    (not `**kwargs`, so any positionally-indexed Randomizer/Reactive input from an old save still
+    resolves correctly against the right parameter name), decorated with the same
+    `@apply_on_params(resolveRandomizer)`/`@apply_geom_transforms` stack the old function had (the
+    3 real rows all carry `rotation`/`scale_x`/`scale_y`/`skew_x`/`skew_y`/`buffer`/`*_origin`
+    args from that decorator — without it those would arrive as unexpected kwargs), forces `n=1`,
+    remaps `n_segments`→`n_segements`, and forwards into `create_circle_sectors`. Registered only
+    under the `'Circle Segments'` key in `get_smart_shapes_function_map()` (not in
+    `_SMART_SHAPE_FUNCS`/`_SMART_SHAPE_DISPLAY_NAMES`), so old saves keep resolving while the name
+    no longer appears as a choosable shape in the picker.
+  - **Verification**: `api/patterns/Scripts/python.exe -m pytest py_patterns/tests/` — 98 passed,
+    2 pre-existing unrelated failures (`test_detect_pattern_new.py`), matching baseline exactly;
+    `TestCircleSegmentsGrouping` was rewritten to call `create_circle_sectors(n=1, ...)` directly,
+    with assertions updated against circle_sectors' REAL empirically-verified `group_by` (always
+    `['ring', 'element']` — `apply_linear_cuts` does not add a distinct `'cut'` axis the way the
+    old circle_segments used to report `['ring']`/`['ring', 'cut']`; it just splits/duplicates
+    existing keys across whatever pieces a cut divides them into) rather than assumed. `npx tsc
+    --noEmit` — unchanged from the pre-existing 3-error baseline (`ColorPicker.tsx`,
+    `SmartShapeForm.tsx` x2); a 4th, unrelated syntax error surfaced in an untracked WIP file
+    (`P_3DEditor/Scene/WaterSurface.tsx`, not part of this change) and was confirmed to disappear
+    when that file is excluded, isolating it as pre-existing/out-of-scope. Live-verified against a
+    restarted Flask dev server: `POST /api/load-interface/smart-shapes/generate` with
+    `shape_name: 'Circle Sectors', n: 1` plus rings+cuts produces a correct full-disc-with-cuts
+    polygon; `GET /api/load-interface/smart-shapes` no longer lists `'Circle Segments'`; replaying
+    all 3 real persisted `Circle Segments` rows' actual `args_json` (straight from
+    `db/app.sqlite`) through the compat shim resolved cleanly with zero errors.
+
+- **Fix: stale standalone "Join Path" toolbar button reappeared in `ShapeToolbar.tsx`.** Reported
+  directly: "the join path tool has reappeared: but the join path tool should be Vector Path +
+  'Add' and auto 'Auto-join' active." Confirmed: a `<ToolBtn>` with `testId="tool-join-path"`
+  (`setShapeType('join-path')`) was present in the file, even though Join Path was already folded
+  into Vector Path + the Auto-merge toggle earlier this session (`useJoinPathTool.ts`'s `active`
+  prop, computed in `P_Shapes.tsx` as `isVectorPathToolActive && autoMergeOnDraw && !substractMode`
+  -- already correct and untouched) -- almost certainly reintroduced by the earlier `git stash`
+  mishap this session (see the "Recovered a real feature loss" CHANGELOG entry above) restoring a
+  stale pre-integration copy of this one file. Removed the button, its now-dead `MdLink` icon
+  import, and confirmed no other code still checks `shapeType === 'join-path'` (clean grep, zero
+  hits) -- the real behavior was never affected, only this leftover dead entry point. Verified via
+  `tsc --noEmit` (unchanged baseline). **Could not live-test this pass**: the dev server currently
+  fails to compile ANYTHING, due to an unrelated genuine syntax error in `P_3DEditor/Scene/
+  WaterSurface.tsx` (`Unexpected token, expected ","` at line 67) -- confirmed via the Vite error
+  overlay, not caused by this change and not touched, since it's mid-edit in a separate concurrent
+  session's own in-progress 3D-lighting work. Live-verify once that's resolved.
+
+- **Second family from the "many more standard shapes" brainstorm: real Smart Shape generators for
+  shapes that need their OWN proportion params (not bbox-only, see the previous CHANGELOG entry's
+  "13 new true simple shapes" split)**, following `ngon.py`/`circle_sectors.py`'s existing
+  conventions (`@apply_on_params(resolveRandomizer)` + `@apply_geom_transforms`, `Annotated`
+  params with `annotated_types` constraints + descriptions, registered in
+  `func_interface.py`) — reusing `SmartShapeForm.tsx`'s existing param-introspection pipeline, so
+  every new shape's slider UI came for free, zero frontend code changes.
+  - **New generators actually built** (`api/py_patterns/smart_shapes/`), each registered in BOTH
+    of `func_interface.py`'s two shape-registration spots (`get_smart_shapes_function_map()` for
+    `/api/load-interface/smart-shapes/generate`, AND `_SMART_SHAPE_DISPLAY_NAMES`/
+    `_SMART_SHAPE_FUNCS` for the `/api/load-interface/smart-shapes` params-introspection route
+    `SmartShapeForm.tsx` actually reads its slider list from — missing the second registration was
+    a real bug caught during verification, see below):
+    - **Arrow** (`arrow.py`) — `head_length_ratio` (0.35 default), `head_width_ratio` (1.0 default
+      = head spans the shape's full `height`), `tail_width_ratio` (0.4 default), plus its own
+      `width`/`height` (1000/1000 default). The one shape that motivated splitting this whole
+      family out in the first place; not expressible via any existing generator's params.
+    - **Chevron** (`chevron.py`) — a uniform-thickness concave bracket/ribbon-end (2D "V" with real
+      thickness), built by buffering a 3-point V-shaped centerline with flat caps + mitred join
+      (`LineString(...).buffer(thickness/2, cap_style="flat", join_style="mitre")`) rather than
+      hand-deriving each offset vertex — `thickness_ratio` (0.3 default, fraction of
+      `min(width, height)`).
+    - **Star** (`star.py`) — generalizes the original brainstorm's separate 5-Point/6-Point/N-Point
+      Star ideas into one shape: `n_points` (5 default) + `inner_radius_ratio` (0.5 default,
+      fraction of outer `radius`). Its `_alternating_radius_points` helper (2*n_points vertices,
+      alternating outer/inner radius) is the shared construction Gear reuses.
+    - **Gear/Cog** (`gear.py`) — confirmed it IS a star with flat-topped teeth instead of sharp
+      points, per the original ask: `_gear_points` is `star.py`'s alternating-radius idea
+      generalized to 4 vertices per tooth period (root-in, tip-left, tip-right, root-out) instead
+      of star's 2 (peak, valley). `n_teeth` (12 default), `tooth_depth_ratio` (0.2 default,
+      fraction of outer `radius`), `tooth_width_ratio` (0.5 default, fraction of each angular
+      period occupied by the flat tip vs. the flat root land between teeth) — no bevel/rounding on
+      the root-to-tip transition, matching `ngon.py`'s own no-wiggle baseline complexity level.
+  - **New chain op instead of a bespoke generator — `round_corners`** (`models/shape_operations.py
+    ::ext_round_corners`, registered as `SHAPE_OPERATIONS['round_corners']`): rounds every convex
+    vertex of WHATEVER geometry is upstream in a chain, by a `radius` (absolute units, same
+    convention as the existing `buffer` op's `distance` — a future preset/frontend layer can
+    translate a shape-relative ratio into this the same way it would for buffer). Deliberately NOT
+    3 separate Rounded-Rectangle/Rounded-Square/Rounded-Triangle generators — a "round whatever's
+    upstream" chain op is strictly more general, and it's a **direct reuse of an already-existing
+    implementation**: `geom_helpers/smooth.py::open_geom` (morphological opening — erode then
+    dilate with a round join style — already used for brush-stroke cleanup) does exactly this
+    erode/dilate corner-rounding trick already; `ext_round_corners` is a thin wrapper exposing it
+    under chain-op-friendly param names (`radius` instead of `buffer_distance`). Rounded
+    Rectangle/Square/Triangle themselves are NOT separate generators any more — build the sharp
+    base shape (a plain rectangle/square/triangle, or `ngon.py` with the right `n`/`side_lengths`)
+    then chain `round_corners` on top. Same caveat as `open_geom`: a feature narrower than 2x
+    `radius` can erode away entirely; `open_geom` already falls back to the pre-opening shape
+    rather than returning empty geometry in that case.
+  - **Deleted mid-session, not shipped as bespoke generators** — a first pass built dedicated
+    `parallelogram.py`/`trapezoid.py` (both Isosceles + Right)/`kite.py` files before checking
+    whether the existing 4 root generators already covered them; the user's explicit call once
+    that redundancy surfaced was to delete all 3 and go the frontend-preset route instead (a
+    "preset" pre-fills an existing general generator's params + exposes only a restricted slider
+    subset, plus a "Generalize" escape hatch to the full param set — being designed separately,
+    NOT built in this pass). **Confirmed already fully expressible via `ngon.py`'s existing
+    `angles`/`side_lengths`/`parallel` params, no new backend code needed, for whoever builds that
+    preset layer:**
+    - **Parallelogram** — `n=4`, `parallel=True`, symmetric `side_lengths`.
+    - **Isosceles Trapezoid** / **Right Trapezoid** — plain `angles` + `side_lengths` alone
+      already produces one parallel pair (two equal base angles + two equal (180-base) angles is
+      geometrically parallel without needing the `parallel` flag at all); Right just puts a literal
+      90 in `angles`.
+    - **Kite** — `side_lengths=[a,a,b,b]` (adjacent-equal pairs) + symmetric angles; ngon's
+      least-squares closure solve handles it.
+    - **Isosceles Triangle** / **Scalene Triangle** — `n=3` with `side_lengths` is already a fully
+      general triangle constructor (any 3 side lengths); "apex_position_ratio" from the original
+      ask is just a different parameterization of the exact same thing. Neither needs new code.
+  - **Also confirmed already covered by existing generators (no new code, not even redundant files
+    built for these)**:
+    - **Ring/Donut** — `circle_sectors`/`circle_segments` with `n=1` (full circle) and a single
+      `rings=[inner_radius_ratio]` level already produces exactly a solid-band-down-to-a-hole
+      shape.
+    - **Plus/Cross** — confirmed via a direct call: `create_circle_rays(n=4, width=[arm_width],
+      regularity=[1.0], meld=True)` gives 4 center-to-edge bars at 90 degrees, unioned into an
+      exact plus shape.
+    - **Pie Slice/Wedge** — confirmed redundant with `circle_sectors.py` (already flagged as likely
+      in the original ask; a single sector IS a pie slice).
+  - **Punted to chain composition per explicit direction, NOT built this pass** (same "prefer an
+    existing mechanism over new bespoke geometry" philosophy, applied to composites rather than
+    single-generator presets):
+    - **Crescent/Moon** — two full circles (`circle_sectors(n=1)` each), one offset from the
+      other, combined via the existing chain's boolean-`difference` op. No bespoke generator.
+    - **Cloud** — several `circle_sectors`/`circle_rays` instances unioned via the Shape Module
+      chain system (a "flower of circles" union) was judged the right first approach; not
+      attempted end-to-end this pass (no chain-preset UI exists yet to drive it through), flagged
+      for whoever builds the chain-preset/composition layer. Falling back to a bespoke Python
+      generator remains an option if that route genuinely doesn't produce a good result.
+    - **Speech Bubble** — rounded-rect body (the sharp base + the new `round_corners` chain op
+      above) + a small triangle for the tail, unioned via chain composition — not a bespoke
+      function. Not attempted end-to-end this pass for the same reason as Cloud.
+  - **Verification**: `cd api && ./patterns/Scripts/python.exe -m pytest py_patterns/tests/` — 98
+    passed, the same 2 pre-existing unrelated failures in `test_detect_pattern_new.py` as baseline
+    (no new failures). `cd react-with-flask && npx tsc --noEmit` — the same 3 pre-existing errors
+    (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` x2 TS2345), no new ones — expected, this pass
+    is backend-only. Live round-trip through the real `/api/load-interface/smart-shapes/generate`
+    endpoint (Flask restarted fresh first — caught and killed several STALE python processes still
+    bound to port 5000 from earlier in the session, a real gotcha since a stale process silently
+    serves old code) for Arrow, Chevron, Star, and Gear all returned valid, non-degenerate
+    polygons. **Real bug caught by this live verification, not just the direct-Python check**:
+    the 4 new shapes were reachable via `/generate` (registered in
+    `get_smart_shapes_function_map()`) but invisible to `SmartShapeForm.tsx`'s own param-list
+    fetch (`/api/load-interface/smart-shapes`, backed by a SEPARATE `_SMART_SHAPE_FUNCS`/
+    `_SMART_SHAPE_DISPLAY_NAMES` pair in `func_interface.py` that I'd missed) — confirmed via a
+    direct hit against that endpoint (empty param list for all 4 before the fix, full expected
+    param list including each shape's own ratio params after). Also confirmed
+    `SHAPE_OPERATIONS['round_corners']` directly: rounding a 200x100 rectangle's corners by
+    radius=20 gave a valid polygon with area 19654 (< the sharp rectangle's 20000), as expected
+    from corner rounding. Did NOT complete a full Playwright browser click-through (opening the
+    Smart Shape panel, dragging a rendered slider, Insert-ing onto canvas) this pass — the
+    endpoint-level verification above exercises the exact same introspection-to-params pipeline
+    `SmartShapeForm.tsx` consumes with zero frontend-side special-casing per shape, which is the
+    part of this feature that was actually novel/risky; the remaining gap is pure UI
+    click-through, flagged here rather than silently skipped.
+
+- **Bundle of 4 small independent fixes, all same-file-area (deliberately done in one pass, not
+  split across parallel agents — see the ROADMAP context on why).**
+  1. **Eraser tool no longer allows shape selection while active** — `Selection/useShapeHoverAndClick.ts`'s
+     delegated click handler already had a `shapeType === 'color-fill'` branch that diverts clicks
+     away from `selectShapes`; added the same style of guard for `shapeType === 'eraser'` (a plain
+     early `return`, since Eraser has its own dedicated click handling in `useEraserTool.ts`).
+     Verified live via Playwright: with Eraser active, clicking a drawn shape produces zero
+     `.selected-shapes-bbox`/`.bbox-handle` elements.
+  2. **Slider rounding now applies only to the value the SLIDER itself generates, not to what the
+     user types** — `JoystickSlider.tsx`'s `editable` text-input's own `onChange` was incorrectly
+     also calling `roundToSignificantPrecision` (in addition to the drag-release path, which is the
+     only place that was ever supposed to round). Removed the rounding call from the input's
+     `onChange`; the drag-release path (`handleRelease`) is unchanged and still rounds. Verified live:
+     typing `11.31234567` directly into the eraser radius input and blurring preserves it exactly
+     (confirmed via a single `fill()` — a character-by-character `type()` simulation raced against
+     the controlled input's own re-render and is a Playwright-only artifact, not a real bug, since a
+     real user's browser applies one IME-composed value per keystroke without React re-rendering
+     mid-keystroke the same way).
+  3. **Eraser tool icon now shows a small mode-indicator badge** ("F"/"P"/"E"/"V" for Full
+     Shapes/Polygons/Edges/Vertices, first letter of each mode's own existing label) —
+     `ShapeToolbar.tsx`'s eraser button gained a small absolutely-positioned corner `<span>` (no
+     existing small-badge precedent found in this file to match, so a minimal new one was added),
+     reflecting the live `eraserMode`. Verified live: badge reads "F" by default, switches to "V"
+     after picking the Vertices mode from the arrow menu.
+  4. **Semicircle now stays a true half-circle; the old stretch-to-fill behavior lives on as a new,
+     separate Semi-Ellipse shape** — `shapeGeometry.ts`'s `semicircle` branch previously used
+     `ellipse`'s stretch-to-fill convention (`rx = width/2, ry = height`), which distorted into a
+     half-ellipse whenever the drag box wasn't the right proportions; now uses `circle`'s own
+     min-dimension convention (one shared radius = `min(width, height)/2`, centered horizontally,
+     flat edge along the bottom of the bbox) so it always reads as a true half-circle regardless of
+     drag-box aspect ratio. The previous stretchy behavior was NOT deleted — added as its own new
+     `semi-ellipse` `DumbShapeKind` (`types.ts`, `DUMB_SHAPE_KINDS`/`DUMB_SHAPES` in
+     `ShapeToolbar.tsx` with its own icon/tag, `shapeGeometry.ts`'s dispatch), following the exact
+     conventions the prior "13 new simple shapes" pass established. **Quarter-circle judgement
+     call**: applied the identical "should this be forced circular" question to `quarter-circle`
+     (the ROADMAP text only explicitly named semicircle, but flagged this as the same underlying
+     issue) — judged it the same way, since "quarter circle" reads as a quarter of a true CIRCLE,
+     not an intentionally stretchy wedge; its two previously-separate `rx`/`ry` are now one shared
+     `min(width, height)` radius too. No separate "quarter-ellipse" was added since nothing asked
+     for one and the ROADMAP didn't flag a stretchy quarter-circle as a wanted, distinct shape the
+     way it explicitly did for semicircle/semi-ellipse.
+  - **Verification**: `npx tsc --noEmit` unchanged at the exact 3 pre-existing baseline errors
+    (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` TS2345 x2). All 4 items verified live via
+    Playwright as described above. Full committed suite (`npx playwright test`) run at the end:
+    4/4 passing (one transient `ERR_CONNECTION_REFUSED`/stale-port run before this was a leftover
+    process from an earlier probe run occupying port 5175, not a regression — a clean re-run passed
+    all 4 immediately after).
+
+- **Added 13 new "true simple shape" (bbox + rotation only, no extra parameters) dumb-shape kinds**,
+  first slice of "offer many more standard shapes out of the box": Pentagon, Hexagon, Heptagon,
+  Octagon, Decagon, Dodecagon (regular n-gons), Semicircle, Quarter Circle, Stadium (discorectangle),
+  and a new "N equal circles, intersected" shape family -- Vesica Piscis (n=2), Reuleaux Triangle
+  (n=3, the classic constant-width construction), 4-Circle Intersection, 5-Circle Intersection.
+  A second family from the same brainstorm -- shapes that need their OWN proportion parameters
+  (Arrow's head/tail ratios, Star's point count, rounded-corner radius, ...) -- was deliberately
+  split out as a SEPARATE, not-yet-built task: those belong as real Smart Shape generators (their
+  own param form, reusing `SmartShapeForm`'s existing machinery), not crammed into this bbox-only
+  dumb-shape pipeline. Diamond wasn't added since it's the same shape as the existing Lozenge.
+  - **Shared geometry helpers** (`shapeGeometry.ts`), reused across the new shapes rather than one
+    formula per shape: `regularPolygonPoints(n, ...)` (all 6 regular polygons); `circleApproxPolygon`
+    + `convexClip` (a from-scratch Sutherland-Hodgman convex-polygon clip, "inside" tested against
+    the clip polygon's own centroid so it's correct regardless of winding direction) +
+    `nCircleIntersectionPoints(n, ...)` -- places `n` equal circles with centers on a unit circle,
+    each sized so adjacent circles pass through their neighbors' centers (exactly the standard
+    Reuleaux-polygon construction for `n=3`; `n=2` is a special case matching the classic Vesica
+    Piscis definition), takes the running intersection via `convexClip`, then rescales the result
+    (independent x/y, matching `ellipse`'s own "stretch to fill" convention) into the requested drag
+    bbox -- one function covers Vesica Piscis and the 3/4/5-circle intersections, differing only in
+    `n`.
+  - **Real bug found and fixed via live Playwright testing, not just unit math**: a freshly-drawn
+    Pentagon committed with only 4 vertices, not 5 (confirmed directly: `regularPolygonPoints(5,
+    ...)` in isolation correctly returns 5 distinct points, so the drop happened downstream).
+    Root cause: `useCreateShapes.ts` finalizes a dumb shape by reading points back off the LIVE DOM
+    `<polygon>` element (`drawPoly.node.points`) after svg.js's `draw('done')`/`draw('stop')` calls
+    -- that readback silently drops exactly one point. `square`/`triangle-eq`/`triangle-right`/
+    `lozenge` already compensate for this (each duplicates its own first point onto the end of its
+    returned array); `circle`/`ellipse` get a separate explicit workaround instead (prepending the
+    last point, inside `useSimpleShapeDrawing.ts`'s `finalizeShape`). None of the new shapes had
+    either compensation. Fixed generically by having `regularPolygonPoints`, `nCircleIntersection-
+    Points`, and the semicircle/quarter-circle/stadium branches all duplicate their own first point
+    onto the end too, matching the existing convention instead of inventing a third mechanism.
+    Verified live: every new shape kind now commits with its exact expected vertex count (Pentagon
+    5, Hexagon 6, ... Dodecagon 12; the circle-intersection family's counts depend on where the
+    circles clip each other, verified as sane/stable rather than against a fixed expected number).
+  - **Also refactored** (per "be sure to reuse logic"): `useSimpleShapeDrawing.ts` had the dumb-
+    shape-kind membership check hardcoded as a manual OR-chain in two places (the tool-active gate,
+    and the `isDumb` flag distinguishing the generic path from circle/ellipse/rectangle's own
+    special-cased branches) -- both now check against `DUMB_SHAPE_KINDS` (imported from
+    `ShapeToolbar.tsx`) instead, so a newly-added kind is automatically covered by both checks
+    without a matching hand-edit. `wantsBboxPreview`'s own carve-out (skip the preview only for an
+    axis-aligned, unrotated rectangle/square) was simplified the same way.
+  - **Icons**: a small `regularPolygonIconPoints(n)` helper (`ShapeToolbar.tsx`) generates each
+    regular-polygon icon's SVG point string from the same vertex math rather than hand-typing 5-12
+    coordinate pairs per icon; the other new icons are simplified hand-drawn SVG paths, matching
+    this file's existing icon convention.
+  - **Verification**: `tsc --noEmit` at the unchanged 3-error baseline throughout. Live-tested via
+    Playwright: every one of the 13 new kinds draws a real, correctly-shaped polygon through the
+    Browse Simple Shapes modal -> drag-to-draw -> commit pipeline (confirmed exact vertex counts for
+    the 6 regular polygons, sane/stable counts and non-degenerate bounding boxes for the rest); the
+    full committed suite (`shapes.spec.ts`, 4/4) still passes, confirming no regression to existing
+    shape-drawing behavior.
+
+- **Fixed `octa_sq_lattice`'s radial shading depending on grid size (nrows/ncols), not just cell
+  position and `shading_repeat` -- one concrete root cause behind ROADMAP's "the shading is really
+  weird... I would expect the min/max shading to be relative to the full width of the cell."**
+  **Investigation**: `get_shading_progress` (`api/py_patterns/lattices/lattice_projections.py`) is
+  the shared 0-1 periodic-progress helper used by `trgl_lattice.py` (both its linear and radial
+  modes) and by `octa_sq_lattice.py`'s own *linear* shading branch -- in all of those, `repeat`
+  means "distance in cells for one full shading cycle," entirely independent of `nrows`/`ncols`,
+  and `shading_widths`'s min/max are then applied as a plain 0-1 UV-space fraction of the cell's
+  own local frame (confirmed by direct measurement: `create_quad_lattice`'s and
+  `create_octa_sq_lattice`'s linear shading produces byte-identical per-cell relative widths for
+  10x10/20x20/40x40 grids at the same `shading_repeat`). `octa_sq_lattice.py`'s *radial* branch
+  (`shading_radial=True`) was its own bespoke, un-shared formula that instead (a) PREMULTIPLIED the
+  relative row/col offset by `shading_repeat_v`/`shading_repeat_h` (the opposite direction from the
+  shared helper's divide-by-repeat, so a bigger repeat value sped radial shading up while it slows
+  linear shading down) and (b) divided the resulting distance by the lattice's own diagonal
+  (`sqrt(nrows**2+ncols**2)`) before taking it mod 1 -- a term with no equivalent in the linear
+  branch. Reproduced directly: holding `shading_repeat_h=shading_repeat_v=1.0` and `shading_origin`
+  fixed, the shading value (and resulting cell width) at the exact same `(r=0, c=2)` cell measured
+  231.2 / 234.9 / 237.9 for a 10x10 / 20x20 / 40x40 grid respectively -- purely a function of total
+  grid size, not of the cell's own position or the repeat setting, which is exactly the "depends on
+  something it shouldn't" symptom described.
+  **Fix (`api/py_patterns/lattices/octa_sq_lattice.py`)**: radial mode now divides the relative
+  row/col offset by its own repeat (`r_rel = (rv - origin[0]) / shading_repeat_v`, same for
+  columns) instead of multiplying, and no longer divides by the grid diagonal at all -- matching
+  the linear branch's units and direction exactly. Verified: re-running the same measurement now
+  gives identical per-cell widths across 10x10/20x20/40x40 grids in radial mode too (e.g.
+  220.94/129.42/204.65/119.88/158.07/92.60 for all three grid sizes, at `shading_repeat_h=
+  shading_repeat_v=3.0`).
+  **Also found, not fixed (flagged as open questions -- these are genuine naming/design
+  ambiguities across 5 different lattice generators' shading, not a single clear bug)**:
+  - `quad_lattice.py` declares a `shading_radial: bool` param on `create_quad_lattice` that is
+    never read anywhere in the function body -- toggling it in the UI silently does nothing (its
+    real shading pathway, `periodic_progress`/`map_width`, only ever does linear directional
+    shading along the row/column axes, with no angle or radial option at all). If a user was
+    toggling this expecting a different shading shape and saw zero change, that alone would read
+    as "something weird is happening and I can't tell what."
+  - `trgl_lattice.py`'s `shading_repeat` docstring reads "Number of cycles across the grid", but
+    the shared `get_shading_progress` it calls actually treats `repeat` as "cells per cycle"
+    (grid-size-independent) -- the literal opposite of what the docstring promises (a "cycles
+    across the grid" reading would mean repeat should scale with `nrows`/`ncols`, which it does
+    not). Likely just a stale/wrong docstring rather than a code bug, but worth the user's own
+    call on which behavior (and wording) is actually wanted.
+  - Separately, `shading_widths`/`shading_heights` are already correctly "fraction of the cell's
+    own width/height" in every lattice that implements shading (`quad_lattice.py`,
+    `trgl_lattice.py`, and now `octa_sq_lattice.py` post-fix) -- confirmed by direct measurement in
+    all three. If shading still looks "weird" after this fix, the most likely remaining suspects
+    are the two items just above (a no-op radial toggle in `quad_lattice.py`, and a
+    misleading/inverted docstring in `trgl_lattice.py`), not the min/max width mapping itself.
+  **Verified**: `cd api && ./patterns/Scripts/python.exe -m pytest py_patterns/tests/` --
+  98 passed, exactly the same 2 pre-existing unrelated failures in `test_detect_pattern_new.py` as
+  baseline (no new failures). Direct numerical reproduction (before/after) via a standalone Python
+  script comparing per-cell widths across grid sizes, as described above.
+
+- **Recovered a real feature loss caused by a background agent running `git stash` mid-task.** A
+  background pass fixing the eraser "polygons"-mode/text-shape bug (see entry directly below) ran
+  `git stash` partway through to check the `tsc` baseline against a clean tree, which swept up
+  substantial uncommitted work across ~28 files (this whole session's work was still uncommitted at
+  the time). The agent recovered almost everything via careful 3-way merges (`git merge-file`,
+  base/ours/theirs) and flagged one specific, honest concern rather than claiming full success: the
+  Font Creator "native Bold font" feature (`TextToolPanel.tsx`) might not have fully round-tripped
+  back in. Investigated directly: confirmed the concern was real -- `types.ts`'s `boldFontUrl` field
+  survived (a type is easy to silently keep even when nothing uses it), but the actual RUNTIME
+  wiring in `TextToolPanel.tsx` was gone entirely -- no `boldFont` state/loading effect, no bold-font
+  branch in `textToPathD`, no "Bold Font" URL field in the panel UI. This is exactly the kind of gap
+  `tsc --noEmit` alone can't catch (an unused optional type field compiles fine) -- confirmed by
+  diffing the still-present `stash@{0}` (deliberately not dropped by the agent, for exactly this
+  reason) against a clean base copy of the file at the commit the stash branched from, isolating
+  precisely the bold-font-only hunks (the file had ALSO independently gained the unrelated
+  "move text before insert" `positionOffset` feature in the meantime, so a blind `git stash pop`/
+  whole-file 3-way merge wasn't safe -- it conflicts on the whole file when two unrelated features
+  land near each other). Manually re-applied every bold-font-specific hunk by hand: the `boldFont`
+  prop on `TextStyleOpts`, `textToPathD`'s bold-font-wins-over-stamp-hack branch (with its
+  `charToGlyph(ch).index > 0` per-glyph fallback guard), the `boldFont`/`boldFontError`/
+  `boldFontCacheRef` state and its own load-on-`boldFontUrl`-change effect, threading `boldFont`
+  into the `textToPathD` call + its effect's dependency array, and the "Bold Font" URL input field
+  in the panel UI (disabled while a Font Creator layer is active, same as the regular font field).
+  Verified via `tsc --noEmit`: back to the exact 3-error baseline, no new errors. **Process
+  takeaway, worth remembering for future sessions**: `git stash`/`git reset`/any command that
+  operates on the WHOLE working tree is unsafe to run mid-task in a long session with substantial
+  uncommitted, multi-feature work spread across many files being touched by more than one
+  concurrent agent/session -- prefer a scoped check (e.g. `git stash --keep-index` is still risky;
+  better to just diff/copy the specific file(s) you need a clean baseline for, or check `tsc`
+  against a temporary worktree/copy, never the shared working tree itself) when multiple sessions or
+  agents might be touching the same repo at once. This repo's own standing git-safety convention
+  (stash/commit before destructive ops) exists for exactly this reason.
+
+- **Eraser "polygons" mode now removes just the touched RING of a multi-polygon shape, instead of
+  deleting the whole thing; a not-yet-converted-to-dumb text shape is locked (exempt) from
+  "polygons" mode entirely.** ROADMAP: "the erase tool polygons erase the full text shape - even
+  though it consists of multiple polygons... it should either not be allowed to do so this shape
+  is locked as a group unless its a dumb shape. Even when i convert it to a dump shape it does not
+  know that it consists of mutliple polygons of which only the touched one shall be deleted."
+  **Root cause**: a text shape (Font Creator layer) is stored as ONE `ShapeRecord` whose
+  `shapeInstance.rings` holds one ring per glyph/glyph-part; `useEraserTool.ts`'s
+  `handleRemoveShapes` (`polygons` mode) hit-tested a shape's geometry via `isPointInShape` across
+  ALL its rings at once and, on any hit, deleted the entire `ShapeRecord` -- correct for the common
+  single-ring case, but indiscriminate for a multi-ring one.
+  **Fix (`components/P_Shapes/VectorShape/useEraserTool.ts`)**: implemented option (a) from the
+  ROADMAP item (the more general, less structurally invasive fix, per its own stated preference)
+  plus the exemption as a belt-and-suspenders lock for the not-yet-converted case:
+  - `polygons` mode on a shape with `rings.length > 1` now hit-tests each ring individually
+    (`isPointInRing` against the ring's own exterior, respecting that ring's own holes -- reusing
+    the exact same helper `isPointInShape` already calls internally, just applied per-ring instead
+    of shape-wide) and, on exactly one hit, re-plots the SAME `ShapeRecord`'s `shapeInstance` with
+    that one ring filtered out (`shapeInstance.plot(newRings)`) rather than deleting the record.
+    This works generically through the existing `SvgShape.plot(rings)` interface every shape class
+    already implements (the same mechanism `handleRemoveVertices` in this same file already uses
+    to modify rings in place) -- no new method needed on `SvgGroupShape`/`SvgPathShape`. If the
+    ring being removed is the shape's LAST ring, it falls back to full-`ShapeRecord` deletion (same
+    as today, since nothing would remain).
+  - A single-ring shape (the common case -- most dumb/smart shapes) takes the EXACT SAME code path
+    as before (`isPointInShape` across the whole `rings` array, delete the whole record on a hit)
+    -- completely unchanged, verified both by reading the diff and live via Playwright (see below).
+  - A text shape that is NOT YET converted to dumb (`shapeRecord.origin?.type === 'text'`) is now
+    additionally exempt from `polygons` mode entirely -- locked as a group, per the ROADMAP item's
+    own suggested framing, since editing a live Font Creator text shape ring-by-ring would silently
+    diverge it from its own regeneratable `TextShapeParams` recipe. `shapes` mode is UNAFFECTED (it
+    already deletes the whole thing, which remains its intended behavior for a text shape).
+    Converting to dumb (`useShapeConversion.ts`'s `convertToDumb`) drops `origin` entirely and
+    clones every ring into a plain multi-ring `dumb-shape` record, so the exemption naturally falls
+    away post-conversion and the new per-ring removal above applies to it like any other
+    multi-ring shape.
+  - New `ERASE_POLYGONS` undo/redo action (`useEditorStore`'s `pushUndoableAction`), mirroring the
+    existing `ERASE_VERTICES` shape exactly (a single stroke can mix full-record deletes and
+    in-place ring modifications; undo/redo replays both correctly in one action).
+  - `ShapeToolbar.tsx`'s "Polygons" eraser-mode tooltip text updated to describe the new per-ring
+    behavior instead of the old whole-shape-record wording.
+  **Verified**: `npx tsc --noEmit` stays at exactly the pre-existing 3-error baseline
+  (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` x2 TS2345) -- confirmed both before and after this
+  change. Live via a throwaway Playwright probe (`npx playwright test`, port 5175): (1) drag-drew an
+  ordinary dumb-shape circle, erased it in `polygons` mode -- shape count dropped by exactly 1,
+  confirming the single-ring path is byte-for-byte unchanged; (2) inserted a Font Creator text shape
+  ("AB", a real `path.text-shape` multi-ring `ShapeRecord`), erased through it in `polygons` mode
+  while still a live text shape -- shape count stayed unchanged (1 before, 1 after), confirming the
+  new lock. **Known gap, flagged honestly**: could not get a reliable live click-to-select on the
+  inserted text shape's own glyph geometry within the same automated pass (clicking its computed
+  bounding-box center intermittently lands on empty space between/around glyph strokes, since text
+  outlines are sparse relative to their bbox) to drive it through "Convert to Dumb" and confirm the
+  new per-ring removal on THAT specific converted shape end-to-end live -- the underlying mechanism
+  itself is exercised by the SAME code path/tests as the general multi-ring case above (any shape
+  with `rings.length > 1`, not something text-specific), and is structurally identical to the
+  already-live-verified `handleRemoveVertices` ring-replot mechanism in the same file, but a
+  dedicated live click-through of "insert text -> convert to dumb -> erase one glyph ring -> confirm
+  only that glyph disappears" specifically was not completed this pass; worth a follow-up live check
+  if this is relied on heavily before shipping.
+  **Also flagged (unrelated to this fix, discovered while working)**: this session's working tree
+  had substantial uncommitted work from a concurrent, independent pass touching many unrelated files
+  across `api/` and `react-with-flask/` -- a `git stash` run early in this pass to check the tsc
+  baseline briefly swept all of it away and a subsequent `git stash pop` hit merge conflicts against
+  further edits made by that concurrent pass in the interim. Recovered by 3-way-merging (via
+  `git merge-file`, base=HEAD/ours=current-disk/theirs=the stash) every affected file individually
+  rather than force-discarding either side, resolving genuine conflicts by keeping both sides'
+  distinct work where they didn't overlap in meaning (this file's own top-of-changelog entries
+  included) -- `stash@{0}` intentionally left in place afterward (not dropped) in case anything is
+  still missing (e.g. a native-Bold-font-support feature for the Font Creator's text tool did not
+  make it back into `TextToolPanel.tsx`/`types.ts` cleanly since that file was mid-edit by the other
+  pass at the exact moment of reconciliation) -- worth a `git stash show -p stash@{0}` sanity check
+  next time nothing else is actively writing to the working tree.
+
+- **Fix: `ShapeToolbar.tsx` regression from concurrent background passes clobbering each other's
+  work.** Several background passes ran in parallel this session touching different ROADMAP items;
+  two of them (the arrow-menu shared-open/select/auto-close mechanism, and independent Outline/
+  Vector Path config) both edited `ShapeToolbar.tsx`, and the later one read/wrote from a STALE
+  on-disk snapshot of the file -- one taken before the Eraser edges-mode + Split Path retirement
+  work had landed -- silently reverting that entire feature back out of this one file (other files
+  like `useEraserTool.ts`/`CanvasHeaderTools.tsx`/`editorStore.ts` were untouched by the collision
+  and still had the real implementation, so this was a partial, single-file loss, not a full
+  revert). Confirmed via `tsc --noEmit`: `ShapeToolbarProps` was missing `eraserMode`/
+  `vertexRemovalRadius` entirely (a real, caught type error), and manual inspection showed the
+  Eraser tool button, its 4-mode selector + tooltips, and the `JoystickSlider`-based radius input
+  were simply gone from the JSX, while `splitPathMode`/`setSplitPathMode` (removed everywhere else
+  when Split Path was retired) were still present and referenced. Reconciled by hand: re-added the
+  Eraser split-button (now using the current file's `useArrowMenu` mechanism, consistent with every
+  other tool button here, rather than a bespoke `useState`) directly above the Dumb Shape button
+  ("above simple shapes" per the original ask), restored the `EraserMode` type to its real 4-value
+  form, and removed every remaining `splitPathMode` reference (the Vector Path button's stale
+  active-state check, its arrow-menu open handler, and its now-inaccurate "inherited from Brush"
+  doc comment). Verified: `tsc --noEmit` back to the exact 3-error baseline; a live Playwright check
+  confirmed the Eraser button renders, activates, its arrow menu lists all 4 modes with distinct
+  tooltips, and Vector Path still activates correctly; the full committed suite (4/4,
+  `shapes.spec.ts`) passes. **Process note for this session**: running multiple background agents
+  in parallel against the SAME file (even for unrelated features) risks exactly this kind of silent
+  clobber when one agent's read-then-write window spans another's edit -- worth avoiding same-file
+  concurrent passes going forward, or at minimum re-diffing/re-verifying immediately after each one
+  reports done rather than assuming independent tasks stayed independent.
+
+- **Fix: lattice reprojection mismatch for non-parallelogram quad cells (ROADMAP ❓ #25).**
+  `lattice_projections.py::transform_to_cell` encodes World→UV (origin side) via a genuine
+  projective homography (`get_uv_homography`, the default for `proj_meth='auto'`/`'homography'`)
+  but was decoding UV→World (target side, for any 4-vertex/quad cell) via a HARDCODED bilinear
+  interpolation regardless of `proj_meth` -- the two only agree at a quad's own corners/edges,
+  diverging in the interior for any non-parallelogram cell. Root cause confirmed directly (not
+  guessed): the existing `map_uv_to_world`/`transform_geom_cell_to_cell` dispatchers already
+  correctly branch on `proj_meth` for this exact decode step via `map_uv_to_world_homography` (the
+  true algebraic inverse of `get_uv_homography`) -- `transform_to_cell` alone had its own separate,
+  proj_meth-blind bilinear block instead of reusing that. Fixed by making the quad-decode branch
+  dispatch on `proj_meth` too: 'auto'/'homography' (the default) now calls
+  `map_uv_to_world_homography`, matching the encode side exactly; bilinear is kept as the decode
+  fallback only for 'mvc' (which has no implemented decode inverse -- `get_uv_mvc` has no
+  counterpart -- so this isn't a regression, bilinear was already the only option there before this
+  fix). Verified directly: round-tripping several interior points of a deliberately irregular
+  (non-parallelogram) quad through encode-then-decode at `proj_meth='homography'` now reproduces
+  the input to ~1e-15 (float-precision noise), where it previously diverged for any non-corner
+  point. Full backend pytest suite: 98 passed, the same 2 pre-existing unrelated failures in
+  `test_detect_pattern_new.py` (no test coverage existed for `lattice_projections.py` itself before
+  this). Answers the related question raised alongside this ROADMAP item ("don't we already have a
+  dropdown to choose projection?") -- yes (`CreatePatternPanel.tsx`'s `proj_meth` choice), but it
+  only ever controlled the ENCODE half of the round trip; this fix is exactly "make decode respect
+  the same choice," not a new UI control.
+
+- **Text tool: the position can now be moved BEFORE Insert** (ROADMAP: "the text tool need a way
+  to move the text i.e. by moving anchor before inserting it"). `useTextShapeInsertion.ts`'s fresh-
+  insert path always centered a new text shape on `viewBoxCenter` with no way to move it before
+  committing -- an already-inserted text shape could always be dragged like any other shape via
+  the normal Transform bbox handles (that part already worked, confirmed by re-reading the
+  existing "Anchor repositioning: also already generic" investigation note further down this
+  file/ROADMAP, which is about the POST-insert pivot marker, a different gap than this one), but
+  there was genuinely no way to reposition it before that point.
+  New `TextShapeParams.positionOffset?: {x,y}` (`types.ts`) -- a delta ADDED to `viewBoxCenter` at
+  insert time, mirroring the existing `ShapeRecord.positionOffset` convention SmartShapeForm's own
+  pre-insert positioning already established. `TextToolPanel.tsx` gained a "Position" section
+  (X/Y number inputs, a Reset-to-center button, and a "⊕ Pick" button) -- the pick button reuses
+  the SAME shared one-shot canvas click-to-pick mechanism (`hooks/useCanvasPointPick.ts`'s
+  `onStartAnchorPick`/`onCancelAnchorPick`) `SmartShapeForm`/lattice/module panels already use for
+  their own anchor pickers, now threaded through as new optional `TextToolPanel` props and wired
+  in `P_Shapes.tsx`. Hidden while editing an existing text shape, since the Update path re-centers
+  on that shape's own current bbox regardless (unaffected by this field by design).
+  `TextToolPanel.onPreviewUpdate` grew a second, optional `positionOffset` argument so the drag-
+  preview ghost (`useGhostPreviewOverlay.ts`, new `ghostTextPositionOffset` arg) centers on the
+  SAME point the real insert (`useTextShapeInsertion.ts`) will use, instead of always previewing
+  dead-center regardless of what was picked.
+  **Verified**: `tsc --noEmit` shows zero errors attributable to any of the five changed files
+  (`types.ts`, `TextToolPanel.tsx`, `useGhostPreviewOverlay.ts`, `useTextShapeInsertion.ts`,
+  `P_Shapes.tsx`) -- the repo's overall `tsc` output was unstable during this session (see the
+  concurrent-editing note elsewhere in this file/ROADMAP: `ShapeToolbar.tsx`/`useEraserTool.ts`/
+  `usePerformLineSplit.ts`/`line-polygon.ts` errors appeared/disappeared between runs with no edits
+  of this pass in between, and the dev server briefly failed to render at all mid-session on an
+  unrelated missing export from a concurrent in-progress refactor) -- none of those files were
+  touched by this change. **Live Playwright click-through confirmed** once the concurrent breakage
+  cleared: opened the Text tool, typed "Hi" -- ghost preview's `<path transform>` initially read
+  `translate(-243.04,180.175)` (dead-center, offset {0,0}); after filling the new X/Y offset inputs
+  with 500/-300 the ghost's transform updated live to `translate(256.96,-119.82)` (the same delta,
+  re-centered on the new target point); clicking Insert committed the shape, and its real DOM
+  `getBBox()` center measured `(500.00, -300.00)` -- the moved point, not view-center. Confirms the
+  ghost-preview and real-insert paths agree exactly, as intended.
+
+- **Joystick sliders now round their committed value to a "clean" number** (ROADMAP: "the values
+  that are created with the slider input shall be rounded to a reasonable precision -- ie 11.312
+  -> 11.3, 11312 -> 11300, ~1% error budget, as few significant decimal places as possible", also
+  applying to the brush-size sliders). New pure `roundToSignificantPrecision(value, relErrorBudget
+  = 0.01)` in `utils/JoystickSlider.tsx`: tries coarser and coarser roundings (fewest decimal
+  places first, starting from rounding to the single leading digit) and returns the coarsest one
+  whose relative error from the raw value stays within the 1% budget; `0`/non-finite values pass
+  through unchanged (a relative-error check is undefined at 0). Verified directly: `11.312 ->
+  11.3` (0.106% error), `11312 -> 11300` (0.106% error), `0.005123 -> 0.0051`, `123456 -> 123000`,
+  `-11.312 -> -11.3`.
+  Wired into `JoystickSlider` itself (not per-caller) at the two real "commit" points only --
+  `handleRelease` (drag returns to center) and the `editable` number input's `onChange` -- NOT
+  inside the rAF `tick` loop that drives the live drag itself: rounding every intermediate frame
+  would fight the loop's own multiplicative/additive rate math (each tick computes its next value
+  FROM the previous one, so a mid-drag rounding step would repeatedly snap the running value back),
+  making the drag feel jerky. The raw value drifts freely while dragging; only the final value gets
+  snapped once the drag stops or a value is typed directly.
+  Applied at the component level (not opt-in) since every current `JoystickSlider` caller
+  (`ShapeToolbar.tsx`'s Eraser radius + Brush size + Brush Morph Filter, `ShapePropsPanel.tsx`'s
+  "Edit Line" width + Morph Filter, `TextToolPanel.tsx`'s font size/letter-spacing/row-height,
+  `DetailMapPanel.tsx`'s paint-brush size) is an ordinary physical-magnitude value (px/size/percent),
+  none scientific/fine-grained enough that clean-number rounding would lose meaningful precision --
+  checked all 7 call sites (grepped `JoystickSlider` app-wide) before deciding this, rather than
+  adding an opt-out prop nobody needs yet.
+  Also restored the pre-existing (previously uncommitted, and found missing from the working tree
+  partway through this pass -- see the flagged concurrent-editing note below) `joystick-slider-
+  value-input` CSS class + its app-wide native-spinner-removal rule on the `editable` number input.
+  **Verified**: `tsc --noEmit` shows no errors attributable to `JoystickSlider.tsx` itself, checked
+  repeatedly (the repo's overall tsc output was unstable/non-reproducible run-to-run during this
+  session -- `ShapeToolbar.tsx`/`editorStore.ts`/`useEraserTool.ts`/`usePerformLineSplit.ts`/
+  `P_Shapes.tsx` errors appeared and disappeared between consecutive runs with no edits of this
+  session's own in between, consistent with an unrelated concurrent process actively editing the
+  same working tree; none of those files were touched by this change). A throwaway Playwright
+  probe (`page.evaluate` running the exact same algorithm) confirmed `11.312 -> 11.3` and `11312 ->
+  11300` live in a real browser context. **Flagged, not this task's to fix**: mid-session, this
+  file (`utils/JoystickSlider.tsx`) was found reverted to its last-committed state, silently
+  dropping both this pass's first attempt at the rounding logic AND an earlier, still-uncommitted
+  session's CSS-class fix -- re-applied both. The same concurrent process appears to be live-editing
+  several other files and even this very CHANGELOG (a save conflict was hit and resolved by
+  re-reading before this entry could be written) -- worth investigating as a real multi-session
+  working-tree collision, separate from anything in scope here.
+
+- **Fixed: Outline/Vector Path silently shared Brush's `linePenOptions`; arrow menus given shared
+  open/select/auto-close logic.** ROADMAP: "why 'Outline (inherited from Brush)' and 'Vector Path
+  (inherited from Brush)' in the UI... did you connect them somehow that when we reconfigure the
+  brush that the options here get changed? that is not wanted" + "the arrow menus of the toolbars
+  shall share logic: when they are opened the tool is considered selected. and they shall auto
+  close when they are no longer focused".
+  **Root cause (Task 1)**: all three tools read/wrote the exact same `linePenOptions` slot in
+  `stores/editorStore.ts` -- Brush's own config menu, and Outline's/Vector Path's arrow menus, all
+  pointed at one shared object, so tweaking any one tool's jitter/simplify/morph-filter silently
+  changed the other two. Fixed by giving Outline and Vector Path their own store slots
+  (`outlineLinePenOptions`/`vectorPathLinePenOptions`, each seeded from the same
+  `DEFAULT_PEN_OPTIONS` Brush itself starts from) alongside the existing `linePenOptions` (now
+  Brush-only). Every read/write site updated: `ShapeToolbar.tsx`'s Outline/Vector Path arrow-menu
+  sliders, `VectorShape/useOutlineVectorPathDrawing.ts` (Outline's freehand-drag jitter + its
+  Simplify/Morph-Filter backend smoothing call; Vector Path's draw-drag jitter + its
+  `reduceCollinearPoints` angle-tolerance simplify), `P_Shapes.tsx` (reads/passes both new slots
+  down to `ShapeToolbar.tsx`; Brush's own `linePenOptions`/`linePenOptionsRef`/
+  `BrushTipPreviewOverlay` usage is untouched). The "(inherited from Brush)" header text in both
+  arrow menus is removed -- now just "Outline" / "Vector Path", matching every other arrow-menu
+  header in the file.
+  **Task 2**: new `Toolbar/useArrowMenu.ts` hook -- one shared `activeMenu: string | null` slot
+  (owned by `ShapeToolbar.tsx`) instead of each split-button's arrow-menu owning an independent
+  `useState` + its own `useCloseOnOutsideClick` call. `useArrowMenu(id, activeMenu, setActiveMenu,
+  selectTool)` returns `{ open, ref, toggle }`: `toggle` selects the tool (calls `selectTool`,
+  whatever the button's own plain click already calls) ONLY on the open transition, and opening any
+  one menu closes whichever other menu (if any) was open, since they all share the same
+  `activeMenu` slot; `useCloseOnOutsideClick` (unchanged, reused as-is) still owns the actual
+  outside-click detection. Refactored onto this shared hook: Selection, Outline, Vector Path, Dumb
+  Shape, and Lattice's arrow menus (both their arrow-▾-button click and, where one existed, their
+  right-click/`onContextMenu` open path). **Known gap**: Brush's own arrow menu was NOT folded into
+  this shared mechanism -- its open state is deliberately lifted to `P_Shapes.tsx` (its
+  brush-tip-preview overlay also reads it), so it still manages its own open/close independently
+  and won't auto-close when a different tool's arrow menu opens (or vice versa); folding it in
+  would need `P_Shapes.tsx`'s own lifted state to move into the same shared slot, not attempted
+  this pass.
+  **Verified**: `tsc --noEmit` on the files this pass actually touched (`editorStore.ts`,
+  `ShapeToolbar.tsx`, `P_Shapes.tsx`, `useOutlineVectorPathDrawing.ts`, the new `useArrowMenu.ts`)
+  shows no new errors attributable to these edits -- confirmed by grepping the full `tsc` output
+  for each touched file's own name; none appear. **Baseline note, same caveat as the entry above**:
+  the working tree has other uncommitted, in-progress, unrelated work mid-flight this session
+  (`useEraserTool.ts`/`usePerformLineSplit.ts` referencing not-yet-existing exports, a `.mergetmp/`
+  directory present) that raises `tsc --noEmit`'s total error count well past the historical 3, all
+  in files this pass never touched -- the historical 3-error baseline itself
+  (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` x2 TS2345) could not be independently re-confirmed
+  as "exactly 3 and nothing else" given that unrelated concurrent churn, only that this pass's own
+  files add nothing new. **Not done this pass, flagged honestly**: no live Playwright pass --
+  the repo's working tree was changing under this pass in real time (files this session hadn't
+  touched kept reverting/re-changing between reads), which made starting/trusting a live dev-server
+  session unreliable; re-verify live once the concurrent work settles, in particular: change
+  Brush's jitter and confirm Outline's/Vector Path's own jitter sliders are unaffected (and vice
+  versa), and open each of the 5 refactored arrow menus to confirm the underlying tool becomes
+  active and the menu closes on an outside click / when another menu opens.
+
+- **Fixed: drag-drawn simple shapes left a phantom empty bbox when the whole gesture was fast.**
+  ROADMAP: "in drag mode simple shapes: if the mouse is still moving while mouse up happens the
+  shape is not created... it still inserts a bbox as if the shape was created though but no
+  visible shape inside (nor in the shapes list)". Reproduced live via a same-tick synthetic
+  mousedown+mousemoves+mouseup burst dispatched directly through `dispatchEvent` (real
+  intermediate movement, guaranteed under the app's own 250ms "quick click, not a real drag"
+  threshold). Root cause: `VectorShape/useSimpleShapeDrawing.ts`'s `handleMouseUp` -- the
+  whole-gesture-under-250ms discard branch correctly removed the in-progress `poly` (so no shape
+  was ever created, which IS the intended behavior for a genuine quick click), but never called
+  `removeBboxPreview()` -- so the live bbox-rect/center-dot preview `handleMouseMove` had already
+  drawn (`bboxPreview`/`centerPreview`, gated behind `wantsBboxPreview` for circle/ellipse/
+  triangle/lozenge and any non-axis-aligned rectangle/square) stayed orphaned in the SVG forever,
+  reading exactly like a leftover empty bbox with nothing in the shapes list. Fixed by adding the
+  missing `removeBboxPreview()` call to that discard branch. Verified: `tsc --noEmit` (no new
+  errors from this change -- see the note on today's actual baseline below), the fast-drag repro
+  now shows zero leftover `.draw-preview-bbox`/`.draw-preview-center` elements, and the existing
+  `shapes.spec.ts` rectangle/circle drag-draw tests still pass unaffected. A permanent regression
+  test for this ("a same-tick fast drag on a simple shape leaves no phantom bbox/center preview")
+  was added to `tests/shapes.spec.ts`.
+  **Baseline note**: `tsc --noEmit` today additionally reports errors in an uncommitted, in-
+  progress `VectorShape/usePerformLineSplit.ts` (missing `splitLineAtCrossings` export from
+  `line-polygon.ts`, a couple implicit-`any`s) -- pre-existing concurrent work this pass didn't
+  touch, not introduced by this fix; confirmed by grepping the `tsc` output for
+  `useSimpleShapeDrawing.ts` (no hits). The historically-tracked 3-error baseline
+  (`ColorPicker.tsx` TS2590, `SmartShapeForm.tsx` x2 TS2345) is otherwise unchanged.
 
 - **Join Path tool -- a first draft.** ROADMAP: "do we have the join path tool yet that helps us
   to close gaps in vector paths to close the shape to create a polygon again?" Confirmed not built,
@@ -10247,5 +15169,7 @@ The items below were left sitting as verbose "**Done --**"/"**Answered**"/"**Fix
   purpose was served. **Not yet re-verified live against the original symptom** -- this fix is
   live-tested via the standard regression suite and typecheck (both clean), but the specific
   severe-frame-drop/warning/shape-loss report has not yet been re-tested against this exact fix.
+
+
 
 

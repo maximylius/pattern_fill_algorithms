@@ -9,7 +9,31 @@ kept below as the "Terrain" section) — that file is now folded in here and can
 Once an item is done, remove its row here; describe finished work in `CHANGELOG.md` instead, same
 convention as `ROADMAP.md`.
 
+**Note on "clean up this file"**: a bounded pass below (folding the loose top-of-file notes into
+"Decisions made so far" where this file's other notes already live, and marking newly-resolved
+items DONE inline like the rest of the file already does) — did NOT do the more disruptive trim
+this file's own header convention technically calls for ("once an item is done, remove its row
+here, describe finished work in CHANGELOG.md instead"), since several DONE sections carry
+non-obvious reasoning (design pivots, bugs found+fixed) worth keeping visible here rather than
+buried in CHANGELOG.md history. Say the word if you want that fuller trim done too.
+
+
+- tidy up this file.
 ## Decisions made so far
+- ~~it would be have multiple light setting between which we can switch...~~ — DONE, see "Light settings and schedules" below.
+- ~~we currently have the projection of the shapes only in parallel projection way. but what i also want is a projector mode that just shines the layer onto any selected shape that its rays go towards...~~ — DONE, see "Real perspective projector" below.
+- ~~we have this config panel: shadows: off / Low / Medium / high. Questions arent shadows fully defined by the light setting...~~ — ANSWERED + DONE, see "Shadow quality vs. shadow darkness" below.
+- ~~when loading in an environment the camera freezes...~~ — FIXED, see "Environment-preset camera freeze" below.
+- ~~the config for the light settings should be set individually currently the same input group stays visible and is then overwriting the config for other light settings...~~ — FIXED, see "Light-settings panel: activate/edit confusion + position control" below.
+- ~~cameras and projectors should receive something to indicate which direction they are pointing...~~ — DONE, see "Direction indicators" below.
+- ~~ripple/wave patterns...~~ — DONE (first pass), see "Water surfaces: Gerstner waves + impact ripples" below.
+- ~~2D images placed directly in the 3D scene...~~ — DONE, both modes, see "2D images as direct 3D
+  objects" below.
+- ~~lay a blanket over a scene to achieve a pattern distortion (speckle-on-sphere reference)~~ —
+  MISUNDERSTOOD the first time (built "Surface bump" below, a lighting-only speckle effect) —
+  clarified as an actual real cloth-drape simulation, now DONE, see "Blanket: real cloth-drape
+  simulation" below. Naming note: "blanket" now specifically means the real cloth object; the
+  lighting effect below is called "surface bump" to keep the two apart.
 - The 3D editor's state is a **separate store**, independent of `editorStore.ts` — 3D transform
   undo/redo (continuous drag vs. discrete insert) is different enough from the 2D shape editor's
   undo model that sharing a stack would be awkward. Not ruled out that the two pages exchange data
@@ -215,8 +239,15 @@ fine for its purpose here.
 ## Boolean/CSG mesh operations — DONE (primitives + prior CSG results only)
 The 3D equivalent of the 2D app's shape merge/union (`useShapeBooleanOps.ts`'s
 `merge_shapes`/`union_shapes`/`substract_shapes`): union, subtract, intersect between meshes.
-Built on `three-bvh-csg` (the current best-maintained CSG library for three.js — three.js has no
-native support; the older `three-csg-ts` also exists but isn't as active).
+**Current engine**: the backend's `/api/mesh-boolean` (`mesh_prep.boolean_op`, trimesh + manifold3d)
+is the primary path — `three-bvh-csg` output was confirmed non-watertight for ordinary inputs (e.g.
+sphere ∪ rescaled box), which broke LSCM unwrapping. `CsgHandler.tsx` calls
+`evaluateCsgOperationViaBackend` first and falls back to client-side `evaluateCsgOperation` (+ the
+`/api/mesh-pattern/merge` cleanup, with voxel-repair settings in `BooleanOpsPanel`) only if it
+fails. World-space mesh arrays come from `meshWorldSpace.ts`. The notes below describe the
+original client-side design, still used as the fallback.
+
+Originally built on `three-bvh-csg` (three.js has no native CSG).
 
 - `csgOps.ts`'s `evaluateCsgOperation(meshA, meshB, operation)` wraps two live meshes' geometry +
   `matrixWorld` into `three-bvh-csg` `Brush`es and runs `Evaluator.evaluate(...)`, returning a
@@ -274,15 +305,13 @@ resize is a different, more approachable convention from simplified/creative too
 Spline, Canva). Not a gap in the gizmo-based approach already built, just a possible additional/
 friendlier alternative on top — flagged, not scheduled.
 
-## Vector-layer projection (phase 2, after the basic editor works)
-- Raycast-based projection (see "Decisions made so far"): project each point of a selected vector
-  layer onto a target mesh's surface along a chosen direction, using the hit point + normal.
-- Decide bake target: UV-mapped texture (`Decal` from drei, cheap, works well on flat-ish faces) vs.
-  actual displaced/draped geometry (more faithful "wrap a pattern around a shape," more custom math)
-  — per the earlier discussion, texture-bake is the simpler starting point; geometry draping is the
-  more ambitious version. Revisit once the basic editor is up.
-- ❓ open question: what's the actual output of this feature — a static 3D preview render, a
-  modified pattern export that accounts for the projection, or both? Not decided yet.
+## Vector-layer projection (phase 2, after the basic editor works) — SUPERSEDED, see below
+This section is the original early planning note, kept only for the historical "texture-bake vs.
+geometry-draping" framing — both the bake-target question and the "what's the actual output"
+question it raised turned out to have real answers once built: see "Project a live 2D shapes layer"
+(texture-bake decal, done) and "3D→2D round-trip" (the real answer to "what's the output" — actual
+editable 2D polygons materialized back in the 2D editor, not just a preview render, confirmed
+working in real manual use) further below.
 
 ## Terrain (optional object type — the original heightmap-brush idea)
 2D heightmap sculpting for a "terrain" object specifically (not the general projection mechanism —
@@ -360,6 +389,304 @@ something to wire up or treat as "Phase 2 already built." Also has a literal syn
 `make_extrinsic`) currently sitting in the uncommitted working tree — left alone per your "just a
 sketch" framing rather than fixed unprompted. Whether/how this backend approach relates to (or
 should replace) the frontend raycast-projection plan above is an open discussion, not decided.
+
+## Water surfaces: Gerstner waves + impact ripples — DONE (first pass)
+Real vertex-displaced geometry, not a flat plane with a fake normal map, per your explicit "I
+expected you to need to actually create the 3D water to get the reflections right" — the surface is
+grafted onto an ordinary `THREE.MeshStandardMaterial` (via `onBeforeCompile`), so it responds to the
+scene's real lights/shadows/`Environment` reflections through three's normal PBR pipeline, not a
+bespoke unlit shader.
+
+- **New `water` object kind** (`types.ts`'s `WaterObject`/`WaterWaveConfig`/`WaterRipple`), insertable
+  via `InsertMenu.tsx`'s "Water Surface" button (`store.addWater`). Renders through
+  `Scene/WaterSurface.tsx`'s `WaterSurfaceMesh`, wired into `ObjectMesh.tsx`'s per-kind dispatch
+  alongside primitives/csg/mesh (its own branch, not part of the `SolidObject` union used for
+  material-texture/decal logic, since those don't apply to a procedurally-shaded surface).
+- **Procedural, not hand-authored, wave components**: `waveCount` Gerstner wave components (up to a
+  fixed shader-side cap of 12) are generated INSIDE the shader from `seed` + each component's index
+  via a hash function — direction, wavelength, amplitude, and speed all vary per component — rather
+  than exposing 12 sets of per-wave sliders, which would be unusable UI for something meant to look
+  irregular anyway. `directionSpread` (0 = a normal parallel wave train, 1 = fully irregular/
+  non-parallel chop) is the direct answer to your "not necessarily perfectly parallel" requirement;
+  `wavelength` defaults to 15m, matching your "10-20 meters wide" description, with per-component
+  variation spreading actual patch sizes across roughly that range.
+- **Impact-point ripples** (`WaterRipple`): an expanding, decaying Gaussian-ring pulse per ripple
+  (not an infinite standing sine) — reads as an actual traveling ripple from a drop, fading via
+  `decay` (exponential) as it goes. Several can be active at once (`Panels/WaterPanel.tsx`'s "Drop
+  at X,Z" control), capped at 12 active ripples (`store.addRipple` slices the oldest off, though a
+  ripple's own decay makes it visually negligible long before that cap would matter).
+- **Analytic normals, not a post-hoc normal map**: both the Gerstner sum and the ripple sum compute
+  their height-field slope analytically (partial derivatives via the chain rule for the ripples'
+  distance-based term) inside the shader, combined into a real geometric normal
+  (`normalize(vec3(-slope.x, 1, -slope.y))`) that feeds three's own lighting/reflection code
+  unmodified — this is what makes crests/troughs actually catch and scatter light differently across
+  the surface, the concrete "reflect light in different directions" ask.
+- **Time base correctness (a real bug caught before shipping)**: a ripple's `startTime` and the
+  shader's per-frame `uWaterTime` uniform both have to share the SAME clock. The first draft used
+  `performance.now()/1000` (time since page load) for a ripple dropped from the side panel — wildly
+  different from r3f's own `clock.elapsedTime` (starts at ~0 when the Canvas mounts), which would
+  have made every ripple's `elapsed = uWaterTime - startTime` compute deeply negative and never
+  render, silently. Fixed with the same "request counter, resolved by an in-Canvas handler that
+  actually has clock access" pattern this app already uses for camera bookmarks:
+  `store.requestAddRipple` → `Scene/WaterRippleHandler.tsx` (reads `useThree().clock`) →
+  `store.addRipple(..., clock.elapsedTime)`.
+- Uniform-array sizes (12 waves, 12 ripples) are fixed at shader-compile time, but the actual COUNT
+  used each frame is a plain loop-bound uniform — so every wave/ripple slider in `WaterPanel.tsx`
+  updates live with no shader recompilation, only geometry `size` changes trigger a new
+  `PlaneGeometry`.
+- Live-verified via a throwaway Playwright probe (deleted after use): inserted a water surface, let
+  it render/animate for a full second (confirms the injected GLSL actually compiled -- a shader
+  compile error would have surfaced as a console error here), adjusted wave-count/amplitude sliders,
+  dropped a ripple and let it animate for another 1.5s — no console/page errors across the whole
+  flow. **Visually confirmed** in a follow-up screenshot (taken while fixing the insert-menu overflow
+  bug below): the surface shows a real undulating silhouette, not a flat plane, matching the intended
+  displaced-geometry look.
+- **Freeze, for reproducibility — DONE**: `WaterObject.frozenAt?: number` — undefined = animating
+  live off the running r3f clock (the default), a number holds `uWaterTime` at exactly that value
+  instead. Since the whole wave/ripple system is a pure function of `(seed, wave, ripples, t)`, this
+  one value is genuinely ALL reproducibility needs (confirmed your "will it only need a freeze at
+  t=X, correct?" question — yes, exactly). `Panels/WaterPanel.tsx`'s `FreezeControls`: a switch
+  ("Freeze now" — captures whatever moment is currently showing, via the same request/in-Canvas-
+  handler round-trip as dropping a ripple, since a side-panel button has no clock access of its own
+  — see `Scene/WaterFreezeHandler.tsx`) plus a numeric field to type/reuse an exact value directly
+  once frozen (e.g. your own `t=13447232` example). Persists through save/load like any other field.
+
+**Not done / deliberately deferred**: no click-to-place ripple directly on the water surface in the
+viewport (numeric X/Z fields only, same "numeric-only interim state before a gizmo" precedent as the
+projector decal before ITS gizmo existed); water doesn't cast shadows onto other objects (only
+`receiveShadow`, so other objects can cast shadow ONTO the water, not the reverse — a moving wave
+surface casting dynamic shadows would need a constantly-updated shadow map, real cost for
+questionable payoff at this app's scale); no foam/whitecap effect at wave crests; not integrated with
+the vector-layer projection/warp mechanics (a water object isn't a valid CSG/decal/projector target).
+
+## 2D images as direct 3D objects — DONE
+Per your "allow both modes" answer — a 2D picture placed directly in the scene as its own object,
+distinct from the existing decal/projector "project onto another object's surface" mechanics.
+
+- **New `image2d` object kind** (`types.ts`'s `Image2DObject`), insertable via `InsertMenu.tsx`'s
+  "Image (2D)" button (`store.addImage2D`). Renders as a unit `PlaneGeometry` sized via the object's
+  own `transform.scale` (same convention every primitive already uses, no separate width/height
+  fields), `DoubleSide` material since an uploaded photo has no inherent "back."
+- **Mode 1 — direct upload**: `imageUrl`, exactly the same `URL.createObjectURL` + blob-URL-to-
+  data-URL-on-save pattern already used for material textures/mesh imports.
+- **Mode 2 — live 2D image layer, "stays connected"**: `imageLayerId`, same "stays connected"
+  behavior as `DecalConfig.layerId` for shapes layers -- edit that layer's pixels in the 2D editor,
+  come back here, it's already updated, no re-import step.
+- **The real gap this closed**: unlike shapes layers (already bridged via `layerNamesRegistry.ts`),
+  the 2D editor's IMAGE layers (`PixelImage/useImageLayers.ts`) had NO cross-page bridge at all --
+  they live in plain `useState` inside `P_Shapes.tsx`, never in a store the (fully independent) 3D
+  editor could read. Fixed with a new one-way bridge mirroring the existing one exactly: new
+  `stores/imageLayerRegistry.ts` (id/name/`dataUrl` triples) +
+  `PixelImage/useImageLayerRegistryPublish.ts`, publishing from `P_Shapes.tsx`'s already-computed
+  `imageLayerOptions` (which conveniently already carried `dataUrl` -- no new derivation needed)
+  right alongside the existing shapes-layer-names publish call. Same "one-way, read-only elsewhere"
+  guarantee as `layerNamesRegistry.ts` -- neither store's actual image/undo state touches the other.
+- **`Panels/Image2DPanel.tsx`**: upload-or-pick-a-layer source picker (mirrors `DecalEditor`'s UI
+  almost exactly), shown below Material whenever an `image2d` object is selected
+  (`P_3DEditor.tsx`'s `Image2DSection`, same pattern as `WaterSection`). No source picked yet shows
+  a plain gray placeholder plane rather than nothing, so the object stays visible/selectable before
+  you've configured it.
+- Live-verified via a throwaway Playwright probe (deleted after use): inserted an image object,
+  confirmed the panel appears, actually uploaded a real (tiny) PNG through the file picker and
+  confirmed the texture-load path completes (button flips to "Replace image") — no console/page
+  errors.
+
+**Not done / deliberately deferred**: no aspect-ratio lock (non-uniform `transform.scale` stretches
+the image freely, same as any other primitive today); an `imageLayerId` source shows nothing until
+the 2D editor page has been opened at least once this session (same pre-existing limitation
+`Layer2DDecal`/the warp-back-to-2D feature already have for shapes layers, not a new gap).
+
+## Surface bump — DONE (procedural version) — a DIFFERENT effect from the real Blanket below
+**Naming correction**: this was originally written up as "the 'blanket' pattern distortion," which
+turned out to be a misunderstanding of what you actually meant by "blanket" (a real physics-draped
+cloth object, see "Blanket: real cloth-drape simulation" below) — this section is a much cheaper,
+UNRELATED lighting effect that happened to get the same nickname the first time around. Kept here
+under its own name since it's still a real, useful, already-shipped feature in its own right — just
+not the blanket.
+
+Your reference image (a seamless circles pattern, distorted as if draped over a speckled/bumpy
+sphere) — before the misunderstanding was caught, this got built as a **bump map**: three.js's
+native, built-in support for perturbing how light scatters off a surface, no physics or custom
+shader needed. Gets a similar-looking "distorted by underlying speckle" result on a patterned/
+textured surface, just without any actual geometric draping.
+
+- New `MaterialProps` fields (`types.ts`): `bumpStrength`, `bumpScale`, `bumpSeed`. `bumpNoise.ts`'s
+  `createBumpTexture` bakes a grayscale `CanvasTexture` from three octaves of value noise (fine +
+  medium + coarse, so it reads as irregular speckle rather than one uniform blob size — same
+  "sum several differently-scaled components" idea `WaterSurface.tsx` uses for waves, just baked to
+  a static texture once per seed/scale instead of an animated per-vertex shader, since a bump map
+  doesn't need to move).
+- Wired into `THREE.MeshStandardMaterial.bumpMap` (`Scene/ObjectMesh.tsx`'s new `useBumpTexture`
+  hook, shared by both the textured and plain material paths) — layers on top of an existing
+  `textureUrl`/projected decal exactly like a real bump map would in any renderer, so a patterned
+  sphere gets the "distorted by underlying speckle" look directly. New "Surface bump"/"Bump size"/
+  "Randomize pattern" controls in `MaterialPanel.tsx`'s `MaterialFieldsEditor`, right after
+  Roughness/Metalness.
+- Only wired into primitives/csg (wherever `MaterialFieldsEditor` already applies) — water and
+  image2d objects have their own bespoke material handling and don't use this editor, so bump
+  doesn't apply there in this pass.
+- Live-verified via a throwaway Playwright probe (deleted after use): inserted a sphere, dragged
+  both the strength and size sliders, confirmed the shader/texture pipeline runs with no console/
+  page errors. **Not visually confirmed** — a small-scale/flat-lit screenshot in the test harness
+  wasn't conclusive (couldn't get the in-harness camera to zoom in far enough to judge), and I didn't
+  want to keep spending effort fighting test-camera controls for a check you can do in five seconds
+  live. Worth an eyeball on a real sphere with the light angled across it before considering this
+  fully done — the mechanism is sound and matches a well-established rendering technique, but I
+  haven't SEEN the result myself.
+
+**Not done / deliberately deferred**: no paintable version (per your "the sculpting tool probably
+already is what I mean" follow-up, which turned out to be about the REAL blanket instead, so this
+note is now lower-priority) — this is the procedural-only first pass. A paintable bump/height canvas
+is still a plausible next step if wanted, and this app already has the right precedent to build it
+from (`PixelImage/DetailMapCanvasOverlay.tsx`'s existing paint-a-grayscale-map UX for the 2D editor's
+detail maps) rather than reaching for a real mesh-sculpting library or engine (confirmed, again,
+that none of the three inspiration repos have one). Not started.
+
+## Blanket: real cloth-drape simulation — DONE (first pass)
+The ACTUAL "blanket" idea, correctly understood on the second pass: a cuboid volume you place/
+rotate anywhere, cloth falls from its top face under real gravity and drapes over whatever's inside
+the cuboid, landing on the bottom face where nothing's in the way. Per your two explicit answers:
+**one-shot** ("Drape" button, not live continuous physics) and **precise per-mesh collision** (the
+cloth follows each object's real shape, not a bounding-box stand-in).
+
+- **New `blanket` object kind** (`types.ts`'s `BlanketObject`/`BlanketConfig`), insertable via
+  `InsertMenu.tsx`'s "Blanket" button (`store.addBlanket`, defaulting to a tall box so it visually
+  reads as "a volume to drape from"). The cuboid IS the object's own `transform`
+  (position/rotation/scale, unit box like any primitive) — no separate box-size fields.
+- **The simulation** (`blanketSim.ts`): Verlet-integrated mass-spring cloth with Jakobsen-style
+  relaxed distance constraints (the standard, simple, numerically stable technique for this — not a
+  stiff spring-force ODE needing careful timestep tuning). A particle grid spans the cuboid's TOP
+  face (local Y = +0.5); gravity is always real-world -Y (a judgment call: gravity following the
+  cuboid's own rotated axis would make a tilted placement box drop the cloth sideways, which seemed
+  more likely to surprise than delight — the box's rotation instead shapes the starting patch and
+  the clipping volume). The cuboid's BOTTOM face (local Y = -0.5) is treated as an infinite ground
+  plane, matching your "opposite side is where it lands if nothing's in the way." Runs synchronously
+  for `settleSteps` physics steps when you click Drape — a deliberate blocking "click and wait" per
+  the one-shot decision, not spread across frames or a background worker.
+- **Precise per-mesh collision**: `three-mesh-bvh` (already a dependency, pulled in transitively by
+  the existing CSG feature) builds a BVH per collidable object once, then every cloth particle
+  queries `closestPointToPoint` against it each step and gets pushed out along the REAL triangle
+  normal at that point (via `getTriangleHitPointInfo`) — a sphere makes a round bump, a box makes
+  sharp creases, matching your "wraps around/falls over" description. Only primitives/CSG results
+  are collidable in this pass — imported glTF groups are typically multiple meshes and aren't
+  supported here yet, same scope limit `CsgHandler`'s boolean ops already have.
+- **Two modes** (`BlanketConfig.mode`): **`fitted`** simulates a cloth patch sized exactly to the
+  cuboid's own footprint — draping over a bump naturally uses up cloth area on the incline, so
+  ground coverage shrinks on its own as a straightforward consequence of real physics, exactly as
+  you described, no special-casing needed. **`wideClipped`** simulates a wider patch (by the
+  `overhang` fraction) so the ground always stays fully covered regardless of what it drapes over,
+  then culls any triangle whose centroid settled outside the cuboid's footprint. That culling is
+  per-triangle (a deliberate simplification, not exact polygon clipping against the boundary plane)
+  — the cut edge snaps to the simulation's own grid resolution rather than being a perfectly smooth
+  cut; higher `resolution` hides this more.
+- **Configurable, per your list**: resolution (particle grid density — a real quadratic cost since
+  this runs synchronously), stiffness (constraint-relaxation iteration count — the standard
+  "stiffness" knob for this cloth model, not a separate spring-force parameter), settle steps (how
+  long the simulation runs before baking), thickness (how far particles stay off colliding
+  surfaces — the cloth's own effective thickness). All in the new `Panels/BlanketPanel.tsx`, plus
+  base color/roughness/metalness via the existing `MaterialFieldsEditor`.
+- **Request/handler round-trip**: same "in-Canvas handler resolves a request the store alone
+  can't" pattern as `CsgHandler` — `Scene/BlanketHandler.tsx` gathers the live collidable meshes'
+  real geometry + `matrixWorld`, runs the simulation, and bakes the settled result into the
+  blanket's OWN LOCAL SPACE (`resolveDrapeBlanket`) — moving/rotating the blanket afterward moves
+  the baked drape with it, through the same "geometry in local space, transform applied at render
+  time" convention every other object here already uses, no automatic re-drape needed (a manual
+  "Re-drape" button exists for when you actually want to re-simulate).
+- Before the first drape (or if it fails), the object renders as just the cuboid's wireframe outline
+  — same "show a placeholder until configured" precedent as an `image2d` object with no source
+  picked yet.
+- Live-verified via a throwaway Playwright probe (deleted after use): inserted a sphere, inserted a
+  blanket above it, reduced resolution/settle-steps for a fast test drape, clicked Drape, confirmed
+  the whole BVH-collision-and-bake pipeline completes and "Re-drape" appears — no console/page
+  errors across the full flow.
+
+**Follow-up: you reported it "still behaves as if no other objects exist, just falls through them
+onto the ground" — three real bugs found and fixed, none of them caught by the Playwright probe
+above (which only checked "does it run without error," never "is the geometry actually correct").**
+Debugged entirely by running `simulateBlanketDrape` standalone in Node via `npx tsx` against
+synthetic colliders (pure three.js/three-mesh-bvh math, no browser/WebGL needed) — much faster and
+more precise than re-testing through the UI for a numerical-correctness bug, and avoided touching
+the shared dev server:
+1. **Units mismatch** (mentioned in the code comments already, but the actual live-behavior
+   consequence wasn't yet confirmed at the time): `MeshBVH.closestPointToPoint`'s `distance` is in
+   the COLLIDER's own local space, not world space — for a SCALED object that's a different unit
+   scale than `thickness`, so the threshold almost never matched. Didn't show up in the original
+   probe because that test used a default (unscaled) primitive.
+2. **Tunneling**: a free-falling cloth builds real speed over `settleSteps` with nothing capping
+   it — by the time it reaches an object it can move much further than `thickness` in a single
+   step, landing deep inside instead of just past the surface. The old "push out only if within
+   `thickness` of the nearest surface point" check then does nothing forever, since a particle near
+   an object's CENTER isn't within `thickness` of any surface point even though it's very much
+   penetrating. Confirmed with a standalone script: a cloth dropped over a sphere settled
+   completely flat (every particle at the ground height, zero bump) until fixed. Fixed with a
+   proper SIGNED inside/outside test (negative = inside, however deep) that always resolves
+   penetration, not just a near-miss margin.
+3. **Explosion on an off-center collider**: fixing #2 alone caused a NEW failure on a translated/
+   non-uniformly-scaled collider — the whole cloth sheet flew far outside the placement cuboid
+   entirely (confirmed: resting X positions around -5, when the cuboid's own footprint is only
+   ±1.5). Root cause: a large single-step penetration correction has no velocity/friction handling,
+   so it re-injects the same outward push every step contact lasts, and with nothing to dissipate
+   it, the connected spring network ratchets sideways over many steps. Fixed two ways: (a) capping
+   how far any particle can move in one physics step to the grid's own cell size (the standard fix
+   for tunneling itself, and this alone shrank the explosion considerably), and (b) killing a
+   particle's implicit velocity at the exact moment of a collision correction (set its Verlet `prev`
+   position to the corrected position, i.e. a "sticky" contact with no bounce) — this is what
+   actually stopped the ratcheting. Re-verified against sphere, axis-aligned box, and the original
+   scaled+offset box case: all three now settle within/near the cuboid's own footprint at the
+   expected height (object-top + thickness), no explosions.
+
+**Second follow-up, once collision was confirmed working live: three more asks — poke-through
+mitigation, texture/projection support, and surface smoothing.**
+- **Smoothing + post-drape lift — DONE, both render-time-only, no re-drape needed.** Both are
+  deliberately NOT baked into `blanketSim.ts`'s physics output — they're meant to be live-adjustable
+  sliders, and re-running the actual (synchronous, main-thread-blocking) simulation on every drag
+  would be both slow and pointless (neither needs new physics). New `meshSmoothing.ts`'s
+  `smoothPositions` — generic vertex-ring (umbrella) Laplacian smoothing derived from the mesh's own
+  index buffer (not the simulation's grid layout specifically, so it's reusable elsewhere later) —
+  fixes the "unnaturally wrinkly, low-poly" look a coarse simulation grid produces.
+  `BlanketConfig.postDrapeLift` uniformly offsets the settled result along the cuboid's own local
+  +Y (the drop axis) afterward — your explicit "if we can't prevent poke-through, lift it instead"
+  ask, and also the practical fix for any poke-through smoothing itself reintroduces (averaging a
+  vertex toward its neighbors can pull it back toward a collider it was resting against). Both
+  applied in `Scene/ObjectMesh.tsx`'s `DrapedGeometry`, recomputed via `useMemo` on every
+  slider drag. Verified via a standalone Node script (no browser): smoothing measurably reduced a
+  roughness metric (average vertex-to-neighbor-average deviation) at increasing strength, the lift
+  moved every vertex by exactly the configured amount, no more/less.
+- **True poke-through prevention** (as opposed to the lift workaround) wasn't attempted beyond
+  what already existed (`thickness` margin + the tunneling/explosion fixes above) — the remaining
+  cases are a fundamentally different problem (the cloth's straight triangle EDGES can still dip
+  into a curved collider BETWEEN two correctly-placed vertices, an undersampling artifact that only
+  higher `resolution` or per-edge/per-triangle collision sampling would fix, not per-vertex
+  collision alone) and you'd already accepted the lift as the fallback, so this wasn't pursued
+  further this round.
+- **Texture/decal support — DONE.** The draped mesh now reuses the EXACT SAME
+  `TexturedMaterial`/`PlainMaterial`/`useBumpTexture`/`ObjectMeshDecal`/`DecalGizmoBox` components
+  primitives and CSG results already use (`Scene/ObjectMesh.tsx`) — a blanket is "just another
+  single-mesh solid" once draped, not a reason to duplicate that whole rendering path. UV
+  coordinates are generated at render time via the existing `applyUvProjection` utility, defaulting
+  to `'planar'` rather than primitives' `'native'` default — a draped mesh has no native/baked UV of
+  its own, so `'native'` would mean no texture mapping at all here.
+  `MaterialPanel.tsx`'s blanket branch gained `supportsTexture` + the same `DecalEditor` primitives
+  use, and `TexturedMaterial`/`PlainMaterial` gained an optional `side` prop (blanket passes
+  `DoubleSide` — a thin sheet is often seen edge-on/from underneath, primitives keep their default
+  single-sided rendering). Verified via the same standalone Node script: `applyUvProjection`
+  produces a correctly-sized UV attribute on the smoothed+lifted geometry.
+- **Not independently visually confirmed in the real browser/viewport for any of this round's
+  changes either** — same reasoning as the collision-fix round above (verified via a standalone
+  Node harness instead of the browser, to avoid touching a concurrent Playwright/Vite session on
+  the shared dev server). Worth a real look when convenient, especially the texture/UV mapping and
+  the smoothing's visual effect, which are inherently more of a "does this look right" judgment
+  than the earlier collision-position bugs were.
+
+**Not done / deliberately deferred**: no live/continuous physics (per your explicit choice); no
+exact polygon clipping for `wideClipped` (per-triangle cull instead, see above); imported glTF
+meshes aren't collidable yet; no UI feedback WHILE draping (`blanketDrapeStatus.loading` is set, but
+since the simulation blocks the main thread synchronously, React never gets a chance to paint a
+"Draping…" state before the block starts — the button just freezes for real, then updates once
+done; fixing this would need chunking the simulation across frames or a Web Worker, real added
+complexity not attempted here); a drape doesn't automatically re-run when a collided-with object
+moves afterward (matches the one-shot decision, but worth knowing "Re-drape" is manual, not
+reactive).
 
 ## UV wrap modes, texture offset, and projector decal — DONE
 Grew out of clarifying that "projection" meant three genuinely different things:
@@ -551,14 +878,246 @@ now primarily a real interactive gizmo, not typing numbers:
   gizmo in a live Playwright run produced a real "Projector: Box 1" bookmark, confirming the whole
   gizmo-drag -> `setDecal` -> `upsertProjectorBookmark` chain works, not just the individual pieces.
 
+## Light settings and schedules — DONE (first pass)
+Per the original "Decisions made so far" note: multiple switchable lighting configurations, plus a
+repeating/one-shot timeline through them with interpolated transitions.
+
+- **`LightSetting`** (`types.ts`): `{id, name, overrides: Record<lightId, LightSettingOverride>}`.
+  `LightSettingOverride` (`{active?, position?, color?, intensity?}`) is per-light and purely a
+  RENDER-TIME overlay — activating a setting never mutates the underlying `SceneLight` objects
+  (same "global material mode" precedent as `MaterialPanel`'s Individual/Global toggle), so
+  switching back to "no setting active" always restores exactly what was there before, and editing
+  a light in `LightingPanel` always edits its base values, not whichever setting happens to be
+  active. `addLightSetting` (store) snapshots every current light's live values as the new
+  setting's baseline overrides (all fields present, `active: true`) rather than starting blank.
+- **Every light always has an entry in every setting** (explicit design requirement, confirmed
+  directly): `addLight`/`removeLight` (store) keep this in sync — a new light gets an empty `{}`
+  override (= "no change from its own base value") added to every existing setting; a removed
+  light's entry is dropped from all of them. A schedule step just references a `settingId`, so this
+  same invariant covers schedule steps for free — there's no separate per-step light list to keep
+  in sync.
+- **`LightSchedule`** (`types.ts`): `{id, name, repeat, steps: LightScheduleStep[]}`, each step
+  `{settingId, durationSec, transitionSec}` — hold `settingId`'s configuration, transitioning in
+  from the previous step over `transitionSec` (position/color/intensity/on-off all interpolate, per
+  your explicit answer that on/off should cross-fade through intensity rather than pop), then
+  holding for the remainder of `durationSec`. A non-repeating schedule holds its last step's
+  settled state forever once finished rather than reverting to "no setting."
+- **`lightSettings.ts`**'s `resolveStaticLightProps`/`resolveScheduleLightProps` are the pure
+  resolution functions — no per-light/per-attribute transition-rule overrides yet (flagged as an
+  open question below, kept simple for this first pass: one `transitionSec` per step, applied
+  uniformly to every light/attribute).
+- **Runtime**: schedule playback only runs while the 3D editor page is mounted (per your explicit
+  answer, no background-ticking store timer) — `Scene/LightScheduleController.tsx` lives inside
+  `<Canvas>` (needs `useFrame`) purely to tick `scheduleElapsedSec` forward each frame;
+  `SceneCanvas.tsx` is what actually calls `resolveScheduleLightProps`/`resolveStaticLightProps`
+  each render and feeds the resolved values into `SceneLights.tsx` as ordinary React props (no
+  imperative ref-mutation needed — light count is small enough that a full React re-render per
+  frame during playback is not a real perf concern here). `startScheduleRunning`/
+  `stopScheduleRunning` always restart from t=0 (a "play" button, not pause/resume — schedules are
+  short and repeatable by design).
+- **`Panels/LightSettingsPanel.tsx`**: Settings section (create/duplicate/rename/delete, click to
+  activate/deactivate, expand to edit each light's on/off + color + intensity override) and
+  Schedules section (create/rename/delete/repeat-toggle, expand to edit steps — per-step setting
+  dropdown + duration/transition numeric fields + reorder/remove — and Play/Stop). Sits below
+  `LightingPanel` in the right-hand panel (`P_3DEditor.tsx`).
+- **Persistence**: `lightSettings`/`lightSchedules` thread through `persistence.ts`'s
+  localStorage save/load and `store/scene3DStore.ts`'s `loadSceneData`, alongside the existing
+  `objects`/`lights`/`cameraBookmarks`.
+- **Live-verified** via a throwaway Playwright probe (deleted after use): create a setting from the
+  default lights, activate it, expand its per-light override editor, create a schedule, add a step
+  referencing that setting, play it for ~1.5s, stop it — no console/page errors.
+
+**Not done / deliberately deferred**: per-light or per-attribute transition-rule overrides within a
+single step (your note floated this as a "maybe" if the UI doesn't get too complicated — punted for
+now, one `transitionSec` per step applies uniformly); no visual indicator in the viewport of which
+light is "off" under the active setting beyond its actual absence of light; angle/direction control
+for a directional/spot light isn't a separate override field (only `position`, matching what
+`SceneLight` itself already stores — this app has no spotlight-with-target-point concept yet, that
+would be new scope beyond the light-settings feature itself).
+
+## Real perspective projector — DONE (first pass)
+The "shines onto whatever it hits, like a real projector, opt-in/out per object" mode, distinct
+from `DecalConfig`'s existing flat orthographic box (`MaterialPanel.tsx`'s "Projected Image").
+
+- **Built on `THREE.SpotLight.map`** (native three.js feature since r163, confirmed present in the
+  installed r0.185) rather than a hand-rolled projective-texture shader: a spotlight with an image
+  map projects that image through its cone using real perspective, onto whatever surface (flat or
+  curved) is actually in front of it, at whatever distance — this is exactly "shines the layer onto
+  any selected shape that its rays go towards" with zero custom shader code. `castShadow={true}` is
+  what makes this correctly OCCLUDED (an object in front blocks the projection from reaching
+  whatever's behind it) — verified in three's own source (`WebGLLights.js`) that `light.map`
+  projection itself works independent of `castShadow`, but real occlusion specifically needs the
+  shadow-map depth test, so this always casts.
+- **`SceneProjector`** (`types.ts`): its own top-level list in the store (`projectors`), not nested
+  under `objects` — a projector is a light, not a mesh. Aimed via `targetPosition` (a world-space
+  point, matching how `THREE.SpotLight` itself is aimed via a `target` Object3D) rather than an
+  Euler rotation — more natural for "point it at this thing" than dialing in an angle by hand.
+  Image source is the same `imageUrl` (uploaded) / `layerId` (live 2D layer, "stays connected" same
+  as `DecalConfig`) / `layerResolution` shape as the existing decal.
+- **Opt-in/out per object, per your explicit answer**: real-world projectors light up everything in
+  their cone by default, so `excludedObjectIds` is an opt-OUT list, not an opt-in one.
+  Implementation uses three.js's own light-layer-masking feature (`Object3D.layers` /
+  `Light.layers`, the standard "make a light only affect some objects" technique): each projector
+  gets its own bit (1-31, layer 0 stays every object's default camera-visibility layer) via its
+  index in the `projectors` array; `Scene/ProjectorLight.tsx`'s `ProjectorObjectLayersController`
+  runs every frame (cheap bitmask ops, negligible at this app's scene sizes) enabling/disabling
+  each object's bit for each projector based on `excludedObjectIds`. Caps this feature at 31
+  simultaneous projectors — far beyond realistic use.
+- **`Panels/ProjectorPanel.tsx`**: create/rename/delete/enable-toggle list, then per-projector
+  position/aim-at/cone-angle/soft-edge/range/intensity/color, the same image-upload-or-live-layer
+  source picker as the decal, and the exclusion checklist. Sits below Light Settings in the right
+  panel. Selecting a projector reuses the existing light/object translate-gizmo dispatch in
+  `SceneCanvas.tsx` (drag to reposition) — same interim state as the box decal before it got its own
+  gizmo (`DecalGizmoBox.tsx`); aiming is numeric-only (`targetPosition` fields) for this first pass.
+- **Persistence**: `projectors` threads through `persistence.ts` (including blob:->data: URL
+  conversion for an uploaded projector image, same as material/decal textures) and
+  `store/scene3DStore.ts`'s `loadSceneData`.
+- **Live-verified** via a throwaway Playwright probe (deleted after use): insert a box, create a
+  projector, adjust its cone angle, uncheck/recheck the box in its exclusion list — no console/page
+  errors. Caught and fixed a real bug along the way: the exclusion checklist's zustand selector did
+  `s.objects.filter(...)` inline, which allocates a new array every call — `useSyncExternalStore`
+  (what zustand's hook is built on) sees that as "the snapshot changed" every render and re-renders
+  forever ("Maximum update depth exceeded"). Fixed by selecting the raw `objects` array (stable
+  unless the store actually replaces it) and filtering via `useMemo` instead — worth checking any
+  future `useScene3DStore` selector for the same `.filter()`/`.map()`-inline mistake.
+
+**Not done / deliberately deferred**: no viewport gizmo for aiming (`targetPosition` numeric fields
+only, matching the decal's own pre-gizmo interim state); a projector's cone doesn't get a wireframe
+visualization in the viewport the way the decal's box does (`DecalGizmoBox.tsx`) — you can only see
+its effect on lit surfaces, not the cone itself; no visual list distinguishing "in cone but
+excluded" vs. "in cone and affected" beyond the checklist itself.
+
+## Shadow quality vs. shadow darkness — ANSWERED + DONE
+Your question: is Off/Low/Medium/High a standard option, or should it be a float scale instead?
+Answer: **both are real, genuinely different axes** — this pass keeps the existing stepper and adds
+the second one that was actually missing.
+- **Off/Low/Medium/High (kept as-is, this IS the standard convention)**: controls shadow-MAP
+  resolution (`ShadowQuality` → 512/1024/2048px, `SceneLights.tsx`'s `SHADOW_MAP_SIZE`) — the same
+  "shadow quality" knob almost every game/render engine exposes (identical idea to a texture-quality
+  or antialiasing-quality setting: how crisp/blocky the shadow edges are), not a continuous value in
+  any of them either. Was not, in fact, "fully defined by the light setting" — `LightSetting`
+  overrides color/intensity/position/on-off per light, never shadow resolution.
+- **Shadow darkness (genuinely new, this was the missing float scale)**: `THREE.LightShadow.intensity`
+  (0 = shadow invisible, 1 = fully dark), a real continuous three.js property independent of map
+  resolution. New store field `shadowIntensity` (`scene3DStore.ts`), global (applies to every
+  shadow-casting light/projector — no per-light shadow UI exists yet), wired to `shadow-intensity`
+  on every directional/point light (`SceneLights.tsx`) and every projector spotlight
+  (`Scene/ProjectorLight.tsx`). New "Darkness" slider in `ViewportToolbar.tsx`, shown next to the
+  Shadows dropdown whenever shadows aren't Off.
+- Live-verified via a throwaway Playwright probe (deleted after use): dragged the darkness slider
+  with shadows on, no console/page errors.
+
+**Follow-up, per your observation that Low/Medium/High still looked identical to Off**: correct,
+and a real gap, not just a perception issue — there was almost never anything to actually SEE. Two
+compounding causes, both fixed:
+1. **No shadow-receiving ground existed at all.** `<Grid>` (`SceneCanvas.tsx`) is a decorative
+   shader effect from drei, not a real mesh with a material — it never receives shadows. With no
+   actual ground plane, the only way to ever see a shadow was stacking one object directly on top of
+   another; a single default primitive sitting on the (visual-only) grid cast a shadow onto nothing,
+   at any quality setting, including High. Fixed: an invisible `shadowMaterial` plane at y=0
+   (`receiveShadow`, `raycast={() => null}` so it doesn't break click-on-empty-space-to-deselect),
+   rendered only while shadows aren't Off. `shadowMaterial` renders nothing except the shadow itself
+   (transparent everywhere a shadow isn't falling), so it sits invisibly under the grid lines without
+   changing the viewport's normal look, and it already factors in the darkness slider above (same
+   `getShadowMask()` shader path every other shadow receiver uses) rather than needing its own
+   separate darkness control.
+2. **The directional light's shadow camera frustum was three.js's tiny ±5-unit default**
+   (`DirectionalLightShadow`'s own constructor value) — anything placed outside that box silently
+   got no shadow at all, no error, regardless of map resolution. Widened to ±20 (`shadow-camera-left`
+   /`-right`/`-top`/`-bottom`, `shadow-camera-far={100}` in `SceneLights.tsx`) to comfortably cover a
+   scene several times the size of a default primitive cluster.
+
+## Light-settings panel: activate/edit confusion + position control — FIXED
+Your report: editing a setting's sliders seemed to overwrite/fight with other settings, and the
+editor form had no position control at all.
+- **Root cause of the "overwriting" feeling**: activating a setting (clicking its name) and opening
+  its editor (the ▼ button) were two separate, unlinked actions. If you left setting A's editor open
+  from before and then activated setting B instead, A's sliders stayed visible and "worked" (their
+  values did save) but produced NO visible change in the viewport, since B was the one actually
+  live — reads exactly like "this input group is stuck/broken." Fixed: clicking a setting's name to
+  activate it now also opens its own editor, so what's expanded is always what's actually live.
+  Editor expansion is also no longer exclusive — multiple settings' editors can be open (and edited)
+  at once, per your explicit "you can select multiple settings as well," each still writing only to
+  its own setting (`LightSettingsPanel.tsx`'s `expandedIds` array, replacing the old single
+  `editingId`).
+- **"each new setting shall by default have the default light values"**: `addLightSetting` used to
+  snapshot each light's CONCRETE current values into the new setting at creation time. Changed to
+  empty overrides (`{}` = "no change, track the light's own live base value") instead — matching the
+  convention `addLight` already used when adding a light to EXISTING settings. The snapshot approach
+  meant a setting silently went stale the moment you changed a light's base color in `LightingPanel`
+  afterward (frozen at creation-time values instead of tracking the current default), which was
+  itself contributing to the "settings fighting each other" impression.
+- **Position control**: `SettingLightRow` (`LightSettingsPanel.tsx`) gained a compact X/Y/Z row per
+  light (skipped for ambient lights, which have no position) — `LightSettingOverride.position` was
+  already in the data model from the start, it just had no UI before this.
+- Live-verified via a throwaway Playwright probe (deleted after use): activating a setting opens its
+  editor, expanding a second setting's editor alongside it, editing each one's position field
+  independently without the other's displayed value changing — no console/page errors.
+
+## Direction indicators for projectors and cameras
+- **Projectors — DONE**: `Scene/ProjectorLight.tsx` now shows a `THREE.SpotLightHelper` (cone +
+  line to its aim point) while selected, via the exact same `useHelper`-while-selected convention
+  `SceneLights.tsx` already uses for directional/point lights. Live-verified via a throwaway
+  Playwright probe (deleted after use): select/deselect/reselect a projector, no console/page errors.
+  This also incidentally resolves the separate "no viewport wireframe for a projector's cone" open
+  question below — `SpotLightHelper` draws exactly that (a 4-sided pyramid from the light to its
+  cone edge at `light.distance`, using the light's real `angle`), so no separate gizmo was needed.
+- **Cameras — DONE**: `Scene/CameraBookmarkIndicators.tsx` draws a small static frustum wireframe
+  for every saved `CameraBookmark`, per your "frustum/icon per saved bookmark" answer. Built on
+  three's own `THREE.CameraHelper` (same "reuse the built-in helper class" convention as
+  `SpotLightHelper`/`useHelper`) against a throwaway `PerspectiveCamera` positioned/aimed from the
+  bookmark's own `position`/`target` — never rendered through, purely a locator prop. A bookmark
+  saves no FOV/near/far (see `CameraBookmark`'s doc comment), so this uses a fixed representative
+  FOV/range for the visual; it's a "here's a saved view and roughly which way it looks" icon, not an
+  exact preview of that view's frustum. Live-verified via a throwaway Playwright probe (deleted
+  after use): saved a bookmark, confirmed the indicator mounts with no console/page errors.
+
+## Environment-preset camera freeze — FIXED
+Root cause: `<Environment>` (`SceneCanvas.tsx`) suspends via `useLoader` while fetching the HDRI
+from Poly Haven, and was rendered with NO local `<Suspense>` boundary around it. React-three-fiber's
+`<Canvas>` wraps its whole tree in one implicit `<Suspense fallback={null}>` — an unwrapped
+suspension anywhere inside bubbles all the way up to THAT boundary, which un-mounts everything under
+the canvas (`OrbitControls` included) until the fetch resolves. That's what looked like "the camera
+freezes": switching to a preset briefly took down the entire scene, not just the background.
+Fix: wrapped just the `<Environment>` element in its own local `<Suspense fallback={null}>` (same
+pattern this file already uses for `GltfMesh`/texture loads) — scopes the suspension to that one
+component instead of the whole canvas, so the camera/controls/rest of the scene stay live and
+interactive while the HDRI loads in the background. Live-verified via a throwaway Playwright probe
+(deleted after use): switched to the "City" preset, dragged the camera immediately after — no
+freeze, no console/page errors.
+
+## Per-light/per-attribute schedule transitions — DONE
+Per your explicit pick from the "polish items" list. `LightScheduleStep` gained an optional
+`attributeTransitions?: Record<lightId, {position?, color?, intensity?}>` (`types.ts`) — any
+unset attribute still falls back to the step's own uniform `transitionSec`, so a schedule with no
+overrides configured behaves byte-for-byte the same as before this feature existed.
+`lightSettings.ts`'s `resolveScheduleLightProps` now computes a separate transition fraction per
+light per attribute (`fracFor`) instead of one shared `transitionT` for the whole step; `active`
+(on/off) has no separate override slot -- its cross-fade rides on `intensity`'s own transition
+fraction, same as before. New "⚙" button per step (`Panels/LightSettingsPanel.tsx`'s
+`StepAttributeTransitions`) expands a per-light Position/Color/Intensity seconds table, blank =
+inherit the step default (shown as the field's placeholder so "unset" is legible, not just empty).
+Live-verified via a throwaway Playwright probe (deleted after use): set one light's position
+override to 3s, played the schedule for 1.5s — no console/page errors.
+
 ## Open Questions
+- ~~A projector's cone/frustum has no viewport wireframe visualization yet...~~ — RESOLVED as a side
+  effect of the projector `SpotLightHelper` above.
+- ❓ Per-light shadow customization (darkness/resolution per individual light rather than one global
+  setting) — worth it, or is a scene-wide setting good enough for this app's scale?
 - ❓ Library choice for the custom-texture brush's noise (roll-your-own Perlin/simplex vs. a small
   dependency).
-- ❓ Output format for vector-layer projection (see above).
-- ❓ Backend `pattern_3d_projection_pipeline.py` vs. the frontend raycast-projection plan — which
-  approach (or combination) is actually right for vector-layer projection; pending discussion.
-- ❓ No out-of-the-box custom-shape modeling/sculpting tool exists in any of the three inspiration
-  repos (re-checked specifically for this) — closest is ShadowEditor's point/line/polygon/spray
-  drawing tools, not real sculpting. If still wanted, this is new work, not something to adopt from
-  prior art — comparable in scope to the original heightmap-brush idea in the "Terrain" section
-  above.
+- ~~Output format for vector-layer projection~~ — RESOLVED, see "3D→2D round-trip" — real editable
+  2D polygons, not just a preview render.
+- ~~Backend `pattern_3d_projection_pipeline.py` vs. the frontend raycast-projection plan~~ —
+  RESOLVED — direct per-vertex raycasting won (see "3D→2D round-trip"'s "Phases B/C" writeup for the
+  reasoning); `pattern_3d_projection_pipeline.py` itself stays untouched, confirmed as your own idea
+  sketch, not something to wire up.
+- ~~No out-of-the-box custom-shape modeling/sculpting tool exists...~~ — LIKELY RESOLVED: per your
+  "the sculpting tool probably already is what I mean" follow-up, what you actually wanted here was
+  probably the blanket-distortion effect (now done, see "Surface bump" above), not a general
+  Blender-style mesh-sculpting tool. Still parked, not started: the paintable follow-up to the
+  procedural bump (see that section's "Not done" note) — reusing this app's own existing
+  `DetailMapCanvasOverlay.tsx` paint-canvas precedent, not a real sculpting library/engine (none
+  exists off-the-shelf per the research already done here). Say so if you actually did mean a
+  general shape-sculpting tool beyond the surface-distortion effect — that's still unscoped.

@@ -1,5 +1,7 @@
 # Tutorial / Help System — Design Doc
 
+- idea:  as we want to have our text dual purpose as tutorial message and as wiki we need to seperately classify explanatory text: this tool does this and that. vs tutorial command "Click here to do xxx..."
+
 This is a design/spec document, not an implementation. It scopes and answers ROADMAP.md's Active-
 section item ("look at the tutorial item in postponed section...") and supersedes the postponed
 item 70 write-up ("Tutorial system: track tutorial completion..."), which was correctly flagged
