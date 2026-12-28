@@ -1,0 +1,443 @@
+/* ============================================================================
+   GLASS FORM CONTROLS (Bootstrap removal, SmartShape forms) -- direct ask: "get
+   rid of all the bootstrap logic in the forms and implement our glass style".
+
+   REWORKED (direct ask: "give the proper glass elements shapes and glass
+   heights... for the start lets implement it with just the blur (that will be
+   the blur for the dragging state in the final version)" -- superseding the
+   PERFORMANCE CONTRACT this file used to enforce, kept here as history rather
+   than deleted): the old rule was "nothing in this file ever sets its own
+   backdrop-filter, one shared blur on the body covers everything" -- based on
+   the untested assumption that N per-widget filters on an already-moving panel
+   would multiply the "moving + filtered" drag cost by N. That assumption was
+   re-examined once `.floating-panel-body`'s OWN bare blur turned out to be
+   cheap enough to leave on unconditionally, even while dragging (see
+   glass.css's own note on that) -- raised/recessed widgets below now carry
+   their own `backdrop-filter: blur(var(--glass-widget-blur))` on that same
+   basis. This is explicitly a STAND-IN for the eventual full raster+refraction
+   treatment (matching the titlebar's own proper/simple crossfade) -- what's
+   built now is deliberately just the "simple" half, meant to become the
+   dragging-state fallback once a real idle-state proper layer is added later,
+   not a finished design. `.glass-btn`/`.glass-icon-btn`/`.glass-check`'s
+   switch/checkbox read as slightly RAISED (a physical key you press), while
+   `.glass-input`/`.glass-select`/`.glass-textarea` read as slightly RECESSED
+   (a well you type into) -- opposite bevel direction, same underlying blur.
+
+   ROW VISIBILITY (separate direct ask: "easily visible to which row an input
+   belongs" + "reuse logic across similar type inputs"): `.glass-param-row` is
+   the ONE shared row wrapper every label+input pairing across the SmartShape
+   forms goes through (GlassParamRow.tsx). Zebra striping replaced (direct ask:
+   "row separators in the glass look... narrow horizontal glass walls") by a
+   thin ENGRAVED divider between rows instead -- see `.glass-param-row`'s own
+   rule for why an inset groove was chosen over a raised bar (cheaper than
+   giving every row its own elevated surface, and reads as a boundary either
+   way). */
+
+:root {
+  --glass-form-radius: 5px;
+  --glass-form-border: rgba(255, 255, 255, 0.5);
+  --glass-form-border-focus: rgba(163, 231, 252, 0.9);
+  --glass-form-bg: rgba(255, 255, 255, 0.22);
+  --glass-form-bg-hover: rgba(255, 255, 255, 0.32);
+  --glass-form-bg-focus: rgba(255, 255, 255, 0.42);
+  --glass-form-bg-disabled: rgba(255, 255, 255, 0.08);
+  /* BUG FIX (direct ask: "make the text in panel black"): was a dark navy-slate (`#1a2733`), not
+     actually black. */
+  --glass-form-text: #000000;
+  --glass-form-text-muted: rgba(0, 0, 0, 0.6); /* black w/ opacity, matches --glass-form-text now being pure black */
+  --glass-row-bg-even: rgba(255, 255, 255, 0.10);
+  --glass-row-bg-odd: rgba(255, 255, 255, 0.02);
+  --glass-accent-rgb: 30, 64, 175; /* matches --handle-blue in index.css */
+  /* BUG FIX (direct catch: "our standard sliders that have static min and max values (currently
+     they are blue). i think the progress that's currently blue shall be colored in icon grey"):
+     a plain `<input type="range">` with no styling of its own (SliderWithInput.tsx, and any other
+     unstyled native range input in a panel) renders its filled-track portion in the browser's
+     default accent color -- blue in Chromium -- via CSS's `accent-color` (auto by default). Not
+     the same sliders as the fully custom-skinned `.zoom-slider`/`.zoom-joystick-slider` family
+     (JoystickSlider.tsx/ZoomInput.tsx), whose thumb/track are entirely repainted via
+     `::-webkit-slider-thumb` etc. and never consult `accent-color` at all -- this only affects the
+     ones that still rely on native rendering. */
+  --glass-slider-accent: #55555c;
+  /* See this file's own top-of-file rework note: the shared blur every raised/recessed widget
+     below uses -- deliberately the "simple" stand-in for a future real refraction layer, not the
+     final design. One shared value so every widget stays visually consistent and there's a single
+     dial to retune. */
+  --glass-widget-blur: 6px;
+}
+/* See `--glass-slider-accent`'s own doc comment above. Global (not scoped to a class) so it
+   reaches every plain, unstyled native range input inside a panel without each one needing its
+   own opt-in class. */
+input[type="range"] {
+  accent-color: var(--glass-slider-accent);
+}
+
+/* --------------------------------------------------------------- Param row --------------------------------------------------------------- */
+/* ROADMAP (direct ask: "row separators in the glass look: i thought about having them look like
+   narrow horizontal glass walls"): a thin ENGRAVED groove between rows -- a bright top edge/dark
+   bottom edge box-shadow pair, the same "recessed" convention `.glass-input` below uses, just
+   compressed into a hairline instead of a whole widget's border -- reads as a narrow glass wall
+   sunk into the panel body. Replaces the old `:nth-child` zebra striping (`--glass-row-bg-even/
+   -odd`, still defined above in case zebra striping is wanted back for some other list, just no
+   longer applied here) -- a shared separator line scales to any number of rows without needing an
+   even/odd background distinction to tell them apart. `:last-child` skips it so the section
+   doesn't end on a dangling groove. */
+.glass-param-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.4rem;
+  border-radius: var(--glass-form-radius);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.5), inset 0 -2px 1px -1px rgba(0, 0, 0, 0.25);
+}
+.glass-param-row:last-child { box-shadow: none; }
+.glass-param-row-label {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--glass-form-text);
+  min-width: 6rem;
+}
+.glass-param-row-label[data-has-description="true"] {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+.glass-param-row[data-disabled="true"] { opacity: 0.5; }
+.glass-param-row-control {
+  flex: 1;
+  min-width: 0;
+}
+
+/* --------------------------------------------------------------- Input/select --------------------------------------------------------------- */
+/* ROADMAP (direct ask: "give the proper glass elements shapes and glass heights... for the start
+   lets implement it with just the blur"): RECESSED -- a well you type into, not a raised key --
+   dark top-inset/bright bottom-inset bevel (opposite direction from `.glass-btn`'s raised one
+   below) plus its own `backdrop-filter: blur()`. See this file's top-of-file rework note for why
+   this is deliberately just the blur-only stand-in, not the final refraction treatment. */
+.glass-input, .glass-select, .glass-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  color: var(--glass-form-text);
+  background: var(--glass-form-bg);
+  backdrop-filter: blur(var(--glass-widget-blur));
+  -webkit-backdrop-filter: blur(var(--glass-widget-blur));
+  border: 1px solid var(--glass-form-border);
+  border-radius: var(--glass-form-radius);
+  box-shadow: inset 0.5px 1px 1px rgba(0, 0, 0, 0.28), inset -0.5px -0.5px 0 rgba(255, 255, 255, 0.4);
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.glass-input:hover, .glass-select:hover { background: var(--glass-form-bg-hover); }
+.glass-input:focus, .glass-select:focus, .glass-textarea:focus {
+  outline: none;
+  background: var(--glass-form-bg-focus);
+  border-color: var(--glass-form-border-focus);
+}
+.glass-input:disabled, .glass-select:disabled, .glass-textarea:disabled {
+  background: var(--glass-form-bg-disabled);
+  color: var(--glass-form-text-muted);
+  cursor: not-allowed;
+}
+.glass-input.is-invalid, .glass-select.is-invalid { border-color: #dc3545; }
+.glass-input-sm, .glass-select-sm { padding: 0.2rem 0.4rem; font-size: 0.75rem; }
+.glass-input-md, .glass-select-md { padding: 0.375rem 0.6rem; font-size: 0.85rem; }
+.glass-textarea { padding: 0.3rem 0.5rem; font-size: 0.72rem; resize: vertical; }
+
+/* --------------------------------------------------------------- Checkbox/switch --------------------------------------------------------------- */
+.glass-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  cursor: pointer;
+  font-size: 0.75rem;
+  color: var(--glass-form-text);
+}
+/* ROADMAP (direct ask: "give the proper glass elements shapes and glass heights"): RECESSED, same
+   convention as `.glass-input` above -- a small well the checkmark sits in. */
+.glass-check input[type="checkbox"] {
+  appearance: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+  border-radius: 3px;
+  border: 1px solid var(--glass-form-border);
+  background: var(--glass-form-bg);
+  backdrop-filter: blur(var(--glass-widget-blur));
+  -webkit-backdrop-filter: blur(var(--glass-widget-blur));
+  box-shadow: inset 0.5px 1px 1px rgba(0, 0, 0, 0.28), inset -0.5px -0.5px 0 rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+  position: relative;
+  flex-shrink: 0;
+}
+.glass-check input[type="checkbox"]:checked {
+  background: rgba(var(--glass-accent-rgb), 0.75);
+  border-color: rgba(var(--glass-accent-rgb), 0.9);
+}
+.glass-check input[type="checkbox"]:checked::after {
+  content: '';
+  position: absolute;
+  left: 3px; top: 0px;
+  width: 4px; height: 8px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+/* REWORKED (direct ask: "rework the toggle buttons into the glass logic - at best their text
+   will be part of the button which has then the active vs non active state"): was an iOS-style
+   slide-track + knob with the label floating beside it as separate text -- replaced with a real
+   TOGGLE BUTTON: the whole `.glass-switch` label IS the button (same raised bevel `.glass-btn`
+   uses), its own text sits directly inside it, and the actual `<input type="checkbox">` is
+   visually hidden (still the real, fully-functional control -- `label`'s native click-forwarding
+   means clicking anywhere in the button still toggles it) rather than removed. OFF reads exactly
+   like an ordinary raised `.glass-btn`; ON (`:has(:checked)`) flips to the SAME pressed-in bevel
+   `.glass-btn:active` uses, filled with the accent color, so "currently active" reads as "this key
+   is pressed down" rather than a separate colored dot/knob. */
+/* BUG FIX (direct catch: "make them in the style of icon grey and unpressed and pressed and icon
+   blue (and not with this blue background)"): the checked state used to fill the whole button
+   with a solid accent-blue background (`rgba(--glass-accent-rgb, 0.75)`) -- replaced with the
+   SAME neutral glass background/bevel family every other button here uses (no color fill at all
+   in either state), with only the TEXT/ICON color switching between `--glass-icon-grey` (off) and
+   `--glass-icon-blue` (on) to signal state -- the same two tokens the toolbar's own busy-
+   background icon-legibility system already uses for "neutral" vs "active" icon color, reused
+   here for consistency rather than inventing a third color language. */
+.glass-check.glass-switch {
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--glass-form-radius);
+  border: 1px solid var(--glass-form-border);
+  background: var(--glass-form-bg);
+  color: var(--glass-icon-grey);
+  backdrop-filter: blur(var(--glass-widget-blur));
+  -webkit-backdrop-filter: blur(var(--glass-widget-blur));
+  box-shadow: inset 0.5px 1px 0 rgba(255, 255, 255, 0.6), inset -0.5px -1px 0 rgba(0, 0, 0, 0.25), 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.08s ease, transform 0.08s ease;
+}
+.glass-check.glass-switch:hover { background: var(--glass-form-bg-hover); }
+.glass-check.glass-switch input[type="checkbox"] {
+  /* Visually hidden, not `display: none` -- stays a real, focusable, screen-reader-visible
+     checkbox; the label (this whole button) is its native click/tap target either way. */
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0; border: 0;
+  clip: rect(0, 0, 0, 0);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.glass-check.glass-switch:has(input:checked) {
+  background: var(--glass-form-bg-focus);
+  /* BUG FIX (direct catch: "for the floating panel buttons dont use the bright blue instead use a
+     darker blue for the active state"): `--glass-icon-blue` (#a3e7fc) is a bright cyan tuned for
+     the toolbar's OWN busy-background icon-legibility system (glass.css, `.glass-indented-button.
+     accent`) -- reused here without checking it actually reads well against a panel's plain glass
+     background, which it doesn't. `--glass-accent-rgb` (this file's own :root, already the same
+     value as index.css's `--handle-blue`) is the darker blue already used for this file's
+     `.glass-btn-primary`/checkbox-checked states -- reused here instead of the toolbar's bright
+     cyan, so the panel's own "active" blue stays one consistent shade throughout. */
+  color: rgb(var(--glass-accent-rgb));
+  box-shadow: inset 0.5px 1px 1px rgba(0, 0, 0, 0.3), inset -0.5px -0.5px 0 rgba(255, 255, 255, 0.3);
+  transform: translateY(0.5px);
+}
+.glass-check.glass-switch:has(input:focus-visible) {
+  outline: none;
+  border-color: var(--glass-form-border-focus);
+}
+
+/* --------------------------------------------------------------- Button --------------------------------------------------------------- */
+/* ROADMAP (direct ask: "give the proper glass elements shapes and glass heights"): RAISED -- a key
+   you press, opposite bevel direction from `.glass-input`'s recessed well -- bright top-left inset
+   highlight, dark bottom-right inset shadow, plus a small real drop shadow so it visibly sits above
+   the row instead of flush with it. Sinks back in on `:active` (lighter drop shadow, inverted
+   inset bevel), same "press it down" convention `GlassKey.tsx`'s toolbar buttons already use. */
+.glass-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  font-family: inherit;
+  border-radius: var(--glass-form-radius);
+  border: 1px solid var(--glass-form-border);
+  background: var(--glass-form-bg);
+  backdrop-filter: blur(var(--glass-widget-blur));
+  -webkit-backdrop-filter: blur(var(--glass-widget-blur));
+  color: var(--glass-form-text);
+  cursor: pointer;
+  line-height: 1.2;
+  box-shadow: inset 0.5px 1px 0 rgba(255, 255, 255, 0.6), inset -0.5px -1px 0 rgba(0, 0, 0, 0.25), 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.08s ease, transform 0.08s ease;
+}
+.glass-btn:hover:not(:disabled) { background: var(--glass-form-bg-hover); }
+.glass-btn:active:not(:disabled) {
+  background: var(--glass-form-bg-focus);
+  box-shadow: inset 0.5px 1px 1px rgba(0, 0, 0, 0.3), inset -0.5px -0.5px 0 rgba(255, 255, 255, 0.3);
+  transform: translateY(0.5px);
+}
+.glass-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.glass-btn:focus-visible { outline: none; border-color: var(--glass-form-border-focus); }
+.glass-btn-sm { padding: 0.2rem 0.5rem; font-size: 0.75rem; }
+.glass-btn-md { padding: 0.35rem 0.75rem; font-size: 0.85rem; }
+
+.glass-btn-primary {
+  background: rgba(var(--glass-accent-rgb), 0.55);
+  border-color: rgba(var(--glass-accent-rgb), 0.7);
+  color: #fff;
+}
+.glass-btn-primary:hover:not(:disabled) { background: rgba(var(--glass-accent-rgb), 0.7); }
+.glass-btn-outline-primary {
+  background: transparent;
+  border-color: rgba(var(--glass-accent-rgb), 0.7);
+  color: rgb(var(--glass-accent-rgb));
+}
+.glass-btn-outline-primary:hover:not(:disabled) { background: rgba(var(--glass-accent-rgb), 0.18); }
+.glass-btn-outline-secondary {
+  background: transparent;
+  border-color: var(--glass-form-border);
+  color: var(--glass-form-text);
+}
+.glass-btn-outline-secondary:hover:not(:disabled) { background: var(--glass-form-bg-hover); }
+.glass-btn-danger { background: rgba(220, 53, 69, 0.5); border-color: rgba(220, 53, 69, 0.7); color: #fff; }
+.glass-btn-danger:hover:not(:disabled) { background: rgba(220, 53, 69, 0.68); }
+.glass-btn-outline-danger { background: transparent; border-color: rgba(220, 53, 69, 0.6); color: #b02a37; }
+.glass-btn-outline-danger:hover:not(:disabled) { background: rgba(220, 53, 69, 0.18); }
+.glass-btn-link {
+  background: transparent; border-color: transparent; color: rgb(var(--glass-accent-rgb));
+  text-decoration: none;
+}
+.glass-btn-link:hover:not(:disabled) { text-decoration: underline; }
+/* ROADMAP (direct ask: "rework all the buttons in the floating panels to match our glass look"):
+   added to cover the small remaining set of react-bootstrap variants used across panel content
+   (`secondary`/`outline-success`/`outline-warning`) that `.glass-btn` didn't have a match for yet
+   -- same treatment convention as the existing danger/primary pairs (a filled variant + its own
+   outline sibling), not new colors invented for this. */
+.glass-btn-secondary {
+  background: rgba(var(--glass-accent-rgb), 0.35);
+  border-color: rgba(var(--glass-accent-rgb), 0.5);
+  color: var(--glass-form-text);
+}
+.glass-btn-secondary:hover:not(:disabled) { background: rgba(var(--glass-accent-rgb), 0.48); }
+.glass-btn-outline-success { background: transparent; border-color: rgba(25, 135, 84, 0.6); color: #146c43; }
+.glass-btn-outline-success:hover:not(:disabled) { background: rgba(25, 135, 84, 0.18); }
+.glass-btn-outline-warning { background: transparent; border-color: rgba(255, 193, 7, 0.7); color: #997404; }
+.glass-btn-outline-warning:hover:not(:disabled) { background: rgba(255, 193, 7, 0.22); }
+
+/* ROADMAP ("ensure ALL buttons in the toolbar/footer/header receive their default style
+   attributes from their glass class ... too many different variants"): the tiny borderless
+   spinner/arrow buttons (grid-spacing +/-, snap-origin flyout arrow) were plain unstyled
+   `<button>`s with their own one-off inline `color`/`cursor` -- a third button look coexisting
+   with `GlassKey` (toolbar tool buttons) and `.glass-btn` (dialog/panel buttons) in the very same
+   toolbar. This gives them the same hover/active feedback as every other glass control without
+   the padding/border look a full `.glass-btn` carries (they sit flush inside an already-bordered
+   group wrapper). */
+.glass-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; background: transparent; padding: 0; cursor: pointer;
+  color: var(--glass-form-text); border-radius: var(--glass-form-radius);
+  transition: background-color 0.12s ease;
+}
+.glass-icon-btn:hover:not(:disabled) { background: var(--glass-form-bg-hover); }
+.glass-icon-btn:active:not(:disabled) { background: var(--glass-form-bg-focus); }
+.glass-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ROADMAP (direct ask: "the nudge buttons for numerical inputs... shall be like the vertical
+   grouped glass buttons (but in tiny)"): the +/-  stepper overlaid inside `NumericInput`'s own
+   input box (ParameterRenderer.tsx) -- mirrors the toolbar's own vertical button-group convention
+   (`GlassKey`'s `grp-first-v`/`grp-last-v`, glass.css) at a fraction of the size: one shared raised
+   glass surface split into two flush halves by an internal divider, rather than two separate
+   floating buttons. */
+.glass-nudge-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid var(--glass-form-border);
+  background: var(--glass-form-bg);
+  backdrop-filter: blur(var(--glass-widget-blur));
+  -webkit-backdrop-filter: blur(var(--glass-widget-blur));
+  box-shadow: inset 0.5px 1px 0 rgba(255, 255, 255, 0.6), inset -0.5px -1px 0 rgba(0, 0, 0, 0.25);
+}
+.glass-nudge-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  color: var(--glass-icon-grey);
+  font-size: 0.5rem;
+  line-height: 1;
+}
+.glass-nudge-btn:first-child { border-bottom: 1px solid var(--glass-form-border); }
+.glass-nudge-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.3); }
+.glass-nudge-btn:active:not(:disabled) { background: rgba(0, 0, 0, 0.1); }
+.glass-nudge-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* --------------------------------------------------------------- Badge --------------------------------------------------------------- */
+.glass-badge {
+  display: inline-block;
+  padding: 0.15em 0.45em;
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--glass-form-text);
+  background: rgba(255, 255, 255, 0.35);
+  border: 1px solid var(--glass-form-border);
+  border-radius: 3px;
+}
+
+/* --------------------------------------------------------------- Spinner --------------------------------------------------------------- */
+@keyframes glass-spin { to { transform: rotate(360deg); } }
+.glass-spinner {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 2px solid rgba(var(--glass-accent-rgb), 0.25);
+  border-top-color: rgb(var(--glass-accent-rgb));
+  border-radius: 50%;
+  animation: glass-spin 0.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass-spinner { animation-duration: 1.4s; }
+}
+
+/* --------------------------------------------------------------- Accordion --------------------------------------------------------------- */
+/* ROADMAP (direct ask: "our accordions titles should be a bit like the title panels titles and
+   then a flat body that unfolds below"): the header reuses the SAME top-brighter/bottom-dimmer
+   gradient tint + blur `.floating-panel-titlebar` uses (just its own smaller scale/radius) --
+   raised-reading via the same bevel convention `.glass-btn` uses, since a header you click to
+   toggle is functionally a button. The body stays completely flat/unstyled (no card, no border) --
+   it's just the panel body's own already-blurred surface showing through, matching how the real
+   panel titlebar sits above a flat body. */
+.glass-accordion-header {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--glass-form-radius);
+  cursor: pointer;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.12));
+  backdrop-filter: blur(var(--glass-widget-blur));
+  -webkit-backdrop-filter: blur(var(--glass-widget-blur));
+  border: 1px solid var(--glass-form-border);
+  box-shadow: inset 0.5px 1px 0 rgba(255, 255, 255, 0.6), inset -0.5px -1px 0 rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+.glass-accordion-header:hover { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.16)); }
+.glass-accordion-body {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+/* --------------------------------------------------------------- Dialog (glass variant) --------------------------------------------------------------- */
+/* Modals (ParamEditorModal/ListItemEditorModal/ChannelParamEditorModal) don't drag continuously
+   like a floating panel, so a real backdrop-filter here is fine performance-wise -- still a plain
+   blur only, no saturate/refraction dispersion, matching the same restraint as the panel body. */
+.ui-dialog-content.glass {
+  background: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--glass-form-border);
+  color: var(--glass-form-text);
+}
+.ui-dialog-content.glass .ui-dialog-title { color: var(--glass-form-text); }

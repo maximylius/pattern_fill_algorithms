@@ -22,7 +22,11 @@
 // than before). It's also still the log-scale reference ceiling `CanvasGridOverlay.tsx`'s
 // `globalRamp` measures against for the grid's plus-arm growth curve.
 export const ZOOM_MIN = 0.001;
-export const ZOOM_MAX = 1e9;
+// Per direct request ("make max zoom 100k"): brought back down from 1e9 -- separately, the
+// still-unresolved "shapes start to shake" report (ROADMAP) puts the onset of a DIFFERENT,
+// unconfirmed-mechanism visual artifact around zoom 200k+, so this also keeps every reachable
+// zoom comfortably below that suspected soft threshold, not just the confirmed ~1e10 hard cliff.
+export const ZOOM_MAX = 100_000;
 
 /** Rounds to 9 significant figures -- eliminates accumulated floating-point drift from many
  *  successive multiplicative zoom changes (wheel ticks, joystick rate loop, +/- buttons) without

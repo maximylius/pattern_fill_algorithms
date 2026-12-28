@@ -2,11 +2,21 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import type { ShapeId, ShapesDict, SelectedShapeEntry } from '../../../types';
-import { DUMB_SHAPE_KINDS } from '../Toolbar/ShapeToolbar';
+import { useEditorStore } from '../../../stores/editorStore';
+
+// Every CSS custom property a shape's own fill/opacity can depend on, all of them set ONLY on its
+// layer's `<g class="shapes-layer">` (useShapesLayerGroups.ts), never any higher ancestor -- see
+// `promoteSelectedShapes`'s own doc comment below for why this list needs to be frozen onto a
+// promoted shape's node directly rather than relied on to keep inheriting normally.
+const LAYER_INHERITED_VARS = [
+    '--layer-opacity',
+    '--layer-color-dumb', '--layer-simple-dumb', '--layer-text-dumb',
+    '--layer-color-smart', '--layer-color-chain', '--layer-color-selection', '--layer-color-line-preview',
+];
 
 /** Owns the DOM-side effects of shape hover/selection state: hover highlighting (`.hovered`
- *  class), one-shot selection-glow flash on newly-selected shapes (`.select-flash`), hidden-shape
- *  visibility toggling, z-order promotion of selected shapes above the bbox overlay (with
+ *  class), hidden-shape visibility toggling, z-order promotion of selected shapes above the bbox
+ *  overlay (with
  *  restoration to their original DOM position on deselect), the `.selected` class sync, and the
  *  SVG-root pointer-events interactivity toggle (off while a draw tool/Pan is active or a shape
  *  is being dragged). Extracted verbatim from P_Shapes.tsx.
@@ -54,7 +64,8 @@ export function useSelectionRendering(
     // can't get accidentally selected (popping its bbox handle) mid-draw.
     useEffect(() => {
         if (svgIsReady && drawInstance.current) {
-            const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
+            // Draw and Stamp own the canvas clicks for the smart-shape tool: no selecting shapes mid-gesture.
+            const dumbActive = shapeType === 'smart' && useEditorStore.getState().shapeInsertMode !== 'manual';
             const outlineActive = shapeType === 'freehand' || shapeType === 'click-poly';
             const brushActive = shapeType === 'draw-brush' || shapeType === 'click-brush';
             const vectorPathActive = shapeType === 'vector-path' || shapeType === 'draw-vector-path';
@@ -81,28 +92,10 @@ export function useSelectionRendering(
         });
     }, [hoveredShapeId, shapes]);
 
-    // Selection glow — shapes newly added to the selection (not ones that were already selected,
-    // e.g. from a ctrl-click extending the selection or an unrelated re-render) get a one-shot
-    // border-glow animation (.select-flash, ~1s, see selectFlash keyframes in index.css), then the
-    // class is removed so it can play again next time that shape is newly selected. Deliberately
-    // NOT cleaned up via the effect's own return function: this effect re-runs on every
-    // selectedShapeIds change, and a cleanup tied to that would cancel an in-flight removal timer
-    // the moment anything else touches the selection within that ~1s window, then (since that
-    // later run typically finds no *newly* selected shapes) never reschedule it -- leaving the
-    // class stuck on permanently. A bare fire-and-forget setTimeout has no such failure mode;
-    // removing a class from an already-unmounted/removed node is a harmless no-op.
-    const prevSelectedIdsRef = useRef<Set<ShapeId>>(new Set());
-    useEffect(() => {
-        const currentIds = new Set(selectedShapeIds.map(([id]) => id));
-        const newlySelected = [...currentIds].filter(id => !prevSelectedIdsRef.current.has(id));
-        prevSelectedIdsRef.current = currentIds;
-        for (const id of newlySelected) {
-            const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
-            if (!node) continue;
-            node.classList.add('select-flash');
-            setTimeout(() => node.classList.remove('select-flash'), 1000);
-        }
-    }, [selectedShapeIds, shapesRef]);
+    // ROADMAP (direct ask: "please remove this flash animation that happens when selecting a
+    // shape"): the one-shot `.select-flash` border-glow effect that used to live here (added on
+    // newly-selected shapes, auto-removed after ~1s) is gone -- the new hover/selected outline
+    // overlay (`useHoverSelectOutlineOverlay.ts`) is now the sole visual signal for selection.
 
     // Visibility toggling
     useEffect(() => {
@@ -157,6 +150,23 @@ export function useSelectionRendering(
             if (!node || !node.parentNode) continue;
             if (!slots.has(id) && node.parentNode !== svgRoot) {
                 slots.set(id, { parent: node.parentNode, nextSibling: node.nextSibling });
+                // BUG FIX (reported live: "the selected shape still changes its fill opacity
+                // (forced to 1). is that intended?" -- no): `--layer-opacity`/`--layer-color-*`
+                // are only ever SET on the layer's own `<g class="shapes-layer">` (see
+                // useShapesLayerGroups.ts) -- CSS custom properties are inherited, so a shape
+                // normally picks them up from that ancestor. Reparenting the shape to be a direct
+                // child of the SVG root (below, for z-order) escapes that ancestor entirely, so
+                // `var(--layer-opacity, 1)`/`var(--layer-color-*, default)` silently fall back to
+                // their bare CSS defaults the instant a shape is promoted -- i.e. exactly while
+                // selected, which is also exactly when a user is most likely to notice. Freeze
+                // the CURRENT resolved values as inline overrides directly on the shape's own
+                // node before moving it -- inline custom properties on the element itself always
+                // win regardless of where it sits in the DOM, so this survives the move.
+                const cs = getComputedStyle(node.parentNode as Element);
+                for (const varName of LAYER_INHERITED_VARS) {
+                    const val = cs.getPropertyValue(varName);
+                    if (val) (node as SVGElement).style.setProperty(varName, val);
+                }
             }
             if (svgRoot.lastElementChild !== node) svgRoot.appendChild(node);
         }
@@ -182,6 +192,13 @@ export function useSelectionRendering(
                 const validNextSibling = slot.nextSibling && slot.nextSibling.parentNode === slot.parent
                     ? slot.nextSibling : null;
                 slot.parent.insertBefore(node, validNextSibling);
+                // Clear the inline `--layer-*` overrides frozen at promotion time -- the shape is
+                // back under its real layer group now, so it should go back to naturally
+                // INHERITING those values again (a stale frozen value would otherwise silently
+                // stick even if the layer's own opacity/color changes later while deselected).
+                for (const varName of LAYER_INHERITED_VARS) {
+                    (node as SVGElement).style.removeProperty(varName);
+                }
             }
             slots.delete(id);
         }

@@ -1,0 +1,371 @@
+/* Every on-canvas HTML handle (bbox resize/rotate/skew, cut-line, ring-radius/add-boundary,
+   offset markers) -- extracted out of index.css (organization pass, direct ask) into its own file
+   since these are a genuinely different concern from the SVG shape/vertex/grid rendering index.css
+   otherwise covers: plain HTML elements portaled to `document.body`, not SVG children, styled with
+   the color tokens from index.css's `:root` block (`--handle-blue*`/`--marker-*`), not shape-fill
+   logic. See index.css's own numbered SVG-shape-layer list (sections 5-7) for each of these same
+   handle families' remaining SVG-side geometry (the bbox outline, ring-preview circles) -- split
+   purely because HTML handles need a fixed on-screen size (never scaling with zoom) while that SVG
+   geometry genuinely must scale with the shape it belongs to. The cut-line family is the one
+   exception (direct ask, see `.cut-line`'s own comment below): its SVG geometry moved into THIS
+   file too, so that one feature's whole handle set (line + midpoint + endpoints) lives together
+   rather than being split by SVG-vs-HTML, at the cost of this file no longer being purely
+   HTML-only. */
+
+/* Direct ask ("why is this not styled in canvas-handles.css? it should"): the cut-line SVG
+   geometry moved here from index.css so the whole cut-handle family (this line +
+   `.cut-midpoint-html`/`.cut-endpoint-html` below) lives in one file, overriding this file's own
+   earlier "SVG geometry stays in index.css" split for this one family specifically -- keeping one
+   feature's styling together won out over the SVG/HTML organizing principle here. Written as a
+   plain top-level selector (not nested under `#drawing-area > svg` like index.css's other SVG-
+   layer rules) since `.cut-line` only ever appears inside `CutOverlay.tsx`'s own portaled `<g>`,
+   which is specific enough on its own -- no risk of this class colliding with anything else.
+   ROADMAP (readability follow-up, direct ask: "make the cut lines a bit thicker") had bumped this
+   from 4px/7px to 6px/10px; direct ask here brought the idle width back down to 4px (shifting
+   left at 10px, no longer a fixed ratio to idle -- not specified either way). Direct ask ("handles
+   are UI elements, not proper shapes"): the LINE itself is real shape geometry (its position/
+   length must scale with the shape, and does, via the ancestor transform) -- only its STROKE WIDTH
+   (a pure hit-area/visibility affordance) needs to stay a constant screen size, which
+   `vector-effect: non-scaling-stroke` gives natively. */
+.cut-line {
+  stroke: var(--marker-orange);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 3, 5;
+  opacity: 0.7;
+  fill: none;
+}
+/* ROADMAP (direct ask: "hovering the midpoint or the cut-line shall make its stroke 4px wide"):
+   `.cut-line-hover` is applied from CutOverlay.tsx's own React hover state (shared between the
+   line's own onMouseEnter/Leave and the midpoint handle's, see that file's comment) rather than a
+   plain `:hover` pseudo-class here, since the midpoint handle is a separate element (portaled to
+   document.body) that can't trigger this via CSS alone. */
+/* The lead from a cut line's end out to its scissors handle: the same look as the line, a quarter of its size (width and dashes). */
+.cut-line-lead {
+  stroke: var(--marker-orange);
+  stroke-width: 0.75px;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 0.75, 1.25;
+  opacity: 0.7;
+  fill: none;
+}
+.cut-line.cut-line-hover {
+  stroke-width: 4px;
+}
+.cut-line-shifting {
+  stroke: var(--marker-orange-shifting);
+  stroke-dasharray: none;
+  opacity: 1;
+  stroke-width: 4px;
+}
+
+/* --- HTML canvas-overlay handles (ROADMAP: "handles are UI elements, not proper shapes -- their
+   screen size shouldn't be tied to zoom") --- */
+/* Shared base for every draggable smart-shape handle now rendered as a plain HTML element
+   (position: fixed, portaled straight to document.body) instead of an SVG shape --
+   CutOverlay.tsx/RingHandleOverlay.tsx/OffsetPointsOverlay.tsx's `useLiveScreenHandles.ts` writes
+   `transform: translate(-50%,-50%) translate(Xpx,Ypx)` directly onto each one every pan/zoom
+   tick, so their on-screen SIZE (a plain constant CSS px, unlike the old `calc(Npx / var(--zoom))`
+   SVG circles) needs zero scale-tracking at all -- only their screen POSITION stays live. */
+.html-canvas-handle {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  user-select: none;
+  pointer-events: auto;
+}
+/* ROADMAP (canvas right-click "Select..." menu, `canvasHandleRegistry.ts`): a brief confirmation
+   pulse on whichever handle the user just picked from the submenu -- these handles are already
+   visible whenever their owning overlay is mounted, so "selecting" one just needs to draw the eye
+   to it momentarily, not reveal/create anything new. */
+.html-canvas-handle.canvas-handle-highlight {
+  animation: canvas-handle-highlight-pulse 0.9s ease-out;
+}
+@keyframes canvas-handle-highlight-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(13, 110, 253, 0.7); }
+  70% { box-shadow: 0 0 0 14px rgba(13, 110, 253, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(13, 110, 253, 0); }
+}
+
+/* Direct ask ("the center of the cut line should get priority over the cut points"): higher
+   z-index than `.cut-endpoint-html`'s inherited base (20 from `.html-canvas-handle`), so a click
+   landing in the overlap between this handle and a nearby endpoint scissors resolves here first.
+   BUG FIX (direct ask: "now make the midpoints invisible (like the rotate handles or skew handle
+   points)"): now that `MIDPOINT_PUSH_PX` is 0 (CutOverlay.tsx, see its own comment) the handle
+   sits exactly on top of the always-visible `.cut-line` itself, so a persistent solid dot is
+   redundant with the line it's sitting on -- same "invisible at rest, big enough hit target,
+   faint hover tint" treatment `.bbox-rotate-html`/`.bbox-skew-html` use. No `.active` drag state
+   needed either: `.cut-line-shifting` already gives visible feedback for a position drag while
+   it's in progress. */
+.cut-midpoint-html {
+  width: 16px;
+  height: 16px;
+  z-index: 21;
+  background: transparent;
+  border: none;
+
+  &:hover { background: rgba(234, 88, 12, 0.2); }
+}
+
+/* Direct ask ("the scissors are way too large, ~10% of what they are now"): was 216px/150px --
+   both shrunk to roughly a tenth. Transparent at rest (no visible circle behind the glyph); on
+   hover/drag a circle fades in around it (direct ask: "when hovered they should show a circle to
+   visualize that the user is about to drag them") -- `.active` (actually dragging) uses the same
+   treatment as hover so the affordance doesn't disappear mid-drag if the cursor drifts slightly. */
+.cut-endpoint-html {
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  color: var(--marker-orange);
+  font-size: 15px;
+  line-height: 1;
+  transition: background-color 0.1s ease;
+}
+.cut-endpoint-html:hover, .cut-endpoint-html.active {
+  background: var(--marker-orange-lightest);
+  outline: 2px solid var(--marker-orange);
+}
+.cut-endpoint-html.active { color: var(--marker-orange-shifting); }
+
+.ring-radius-html {
+  /* Only an anchor for the position: the visible handle and its grab area are the sector paths inside (pieces of the ring, drawn by RingHandleOverlay.tsx). */
+  width: 10px;
+  height: 10px;
+  background: transparent;
+  border: none;
+  pointer-events: none;
+}
+.ring-radius-html .ring-radius-sector {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.ring-radius-html .ring-radius-body {
+  fill: var(--marker-green);
+  stroke: var(--marker-green);
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+  opacity: 0.7;
+  pointer-events: none;
+}
+/* The grab area (thinner where rings are tight, so neighbours never overlap), only visible on hover as the usual faint shadow. */
+.ring-radius-html .ring-radius-shadow {
+  fill: var(--marker-green);
+  stroke: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: all;
+  cursor: ns-resize;
+}
+.ring-radius-html:hover .ring-radius-shadow, .ring-radius-html .ring-radius-shadow:hover { opacity: 0.35; }
+.ring-radius-html:active .ring-radius-shadow, .ring-radius-html.active .ring-radius-shadow { opacity: 0.6; }
+.ring-radius-html:active .ring-radius-body, .ring-radius-html.active .ring-radius-body { fill: var(--marker-green-dark); stroke: var(--marker-green-dark); }
+
+/* Direct ask ("the plus to add rings shall be outside of the shape and be green... both shall be
+   a plus and then an extra icon for their type next to it"): green rather than the structural
+   `--handle-blue` (this is an "add a new boundary" action, not a drag-to-transform handle), with a
+   small type-glyph badge (`.add-boundary-html-kind-icon`) in the corner distinguishing add-ring
+   from add-cut -- see `ADD_MARKER_ICON` in RingHandleOverlay.tsx. Positioned outside the shape via
+   `ADD_MARKER_PUSH_PX` (same `useLiveScreenHandles.ts` push mechanism the ring-radius handles
+   already use), not by this rule. */
+.add-boundary-html {
+  width: 52px;
+  height: 52px;
+  background: var(--marker-green-light);
+  border: 3px solid var(--marker-green);
+  color: var(--marker-green-dark);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  position: relative;
+
+  &:hover  { background: var(--marker-green-hover); }
+  &:active { background: var(--marker-green-active); }
+}
+.add-boundary-html-kind-icon {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--marker-green);
+  color: var(--marker-green-dark);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+/* BUG FIX (direct catch: "the purple big circle in the middle of the smart shape preview... its
+   way too large" -- was 90px/3px border, a clear outlier next to every sibling marker in this
+   same family (cut-midpoint 56px, ring-radius 60px, add-boundary 52px) -- brought in line with
+   them. The anchor marker (`pushPx: 0`, unlike every other offset marker) is the one that renders
+   "in the middle" since it isn't pushed outward from itself the way vanishing_point/
+   concentric_offset/cut_axis are (see OffsetPointsOverlay.tsx's own `pushPxFor`). */
+/* The offset markers carry no colour of their own: a plain cross (or the glyph of what they control) drawn in white with
+   `mix-blend-mode: difference`, the same colour-avoidance technique the vertex handles use, so it contrasts with whatever
+   is behind it. Hovering shows a bigger, faint copy of the glyph behind it as a shadow, which also marks the large hit area. */
+.offset-marker-html {
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border: none;
+  mix-blend-mode: difference;
+}
+.offset-marker-html svg {
+  width: 62%;
+  height: 62%;
+  overflow: visible;
+  pointer-events: none;
+}
+.offset-marker-html .offset-marker-icon-stroke-html {
+  stroke: #fff;
+  stroke-width: 4px;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* The cut axis marker belongs to the cuts: orange instead of the colour-avoiding white. */
+.offset-marker-html.offset-marker-cut-axis { mix-blend-mode: normal; }
+.offset-marker-html.offset-marker-cut-axis .offset-marker-icon-stroke-html { stroke: var(--marker-orange); }
+.offset-marker-html .offset-marker-shadow { opacity: 0; transition: opacity 0.12s ease; }
+.offset-marker-html .offset-marker-shadow .offset-marker-icon-stroke-html { stroke-width: 30px; }
+.offset-marker-html:hover .offset-marker-shadow { opacity: 0.4; }
+.offset-marker-html:active .offset-marker-shadow, .offset-marker-html.active .offset-marker-shadow { opacity: 0.6; }
+
+/* --- BoundingBoxOverlay.tsx handles (direct ask: "the bbox handles are way too large", "handles
+   keep growing when zooming out") -- same HTML-handle family as the smart-shape handles above,
+   see BoundingBoxOverlay.tsx's own top-of-file doc comment for the full "why HTML now" writeup. */
+/* BUG FIX (direct catch: "the bbox handles... shall be rather small compared to the buttons,
+   maybe a 4th the buttons width and height" -- a toolbar button (GlassKey) measures ~34px, so a
+   quarter is ~8-9px): was 14px/2px border. */
+.bbox-resize-html {
+  width: 6px;
+  height: 6px;
+  /* BUG FIX (direct catch: "the bbox resize handles should be squares"): `.html-canvas-handle`'s
+     shared base sets `border-radius: 50%` (correct for every other handle family, which are all
+     circular) -- squared off here specifically. */
+  border-radius: 0;
+  /* BUG FIX (direct ask: "also make them yellow"): was `--handle-blue` -- matches `.bbox-rect`'s
+     own gold now (`--accent-gold`), so the resize handles read as the same selection accent as
+     the border they sit on, rather than the structural blue used for buffer/skew/image-layer
+     handles. */
+  background: var(--accent-gold);
+  border: 1.5px solid var(--accent-gold);
+  cursor: move;
+
+  &:hover  { background: var(--accent-gold-hover); }
+  &:active { background: var(--accent-gold-active); }
+
+  &.nw, &.se { cursor: nwse-resize; }
+  &.ne, &.sw { cursor: nesw-resize; }
+  &.n,  &.s  { cursor: ns-resize; }
+  &.e,  &.w  { cursor: ew-resize; }
+}
+
+/* Sits at the SAME anchor as its corner's resize handle, just bigger and a lower z-index -- see
+   BoundingBoxOverlay.tsx's own comment on why this replaces the old SVG clip-path trick. Invisible
+   at rest (Figma/Illustrator precedent: rotate is discovered by hovering just outside a corner,
+   not shown as a separate persistent handle) -- a faint ring on hover is enough affordance. */
+.bbox-rotate-html {
+  width: 34px;
+  height: 34px;
+  z-index: 19;
+  background: transparent;
+  border: none;
+
+  &:hover { background: rgba(30, 64, 175, 0.12); }
+}
+
+/* ROADMAP (direct ask: "making the skew handle like the rotate handle s.t. you can hover around
+   anywhere on the outside of the middle scale handles"): same "outer, bigger, invisible-at-rest,
+   lower z-index" zone `.bbox-rotate-html` uses for rotate, just anchored at the n/s edge resize
+   handles (BoundingBoxOverlay.tsx's `makeSkewZone`) instead of the four corners -- replaces the
+   old always-visible floating skew icon entirely. Uses `--handle-blue` instead of rotate's blue
+   rgba tint at the same alpha, just enough to read as a distinct affordance from rotate's zone on
+   the rare occasion a corner and edge zone visually overlap at a small selection size. */
+.bbox-skew-html {
+  width: 34px;
+  height: 34px;
+  z-index: 19;
+  background: transparent;
+  border: none;
+
+  &:hover { background: rgba(37, 99, 235, 0.14); }
+}
+
+.transform-handle-html {
+  width: 26px;
+  height: 26px;
+  background: var(--handle-blue);
+  border: 2px solid var(--handle-blue-dark);
+  color: white;
+  font-size: 15px;
+  line-height: 1;
+
+  &:hover, &.active { background: var(--handle-blue-active); }
+}
+/* BUG FIX (direct ask: "the buffer handle shall be also a square and shall (a slightly bigger
+   one) and shall also sit on the bounding box (like the scale handles)"): squared off (like
+   `.bbox-resize-html`) and sized/positioned to match -- see BoundingBoxOverlay.tsx's
+   `BUFFER_HANDLE_SIZE_PX`/`BUFFER_HANDLE_PUSH_PX`, must stay in sync with this width/height.
+   Kept on `--handle-blue` (not the resize handles' gold) since it's still a structurally
+   different action (buffer, not resize) -- only the shape/position changed, not the color. */
+.transform-handle-html.buffer,
+.transform-handle-html.mirror {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 0;
+  font-size: 9px;
+}
+
+.pivot-marker-html {
+  width: 16px;
+  height: 16px;
+  background: var(--marker-purple-light);
+  border: 2px solid var(--marker-purple);
+
+  &:hover  { background: var(--marker-purple-hover); }
+  &:active { background: var(--marker-purple-active); }
+}
+
+.offset-ring-tick-html {
+  width: 24px;
+  height: 24px;
+  background: var(--marker-purple);
+  opacity: 0.9;
+}
+
+/* While a shape is dragged by its body, the bounding box and its handles fade out and fade back in 0.5s after release. */
+.bbox-rotate-html, .bbox-skew-html, .bbox-resize-html, .transform-handle-html, .pivot-marker-html, .selected-shapes-bbox {
+  transition: opacity 0.5s ease;
+}
+body.shape-body-dragging .bbox-rotate-html,
+body.shape-body-dragging .bbox-skew-html,
+body.shape-body-dragging .bbox-resize-html,
+body.shape-body-dragging .transform-handle-html,
+body.shape-body-dragging .pivot-marker-html,
+body.shape-body-dragging .selected-shapes-bbox {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A bounding box that only shows while the pointer is near it (BoundingBoxOverlay's `revealWithin`, used around the lattice's centre cell). */
+.bbox-handle-hidden { opacity: 0 !important; pointer-events: none !important; }

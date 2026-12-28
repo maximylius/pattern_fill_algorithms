@@ -54,7 +54,7 @@ export function usePatternInsertion(args: UsePatternInsertionArgs) {
         return structuredClone(sourceOrigin);
     };
 
-    const insertPatternGrouped = (patternId: string, cells: { cell_id: string; polygons: number[][][][]; source_id?: string; seed?: number | null }[], targetLayerId?: string, isBackground = false) => {
+    const insertPatternGrouped = (patternId: string, cells: { cell_id: string; polygons: number[][][][]; source_id?: string; seed?: number | null }[], targetLayerId?: string, isBackground = false, name?: string) => {
         if (!drawInstance.current || cells.length === 0) return;
         const container = targetLayerId
             ? (shapeLayerGroupsRef.current.get(targetLayerId) ?? drawInstance.current!)
@@ -72,7 +72,10 @@ export function usePatternInsertion(args: UsePatternInsertionArgs) {
 
         const inst = createSvgNestedGroupShape(container, patternId, patternCells);
         (inst.node as SVGElement).classList.add('smart-shape');
-        const uniqueLabel = nextShapeLabel('Pattern', Object.values(shapesRef.current).map(s => s.label ?? ''));
+        const existingLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
+        // A name the user typed is used as it is unless taken (then numbered); without one the shapes are numbered 'Pattern 1', 'Pattern 2', ...
+        const typed = name?.trim();
+        const uniqueLabel = typed && !existingLabels.includes(typed) ? typed : nextShapeLabel(typed || 'Pattern', existingLabels);
         createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'smart-shape', id: '', label: uniqueLabel, ...(isBackground ? { isBackground: true } : {}) }], 'action', targetLayerId ?? uniActiveIdRef.current);
         setGhostPolygons(null);
     };

@@ -3,7 +3,8 @@ import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
 import type { OriginType, Point, ShapeId, ShapeObjItem, ShapeRings, ShapesDict, SelectedShapeEntry } from '../../../types';
 import { useEditorStore } from '../../../stores/editorStore';
-import { createSvgShape, cloneRings } from '../VectorShape/svg_shape';
+import { createSvgShape } from '../VectorShape/svg_shape';
+import { clipboardItemFor } from '../VectorShape/clipboardShape';
 import { toDefaultLabel } from '../../../utils/shapeLabels';
 
 export interface UseCanvasContextMenuArgs {
@@ -34,35 +35,38 @@ export function useCanvasContextMenu(args: UseCanvasContextMenuArgs) {
     useEffect(() => {
         if (!contextMenu) return;
         const close = (e: Event) => {
+            // A blur of some element (focus moving to the menu button on mousedown) must not close the menu before its click lands:
+            // only the window itself losing focus counts.
+            if (e.type === 'blur' && e.target !== window) return;
             if (contextMenuRef.current && contextMenuRef.current.contains(e.target as Node)) return;
             setContextMenu(null);
         };
-        window.addEventListener('mousedown', close);
-        window.addEventListener('keydown', close);
-        return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', close); };
+        // Capture phase: panels, toolbars and the canvas stop their own mouse events from bubbling, which kept the menu open when you
+        // clicked them (or zoomed, or pressed Escape while a field had focus). Anything outside the menu, Escape, scrolling or leaving the
+        // window closes it.
+        const types = ['mousedown', 'pointerdown', 'keydown', 'wheel', 'blur'] as const;
+        types.forEach(t => window.addEventListener(t, close, true));
+        return () => types.forEach(t => window.removeEventListener(t, close, true));
     }, [contextMenu]);
 
+    // An image left on the system clipboard would be pasted instead of the shapes: copying shapes overwrites it with a short text.
+    const claimSystemClipboard = (count: number) => { try { void navigator.clipboard?.writeText(`${count} shape${count === 1 ? '' : 's'} (Pattern Creator)`).catch(() => undefined); } catch { /* no clipboard access */ } };
     const copySelectedShapes = () => {
-        const items = selectedShapeIds.filter(([id]) => id in shapes).map(([id]) => ({
-            rings: cloneRings(shapes[id].shapeInstance.rings),
-            shapeClass: shapes[id].shapeClass,
-            label: shapes[id].label,
-        }));
-        if (items.length > 0) useEditorStore.getState().setClipboard(items);
+        const items = selectedShapeIds.filter(([id]) => id in shapes).map(([id]) => clipboardItemFor(shapes[id]));
+        if (items.length > 0) { useEditorStore.getState().setClipboard(items); claimSystemClipboard(items.length); }
     };
     const cutSelectedShapes = () => {
-        const items = selectedShapeIds.filter(([id]) => id in shapes).map(([id]) => ({
-            rings: cloneRings(shapes[id].shapeInstance.rings),
-            shapeClass: shapes[id].shapeClass,
-            label: shapes[id].label,
-        }));
+        const items = selectedShapeIds.filter(([id]) => id in shapes).map(([id]) => clipboardItemFor(shapes[id]));
         if (items.length > 0) {
             useEditorStore.getState().setClipboard(items);
+            claimSystemClipboard(items.length);
             deleteShapes(selectedShapeIds.map(([id]) => id));
             setSelectedShapeIds([]);
         }
     };
-    const pasteClipboardShapes = () => {
+    /** `plain`: paste as plain polygons, without the recipe a copied smart shape carries (no link to its parameters / channels). By default a
+     *  copy comes back as what it was: smart stays smart, plain stays plain. */
+    const pasteShapes = (plain: boolean) => {
         const cb = useEditorStore.getState().clipboard;
         if (!cb?.length || !drawInstance.current) return;
         // ROADMAP: "when using right-click Paste to insert shape(s): a single shape's anchor
@@ -99,11 +103,24 @@ export function useCanvasContextMenu(args: UseCanvasContextMenuArgs) {
                 holes: holes.map(hole => hole.map(([x, y]) => [x + dx, y + dy] as Point)),
             }));
             const inst = createSvgShape(getActiveContainer(), movedRings);
-            (inst.node as SVGElement).classList.add(c.shapeClass);
-            return { shapeInstance: inst, shapeClass: c.shapeClass, id: '', labelBase: (c.label ?? toDefaultLabel(c.shapeClass)).replace(/ \d+$/, '') };
+            const linked = !plain && !!c.origin;
+            const shapeClass = plain && c.origin ? 'dumb-shape' : c.shapeClass;
+            (inst.node as SVGElement).classList.add(shapeClass);
+            // The recipe travels with the copy (origin / style / grouping), so a pasted smart shape is still a smart shape.
+            return { shapeInstance: inst, shapeClass, id: '', labelBase: (c.label ?? toDefaultLabel(shapeClass)).replace(/ \d+$/, ''), ...(linked ? { origin: c.origin, grouping: c.grouping } : {}), styleOverride: c.styleOverride, isBackground: c.isBackground };
         });
+        const idsBefore = new Set(Object.values(useEditorStore.getState().shapesPerLayer).flatMap(d => Object.keys(d)));
         createShapes(new MouseEvent('click'), shapeObjArr);
+        // The pasted shapes become the selection (not the ones that were copied): they get their ids inside createShapes, so
+        // pick them up as the ids that weren't there before, once the creation has landed in the store.
+        setTimeout(() => {
+            const fresh = Object.values(useEditorStore.getState().shapesPerLayer).flatMap(d => Object.keys(d)).filter(id => !idsBefore.has(id));
+            if (fresh.length > 0) useEditorStore.getState().setSelectedShapeIds(fresh.map(id => [id, [], []] as SelectedShapeEntry));
+        }, 0);
     };
 
-    return { contextMenu, setContextMenu, contextMenuRef, copySelectedShapes, cutSelectedShapes, pasteClipboardShapes };
+    const pasteClipboardShapes = () => pasteShapes(false);
+    const pasteClipboardShapesPlain = () => pasteShapes(true);
+
+    return { contextMenu, setContextMenu, contextMenuRef, copySelectedShapes, cutSelectedShapes, pasteClipboardShapes, pasteClipboardShapesPlain };
 }

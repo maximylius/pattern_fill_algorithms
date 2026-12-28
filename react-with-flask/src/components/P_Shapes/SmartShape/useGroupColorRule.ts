@@ -3,6 +3,8 @@ import { createSvgColorGroupedShape, groupRingsByColor } from '../VectorShape/sv
 import { applyShapeStyleOverride } from '../VectorShape/svg_shape';
 import { useEditorStore } from '../../../stores/editorStore';
 import { getEffectiveGrouping } from '../../../types';
+import { buildInputLayersPayload } from '../LatticePattern/patternImageLayers';
+import type { ImageLayerOption } from '../LatticePattern/CreatePatternPanel';
 import type { GroupColorRule, HierarchicalGroupColorRule, ShapeId, ShapesDict, SvgShape } from '../../../types';
 
 export interface UseGroupColorRuleArgs {
@@ -11,6 +13,8 @@ export interface UseGroupColorRuleArgs {
     elementToShapeIdRef: RefObject<WeakMap<object, ShapeId>>;
     setShapes: (updater: (prev: ShapesDict) => ShapesDict) => void;
     addHoverListeners: (shape: SvgShape, id: ShapeId) => void;
+    /** The project's image layers: a rule with `imageFit` colours every piece from the image under the shape, so its pixels travel with the request. */
+    getImageLayers?: () => ImageLayerOption[];
 }
 
 /** Phase 5 (per-polygon color/optimization architecture), extended by the "implicit single-group"
@@ -56,7 +60,7 @@ export interface UseGroupColorRuleArgs {
  *  touch the DOM/state once its response comes back -- any older, now-superseded call's response is
  *  dropped. */
 export function useGroupColorRule(args: UseGroupColorRuleArgs) {
-    const { shapes, getActiveContainer, elementToShapeIdRef, setShapes, addHoverListeners } = args;
+    const { shapes, getActiveContainer, elementToShapeIdRef, setShapes, addHoverListeners, getImageLayers } = args;
     const requestSeqRef = useRef<Record<ShapeId, number>>({});
 
     /** `rule` is the FLATTENED rule actually sent to the backend/rendered (see
@@ -79,7 +83,9 @@ export function useGroupColorRule(args: UseGroupColorRuleArgs) {
         // else -- a plain dumb shape, or a smart shape whose grouping is only the implicit
         // whole-shape fallback -- has fixed geometry; only the color needs resolving, via the
         // standalone endpoint, no rebuild.
-        const needsRebuild = !!shape.grouping && shape.origin?.type === 'smart';
+        // A colour fit reads the image under the shape AS PLACED on the canvas, so it always goes through the standalone endpoint with the shape's current
+        // geometry (the regenerated shape would be at the origin).
+        const needsRebuild = !!shape.grouping && shape.origin?.type === 'smart' && !rule.imageFit;
         const res = needsRebuild
             ? await fetch('/api/load-interface/smart-shapes/generate', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -98,6 +104,10 @@ export function useGroupColorRule(args: UseGroupColorRuleArgs) {
                     group_by: groupBy, group_keys: groupKeys,
                     channels: useEditorStore.getState().channels,
                     previous_resolved_colors: shape.resolvedColors ?? {},
+                    ...(rule.imageFit ? {
+                        group_geoms: shape.shapeInstance.rings.map(r => ({ exterior: r.exterior, holes: r.holes })),
+                        input_layers: buildInputLayersPayload(getImageLayers?.(), [[{ image_layer: rule.imageFit.layerId }], rule.imageFit.palette]),
+                    } : {}),
                 }),
             });
         const gen = await res.json();

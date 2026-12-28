@@ -1,0 +1,54 @@
+/* The maximized Shapes list (VectorShape/ShapesTable.tsx): a table that scrolls inside the panel, with a sticky header, a
+   preview first and the actions always visible at the right. */
+.shapes-table-wrap { overflow: auto; max-height: 100%; min-height: 0; flex: 1 1 auto; }
+.shapes-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 0.74rem; color: var(--glass-form-text, #333); }
+.shapes-table th {
+  position: sticky; top: 0; z-index: 2; text-align: left; font-weight: 700; font-size: 0.66rem; text-transform: uppercase;
+  letter-spacing: 0.04em; color: rgba(0, 0, 0, 0.55); background: #f4f6fb; padding: 5px 8px; white-space: nowrap; cursor: default;
+  border-bottom: 1px solid rgba(90, 104, 160, 0.25); user-select: none;
+}
+.shapes-table th[aria-sort] { cursor: pointer; }
+.shapes-table th[aria-sort="ascending"], .shapes-table th[aria-sort="descending"] { color: #1e2546; }
+.shapes-table td { padding: 3px 8px; border-bottom: 1px solid rgba(90, 104, 160, 0.12); vertical-align: middle; white-space: nowrap; }
+.shapes-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.shapes-table tbody tr { background: #fff; cursor: pointer; }
+.shapes-table tbody tr.hovered { background: #f1f5ff; }
+.shapes-table tbody tr.selected { background: #dbe9fd; }
+.shapes-table tbody tr.is-hidden td:not(.actions-col) { opacity: 0.45; }
+.shapes-table .preview-col { width: 52px; min-width: 52px; padding: 2px 6px; }
+.shapes-table-preview { display: block; width: 44px; height: 44px; overflow: hidden; }
+.shapes-table .name-col { min-width: 8rem; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+.shapes-table-name { font-weight: 600; cursor: text; }
+.shapes-table-sub { font-size: 0.66rem; color: rgba(0, 0, 0, 0.5); }
+.shapes-table .flags { color: rgba(0, 0, 0, 0.55); }
+.shapes-table-swatch { display: inline-block; width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.25); vertical-align: middle; }
+.shapes-table-swatch.none { background: repeating-linear-gradient(45deg, #fff 0 3px, #ddd 3px 6px); }
+/* The actions stay put while the table scrolls sideways. */
+.shapes-table .actions-col { position: sticky; right: 0; background: inherit; box-shadow: -6px 0 6px -6px rgba(50, 60, 110, 0.25); }
+.shapes-table th.actions-col { z-index: 3; background: #f4f6fb; }
+.shapes-table tbody tr .actions-col { background: #fff; }
+.shapes-table tbody tr.hovered .actions-col { background: #f1f5ff; }
+.shapes-table tbody tr.selected .actions-col { background: #dbe9fd; }
+.shapes-table-actions { display: flex; gap: 3px; justify-content: flex-end; }
+.shapes-table-actions .glass-btn { padding: 2px 5px; }
+
+.shapes-table-type { display: flex; align-items: center; gap: 8px; }
+.shapes-table-typeicon { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; font-size: 1.15rem; color: #3a4262; }
+/* A shape with no recipe: the word instead of an icon, so it cannot be mistaken for any real one. */
+.shapes-table-none { font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: rgba(0, 0, 0, 0.5);
+  border: 1px dashed rgba(0, 0, 0, 0.35); border-radius: 4px; padding: 1px 4px; }
+
+/* Fill / border cells: the shape's proper colour (not the hover/selection state), editable through the colour picker. */
+.shapes-table-colorcell { position: relative; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.shapes-table-colorcell.locked { cursor: not-allowed; }
+.shapes-table-colorcell input[type="color"] { position: absolute; left: 0; top: 0; width: 16px; height: 16px; opacity: 0; cursor: pointer; padding: 0; border: 0; }
+.shapes-table-badge { font-size: 0.6rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #fff; background: #0f766e; border-radius: 4px; padding: 1px 4px; }
+.shapes-table-badge.dim { background: rgba(0, 0, 0, 0.35); }
+.shapes-table-rule { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; padding: 0; cursor: pointer; }
+.shapes-table-rule-swatches { display: inline-flex; gap: 2px; }
+.shapes-table-rule-swatches .shapes-table-swatch { width: 11px; }
+.shapes-table-reset { border: 0; background: none; padding: 0 2px; line-height: 1; color: rgba(0, 0, 0, 0.45); cursor: pointer; }
+.shapes-table-reset:hover { color: #b02a37; }
+
+/* Shapes of a layer other than the active one. */
+.shapes-table tbody tr.foreign td:not(.actions-col), .shape-list-item.foreign { opacity: 0.7; }

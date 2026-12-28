@@ -1,5 +1,7 @@
 import type { RefObject } from 'react';
 import { findDependentModuleShapes } from '../../../shapeModule';
+import { askConfirm } from '../../../stores/confirmStore';
+import { allShapePoints, filterRingsByFlatIndex } from './svg_shape';
 import { useEditorStore } from '../../../stores/editorStore';
 import type {
     OriginType, Point, ShapeId, ShapeObjItem, ShapeRecord, ShapeRings, ShapesDict, SelectedShapeEntry,
@@ -30,7 +32,7 @@ export function useDeleteShapes(args: UseDeleteShapesArgs) {
         setCurrentShape, sendSvgToBackend, updateShapes,
     } = args;
 
-    const deleteShapes = (ids: ShapeId[], originType: OriginType = 'action') => {
+    const deleteShapes = (ids: ShapeId[], originType: OriginType = 'action', confirmed = false) => {
         // ROADMAP: "warning when the user deletes... a shape on which other shapes depend --
         // 'deleting will corrupt X shapes'". A ShapeModule chain shape references its source
         // shapes by id (ChainNodeData.shapes, recursively -- see collectChainNodeLeafIds' own
@@ -43,17 +45,23 @@ export function useDeleteShapes(args: UseDeleteShapesArgs) {
         // re-prompt or be blockable.
         if (originType === 'action') {
             const dependents = findDependentModuleShapes(shapesRef.current, ids);
-            if (dependents.length > 0) {
+            if (dependents.length > 0 && !confirmed) {
                 const names = dependents.map(d => d.label || d.id).join(', ');
-                const proceed = window.confirm(
-                    `Deleting will corrupt ${dependents.length} shape${dependents.length > 1 ? 's' : ''} that depend${dependents.length > 1 ? '' : 's'} on this: ${names}.\n\n` +
-                    `They'll no longer be reconstructable the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project). Delete anyway?`
-                );
-                if (!proceed) return;
+                // The app's own dialog (not the browser's): the delete goes on once it is confirmed.
+                void askConfirm({
+                    title: 'Delete a shape other shapes depend on?', confirmLabel: 'Delete anyway', danger: true,
+                    message: `Deleting will corrupt ${dependents.length} shape${dependents.length > 1 ? 's' : ''} that depend${dependents.length > 1 ? '' : 's'} on this: ${names}.\n\n` +
+                        `They'll no longer be reconstructable the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project).`,
+                }).then(ok => { if (ok) deleteShapes(ids, originType, true); });
+                return;
             }
             useEditorStore.getState().cleanRedoStack();
         }
         if (ids.includes(hoveredShapeId as ShapeId)) setHoveredShapeId(-1);
+
+        // The deleted shapes leave the selection too: left in it, their selection outline / bounding box stayed on the canvas until the next action.
+        const selection = useEditorStore.getState().selectedShapeIds;
+        if (selection.some(([id]) => ids.includes(id))) setSelectedShapeIds(selection.filter(([id]) => !ids.includes(id)));
 
         if (ids.length > 0) {
             setShapes(prev => {
@@ -100,13 +108,19 @@ export function useDeleteShapes(args: UseDeleteShapesArgs) {
             const oldShapeArr: ShapeRecord[] = [];
             for (const [id, pts, ptids] of selectedShapeIds) {
                 if (id in oldShapes) {
-                    const exterior = oldShapes[id].shapeInstance.rings[0]?.exterior ?? [];
-                    if (pts.length === 0 || exterior.length - pts.length < 3) {
+                    // ROADMAP (hole vertices now selectable/deletable too -- see svg_shape.ts's
+                    // own doc comment): this used to hardcode `rings[0].exterior` as the ONLY
+                    // deletable point set, silently dropping every OTHER ring/hole on the shape
+                    // entirely (`newRings` was always a single-ring array) -- a real bug for any
+                    // multi-ring or hole-bearing dumb shape, not just a hole-selectability gap.
+                    const curRings = oldShapes[id].shapeInstance.rings;
+                    const flatCount = allShapePoints(curRings).length;
+                    if (pts.length === 0 || flatCount - pts.length < 3) {
                         ids_to_delete.push(id);
                     } else {
                         oldShapeArr.push({ ...oldShapes[id] });
-                        const newExterior = exterior.filter((_xy: Point, ptid: number) => !ptids.includes(ptid));
-                        const newRings: ShapeRings = [{ exterior: newExterior, holes: oldShapes[id].shapeInstance.rings[0].holes }];
+                        const ptidsSet = new Set(ptids);
+                        const newRings = filterRingsByFlatIndex(curRings, i => !ptidsSet.has(i));
                         newShapes[id].shapeInstance.plot(newRings);
                         shapeUpdateArr.push({ id, shapeInstance: newShapes[id].shapeInstance, shapeClass: newShapes[id].shapeClass });
                     }

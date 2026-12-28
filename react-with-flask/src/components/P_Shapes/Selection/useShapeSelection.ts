@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { useEditorStore } from '../../../stores/editorStore';
-import { allExteriorPoints } from '../VectorShape/svg_shape';
+import { allShapePoints } from '../VectorShape/svg_shape';
 import type { Point, SelectionMode, ShapeId, ShapesDict, SelectedShapeEntry, SvgPolygon } from '../../../types';
 
 // --- Geometry helpers for selection hit-testing ---
@@ -77,12 +77,22 @@ function selectionHitTest(selPoly: Point[], shapePoly: Point[], mode: SelectionM
     if (mode === 'contained')
         return shapePoly.every(p => pointInPolygon(p[0], p[1], selPoly));
     if (mode === 'touched') {
-        for (let i = 0; i < selPoly.length - 1; i++)
-            for (let j = 0; j < shapePoly.length - 1; j++)
+        // Wrap both edge loops around (i+1 mod length) rather than stopping at length-1 -- a
+        // polygon's own points array has no duplicated closing point (an SVG <polygon>'s
+        // .points list doesn't repeat the first point at the end), so stopping short silently
+        // skipped each polygon's own closing edge. That missing edge is exactly why "touched"
+        // selection would inconsistently miss a shape whose only actual overlap with the
+        // selection rectangle crossed that one un-tested edge.
+        for (let i = 0; i < selPoly.length; i++) {
+            const i2 = (i + 1) % selPoly.length;
+            for (let j = 0; j < shapePoly.length; j++) {
+                const j2 = (j + 1) % shapePoly.length;
                 if (segmentsIntersect(
-                    selPoly[i][0], selPoly[i][1], selPoly[i + 1][0], selPoly[i + 1][1],
-                    shapePoly[j][0], shapePoly[j][1], shapePoly[j + 1][0], shapePoly[j + 1][1],
+                    selPoly[i][0], selPoly[i][1], selPoly[i2][0], selPoly[i2][1],
+                    shapePoly[j][0], shapePoly[j][1], shapePoly[j2][0], shapePoly[j2][1],
                 )) return true;
+            }
+        }
         return pointInPolygon(shapePoly[0][0], shapePoly[0][1], selPoly) ||
                pointInPolygon(selPoly[0][0], selPoly[0][1], shapePoly);
     }
@@ -136,15 +146,19 @@ export function useShapeSelection(args: UseShapeSelectionArgs) {
             const hit = selectionHitTest(selPoly, record.shapeInstance.rings[0]?.exterior ?? [], mode);
             if (!hit) continue;
             if (selectVerticesRef.current && (record.shapeClass === 'dumb-shape' || record.origin?.type === 'text')) {
-                // Only include vertices that fall inside the selection polygon
-                const pts: Point[] = record.shapeInstance.rings[0]?.exterior ?? [];
+                // Only include vertices that fall inside the selection polygon. Flat index into
+                // `allShapePoints` (ring/hole-aware -- see svg_shape.ts's own doc comment), not
+                // just `rings[0].exterior` -- so a hole's vertices are selectable too.
+                const pts: Point[] = allShapePoints(record.shapeInstance.rings);
                 const selectedIndices = pts.reduce<number[]>((acc, pt, i) => {
                     if (pointInPolygon(pt[0], pt[1], selPoly)) acc.push(i);
                     return acc;
                 }, []);
                 matched.push([id as ShapeId, selectedIndices.map(i => pts[i]), selectedIndices]);
             } else {
-                const allPts = allExteriorPoints(record.shapeInstance.rings);
+                // Same ring/hole-aware flat indexing as the vertex-select branch above -- was
+                // `allExteriorPoints` (exterior rings only, no holes) before this fix.
+                const allPts = allShapePoints(record.shapeInstance.rings);
                 matched.push([id as ShapeId, allPts, allPts.map((_, i) => i)]);
             }
         }

@@ -1,5 +1,7 @@
+import { PanelChoice } from '../GlassForm/PanelChoice';
 import { useEffect } from 'react';
-import { Button, Form } from 'react-bootstrap';
+import { Form } from 'react-bootstrap';
+import { GlassButton } from '../GlassForm/GlassButton';
 import type { ImageLayer, DetailMapParamState } from './useImageLayers';
 import { makeDetailMapParamState } from './useImageLayers';
 import { useEditorStore } from '../../../stores/editorStore';
@@ -96,16 +98,12 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
 
   return (
     <div className="mt-1">
-      <div className="d-flex align-items-center gap-1 mb-1" style={{ flexWrap: 'wrap' }}>
-        {PARAM_TABS.map(t => (
-          <Button key={t.key} size="sm"
-            variant={activeParam === t.key ? 'primary' : 'outline-secondary'}
-            style={{ fontSize: '0.65rem', padding: '1px 8px' }}
-            onClick={() => setActiveParam(t.key)}>
-            {t.label}
-            {t.key !== 'overall' && !selectedLayer[PARAM_FIELD[t.key]].synced && ' *'}
-          </Button>
-        ))}
+      <div className="mb-1">
+        <PanelChoice value={activeParam} onChange={setActiveParam}
+          options={PARAM_TABS.map(t => ({
+            value: t.key, title: t.label,
+            label: <>{t.label}{t.key !== 'overall' && !selectedLayer[PARAM_FIELD[t.key]].synced && ' *'}</>,
+          }))} />
       </div>
       {activeParam !== 'overall' && (
         <div className="mb-1" style={{ fontSize: '0.62rem', color: isDiverged ? '#b45309' : '#888' }}>
@@ -113,10 +111,10 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
             ? 'Painted independently of the overall map.'
             : 'Synced to the overall map -- painting here will diverge it.'}
           {isDiverged && (
-            <Button size="sm" variant="link" style={{ fontSize: '0.62rem', padding: '0 0 0 6px' }}
+            <GlassButton size="sm" variant="link" style={{ fontSize: '0.62rem', padding: '0 0 0 6px' }}
               onClick={() => onUpdateLayerProps(selectedLayer.id, { [PARAM_FIELD[activeParam]]: makeDetailMapParamState() })}>
               Re-sync
-            </Button>
+            </GlassButton>
           )}
         </div>
       )}
@@ -125,10 +123,10 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
           checked={selectedLayer.detailMapVisible}
           onChange={e => onUpdateLayerProps(selectedLayer.id, { detailMapVisible: e.target.checked })}
           label={<span style={{ fontSize: '0.7rem' }}>Show overlay</span>} />
-        <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem', padding: '1px 6px', marginLeft: 'auto' }}
+        <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem', padding: '1px 6px', marginLeft: 'auto' }}
           onClick={resetActiveMap}>
           Reset {PARAM_TABS.find(t => t.key === activeParam)!.label}
-        </Button>
+        </GlassButton>
       </div>
       <div className="d-flex align-items-center gap-1 mb-1">
         <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Opacity</span>
@@ -140,14 +138,14 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
           {Math.round((selectedLayer.detailMapOpacity ?? 0.5) * 100)}%
         </span>
       </div>
-      <Button
+      <GlassButton
         size="sm"
         variant={isPainting ? 'primary' : 'outline-secondary'}
         className="w-100 mb-2"
         style={{ fontSize: '0.72rem' }}
         onClick={() => setIsPainting(!isPainting)}>
         {isPainting ? 'Stop Painting' : 'Paint on Canvas'}
-      </Button>
+      </GlassButton>
       {isPainting && (
         <div className="mb-1" style={{ fontSize: '0.62rem', color: '#0d6efd' }}>
           Painting on the real image on the main canvas — panning and image drag/resize/rotate are
@@ -157,6 +155,7 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
       <div className="mb-1">
         <JoystickSlider
           inline
+          size="sm"
           label="Size"
           unit="px"
           value={brush.size}
@@ -175,23 +174,20 @@ export default function DetailMapPanel({ selectedLayer, onUpdateLayerProps }: Pr
         <Form.Range min={0.05} max={1} step={0.05} value={brush.intensity} onChange={e => setBrush({ intensity: Number(e.target.value) })} style={{ flex: 1 }} />
         <span style={{ fontSize: '0.68rem', width: '2.5rem', textAlign: 'right' }}>{Math.round(brush.intensity * 100)}%</span>
       </div>
-      <div className="d-flex align-items-center gap-1 mb-1">
-        <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Tip</span>
-        {(['circle', 'square'] as const).map(s => (
-          <Button key={s} size="sm" variant={brush.shape === s ? 'primary' : 'outline-secondary'}
-            style={{ fontSize: '0.65rem', padding: '1px 8px' }} onClick={() => setBrush({ shape: s })}>
-            {s === 'circle' ? '● Circle' : '■ Square'}
-          </Button>
-        ))}
+      <div className="mb-1">
+        <PanelChoice label="Tip" labelWidth="3.5rem" value={brush.shape} onChange={shape => setBrush({ shape })}
+          options={[
+            { value: 'circle' as const, title: 'Circle', label: '● Circle' },
+            { value: 'square' as const, title: 'Square', label: '■ Square' },
+          ]} />
       </div>
-      <div className="d-flex align-items-center gap-1 mb-1">
-        <span style={{ fontSize: '0.68rem', color: '#666', width: '3.5rem', flexShrink: 0 }}>Direction</span>
-        {(['detail', 'neutral', 'smooth'] as const).map(d => (
-          <Button key={d} size="sm" variant={brush.direction === d ? 'primary' : 'outline-secondary'}
-            style={{ fontSize: '0.65rem', padding: '1px 8px' }} onClick={() => setBrush({ direction: d })}>
-            {d === 'detail' ? 'More Detail' : d === 'smooth' ? 'More Smooth' : 'Neutral'}
-          </Button>
-        ))}
+      <div className="mb-1">
+        <PanelChoice label="Direction" labelWidth="3.5rem" value={brush.direction} onChange={direction => setBrush({ direction })}
+          options={[
+            { value: 'detail' as const, title: 'More Detail', label: 'More Detail' },
+            { value: 'neutral' as const, title: 'Neutral', label: 'Neutral' },
+            { value: 'smooth' as const, title: 'More Smooth', label: 'More Smooth' },
+          ]} />
       </div>
       <div className="text-muted" style={{ fontSize: '0.62rem' }}>
         Paint red = more detail, blue = more smooth, white = neutral, for whichever parameter's

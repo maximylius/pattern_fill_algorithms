@@ -1,7 +1,10 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import { backendPolygonsToRings, ringsToPathD } from './svg_shape';
 import { svgPathDToRings } from './textToRings';
+import { minMax } from '../../../utils/mathUtils';
+
+export interface GhostBounds { minX: number; minY: number; maxX: number; maxY: number }
 
 export interface UseGhostPreviewOverlayArgs {
     // drawInstance holds an untyped svg.js instance, matching svg_shape.ts's own established
@@ -16,27 +19,45 @@ export interface UseGhostPreviewOverlayArgs {
      *  entries fall back to that same default fill. */
     ghostColors?: (string | undefined)[] | null;
     ghostTextPathD: string | null;
-    viewBoxCenter: { x: number; y: number };
-    zoom: number;
+    /** Set for the Background Lattice preview: which polygon is the centre cell. The lattice is drawn as two merged paths (cells, centre)
+     *  in the background-lattice style instead of one filled path per part. */
+    latticeCenterIndex?: number | null;
+    /** The pointer is over the lattice panel's Center element section / insert button: the centre cell draws highlighted. */
+    latticeCenterHighlight?: boolean;
+    /** The ghost is the Create Pattern preview: thousands of small parts, drawn as thin unfilled outlines (a fill per part piles up into one solid blue mass). */
+    patternPreview?: boolean;
+    /** Written by this hook's build effect for `CanvasViewSync.tsx` to read -- the ghost's raw
+     *  (pre-viewBoxCenter, pre-ghostExtraScale) bbox, owned by the CALLER (not created internally
+     *  here) so the positioning logic that reacts to zoom/viewBoxCenter can live in a completely
+     *  separate component/effect from this content-build one without needing its own copy. */
+    bboxRef: RefObject<GhostBounds | null>;
 }
 
-/** Renders the drag-preview `<g>` shown while dragging a new smart-shape/text-shape insert before
- *  it's actually committed to the canvas -- a live-updating outline built straight from svg.js
- *  DOM primitives (not the normal React shape-rendering path) since it's discarded on every
- *  ghostPolygons/ghostTextPathD change. Extracted verbatim from `P_Shapes.tsx` (ROADMAP's P_Shapes
- *  extraction item — pick up opportunistically whenever a handler is touched/self-contained). */
+/** Builds the drag-preview `<g>` + child `<path>` content shown while dragging a new smart-shape/
+ *  text-shape insert before it's actually committed to the canvas -- straight svg.js/DOM
+ *  primitives (not the normal React shape-rendering path), rebuilt on every ghostPolygons/
+ *  ghostTextPathD change. Extracted verbatim from `P_Shapes.tsx` (ROADMAP's P_Shapes extraction
+ *  item — pick up opportunistically whenever a handler is touched/self-contained).
+ *
+ *  Direct ask ("pan and zoom must affect the ghost preview at the exact same moment as the main
+ *  SVG, not just usually"): POSITIONING (reacting to viewBoxCenter/zoom/ghostExtraScale) used to
+ *  live in this same hook, in a second effect, relying on React scheduling two independent
+ *  `useLayoutEffect`s (this hook's, and the main-SVG viewbox sync's) to land in the same commit.
+ *  That's true in practice but not a hard guarantee -- moved out entirely into
+ *  `CanvasViewSync.tsx`, which updates the main SVG's viewbox AND the ghost's transform in the
+ *  SAME function call, removing any dependency on effect-scheduling coincidence. This hook is now
+ *  build-only and has NO zoom/viewBoxCenter dependency at all, so it no longer needs to be a
+ *  separately-subscribing component either -- call it directly from wherever owns
+ *  ghostPolygons/ghostColors/ghostTextPathD (P_Shapes.tsx's own body is fine). */
 export function useGhostPreviewOverlay(args: UseGhostPreviewOverlayArgs) {
-    // `zoom` no longer read here directly -- the text-preview branch used to compute its own
-    // fit-to-viewport scale from it (a bug, see below), and the polygon branch never needed it
-    // since it renders in raw canvas coordinates, relying on the parent SVG's own viewBox for
-    // zoom/pan. Kept in the args type since callers already pass it, harmless if unused.
-    const { drawInstance, ghostGroupRef, ghostPolygons, ghostColors, ghostTextPathD, viewBoxCenter } = args;
+    const { drawInstance, ghostGroupRef, ghostPolygons, ghostColors, ghostTextPathD, bboxRef, latticeCenterIndex, latticeCenterHighlight, patternPreview } = args;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (ghostGroupRef.current) {
             ghostGroupRef.current.remove();
             ghostGroupRef.current = null;
         }
+        bboxRef.current = null;
         if (!drawInstance.current) return;
 
         const hasPolygons = ghostPolygons?.length;
@@ -45,13 +66,48 @@ export function useGhostPreviewOverlay(args: UseGhostPreviewOverlayArgs) {
 
         const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
         g.classList.add('ghost-overlay');
+        if (patternPreview) g.classList.add('pattern-ghost');
 
         if (hasPolygons && ghostPolygons) {
+            const polyRings = backendPolygonsToRings(ghostPolygons);
+            // BUG FIX (direct ask: "when i insert them they dont appear where the preview is" --
+            // a previous pass here explicitly left this ghost rendering at RAW/untranslated
+            // backend coordinates, reasoning that "insert mode... still correctly raw/untranslated
+            // -- matching the ghost overlay's own accepted preview-only gap" -- that gap is exactly
+            // what's being reported again now, so fix it for real instead of leaving it accepted).
+            // `insertSmartShape` (`useSmartShapeInsertion.ts`) centers the shape's bounding box on
+            // `viewBoxCenter` -- `CanvasViewSync.tsx` applies the IDENTICAL bounding-box-center-to-
+            // viewBoxCenter translation, as one `transform` on the whole ghost group, so the
+            // preview lands exactly where the real committed shape will.
+            const allPts = polyRings.flatMap(r => [...r.exterior, ...r.holes.flat()]);
+            if (allPts.length > 0) {
+                const [minX, maxX] = minMax(allPts.map(p => p[0]));
+                const [minY, maxY] = minMax(allPts.map(p => p[1]));
+                bboxRef.current = { minX, maxX, minY, maxY };
+            }
             // Each poly is [exterior, ...holes] (backend polygon format) — rendering only poly[0]
             // as a plain <polygon> silently dropped every hole, so ring-shaped smart shapes (e.g.
             // circle rings) previewed as solid fills with no gaps between rings. Build a proper
             // evenodd <path> per part instead, same construction the real shape rendering uses.
-            backendPolygonsToRings(ghostPolygons).forEach((poly, i) => {
+            if (latticeCenterIndex !== undefined && latticeCenterIndex !== null) {
+                g.classList.add('lattice-ghost');
+                const cells: string[] = [];
+                let center = '';
+                polyRings.forEach((poly, i) => {
+                    if (poly.exterior.length < 2) return;
+                    const d = ringsToPathD([poly]);
+                    if (i === latticeCenterIndex) center = d; else cells.push(d);
+                });
+                const mk = (d: string, cls: string) => {
+                    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                    p.setAttribute('d', d);
+                    p.setAttribute('class', cls);
+                    return p;
+                };
+                if (cells.length) g.appendChild(mk(cells.join(' '), 'lattice-ghost-cells'));
+                if (center) g.appendChild(mk(center, 'lattice-ghost-center' + (latticeCenterHighlight ? ' highlighted' : '')));
+            } else
+            polyRings.forEach((poly, i) => {
                 if (poly.exterior.length < 2) return;
                 const svgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
                 svgPath.setAttribute('d', ringsToPathD([poly]));
@@ -81,20 +137,33 @@ export function useGhostPreviewOverlay(args: UseGhostPreviewOverlayArgs) {
             const rings = svgPathDToRings(ghostTextPathD);
             if (rings.length > 0) {
                 const allPts = rings.flatMap(r => r.exterior);
-                const xs = allPts.map(p => p[0]), ys = allPts.map(p => p[1]);
-                const minX = Math.min(...xs), maxX = Math.max(...xs);
-                const minY = Math.min(...ys), maxY = Math.max(...ys);
-                const pw = maxX - minX || 1, ph = maxY - minY || 1;
-                const tx = viewBoxCenter.x - (minX + pw / 2);
-                const ty = viewBoxCenter.y - (minY + ph / 2);
+                const [minX, maxX] = minMax(allPts.map(p => p[0]));
+                const [minY, maxY] = minMax(allPts.map(p => p[1]));
                 const svgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
                 svgPath.setAttribute('d', ghostTextPathD);
-                svgPath.setAttribute('transform', `translate(${tx},${ty})`);
                 g.appendChild(svgPath);
+                // Text's own bbox is in a different local frame (no shared bboxRef with the
+                // polygon branch, and the two are mutually exclusive per hasPolygons/hasTextPath
+                // anyway) -- stash it the same way for CanvasViewSync to reuse.
+                bboxRef.current = { minX, maxX, minY, maxY };
             }
         }
 
         drawInstance.current.node.appendChild(g);
         ghostGroupRef.current = g;
-    }, [ghostPolygons, ghostColors, ghostTextPathD, viewBoxCenter, drawInstance, ghostGroupRef]);
+    }, [ghostPolygons, ghostColors, ghostTextPathD, drawInstance, ghostGroupRef, bboxRef, latticeCenterIndex, latticeCenterHighlight, patternPreview]);
+}
+
+/** Thin wrapper rendering `useGhostPreviewOverlay` as a real sibling component instead of calling
+ *  the hook inline in some other component's body -- purely so React's layout-effect ordering is
+ *  determined by DECLARATION ORDER (this rendered BEFORE `<CanvasViewSync>` in P_Shapes.tsx's
+ *  JSX), not by parent/child ambiguity (a hook called inline in a parent's body runs its layout
+ *  effect as part of the PARENT's list, and child layout effects fire before parent ones in
+ *  React's bottom-up flush -- if this were instead called inline in P_Shapes.tsx while
+ *  CanvasViewSync stayed a child, CanvasViewSync's positioning effect could fire BEFORE this
+ *  build effect, positioning a stale/about-to-be-replaced ghost). As two siblings, both real
+ *  rendered components, build-before-position is enforced by simply listing this one first. */
+export default function GhostContentSync(props: UseGhostPreviewOverlayArgs) {
+    useGhostPreviewOverlay(props);
+    return null;
 }

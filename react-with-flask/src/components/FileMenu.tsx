@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'react';
-import { NavDropdown, Button, Modal, Form, ListGroup, Spinner, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { askConfirm } from '../stores/confirmStore';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Modal, Form, ListGroup, Spinner, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import OpenVersionDialog from './OpenVersionDialog';
 import { FaSave, FaFolderOpen } from 'react-icons/fa';
 import { MdDeleteForever } from 'react-icons/md';
 import { useEditorStore } from '../stores/editorStore';
+import { useScene3DStore } from './P_3DEditor/store/scene3DStore';
+import { useNavigate } from 'react-router-dom';
+import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from './ui/DropdownMenu';
 
 /** Top-nav File menu (ROADMAP_DATABASE.md's File-menu ask): New/Open/Save/Save As project, plus
  *  quick-action Save/Open icons so laser-cutting workflows that save often don't have to click
@@ -12,6 +17,7 @@ import { useEditorStore } from '../stores/editorStore';
  *  useEditorStore's fileMenuHandlers slot (null while not on the Editor page, or before
  *  P_Shapes has mounted -- every action below is disabled in that state). */
 export default function FileMenu() {
+  const navigate = useNavigate();
   const fileMenuHandlers = useEditorStore(s => s.fileMenuHandlers);
   const currentProjectId = useEditorStore(s => s.currentProjectId);
   const currentProjectName = useEditorStore(s => s.currentProjectName);
@@ -28,6 +34,22 @@ export default function FileMenu() {
 
   const [projects, setProjects] = useState<Array<{ id: string; name: string; updated_at: string }> | null>(null);
   const [projectsLoading, setProjectsLoading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // File > Open > File: any file on the computer; only images are supported so far, and one is offered to the image layers like a pasted image.
+  const openChosenFile = (file: File) => {
+    // A glTF / GLB asset becomes a new 3D scene named after it, holding that mesh; the 3D editor opens on it.
+    if (/\.(glb|gltf)$/i.test(file.name)) {
+      useScene3DStore.getState().addSceneFromMesh(URL.createObjectURL(file), file.name);
+      navigate(`/${encodeURIComponent(useEditorStore.getState().currentProjectName)}/3d-editor`);
+      return;
+    }
+    if (!file.type.startsWith('image/')) {
+      useEditorStore.getState().setApiError(`"${file.name}" can't be opened: only image and glTF / GLB files are supported so far.`);
+      return;
+    }
+    useEditorStore.getState().setPendingImage({ blob: file, name: file.name });
+  };
 
   const enabled = !!fileMenuHandlers;
 
@@ -53,8 +75,8 @@ export default function FileMenu() {
 
   // ROADMAP: delete button behind each project's date in the Open Project list, same
   // confirm-before-destructive-action convention as ShapesList's own shape-delete warning.
-  const deleteProject = (id: string, name: string) => {
-    if (!window.confirm(`Are you sure you want to delete Project "${name}"?`)) return;
+  const deleteProject = async (id: string, name: string) => {
+    if (!(await askConfirm({ title: 'Delete project?', message: `Are you sure you want to delete the project "${name}"?`, confirmLabel: 'Delete', danger: true }))) return;
     fetch(`/api/projects/${id}`, { method: 'DELETE' })
       .then(r => r.json().catch(() => ({})).then(data => ({ ok: r.ok, data })))
       .then(({ ok, data }) => {
@@ -85,21 +107,32 @@ export default function FileMenu() {
 
   return (
     <>
-      <NavDropdown title="File" id="file-menu-dropdown" disabled={!enabled}>
-        <NavDropdown.Item onClick={() => setNewModalOpen(true)} disabled={!enabled}>
+      {/* BUG FIX (direct catch: "the navbar file dropdown menu still seems not fixed" -- a plain
+          z-index bump on `.dropdown-menu` did NOT fix it, confirmed live: even forcing the menu's
+          z-index to 999999 via !important left it hit-testing BEHIND the editor's own glass-chrome
+          header bar, which has only z-index:0 -- not a z-index/stacking-context problem at all, but
+          the same class of Chromium compositing quirk this app has hit before with SVG url()
+          filters (`--glass-chrome-refraction: url(#glass-refraction-header)` on that exact
+          element's ancestor promotes it onto its own compositing layer that paints out of normal
+          DOM order). The robust fix is the one already used for the "Services" dropdown right next
+          to this one: render through a REAL portal to `document.body` (Radix's `DropdownMenu`,
+          `components/ui/DropdownMenu.tsx`) instead of react-bootstrap's `NavDropdown`, which
+          positions its menu inline in the nav's own DOM subtree with no portal at all. */}
+      <DropdownMenu trigger={<button type="button" className="ui-nav-link ui-nav-dropdown-trigger" disabled={!enabled}>File</button>}>
+        <DropdownMenuItem onSelect={() => setNewModalOpen(true)} disabled={!enabled}>
           New Project <span className="text-muted small ms-2">Ctrl+N</span>
-        </NavDropdown.Item>
-        <NavDropdown.Item onClick={openOpenModal} disabled={!enabled}>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={openOpenModal} disabled={!enabled}>
           Open Project... <span className="text-muted small ms-2">Ctrl+O</span>
-        </NavDropdown.Item>
-        <NavDropdown.Divider />
-        <NavDropdown.Item onClick={handleSave} disabled={!enabled}>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={handleSave} disabled={!enabled}>
           Save Project <span className="text-muted small ms-2">Ctrl+S</span>
-        </NavDropdown.Item>
-        <NavDropdown.Item onClick={() => { setSaveAsName(currentProjectName); setSaveAsModalOpen(true); }} disabled={!enabled}>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { setSaveAsName(currentProjectName); setSaveAsModalOpen(true); }} disabled={!enabled}>
           Save Project As... <span className="text-muted small ms-2">Shift+Ctrl+S</span>
-        </NavDropdown.Item>
-      </NavDropdown>
+        </DropdownMenuItem>
+      </DropdownMenu>
 
       {/* Quick-action icons -- laser-cutting workflows save often, don't force a menu click every
           time (ROADMAP_DATABASE.md's own wording). */}
@@ -123,7 +156,7 @@ export default function FileMenu() {
 
       {/* New Project modal -- laser-specific params per the roadmap spec: workspace dimensions
           (to match the laser bed), base material/thickness (reference only). */}
-      <Modal show={newModalOpen} onHide={() => setNewModalOpen(false)}>
+      <Modal show={newModalOpen} onHide={() => setNewModalOpen(false)} className="browse-shapes-modal" backdropClassName="browse-shapes-modal-backdrop">
         <Modal.Header closeButton><Modal.Title>New Project</Modal.Title></Modal.Header>
         <Modal.Body>
           <Form.Group className="mb-2">
@@ -157,7 +190,7 @@ export default function FileMenu() {
       </Modal>
 
       {/* Save Project As modal */}
-      <Modal show={saveAsModalOpen} onHide={() => setSaveAsModalOpen(false)}>
+      <Modal show={saveAsModalOpen} onHide={() => setSaveAsModalOpen(false)} className="browse-shapes-modal" backdropClassName="browse-shapes-modal-backdrop">
         <Modal.Header closeButton><Modal.Title>Save Project As</Modal.Title></Modal.Header>
         <Modal.Body>
           <Form.Group>
@@ -175,9 +208,22 @@ export default function FileMenu() {
       </Modal>
 
       {/* Open Project modal */}
-      <Modal show={openModalOpen} onHide={() => setOpenModalOpen(false)}>
-        <Modal.Header closeButton><Modal.Title>Open Project</Modal.Title></Modal.Header>
+      <input ref={fileInputRef} type="file" accept="*/*" style={{ display: 'none' }} data-testid="open-file-input"
+        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) openChosenFile(f); }} />
+      <Modal show={openModalOpen} onHide={() => setOpenModalOpen(false)} className="browse-shapes-modal" backdropClassName="browse-shapes-modal-backdrop">
+        <Modal.Header closeButton><Modal.Title>Open</Modal.Title></Modal.Header>
         <Modal.Body style={{ minHeight: '4rem' }}>
+          {/* Project (the list below) or File (the computer's file explorer). */}
+          <div className="d-flex gap-1 mb-2" role="group" aria-label="What to open">
+            <Button size="sm" variant="primary" disabled data-testid="open-choice-project" style={{ opacity: 1 }}>Project</Button>
+            <Button size="sm" variant="outline-primary" data-testid="open-choice-file"
+              onClick={() => { setOpenModalOpen(false); fileInputRef.current?.click(); }}>File…</Button>
+          </div>
+          <ListGroup className="mb-2">
+            <ListGroup.Item action data-testid="open-new-project" onClick={() => { setOpenModalOpen(false); setNewModalOpen(true); }}>
+              <strong>+ New project</strong>
+            </ListGroup.Item>
+          </ListGroup>
           {projectsLoading && <div className="text-center py-3"><Spinner animation="border" size="sm" /></div>}
           {!projectsLoading && projects && projects.length === 0 && (
             <div className="text-muted">No saved projects yet.</div>
@@ -210,6 +256,7 @@ export default function FileMenu() {
           <Button variant="secondary" onClick={() => setOpenModalOpen(false)}>Cancel</Button>
         </Modal.Footer>
       </Modal>
+      <OpenVersionDialog />
     </>
   );
 }

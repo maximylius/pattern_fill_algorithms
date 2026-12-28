@@ -95,7 +95,7 @@ export function flattenHierarchicalRule(
   // full, un-projected key, so the flat rule's own projection must be a no-op; any key with no
   // resolved entry at all falls through to the flat rule's own `defaultBinding` fallback, same
   // "flat gray" contract `resolve_group_color_rule` already has.
-  return { groupBy, perKeyBindings, defaultBinding: '#808080' };
+  return { groupBy, perKeyBindings, defaultBinding: '#808080', ...(hierarchical.imageFit ? { imageFit: hierarchical.imageFit } : {}) };
 }
 
 /** Reads an already-persisted flat `GroupColorRule` (`ShapeRecord.groupColorRule`) back into the
@@ -111,5 +111,6 @@ export function migrateFlatToHierarchical(flat: GroupColorRule | undefined): Hie
     levels: {
       [levelKeyOf(flat.groupBy)]: { perKeyBindings: flat.perKeyBindings, defaultBinding: flat.defaultBinding },
     },
+    ...(flat.imageFit ? { imageFit: flat.imageFit } : {}),
   };
 }

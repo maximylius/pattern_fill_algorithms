@@ -1,31 +1,31 @@
-import { useRef, useState } from 'react';
-import { OverlayTrigger, Tooltip, Button, Form } from 'react-bootstrap';
-import { MdAdd, MdRemove, MdOutlineAutoDelete, MdFormatColorFill, MdCallSplit } from 'react-icons/md';
-import { FaPaintBrush, FaUndo, FaRedo } from 'react-icons/fa';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { CHECKERBOARD_STYLE } from '../../ColorSwatchPicker';
+import { Tip, TipText } from '../../ui/Tooltip';
+import { GlassButton } from '../GlassForm/GlassButton';
+import { GlassKey } from './GlassKey';
+import { GlassInput } from '../GlassForm/GlassInput';
+import { FloatingPanel } from '../FloatingPanels/FloatingPanel';
+import { getChromeVerticalBounds } from '../FloatingPanels/glassZoom';
+import { MdAdd, MdRemove } from 'react-icons/md';
+import { FaPaintBrush, FaUndo, FaRedo, FaObjectGroup, FaObjectUngroup } from 'react-icons/fa';
+import { SvgNestedGroupShape } from '../VectorShape/svg_shape';
 import { RxDrawingPin } from 'react-icons/rx';
-import { TbGeometry } from 'react-icons/tb';
+import { MdOutlineJoinFull, MdJoinInner } from 'react-icons/md';
 import { GroupColorBindingRow } from '../ParamValueEditors/GroupColorRuleSection';
 import type { ColorFillConfig } from './useColorFillApply';
-import { DUMB_SHAPE_KINDS, type EraserMode, menuItemStyle } from './ShapeToolbar';
 import { useCloseOnOutsideClick } from '../../../hooks/useCloseOnOutsideClick';
 import { useEditorStore } from '../../../stores/editorStore';
 import type { RandomizersData } from '../../../parameterHelpers';
 import type { LayerOption } from '../../../reactiveHelpers';
+import { computeDefaultSplit, type CombinationOp } from '../VectorShape/CombinationPanel';
+import type { ShapesDict, SelectedShapeEntry } from '../../../types';
 
 interface CanvasHeaderToolsProps {
     shapeType: string;
     setShapeType: (t: string) => void;
-    splitPathMode: boolean;
-    setSplitPathMode: (v: boolean) => void;
-    splitPathSnapToVertices: boolean;
-    setSplitPathSnapToVertices: (v: boolean) => void;
-    vectorPathTool: 'draw-vector-path' | 'vector-path';
     substractMode: boolean;
     setSubstractMode: (v: boolean) => void;
-    eraserMode: EraserMode;
-    setEraserMode: (m: EraserMode) => void;
-    vertexRemovalRadius: number;
-    setVertexRemovalRadius: (r: number) => void;
     autoMergeOnDraw: boolean;
     setAutoMergeOnDraw: (v: boolean) => void;
     colorFillConfig: ColorFillConfig;
@@ -33,38 +33,26 @@ interface CanvasHeaderToolsProps {
     preloadedRandomizersData?: RandomizersData;
     imageLayerOptions?: LayerOption[];
     shapesLayerOptions?: LayerOption[];
-    /** ROADMAP ("also move undo and redo buttons to the header"): moved out of ShapeFooter.tsx
-     *  alongside the rest of this component's controls. */
     canUndo: boolean;
     canRedo: boolean;
     onUndo: React.MouseEventHandler;
     onRedo: React.MouseEventHandler;
     undoLabel?: string;
     redoLabel?: string;
-    /** Image-mode hides every shape-drawing-specific control below (Snap to Grid, Add/Substract/
-     *  Erase, Auto-merge, Drag/Click-mode, Color Fill) -- Undo/Redo stay visible either way. */
+    /** Image-mode hides every shape-drawing control; Undo/Redo stay visible. */
     isImageMode?: boolean;
-    /** ROADMAP ("the snap to grid shall get an arrow like the other tools and there you can
-     *  specify the anchor coordinate"): click-to-pick-a-point-on-canvas, same mechanism the
-     *  Transform panel's custom-rotation-center picker already uses (`hooks/useCanvasPointPick.ts`). */
+    /** Click-to-pick a canvas point (`hooks/useCanvasPointPick.ts`). */
     onStartAnchorPick: (callback: (x: number, y: number) => void) => void;
+    /** Combination quick-access; buttons disabled below 2 selected shapes. Uses `computeDefaultSplit`. */
+    selectedShapeIds: SelectedShapeEntry[];
+    shapes: ShapesDict;
+    onCombination: (op: CombinationOp, leftIds: string[], rightIds: string[]) => void;
+    onOpenCombinationPanel: () => void;
+    /** Same `useUngroupShape` handler as ShapesList; scoped to exactly one selected shape. */
+    onUngroup?: (id: string) => void;
 }
 
-const segBtnStyle = (active: boolean, activeColor: string, disabled: boolean): React.CSSProperties => ({
-    width: '1.6rem', height: '1.6rem', border: 'none', padding: 0,
-    display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.9rem',
-    color: active ? activeColor : '#888',
-    background: active ? `${activeColor}20` : 'transparent',
-    opacity: disabled ? 0.35 : 1, pointerEvents: disabled ? 'none' : 'auto',
-});
-
-// ROADMAP ("the nudge buttons of snap to grid shall change not by 1 unit but ... relative to the
-// size of the value ... 0.1-0.2-0.5-1-2-5-10-20-50-100-200-500..."): the classic engineering
-// "1-2-5 staircase" (each decade contributes exactly 3 steps -- 1x/2x/5x that decade's power of
-// ten), precomputed as a flat sorted table across the whole practical spacing range rather than
-// derived per-call -- simpler and unambiguous at the awkward decade-boundary cases (going up from
-// 5 to 10, down from 1 to 0.5) than reconstructing the sequence from `value`'s own mantissa/
-// exponent every click.
+// 1-2-5 staircase, precomputed as a flat table (unambiguous at decade boundaries).
 const GRID_SPACING_STEPS: number[] = (() => {
     const steps: number[] = [];
     for (let exp = -2; exp <= 6; exp++) {
@@ -83,9 +71,7 @@ function nextGridSpacing(current: number, dir: 1 | -1): number {
 }
 
 const arrowBtnStyle: React.CSSProperties = {
-    width: '0.7rem', height: '1.6rem', border: 'none', background: 'none', padding: 0,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    fontSize: '0.6rem', color: '#888', cursor: 'pointer', borderRadius: '4px',
+    width: '0.7rem', height: '1.6rem', fontSize: '0.6rem',
 };
 
 const headerDropdownStyle: React.CSSProperties = {
@@ -94,46 +80,29 @@ const headerDropdownStyle: React.CSSProperties = {
     boxShadow: '0 2px 8px rgba(0,0,0,0.15)', padding: '8px', minWidth: '160px',
 };
 
-/** ROADMAP ("move the add/substract/erase/auto-merge and drawing-mode tools and color fill tool
- *  from toolbar to header, in horizontal layout"): the same controls that used to live stacked in
- *  the narrow vertical `ShapeToolbar.tsx` column, rebuilt as a horizontal row for the canvas-area
- *  header bar (the "Drawing Area" strip in `P_Shapes.tsx`, NOT the global site navbar -- confirmed
- *  scope). Behavior is unchanged from the toolbar versions -- same state, same handlers, same
- *  `data-testid`s -- only the layout (row instead of column) and popover anchoring (opens
- *  downward from the header instead of rightward from a toolbar column) differ. */
+/** Horizontal tool row for the canvas-area header bar in `P_Shapes.tsx` (not the site navbar). */
 export default function CanvasHeaderTools({
-    shapeType, setShapeType, splitPathMode, setSplitPathMode,
-    splitPathSnapToVertices, setSplitPathSnapToVertices, vectorPathTool,
+    shapeType, setShapeType,
     substractMode, setSubstractMode,
-    eraserMode, setEraserMode, vertexRemovalRadius, setVertexRemovalRadius,
     autoMergeOnDraw, setAutoMergeOnDraw,
     colorFillConfig, setColorFillConfig,
     preloadedRandomizersData, imageLayerOptions, shapesLayerOptions,
     canUndo, canRedo, onUndo, onRedo, undoLabel, redoLabel,
     isImageMode = false, onStartAnchorPick,
+    selectedShapeIds, shapes, onCombination, onOpenCombinationPanel, onUngroup,
 }: CanvasHeaderToolsProps) {
-    // ROADMAP ("continue refactoring P_Shapes... a lot of prop-drilling instead of relying on
-    // Zustand"): was prop-drilled from P_Shapes.tsx; now store-backed (see editorStore.ts's
-    // ToolSlice) since ShapeToolbar.tsx needs the exact same value and the two are siblings, not
-    // a parent-child pair.
     const globalDragMode = useEditorStore(s => s.globalDragMode);
     const setGlobalDragMode = useEditorStore(s => s.setGlobalDragMode);
-    const [eraseMenuOpen, setEraseMenuOpen] = useState(false);
-    const [colorFillMenuOpen, setColorFillMenuOpen] = useState(false);
     const [snapOriginMenuOpen, setSnapOriginMenuOpen] = useState(false);
-    const [splitPathMenuOpen, setSplitPathMenuOpen] = useState(false);
     const snapOriginWrapperRef = useRef<HTMLDivElement>(null);
-    const splitPathWrapperRef = useRef<HTMLDivElement>(null);
-    const eraseWrapperRef = useRef<HTMLDivElement>(null);
     const colorFillWrapperRef = useRef<HTMLDivElement>(null);
-    useCloseOnOutsideClick(eraseMenuOpen, eraseWrapperRef, () => setEraseMenuOpen(false));
-    useCloseOnOutsideClick(colorFillMenuOpen, colorFillWrapperRef, () => setColorFillMenuOpen(false));
     useCloseOnOutsideClick(snapOriginMenuOpen, snapOriginWrapperRef, () => setSnapOriginMenuOpen(false));
-    useCloseOnOutsideClick(splitPathMenuOpen, splitPathWrapperRef, () => setSplitPathMenuOpen(false));
+    const openPanel = useEditorStore(s => s.openPanel);
+    const openOrFocusPanel = useEditorStore(s => s.openOrFocusPanel);
+    const closePanel = useEditorStore(s => s.closePanel);
+    const panels = useEditorStore(s => s.panels);
+    const colorFillPanelIdRef = useRef<string | null>(null);
 
-    // ROADMAP ("add a snap to grid mode ... the button for it should be on the header aswell"):
-    // global store state (editorStore.ts's ViewSlice) -- read directly, same pattern ZoomInputUI
-    // already uses for zoom itself.
     const snapToGrid = useEditorStore(s => s.snapToGrid);
     const setSnapToGrid = useEditorStore(s => s.setSnapToGrid);
     const snapToGridSpacing = useEditorStore(s => s.snapToGridSpacing);
@@ -143,313 +112,364 @@ export default function CanvasHeaderTools({
 
     const outlineActive = shapeType === 'freehand' || shapeType === 'click-poly';
     const brushActive = shapeType === 'draw-brush' || shapeType === 'click-brush';
-    const vectorPathActive = (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && !splitPathMode;
-    const splitPathActive = (shapeType === 'vector-path' || shapeType === 'draw-vector-path') && splitPathMode;
-    const dumbActive = (DUMB_SHAPE_KINDS as readonly string[]).includes(shapeType);
-    const isDrawToolActive = outlineActive || brushActive || vectorPathActive || splitPathActive || dumbActive;
+    const vectorPathActive = shapeType === 'vector-path' || shapeType === 'draw-vector-path';
+    const dumbActive = shapeType === 'smart';
+    const isDrawToolActive = outlineActive || brushActive || vectorPathActive || dumbActive;
+    // The drag-mode toggle also affects the Selection tool (useGlobalDragModeSync.ts), so it must not grey out for it.
+    const selectionToolActive = shapeType === 'freehand-selection' || shapeType === 'rectangle-selection'
+        || shapeType === 'click-freehand-selection' || shapeType === 'click-rectangle-selection';
     const colorFillActive = shapeType === 'color-fill';
     const colorFillStickyMode = useEditorStore(s => s.colorFillStickyMode);
+    const patternDrawActive = useEditorStore(s => s.patternDraw.active);
     const setColorFillStickyMode = useEditorStore(s => s.setColorFillStickyMode);
 
-    return (
-        <div className="d-flex align-items-center gap-2">
-            <OverlayTrigger placement="bottom" overlay={<Tooltip>{canUndo && undoLabel ? `Undo: ${undoLabel}` : 'Undo'}</Tooltip>}>
-                <Button variant="outline-secondary" size="sm" onClick={onUndo} disabled={!canUndo}><FaUndo /></Button>
-            </OverlayTrigger>
-            <OverlayTrigger placement="bottom" overlay={<Tooltip>{canRedo && redoLabel ? `Redo: ${redoLabel}` : 'Redo'}</Tooltip>}>
-                <Button variant="outline-secondary" size="sm" onClick={onRedo} disabled={!canRedo}><FaRedo /></Button>
-            </OverlayTrigger>
+    // Own panel kind (not the shared 'tool-config') since this component owns `colorFillConfig`.
+    useEffect(() => {
+        const existing = Object.values(useEditorStore.getState().panels).find(p => p.kind === 'color-fill-config');
+        if (colorFillActive && !existing) {
+            const { top: chromeTop, left: chromeLeft } = getChromeVerticalBounds();
+            const btn = document.querySelector('#tool-color-fill');
+            const x = btn ? Math.max(chromeLeft + 8, btn.getBoundingClientRect().left) : chromeLeft + 8;
+            colorFillPanelIdRef.current = openPanel('color-fill-config', {
+                title: 'Color Fill',
+                defaultBounds: { x, y: Math.max(chromeTop + 48, 90), width: 240, height: 220 },
+                minimizedVariant: 'bubble',
+            });
+        } else if (!colorFillActive && existing) {
+            // Also a bubble: an inactive tool shows nothing. The panel's last state (open or bubble) is remembered per
+            // kind and restored when the tool is turned on again.
+            closePanel(existing.id);
+            colorFillPanelIdRef.current = null;
+        } else if (existing) {
+            colorFillPanelIdRef.current = existing.id;
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [colorFillActive]);
+    const colorFillPanel = colorFillPanelIdRef.current ? panels[colorFillPanelIdRef.current] : undefined;
+    // Bucket tinted with fill color, underline with edge color; grey while inactive, light grey for
+    // 'transparent'. Shared by the toolbar key, the panel's header and its bubble.
+    const colorFillIcon = (
+        <svg viewBox="0 0 24 24" width="1em" height="1em" style={{ display: 'inline-block' }}>
+            <path d="M19.23 12.35l-6.6-6.6-1.4 1.4-.9-.9L11.7 4.9 9.87 3.07 8.46 4.48l1.83 1.83-4.6 4.6c-.6.6-.6 1.53 0 2.13l5.66 5.66c.3.3.7.44 1.06.44s.77-.15 1.06-.44l5.66-5.66c.3-.3.44-.68.44-1.06s-.15-.77-.44-1.06zM7.4 12L12 7.4l4.6 4.6H7.4z"
+                fill={!(colorFillActive || colorFillStickyMode) ? '#555' : (typeof colorFillConfig.color !== 'string' ? '#0d6efd' : colorFillConfig.color === 'transparent' ? '#ccc' : colorFillConfig.color)} />
+            <rect x="2" y="20" width="20" height="2.5" rx="1"
+                fill={!(colorFillActive || colorFillStickyMode) ? '#555' : (typeof colorFillConfig.edgecolor !== 'string' ? '#0d6efd' : colorFillConfig.edgecolor === 'transparent' ? '#ccc' : colorFillConfig.edgecolor)} />
+        </svg>
+    );
 
-            {!isImageMode && <div className="vr" />}
+    const combinationValidIds = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+    const combinationEnabled = combinationValidIds.length >= 2;
+    const runQuickCombination = (op: CombinationOp) => {
+        if (!combinationEnabled) return;
+        const { leftIds, rightIds } = computeDefaultSplit(combinationValidIds);
+        onCombination(op, leftIds, rightIds);
+    };
+
+    // Same eligibility check as ShapesList's per-row ungroup button.
+    const ungroupTargetId = combinationValidIds.length === 1 ? combinationValidIds[0] : null;
+    const ungroupTargetShape = ungroupTargetId ? shapes[ungroupTargetId] : null;
+    const canUngroupTarget = !!ungroupTargetShape && (() => {
+        const isNested = ungroupTargetShape.shapeInstance instanceof SvgNestedGroupShape;
+        const isMulti = ungroupTargetShape.shapeInstance.rings.length > 1;
+        return (isNested || isMulti) && (isNested || ungroupTargetShape.shapeClass !== 'smart-shape');
+    })();
+
+    return (
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <div style={{ display: 'flex' }}>
+                <Tip side="bottom" content={<>{canUndo && undoLabel ? `Undo: ${undoLabel}` : 'Undo'}</>}>
+                    <GlassKey onClick={onUndo} disabled={!canUndo} group="first-h"><FaUndo /></GlassKey>
+                </Tip>
+                <Tip side="bottom" content={<>{canRedo && redoLabel ? `Redo: ${redoLabel}` : 'Redo'}</>}>
+                    <GlassKey onClick={onRedo} disabled={!canRedo} group="last-h"><FaRedo /></GlassKey>
+                </Tip>
+            </div>
+
+            {!isImageMode && <div className="ui-vr" />}
 
             {!isImageMode && <>
-            {/* Add / Substract / Erase -- see ShapeToolbar.tsx's original comment for the full
-                reasoning (grouped since all three describe what a draw/click gesture does to
-                existing geometry; Erase is its own tool switch, not gated by isDrawToolActive). */}
-            <div style={{ display: 'flex', border: '1px solid #dee2e6', borderRadius: '4px', overflow: 'hidden' }}>
-                <OverlayTrigger placement="bottom" overlay={<Tooltip>Add</Tooltip>}>
-                    <button id="tool-mode-add" data-testid="tool-mode-add"
-                        onClick={() => { if (!isDrawToolActive) return; setSubstractMode(false); if (shapeType === 'eraser') setShapeType('freehand'); }}
-                        style={segBtnStyle(!substractMode && shapeType !== 'eraser', '#28a745', !isDrawToolActive)}>
+            {/* Add / Substract toggle. Dimmed via `passive`, never disabled: the setting stays
+                changeable even when no draw tool is active. */}
+            <div style={{ display: 'flex' }}>
+                <Tip side="bottom" content={<>Add</>}>
+                    <GlassKey id="tool-mode-add"
+                        onClick={() => { setSubstractMode(false); if (shapeType === 'eraser') setShapeType('freehand'); }}
+                        active={!substractMode && shapeType !== 'eraser'}
+                        // variant="green"
+                        glow={false} glowRgb="40, 190, 100"
+                        group="first-h"
+                        passive={isDrawToolActive ? false : true}>
                         <MdAdd />
-                    </button>
-                </OverlayTrigger>
-                <OverlayTrigger placement="bottom" overlay={<Tooltip>Substract</Tooltip>}>
-                    <button id="tool-mode-substract" data-testid="tool-mode-substract"
-                        onClick={() => { if (!isDrawToolActive) return; setSubstractMode(true); if (shapeType === 'eraser') setShapeType('freehand'); }}
-                        style={{ ...segBtnStyle(substractMode && shapeType !== 'eraser', '#dc3545', !isDrawToolActive), borderLeft: '1px solid #dee2e6' }}>
+                    </GlassKey>
+                </Tip>
+                {/* "Split" while Vector Path is active (Split Path == Vector Path + Substract). */}
+                <Tip side="bottom" content={<>{vectorPathActive ? 'Split' : 'Substract'}</>}>
+                    <GlassKey id="tool-mode-substract"
+                        onClick={() => { setSubstractMode(true); if (shapeType === 'eraser') setShapeType('freehand'); }}
+                        active={substractMode && shapeType !== 'eraser'}
+                        variant="red"
+                        glow={false} glowRgb="220, 70, 70"
+                        group="last-h"
+                        passive={isDrawToolActive ? false : true}>
                         <MdRemove />
-                    </button>
-                </OverlayTrigger>
-                <div ref={eraseWrapperRef} style={{ position: 'relative' }}>
-                    <OverlayTrigger placement="bottom" overlay={<Tooltip>Erase ({eraserMode === 'shapes' ? 'Shapes' : 'Vertices'})</Tooltip>}>
-                        <button id="tool-eraser" data-testid="tool-eraser"
-                            onClick={() => setShapeType('eraser')}
-                            onContextMenu={e => { e.preventDefault(); setEraseMenuOpen(v => !v); }}
-                            style={{ ...segBtnStyle(shapeType === 'eraser', '#0d6efd', false), borderLeft: '1px solid #dee2e6' }}>
-                            <MdOutlineAutoDelete />
-                        </button>
-                    </OverlayTrigger>
-                    {/* Erase sub-controls -- shown on right-click (like the vertical toolbar's
-                        split-button flyouts) OR automatically whenever Erase is active, so the
-                        radius stays reachable while it matters. */}
-                    {(eraseMenuOpen || shapeType === 'eraser') && (
-                        <div style={{ ...headerDropdownStyle, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Erase</span>
-                            <div style={{ display: 'flex', border: '1px solid #dee2e6', borderRadius: '3px', overflow: 'hidden' }}>
-                                {([
-                                    { mode: 'shapes' as const, label: 'Shapes' },
-                                    { mode: 'vertices' as const, label: 'Vertices' },
-                                ]).map(({ mode, label }) => (
-                                    <button key={mode} data-testid={`tool-eraser-mode-${mode}`}
-                                        onClick={() => setEraserMode(mode)}
-                                        style={{
-                                            flex: 1, border: 'none', padding: '3px 0', fontSize: '0.72rem', cursor: 'pointer',
-                                            background: eraserMode === mode ? '#0d6efd' : '#fff',
-                                            color: eraserMode === mode ? '#fff' : '#555',
-                                        }}>
-                                        {label}
-                                    </button>
-                                ))}
+                    </GlassKey>
+                </Tip>
+            </div>
+
+            {/* Color Fill: click toggles `colorFillStickyMode` (applied to new shapes in
+                useCreateShapes.ts) and activates the tool when turning it on. */}
+            <div ref={colorFillWrapperRef} style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <Tip side="bottom" content={<>{colorFillStickyMode ? 'Color Fill (applies to new shapes -- click to turn off)' : 'Color Fill'}</>}>
+                    <GlassKey onClick={() => {
+                        // Active: switch it off, no panel opens (the effect closes any panel or bubble). Inactive: switch
+                        // it on; the effect opens the panel in its last state (open, or a bubble if it was minimized).
+                        if (colorFillActive || colorFillStickyMode) {
+                            setColorFillStickyMode(false);
+                            if (colorFillActive) setShapeType('rectangle-selection');
+                        } else {
+                            setColorFillStickyMode(true);
+                            setShapeType('color-fill');
+                        }
+                    }}
+                        onContextMenu={e => {
+                            e.preventDefault();
+                            openOrFocusPanel('color-fill-config', { title: 'Color Fill', minimizedVariant: 'bubble' });
+                        }}
+                        id="tool-color-fill"
+                        active={colorFillActive || colorFillStickyMode}
+                        // Icon is sized in `em`; font-size scales it without changing the hit target.
+                        style={{ fontSize: '1.265rem' }}
+                        >
+                        {colorFillIcon}
+                    </GlassKey>
+                </Tip>
+                {/* Portaled to the body: the header's shadow wrapper has a `filter` (a containing block for
+                    fixed children) and clipping ancestors, which offset and hid this panel. */}
+                {colorFillPanel && createPortal(
+                    <FloatingPanel panelId={colorFillPanel.id} icon={colorFillIcon}
+                        // Minimize (to a bubble) and Close: Close destroys the panel and unselects the tool.
+                        showMinimizeButton
+                        onBeforeClose={() => { setColorFillStickyMode(false); setShapeType('rectangle-selection'); }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            {([
+                                { key: 'color' as const, label: 'Fill' },
+                                { key: 'edgecolor' as const, label: 'Border' },
+                            ]).map(({ key, label }) => {
+                                const val = colorFillConfig[key];
+                                const isTransparent = val === 'transparent';
+                                return (
+                                    <div key={key} style={{ display: "flex", alignItems: "center", gap: "0.25rem", marginBottom: "0.25rem" }}>
+                                        {!isTransparent && (
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                <GroupColorBindingRow
+                                                    label={label}
+                                                    value={val ?? '#000000'}
+                                                    onChange={v => setColorFillConfig(p => ({ ...p, [key]: v }))}
+                                                    randomizersData={preloadedRandomizersData}
+                                                    imageLayers={imageLayerOptions}
+                                                    shapeLayers={shapesLayerOptions}
+                                                    moduleName={`Color Fill ${label}`}
+                                                />
+                                            </div>
+                                        )}
+                                        {isTransparent && (
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flex: 1 }}>
+                                                <div style={{ width: '1.1rem', height: '1.1rem', flexShrink: 0, border: '1px solid #ccc', borderRadius: 3, ...CHECKERBOARD_STYLE }} />
+                                                <span style={{ fontSize: '0.72rem', color: '#555' }}>{label}: None</span>
+                                            </div>
+                                        )}
+                                        <GlassButton size="sm" variant={isTransparent ? 'primary' : 'outline-secondary'}
+                                            style={{ padding: '0 5px', fontSize: '0.6rem', flexShrink: 0 }}
+                                            onClick={() => setColorFillConfig(p => ({ ...p, [key]: isTransparent ? '#000000' : 'transparent' }))}>
+                                            {isTransparent ? 'Set Color' : 'None'}
+                                        </GlassButton>
+                                    </div>
+                                );
+                            })}
+                            <div style={{ fontSize: '0.62rem', color: '#888', marginTop: '2px' }}>
+                                Click a shape (on canvas or in shapes list) to paint it. None = transparent. Dynamic
+                                resolves the channel once per click (grouped shapes' Fill instead stays
+                                live via the shape's own color rule).
                             </div>
-                            {eraserMode === 'vertices' && (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                    <label style={{ fontSize: '0.72rem', fontWeight: 'bold', margin: 0 }}>Radius</label>
-                                    <input type="range" min="5" max="100" value={vertexRemovalRadius}
-                                        id="tool-eraser-radius" data-testid="tool-eraser-radius"
-                                        onChange={e => setVertexRemovalRadius(Number(e.target.value))}
-                                        style={{ width: '100%' }} />
-                                    <div style={{ fontSize: '0.72rem', textAlign: 'center' }}>{vertexRemovalRadius}px</div>
-                                </div>
-                            )}
                         </div>
-                    )}
-                </div>
-            </div>
-
-            {/* Split Path -- ROADMAP: "the Split Path tool shall be moved to the right of the
-                erase tool in the header" (was in the vertical ShapeToolbar, right after Vector
-                Path). Originally required Vector Path to already be active before Split Path could
-                be clicked (a real gate, not just visual); per a direct follow-up ("Split Path
-                shall become selectable also when you don't have the vector path tool active --
-                clicking it automatically activates it"), that gate is gone -- one click always
-                both switches to Vector Path's own drawing interaction AND turns splitPathMode on,
-                regardless of what tool was active before. Selecting any other tool turns it back
-                off (see the shapeType-driven reset effect in P_Shapes.tsx). */}
-            {/* ROADMAP ("split path precise path vs snap to nearest vertices shall be in an arrow
-                group"): the main button always toggles Split Path itself; its snap-mode is now a
-                separate arrow-opened flyout (same convention as Snap to Grid's origin picker just
-                above) instead of a second, always-visible icon button living right next to it. */}
-            <div ref={splitPathWrapperRef} style={{ position: 'relative', display: 'flex' }}>
-                <OverlayTrigger placement="bottom" overlay={<Tooltip>{`Split Path${splitPathMode ? ' (on)' : ''}`}</Tooltip>}>
-                    <button id="tool-split-path" data-testid="tool-split-path"
-                        onClick={() => { setSplitPathMode(true); setShapeType(vectorPathTool); }}
-                        style={segBtnStyle(splitPathActive, '#0d6efd', false)}>
-                        <MdCallSplit />
-                    </button>
-                </OverlayTrigger>
-                {splitPathMode && (
-                    <button type="button" onClick={() => setSplitPathMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
-                )}
-                {splitPathMenuOpen && (
-                    <div style={{ ...headerDropdownStyle, display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '180px' }}>
-                        <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Split Path Mode</span>
-                        {/* Precise (default): inserts a new vertex exactly at the cut.
-                            Snap-to-vertices: drops the segment between the nearest existing vertex
-                            on either side instead, no new vertices added. */}
-                        <button type="button" data-testid="tool-split-path-mode-precise"
-                            onClick={() => { setSplitPathSnapToVertices(false); setSplitPathMenuOpen(false); }}
-                            style={menuItemStyle(!splitPathSnapToVertices)}>
-                            <TbGeometry style={{ visibility: 'hidden' }} /> Precise cut (inserts a new vertex)
-                        </button>
-                        <button type="button" data-testid="tool-split-path-mode-snap"
-                            onClick={() => { setSplitPathSnapToVertices(true); setSplitPathMenuOpen(false); }}
-                            style={menuItemStyle(splitPathSnapToVertices)}>
-                            <TbGeometry /> Snap to nearest vertices (no new vertices)
-                        </button>
-                    </div>
+                    </FloatingPanel>,
+                    document.body,
                 )}
             </div>
 
-            {/* Auto-merge toggle -- see ShapeToolbar.tsx's original comment. */}
-            <OverlayTrigger placement="bottom" overlay={<Tooltip>Auto-merge shapes {autoMergeOnDraw ? '(on)' : '(off)'}</Tooltip>}>
-                <button id="tool-auto-merge" data-testid="tool-auto-merge"
-                    onClick={() => { if (isDrawToolActive) setAutoMergeOnDraw(!autoMergeOnDraw); }}
-                    style={{
-                        width: '1.6rem', height: '1.6rem', border: 'none', borderRadius: '4px', padding: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem',
-                        color: autoMergeOnDraw ? '#0d6efd' : '#555',
-                        background: autoMergeOnDraw ? 'rgba(13,110,253,0.12)' : 'transparent',
-                        opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
-                    }}>
+            {/* Split Path = Substract + Vector Path; Join Path = Auto-merge below while Vector Path is
+                active (see `joinPathActive` in P_Shapes.tsx, useJoinPathTool.ts). Auto-merge is
+                dimmed, not disabled, when inapplicable, and mutually exclusive with Substract
+                (see P_Shapes.tsx's mutual-exclusion effect). */}
+            <Tip side="bottom" content={<>
+                {vectorPathActive ? `Auto-close Vector Paths ${autoMergeOnDraw ? '(on)' : '(off)'}` : `Auto-merge shapes ${autoMergeOnDraw ? '(on)' : '(off)'}`}
+                {substractMode ? ' -- disabled while Split is on' : ''}
+            </>}>
+                <GlassKey id="tool-auto-merge"
+                    onClick={() => setAutoMergeOnDraw(!autoMergeOnDraw)}
+                    active={autoMergeOnDraw}
+                    style={{ opacity: (isDrawToolActive && !substractMode) ? 1 : 0.35 }}>
                     <svg viewBox="0 0 16 16" width="1em" height="1em" style={{ display: 'inline-block' }}>
                         <circle cx="6" cy="8" r="5" fill="none" stroke="currentColor" strokeWidth="1.2" />
                         <circle cx="10" cy="8" r="5" fill="currentColor" fillOpacity="0.25" stroke="currentColor" strokeWidth="1.2" />
                     </svg>
-                </button>
-            </OverlayTrigger>
+                </GlassKey>
+            </Tip>
 
-            {/* Global Drag/Click-mode toggle -- see ShapeToolbar.tsx's original comment. */}
-            <OverlayTrigger placement="bottom" overlay={<Tooltip>Drawing mode: {globalDragMode ? 'Drag' : 'Click'} (click to switch)</Tooltip>}>
-                <button id="tool-drag-click-mode" data-testid="tool-drag-click-mode"
-                    onClick={() => { if (isDrawToolActive) setGlobalDragMode(!globalDragMode); }}
-                    style={{
-                        width: '1.6rem', height: '1.6rem', border: 'none', borderRadius: '4px', padding: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem',
-                        color: '#0d6efd', background: 'rgba(13,110,253,0.12)',
-                        opacity: isDrawToolActive ? 1 : 0.35, pointerEvents: isDrawToolActive ? 'auto' : 'none',
+            {/* Pattern Draw: while on (with a cell chosen in its panel), what you draw is folded into the cell so it tiles seamlessly. */}
+            <Tip side="bottom" content={<TipText title={patternDrawActive ? 'Pattern draw (on)' : 'Pattern draw'}>Draw a seamless repeating pattern: choose a cell, and strokes that leave it re-enter on the opposite side.</TipText>}>
+                <GlassKey id="tool-pattern-draw" data-testid="tool-pattern-draw" active={patternDrawActive}
+                    onClick={() => {
+                        const st = useEditorStore.getState();
+                        if (st.patternDraw.active) {
+                            st.setPatternDraw({ active: false });
+                            const open = Object.values(st.panels).find(p => p.kind === 'pattern-draw');
+                            if (open) st.closePanel(open.id);
+                        } else {
+                            st.setPatternDraw({ active: true });
+                            st.openOrFocusPanel('pattern-draw', { title: 'Pattern Draw', defaultBounds: { x: Math.max(20, window.innerWidth - 300), y: 110, width: 270, height: 260 }, neverRestoreMinimized: true });
+                        }
                     }}>
-                    {globalDragMode ? <FaPaintBrush /> : <RxDrawingPin />}
-                </button>
-            </OverlayTrigger>
+                    <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}>
+                        <rect x="3" y="3" width="4" height="4" fill="currentColor" fillOpacity="0.3" stroke="currentColor" strokeWidth="0.7" />
+                        <path d="M1 3V1H3M7 1H9V3M9 7V9H7M3 9H1V7" fill="none" stroke="currentColor" strokeWidth="0.6" opacity="0.55" />
+                        <path d="M5 3.4V6.6M3.4 5H6.6" stroke="currentColor" strokeWidth="0.6" opacity="0.8" />
+                    </svg>
+                </GlassKey>
+            </Tip>
 
-            {/* Snap to Grid -- ROADMAP ("positioned between click-selection/drag-mode-toggle and
-                color fill"): spacing is a free-typed number ("any spacing level"), in the same SVG
-                world-unit space shapes are drawn in so it stays meaningful across zoom. Actual
-                snapping happens in snapToGrid.ts, consulted from each drawing/editing hook's own
-                point-capture (dumb shapes, outline/vector-path, brush, vertex/body drag) -- bbox
-                corner/edge resize is NOT covered yet (see useTransformHandles.ts's own comment on
-                its separate, rAF-throttled coordinate path). */}
-            <OverlayTrigger placement="bottom" overlay={<Tooltip>Snap to Grid {snapToGrid ? `(${snapToGridSpacing} units)` : '(off)'}</Tooltip>}>
-                <button id="tool-snap-to-grid" data-testid="tool-snap-to-grid"
+            <Tip side="bottom" content={<>Drawing mode: {globalDragMode ? 'Drag' : 'Click'} (click to switch)</>}>
+                <GlassKey id="tool-drag-click-mode"
+                    onClick={() => setGlobalDragMode(!globalDragMode)}
+                    active={!globalDragMode}
+                    passive={!(isDrawToolActive || selectionToolActive)}>
+                    {/* <RxDrawingPin /> */}
+                    {/* <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}>
+                        <path d="M1 3.3H9M1 6.6H9M3.3 1V9M6.6 1V9" stroke="currentColor" strokeWidth="0.6" opacity="0.5" />
+                        <circle cx="3.3" cy="3.3" r="1" fill="currentColor" />
+                    </svg> */}
+                    <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}>
+                        <path d="M1.5 8L3.5 2L6.5 6.5L8.5 1.5" fill="none" stroke="currentColor" strokeWidth="0.6" strokeLinecap="round" strokeLinejoin="round" />
+                        <circle cx="1.5" cy="8" r="0.8" fill="currentColor" />
+                        <circle cx="3.5" cy="2" r="0.8" fill="currentColor" />
+                        <circle cx="6.5" cy="6.5" r="0.8" fill="currentColor" />
+                        <circle cx="8.5" cy="1.5" r="0.8" fill="currentColor" />
+                    </svg>
+
+
+                </GlassKey>
+            </Tip>
+
+            {/* Snap to Grid: spacing is in SVG world units. Snapping lives in snapToGrid.ts; bbox
+                corner/edge resize is NOT covered (separate rAF-throttled path in useTransformHandles.ts). */}
+            <Tip side="bottom" content={<>Snap to Grid {snapToGrid ? `(${snapToGridSpacing} units)` : '(off)'}</>}>
+                <GlassKey id="tool-snap-to-grid"
                     onClick={() => setSnapToGrid(!snapToGrid)}
-                    style={{
-                        width: '1.6rem', height: '1.6rem', border: 'none', borderRadius: '4px', padding: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem',
-                        color: snapToGrid ? '#0d6efd' : '#555',
-                        background: snapToGrid ? 'rgba(13,110,253,0.12)' : 'transparent',
-                    }}>
+                    active={snapToGrid}>
                     <svg viewBox="0 0 10 10" width="1em" height="1em" style={{ display: 'inline-block' }}>
                         <path d="M1 3.3H9M1 6.6H9M3.3 1V9M6.6 1V9" stroke="currentColor" strokeWidth="0.6" opacity="0.5" />
                         <circle cx="3.3" cy="3.3" r="1" fill="currentColor" />
                     </svg>
-                </button>
-            </OverlayTrigger>
+                </GlassKey>
+            </Tip>
+            {/* TODO this button group should be displayed but as non active */}
             {snapToGrid && (
-                <div className="d-flex align-items-center" style={{ border: '1px solid #dee2e6', borderRadius: '4px', overflow: 'hidden' }}>
-                    <button type="button" title="Smaller spacing (1-2-5 steps)"
+                <div style={{ display: "flex", alignItems: "center", border: "1px solid var(--glass-form-border)", borderRadius: "4px", overflow: "hidden" }}>
+                    <button type="button" className="glass-icon-btn" title="Smaller spacing (1-2-5 steps)"
                         data-testid="tool-snap-to-grid-spacing-down"
                         onClick={() => setSnapToGridSpacing(nextGridSpacing(snapToGridSpacing, -1))}
-                        style={{ width: '1.2rem', height: '1.6rem', border: 'none', background: 'transparent', fontSize: '0.85rem', color: '#555', cursor: 'pointer' }}>
+                        style={{ width: '1.2rem', height: '1.6rem', fontSize: '0.85rem' }}>
                         −
                     </button>
-                    <Form.Control size="sm" type="number" min={0.01} step="any"
+                    <GlassInput size="sm" type="number" min={0.01} step="any"
                         value={snapToGridSpacing}
                         onChange={e => setSnapToGridSpacing(Math.max(0.01, Number(e.target.value) || 0.01))}
                         title="Grid spacing (SVG units)"
                         data-testid="tool-snap-to-grid-spacing"
                         style={{ width: '3.6rem', fontSize: '0.78rem', border: 'none', textAlign: 'center' }} />
-                    <button type="button" title="Larger spacing (1-2-5 steps)"
+                    <button type="button" className="glass-icon-btn" title="Larger spacing (1-2-5 steps)"
                         data-testid="tool-snap-to-grid-spacing-up"
                         onClick={() => setSnapToGridSpacing(nextGridSpacing(snapToGridSpacing, 1))}
-                        style={{ width: '1.2rem', height: '1.6rem', border: 'none', background: 'transparent', fontSize: '0.85rem', color: '#555', cursor: 'pointer' }}>
+                        style={{ width: '1.2rem', height: '1.6rem', fontSize: '0.85rem' }}>
                         +
                     </button>
                 </div>
             )}
-            {/* Snap-to-grid origin -- ROADMAP ("the snap to grid shall get an arrow like the
-                other tools and there you can specify the anchor coordinate (origin of the
-                snap-to-grid grid)"). Same arrow-opens-a-flyout convention as the toolbar's other
-                split buttons; "Pick on Canvas" reuses the exact same click-to-pick mechanism the
-                Transform panel's custom-rotation-center picker already uses. */}
+            {/* Snap-to-grid origin flyout. */}
             {snapToGrid && (
                 <div ref={snapOriginWrapperRef} style={{ position: 'relative' }}>
-                    <button type="button" onClick={() => setSnapOriginMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
+                    <button type="button" className="glass-icon-btn" onClick={() => setSnapOriginMenuOpen(v => !v)} style={arrowBtnStyle}>▾</button>
                     {snapOriginMenuOpen && (
                         <div style={{ ...headerDropdownStyle, display: 'flex', flexDirection: 'column', gap: '6px' }}>
                             <span style={{ fontSize: '0.72rem', fontWeight: 'bold' }}>Snap Grid Origin</span>
-                            <div className="d-flex gap-1">
-                                <Form.Control size="sm" type="number" step="any" value={snapToGridOrigin.x}
+                            <div style={{ display: "flex", gap: "0.25rem" }}>
+                                <GlassInput size="sm" type="number" step="any" value={snapToGridOrigin.x}
                                     onChange={e => setSnapToGridOrigin({ ...snapToGridOrigin, x: Number(e.target.value) || 0 })}
                                     title="Origin X" style={{ fontSize: '0.72rem' }} />
-                                <Form.Control size="sm" type="number" step="any" value={snapToGridOrigin.y}
+                                <GlassInput size="sm" type="number" step="any" value={snapToGridOrigin.y}
                                     onChange={e => setSnapToGridOrigin({ ...snapToGridOrigin, y: Number(e.target.value) || 0 })}
                                     title="Origin Y" style={{ fontSize: '0.72rem' }} />
                             </div>
-                            <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.7rem' }}
+                            <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.7rem' }}
                                 onClick={() => {
                                     setSnapOriginMenuOpen(false);
                                     onStartAnchorPick((x, y) => setSnapToGridOrigin({ x, y }));
                                 }}>
                                 Pick on Canvas
-                            </Button>
-                            <Button size="sm" variant="link" style={{ fontSize: '0.68rem', padding: 0 }}
+                            </GlassButton>
+                            <GlassButton size="sm" variant="link" style={{ fontSize: '0.68rem', padding: 0 }}
                                 onClick={() => setSnapToGridOrigin({ x: 0, y: 0 })}>
                                 Reset to (0, 0)
-                            </Button>
+                            </GlassButton>
                         </div>
                     )}
                 </div>
             )}
 
-            <div className="vr" />
+            <div className="ui-vr" />
 
-            {/* Color Fill tool -- see ShapeToolbar.tsx's original comment.
-                ROADMAP ("the color fill tool shall be reused... any drawing tool and shape
-                insertion shall receive the color fill while that toggle is on"): dual-purpose
-                button -- a left click now TOGGLES `colorFillStickyMode` (persists across tool
-                switches, applied to every newly created shape in `useCreateShapes.ts`), also
-                turning the Color Fill TOOL on when switching sticky mode ON (so click-to-paint an
-                existing shape keeps working the same as before). Highlighted whenever EITHER the
-                tool is active OR sticky mode is on. */}
-            <div ref={colorFillWrapperRef} style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                <OverlayTrigger placement="bottom" overlay={<Tooltip>{colorFillStickyMode ? 'Color Fill (applies to new shapes -- click to turn off)' : 'Color Fill'}</Tooltip>}>
-                    <Button variant="link" onClick={() => {
-                        const next = !colorFillStickyMode;
-                        setColorFillStickyMode(next);
-                        if (next) setShapeType('color-fill');
-                    }}
-                        onContextMenu={e => { e.preventDefault(); setColorFillMenuOpen(v => !v); }}
-                        id="tool-color-fill" data-testid="tool-color-fill" style={{
-                            width: '1.6rem', height: '1.6rem', padding: 0, textDecoration: 'none',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem',
-                            color: (colorFillActive || colorFillStickyMode) ? '#0d6efd' : '#555',
-                            background: (colorFillActive || colorFillStickyMode) ? 'rgba(13,110,253,0.12)' : 'transparent',
-                            borderRadius: '4px',
-                        }}>
-                        <MdFormatColorFill />
-                    </Button>
-                </OverlayTrigger>
-                {colorFillMenuOpen && (
-                    <div style={{ ...headerDropdownStyle, width: '15rem' }}>
-                        {([
-                            { key: 'color' as const, label: 'Fill' },
-                            { key: 'edgecolor' as const, label: 'Border' },
-                        ]).map(({ key, label }) => {
-                            const val = colorFillConfig[key];
-                            const isTransparent = val === 'transparent';
-                            return (
-                                <div key={key} className="d-flex align-items-center gap-1 mb-1">
-                                    {!isTransparent && (
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <GroupColorBindingRow
-                                                label={label}
-                                                value={val ?? '#000000'}
-                                                onChange={v => setColorFillConfig(p => ({ ...p, [key]: v }))}
-                                                randomizersData={preloadedRandomizersData}
-                                                imageLayers={imageLayerOptions}
-                                                shapeLayers={shapesLayerOptions}
-                                                moduleName={`Color Fill ${label}`}
-                                            />
-                                        </div>
-                                    )}
-                                    {isTransparent && (
-                                        <span style={{ fontSize: '0.72rem', color: '#555', flex: 1 }}>{label}: None</span>
-                                    )}
-                                    <Button size="sm" variant={isTransparent ? 'secondary' : 'outline-secondary'}
-                                        style={{ padding: '0 5px', fontSize: '0.6rem', flexShrink: 0 }}
-                                        onClick={() => setColorFillConfig(p => ({ ...p, [key]: isTransparent ? '#000000' : 'transparent' }))}>
-                                        {isTransparent ? 'Set Color' : 'None'}
-                                    </Button>
-                                </div>
-                            );
-                        })}
-                        <div style={{ fontSize: '0.62rem', color: '#888', marginTop: '2px' }}>
-                            Click a shape (canvas or list) to paint it. None = transparent. Dynamic
-                            resolves the channel once per click (grouped shapes' Fill instead stays
-                            live via the shape's own color rule).
-                        </div>
-                    </div>
+            {/* Combination quick-access; disabled below 2 selected shapes (doesn't force-close an open panel). */}
+            <div style={{ display: 'flex' }}>
+                <Tip side="bottom" content={<>Open shape combination panel</>}>
+                    <GlassKey id="tool-combination-group"
+                        disabled={!combinationEnabled}
+                        onClick={() => { if (combinationEnabled) onOpenCombinationPanel(); }}
+                        // onClick={() => runQuickCombination('group')} disabled={!combinationEnabled}
+                        group="first-h">
+                        <FaObjectGroup />
+                    </GlassKey>
+                </Tip>
+                {/* <Tip side="bottom" content={<>Union{!combinationEnabled ? ' (select 2+ shapes)' : ''}</>}>
+                    <GlassKey id="tool-combination-union"
+                        onClick={() => runQuickCombination('union')} disabled={!combinationEnabled}
+                        group="middle-h">
+                        <MdOutlineJoinFull />
+                    </GlassKey>
+                </Tip>
+                <Tip side="bottom" content={<>Intersection{!combinationEnabled ? ' (select 2+ shapes)' : ''}</>}>
+                    <GlassKey id="tool-combination-intersection"
+                        onClick={() => runQuickCombination('intersection')} disabled={!combinationEnabled}
+                        group="last-h">
+                        <MdJoinInner />
+                    </GlassKey>
+                </Tip>
+                <Tip side="bottom" content={<>Combination Tools{!combinationEnabled ? ' (select 2+ shapes)' : ' (open full panel -- includes Difference)'}</>}>
+                    <button id="tool-combination-open-panel" data-testid="tool-combination-open-panel"
+                        onClick={() => { if (combinationEnabled) onOpenCombinationPanel(); }}
+                        style={{ ...arrowBtnStyle, width: '1rem', opacity: combinationEnabled ? 1 : 0.35, pointerEvents: combinationEnabled ? 'auto' : 'none' }}>
+                        ▾
+                    </button>
+                </Tip> */}
+                {onUngroup && (
+                    <Tip side="bottom" content={<>Ungroup{!canUngroupTarget ? ' (select 1 grouped/multi-part shape)' : ''}</>}>
+                        <GlassKey id="tool-combination-ungroup"
+                            onClick={() => { if (canUngroupTarget && ungroupTargetId) onUngroup(ungroupTargetId); }}
+                            disabled={!canUngroupTarget}
+                            group="last-h"
+                            >
+                            <FaObjectUngroup />
+                        </GlassKey>
+                    </Tip>
                 )}
             </div>
             </>}

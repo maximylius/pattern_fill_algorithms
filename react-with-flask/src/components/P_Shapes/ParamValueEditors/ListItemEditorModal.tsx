@@ -1,15 +1,17 @@
+import { ChoiceTokens } from '../GlassForm/ChoiceTokens';
 import { useState, useEffect, useContext } from 'react';
-import { Modal, Button, Form } from 'react-bootstrap';
+import { Dialog } from '../../ui/Dialog';
+import { GlassButton } from '../GlassForm/GlassButton';
+import { ConfirmButton, CancelButton } from '../GlassForm/ConfirmCancelButtons';
+import { GlassInput, GlassSelect } from '../GlassForm/GlassInput';
+import { GlassParamRow } from '../GlassForm/GlassParamRow';
 import { SimpleInput, ModeSelect } from '../SmartShape/ParameterRenderer';
 import {
-    type SeqItem,
     type RandomizerValue,
     type RandomizersData,
     type ParamInfo,
     type ParamMode,
-    isSeqItem,
     isRandomizerValue,
-    flattenListItems,
     pickBestRandomizer,
 } from '../../../parameterHelpers';
 import { ReactivePicker, ReactiveInterpretationForm } from './ReactivePicker';
@@ -22,17 +24,17 @@ import { isCalculationValue, type CalculationValue } from '../../../calcHelpers'
 // Types
 // ---------------------------------------------------------------------------
 
-export type ListItemTab = 'seq' | 'rand' | 'reactive';
+export type ListItemTab = 'rand' | 'reactive';
 
 export type ListItemEditorModalProps = {
     show: boolean;
     onHide: () => void;
     /** Called with the new/edited item when the user clicks Insert / Set All */
-    onCommit: (item: SeqItem | RandomizerValue | ReactiveValue) => void;
+    onCommit: (item: RandomizerValue | ReactiveValue) => void;
     /** Which tab opens by default when no initialValue is provided */
     initialTab?: ListItemTab;
     /** Pre-populated value for editing an existing chip */
-    initialValue?: SeqItem | RandomizerValue | ReactiveValue | null;
+    initialValue?: RandomizerValue | ReactiveValue | null;
     randomizersData?: RandomizersData;
     /** 'Add List Item' (default) or 'Edit List Item' */
     title?: string;
@@ -50,6 +52,8 @@ export type ListItemEditorModalProps = {
      *  randomizer type opens by default (see pickBestRandomizer), instead of always the first
      *  entry in randomizersData. */
     elementType?: string;
+    /** The fixed set of choices an entry may take (a list of choices): the choice randomizer is picked and starts with all of them. */
+    elementOptions?: unknown[];
     /** How many modals deep this one is (0 = top-level) — passed through +1 to the nested
      *  sub-param editor so a Randomizer-inside-a-list-item's own sub-params stay visually
      *  distinguishable when they themselves open a further-nested modal. */
@@ -62,7 +66,7 @@ export type ListItemEditorModalProps = {
 
 function stripRandPrefix(t: string) { return t.replace(/^Randomizer/, ''); }
 
-function initRandForType(typeName: string, randomizersData: RandomizersData, elementDefault?: number | null, elementIsInt?: boolean, paramName?: string): RandomizerValue {
+function initRandForType(typeName: string, randomizersData: RandomizersData, elementDefault?: number | null, elementIsInt?: boolean, paramName?: string, elementOptions?: unknown[]): RandomizerValue {
     const params = randomizersData[typeName] ?? [];
     const rv: RandomizerValue = { __type__: typeName };
     const hasLowHigh = params.some(pp => pp.name === 'low') && params.some(pp => pp.name === 'high');
@@ -70,6 +74,7 @@ function initRandForType(typeName: string, randomizersData: RandomizersData, ele
     const isRingsOrCuts = paramName === 'rings' || paramName === 'cuts';
     for (const p of params) {
         if (p.name === 'size') continue;
+        if (p.name === 'choices' && (elementOptions?.length ?? 0) > 0) { rv[p.name] = elementOptions; continue; }
         if (p.name === 'low' && hasLowHigh) {
             rv[p.name] = isRingsOrCuts ? 0 : (elementDefault != null ? roundIfInt(Math.min(elementDefault * 0.5, elementDefault)) : (p.default ?? null));
         } else if (p.name === 'high' && hasLowHigh) {
@@ -85,7 +90,7 @@ function initRandForType(typeName: string, randomizersData: RandomizersData, ele
  *  [0.25, 0.75] range when no representative default is available. `rings`/`cuts` always get a
  *  flat [0, 1] range instead (their own values are already 0-1 fractions of radius, so a
  *  half-of-default range doesn't make sense there). */
-function seqDefaultRange(elementDefault: number | null | undefined, elementIsInt?: boolean, paramName?: string): [number, number] {
+export function seqDefaultRange(elementDefault: number | null | undefined, elementIsInt?: boolean, paramName?: string): [number, number] {
     if (paramName === 'rings' || paramName === 'cuts') return [0, 1];
     if (elementDefault == null) return [0.25, 0.75];
     const round = (v: number) => elementIsInt ? Math.round(v) : v;
@@ -113,13 +118,14 @@ export default function ListItemEditorModal({
     elementDefault = null,
     elementIsInt = false,
     elementType,
+    elementOptions,
     nestLevel = 0,
 }: ListItemEditorModalProps) {
     const randTypes = Object.keys(randomizersData);
     const hasRandomizers = randTypes.length > 0;
     // Element-as-param stand-in so pickBestRandomizer can smart-match the list's element type
     // (e.g. list[float] -> RandomizerUniform) instead of always defaulting to randTypes[0].
-    const elementParamInfo: ParamInfo = { name: paramName ?? '', type: elementType ?? (elementIsInt ? 'int' : 'float'), default: elementDefault };
+    const elementParamInfo: ParamInfo = { name: paramName ?? '', type: elementType ?? (elementIsInt ? 'int' : 'float'), default: elementDefault, element_options: elementOptions };
     const bestRandType = () => pickBestRandomizer(elementParamInfo, randTypes);
 
     const configStore = useContext(ConfigStoreContext);
@@ -128,20 +134,14 @@ export default function ListItemEditorModal({
     const resolvedShapeLayers = shapeLayers.length > 0 ? shapeLayers : layersCtx.shapeLayers;
 
     // ── Tab ─────────────────────────────────────────────────────────────────
-    const [tab, setTab] = useState<ListItemTab>(() => initialTab ?? 'seq');
-
-    // ── Sequence state ───────────────────────────────────────────────────────
-    const [[defaultSeqStart, defaultSeqStop]] = useState(() => seqDefaultRange(elementDefault, elementIsInt, paramName));
-    const [seqStart, setSeqStart] = useState(defaultSeqStart);
-    const [seqStop, setSeqStop] = useState(defaultSeqStop);
-    const [seqNum, setSeqNum] = useState(paramName === 'rings' || paramName === 'cuts' ? 5 : 3);
+    const [tab, setTab] = useState<ListItemTab>(() => initialTab ?? 'rand');
 
     // ── Randomizer state ─────────────────────────────────────────────────────
     const [randValue, setRandValue] = useState<RandomizerValue | null>(() =>
         (initialValue && isRandomizerValue(initialValue))
             ? { ...initialValue as RandomizerValue }
             : (initialTab === 'rand' && randTypes.length > 0)
-                ? initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName)
+                ? initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName, elementOptions)
                 : null
     );
 
@@ -165,23 +165,17 @@ export default function ListItemEditorModal({
         setLinkCopyMode('none');
         setSelectedConfigId('');
 
-        if (initialValue && isSeqItem(initialValue)) {
-            setTab('seq');
-            setSeqStart(initialValue.start);
-            setSeqStop(initialValue.stop);
-            setSeqNum(initialValue.num);
-        } else if (initialValue && isReactiveValue(initialValue)) {
+        if (initialValue && isReactiveValue(initialValue)) {
             setTab('reactive');
             setReactiveValue({ ...initialValue });
         } else if (initialValue && isRandomizerValue(initialValue)) {
             setTab('rand');
             setRandValue({ ...initialValue as RandomizerValue });
         } else {
-            const defaultTab = initialTab ?? 'seq';
+            const defaultTab = initialTab ?? 'rand';
             setTab(defaultTab);
-            setSeqStart(defaultSeqStart); setSeqStop(defaultSeqStop); setSeqNum(3);
             if (defaultTab === 'rand' && randTypes.length > 0) {
-                setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName));
+                setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName, elementOptions));
             }
             if (defaultTab === 'reactive') {
                 setReactiveValue(defaultReactiveValue(Object.keys(REACTIVE_REL_LABELS)[0]));
@@ -193,7 +187,7 @@ export default function ListItemEditorModal({
     // Auto-init randValue when switching to rand tab with nothing set
     useEffect(() => {
         if (tab === 'rand' && !randValue && randTypes.length > 0) {
-            setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName));
+            setRandValue(initRandForType(bestRandType(), randomizersData, elementDefault, elementIsInt, paramName, elementOptions));
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tab]);
@@ -203,12 +197,7 @@ export default function ListItemEditorModal({
         const cfg = configStore.configs.find(c => c.id === configId);
         if (!cfg) return;
         const v = cfg.value;
-        if (isSeqItem(v)) {
-            setTab('seq');
-            setSeqStart(v.start);
-            setSeqStop(v.stop);
-            setSeqNum(v.num);
-        } else if (isRandomizerValue(v)) {
+        if (isRandomizerValue(v)) {
             setTab('rand');
             const { __config_id__: _cid, ...clean } = v as RandomizerValue & { __config_id__?: string };
             void _cid;
@@ -221,30 +210,8 @@ export default function ListItemEditorModal({
         }
     };
 
-    // ── Seq preview ──────────────────────────────────────────────────────────
-    const seqPreview = (() => {
-        try { return flattenListItems([{ __seq__: true, start: seqStart, stop: seqStop, num: seqNum }]); }
-        catch { return []; }
-    })();
-
     // ── Commit ───────────────────────────────────────────────────────────────
     const handleCommit = () => {
-        if (tab === 'seq') {
-            const cleanSeq: SeqItem = { __seq__: true, start: seqStart, stop: seqStop, num: seqNum };
-            if (linkCopyMode === 'link' && selectedConfigId) {
-                configStore.updateConfig(selectedConfigId, cleanSeq);
-                onCommit({ ...cleanSeq, __config_id__: selectedConfigId });
-            } else {
-                const label = generateConfigLabel(moduleName ?? 'Config', paramName, configStore.configs);
-                const id = configStore.addConfig(label, cleanSeq);
-                onCommit({ ...cleanSeq, __config_id__: id });
-            }
-            setLinkCopyMode('none');
-            setSelectedConfigId('');
-            onHide();
-            return;
-        }
-
         let finalValue: RandomizerValue | ReactiveValue;
         if (tab === 'rand' && randValue) {
             const { __config_id__: _cid, realization: _r, ...clean } = randValue as RandomizerValue & { __config_id__?: string; realization?: unknown };
@@ -272,12 +239,11 @@ export default function ListItemEditorModal({
         onHide();
     };
 
-    const canCommit = tab === 'seq' || (tab === 'rand' && !!randValue) || tab === 'reactive';
+    const canCommit = (tab === 'rand' && !!randValue) || tab === 'reactive';
     const isLinkMode = linkCopyMode === 'link' && !!selectedConfigId;
 
     // ── Tab definitions ──────────────────────────────────────────────────────
     const tabDefs: { key: ListItemTab; label: string; available: boolean }[] = [
-        { key: 'seq',      label: 'Sequence',   available: true },
         { key: 'rand',     label: 'Randomizer', available: hasRandomizers },
         { key: 'reactive', label: 'Reactive',   available: true },
     ];
@@ -290,14 +256,18 @@ export default function ListItemEditorModal({
 
     // ── Render ───────────────────────────────────────────────────────────────
     return (
-        <Modal show={show} onHide={onHide} size="sm" centered>
-            <Modal.Header closeButton style={{ padding: '8px 14px', borderBottom: '1px solid #dee2e6' }}>
-                <Modal.Title style={{ fontSize: '0.9rem', fontWeight: 600 }}>
-                    {title ?? (initialValue ? 'Edit List Item' : 'Add List Item')}
-                </Modal.Title>
-            </Modal.Header>
-
-            <Modal.Body style={{ padding: '12px 14px' }}>
+        <Dialog open={show} onOpenChange={next => { if (!next) onHide(); }} variant="glass"
+            title={<span style={{ fontSize: '0.9rem', fontWeight: 600 }}>{title ?? (initialValue ? 'Edit List Item' : 'Add List Item')}</span>}
+            footer={
+                <>
+                    <CancelButton id="list-item-editor-cancel" testId="list-item-editor-cancel" title="Cancel" hint="Close without changing the list." onClick={onHide} />
+                    <ConfirmButton id="list-item-editor-commit" testId="list-item-editor-commit" disabled={!canCommit} onClick={handleCommit}
+                        title={isLinkMode ? 'Set all linked entries' : 'Add to the list'}
+                        hint={isLinkMode ? 'Change every list entry linked to this config.' : 'Put this value into the list.'} />
+                </>
+            }
+        >
+            <div>
                 {/* Tab switcher */}
                 <div className="d-flex gap-1 mb-3">
                     {tabDefs.map(t => {
@@ -360,8 +330,8 @@ export default function ListItemEditorModal({
                         })}
 
                         {linkCopyMode !== 'none' && (
-                            <Form.Select
-                                size="sm"
+                            <GlassSelect
+                                size="sm" id="list-item-editor-config-select" data-testid="list-item-editor-config-select"
                                 value={selectedConfigId}
                                 onChange={e => {
                                     setSelectedConfigId(e.target.value);
@@ -372,56 +342,28 @@ export default function ListItemEditorModal({
                                 {configStore.configs.map(c => (
                                     <option key={c.id} value={c.id}>{c.label}</option>
                                 ))}
-                            </Form.Select>
+                            </GlassSelect>
                         )}
                     </div>
                 </div>
-
-                {/* ── Sequence form ─────────────────────────────────────── */}
-                {tab === 'seq' && (
-                    <div>
-                        {[
-                            { label: 'start', val: seqStart, set: setSeqStart },
-                            { label: 'stop',  val: seqStop,  set: setSeqStop  },
-                        ].map(({ label, val, set }) => (
-                            <div key={label} className="d-flex align-items-center gap-2 mb-2">
-                                <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>{label}</span>
-                                <Form.Control size="sm" type="number" step="any" value={val}
-                                    onChange={e => set(parseFloat(e.target.value) || 0)}
-                                    style={{ fontSize: '0.75rem' }} />
-                            </div>
-                        ))}
-                        <div className="d-flex align-items-center gap-2 mb-2">
-                            <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>num</span>
-                            <Form.Control size="sm" type="number" step={1} min={1} value={seqNum}
-                                onChange={e => setSeqNum(Math.max(1, parseInt(e.target.value) || 1))}
-                                style={{ fontSize: '0.75rem' }} />
-                        </div>
-                        <div style={{
-                            fontSize: '0.68rem', color: '#666', fontFamily: 'monospace',
-                            background: '#f8f9fa', borderRadius: '4px', padding: '5px 8px',
-                            overflowX: 'auto', whiteSpace: 'nowrap', lineHeight: 1.6,
-                        }}>
-                            [{seqPreview.map(v => typeof v === 'number' ? +v.toFixed(4) : v).join(', ')}]
-                        </div>
-                    </div>
-                )}
 
                 {/* ── Randomizer form ───────────────────────────────────── */}
                 {tab === 'rand' && hasRandomizers && randValue && (
                     <div>
                         {/* Type selector */}
-                        <div className="d-flex align-items-center gap-2 mb-2">
-                            <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>type</span>
-                            <Form.Select size="sm"
-                                value={randValue.__type__}
-                                onChange={e => setRandValue(initRandForType(e.target.value, randomizersData, elementDefault, elementIsInt, paramName))}
-                                style={{ fontSize: '0.75rem' }}>
-                                {randTypes.map(t => (
-                                    <option key={t} value={t}>{stripRandPrefix(t)}</option>
-                                ))}
-                            </Form.Select>
-                        </div>
+                        <GlassParamRow>
+                            <span className="glass-param-row-label" style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.67)', minWidth: '2.8rem' }}>type</span>
+                            <div className="glass-param-row-control">
+                                <GlassSelect size="sm" id="list-item-editor-rand-type" data-testid="list-item-editor-rand-type"
+                                    value={randValue.__type__}
+                                    onChange={e => setRandValue(initRandForType(e.target.value, randomizersData, elementDefault, elementIsInt, paramName, elementOptions))}
+                                    style={{ fontSize: '0.75rem' }}>
+                                    {randTypes.map(t => (
+                                        <option key={t} value={t}>{stripRandPrefix(t)}</option>
+                                    ))}
+                                </GlassSelect>
+                            </div>
+                        </GlassParamRow>
                         {/* Sub-params (exclude size — handled below). Each sub-param can itself be
                             static or a nested Randomizer/Reactive/Calc value — mode derived
                             directly from the current value's shape, matching the established
@@ -436,9 +378,14 @@ export default function ListItemEditorModal({
                             const pillColor = subMode === 'random' ? '#7c3aed' : subMode === 'reactive' ? '#0f766e' : '#b45309';
                             const pillLabel = subMode === 'random' ? 'Rndm' : subMode === 'reactive' ? 'React' : 'Calc';
                             return (
-                                <div key={p.name} className="d-flex align-items-center gap-2 mb-2">
-                                    <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>{p.name}</span>
-                                    {subMode === 'static' ? (
+                                <GlassParamRow key={p.name}>
+                                    <span className="glass-param-row-label" style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.67)', minWidth: '2.8rem' }}>{p.name}</span>
+                                    {subMode === 'static' && p.name === 'choices' ? (
+                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                            <ChoiceTokens value={subVal} options={elementOptions} testId="list-item-editor-rand-choices"
+                                                onChange={v => setRandValue(prev => prev ? { ...prev, [p.name]: v } : prev)} />
+                                        </div>
+                                    ) : subMode === 'static' ? (
                                         <>
                                             <SimpleInput
                                                 info={p}
@@ -457,26 +404,28 @@ export default function ListItemEditorModal({
                                             <span style={{ color: pillColor }}>{pillLabel}</span>
                                             <button onMouseDown={e => { e.preventDefault(); e.stopPropagation(); setRandValue(prev => prev ? { ...prev, [p.name]: p.default ?? null } : prev); }}
                                                 onClick={e => e.stopPropagation()}
-                                                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#888', fontSize: '0.7rem', lineHeight: 1, marginLeft: 'auto' }}>
+                                                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'rgba(0,0,0,0.47)', fontSize: '0.7rem', lineHeight: 1, marginLeft: 'auto' }}>
                                                 ×
                                             </button>
                                         </div>
                                     )}
-                                </div>
+                                </GlassParamRow>
                             );
                         })}
                         {/* Size — how many copies to insert */}
-                        <div className="d-flex align-items-center gap-2 mb-1">
-                            <span style={{ fontSize: '0.72rem', color: '#555', minWidth: '2.8rem' }}>size</span>
-                            <Form.Control size="sm" type="number" step={1} min={1}
-                                value={randValue.size ?? ''}
-                                placeholder="1"
-                                onChange={e => setRandValue(prev => prev
-                                    ? { ...prev, size: e.target.value === '' ? null : Math.max(1, parseInt(e.target.value) || 1) }
-                                    : prev)}
-                                style={{ fontSize: '0.75rem' }} />
-                            <span style={{ fontSize: '0.65rem', color: '#999', flexShrink: 0 }}>copies</span>
-                        </div>
+                        <GlassParamRow>
+                            <span className="glass-param-row-label" style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.67)', minWidth: '2.8rem' }}>size</span>
+                            <div className="glass-param-row-control d-flex align-items-center gap-2">
+                                <GlassInput size="sm" type="number" step={1} min={1} id="list-item-editor-rand-size" data-testid="list-item-editor-rand-size"
+                                    value={randValue.size ?? ''}
+                                    placeholder="1"
+                                    onChange={e => setRandValue(prev => prev
+                                        ? { ...prev, size: e.target.value === '' ? null : Math.max(1, parseInt(e.target.value) || 1) }
+                                        : prev)}
+                                    style={{ fontSize: '0.75rem' }} />
+                                <span style={{ fontSize: '0.65rem', color: 'rgba(0,0,0,0.4)', flexShrink: 0 }}>copies</span>
+                            </div>
+                        </GlassParamRow>
                     </div>
                 )}
 
@@ -516,14 +465,7 @@ export default function ListItemEditorModal({
                         />
                     );
                 })()}
-            </Modal.Body>
-
-            <Modal.Footer style={{ padding: '6px 14px', borderTop: '1px solid #dee2e6' }}>
-                <Button size="sm" variant="outline-secondary" onClick={onHide}>Cancel</Button>
-                <Button size="sm" variant="primary" onClick={handleCommit} disabled={!canCommit}>
-                    {isLinkMode ? 'Set All' : 'Insert'}
-                </Button>
-            </Modal.Footer>
-        </Modal>
+            </div>
+        </Dialog>
     );
 }

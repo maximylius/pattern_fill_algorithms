@@ -1,6 +1,8 @@
+import { getLastGeneratedAnchor } from './lastGeneratedAnchor';
 import type { RefObject } from 'react';
-import { createSvgShape, createSvgShapeGroup, backendPolygonsToRings, getAllInstances, createSvgColorGroupedShape, groupRingsByColor } from '../VectorShape/svg_shape';
+import { createSvgShape, createSvgShapeGroup, backendPolygonsToRings, getAllInstances, createSvgColorGroupedShape, groupRingsByColor, allShapePoints } from '../VectorShape/svg_shape';
 import { nextShapeLabel } from '../../../utils/shapeLabels';
+import { minMax } from '../../../utils/mathUtils';
 import { useEditorStore } from '../../../stores/editorStore';
 import { recomputeGroupMembers, recomputeGroupColorRule } from './useGroupExplode';
 import type {
@@ -19,7 +21,7 @@ export interface UseSmartShapeInsertionArgs {
     shapesRef: RefObject<ShapesDict>;
     uniActiveIdRef: RefObject<string>;
     elementToShapeIdRef: RefObject<WeakMap<object, ShapeId>>;
-    setShapes: (updater: (prev: ShapesDict) => ShapesDict) => void;
+    setShapes: (updater: (prev: ShapesDict) => ShapesDict, layerId?: string) => void;
     setGhostPolygons: (polys: number[][][][] | null) => void;
     addHoverListeners: (shape: SvgShape, id: ShapeId) => void;
     createShapes: (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType?: OriginType, layerId?: string, allowAutoMerge?: boolean) => void;
@@ -30,6 +32,12 @@ export interface UseSmartShapeInsertionArgs {
      *  so `updateSmartShape`/re-roll can REAPPLY the same offset later instead of recomputing (or
      *  losing) it -- see `positionOffset`'s own doc comment in types.ts. */
     viewBoxCenter: { x: number; y: number };
+    /** Set by Stamp/Draw (`useShapeInsertGestures.ts`) to place the next inserted shape's bbox centre here
+     *  instead of at the camera; reset to null as soon as it is used. */
+    centerOverrideRef?: { current: { x: number; y: number } | null };
+    /** How far the anchor marker was dragged in Manual mode (zero otherwise): the shape is placed that far from its target
+     *  centre, as the preview showed it. */
+    anchorOffsetRef?: { current: { x: number; y: number } };
 }
 
 /** Insert-as-new / replace-selected-in-place for smart shapes — the two entry points
@@ -40,18 +48,32 @@ export function useSmartShapeInsertion(args: UseSmartShapeInsertionArgs) {
     const {
         shapes, selectedShapeIds, drawInstance, getActiveContainer, shapeLayerGroupsRef,
         shapesRef, uniActiveIdRef, elementToShapeIdRef, setShapes, setGhostPolygons,
-        addHoverListeners, createShapes, viewBoxCenter,
+        addHoverListeners, createShapes, viewBoxCenter, centerOverrideRef, anchorOffsetRef,
     } = args;
 
+    /** Bounding-box center of a set of rings, `null` when empty. */
+    const boundingBoxCenter = (rings: { exterior: Point[]; holes: Point[][] }[]): { x: number; y: number } | null => {
+        const pts = rings.flatMap(r => [...r.exterior, ...r.holes.flat()]);
+        if (pts.length === 0) return null;
+        // BUG FIX ("RangeError: Maximum call stack size exceeded"): a shape-module bound to a
+        // lattice cell (or any other large generated point set) can exceed the JS engine's
+        // per-call spread-argument limit -- confirmed live in the sibling ghost-preview bbox
+        // computation, same underlying pattern. `minMax` has no such limit.
+        const [minXv, maxXv] = minMax(pts.map(p => p[0]));
+        const [minYv, maxYv] = minMax(pts.map(p => p[1]));
+        return { x: (minXv + maxXv) / 2, y: (minYv + maxYv) / 2 };
+    };
     /** Bounding-box-center-to-`target` translation for a set of rings, `{x:0,y:0}` when empty. */
     const centeringOffset = (rings: { exterior: Point[]; holes: Point[][] }[], target: { x: number; y: number }) => {
-        const pts = rings.flatMap(r => [...r.exterior, ...r.holes.flat()]);
-        if (pts.length === 0) return { x: 0, y: 0 };
-        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-        return {
-            x: target.x - (Math.min(...xs) + Math.max(...xs)) / 2,
-            y: target.y - (Math.min(...ys) + Math.max(...ys)) / 2,
-        };
+        const center = boundingBoxCenter(rings);
+        if (!center) return { x: 0, y: 0 };
+        return { x: target.x - center.x, y: target.y - center.y };
+    };
+    /** Vector from the bounding-box centre of `rings` to the anchor point of the last preview result, `null` when the generator reported none. */
+    const anchorVectorFromBox = (rings: { exterior: Point[]; holes: Point[][] }[]): { x: number; y: number } | null => {
+        const anchor = getLastGeneratedAnchor();
+        const c = boundingBoxCenter(rings);
+        return anchor && c ? { x: anchor.x - c.x, y: anchor.y - c.y } : null;
     };
     const translateRings = (rings: { exterior: Point[]; holes: Point[][] }[], off: { x: number; y: number }) =>
         rings.map(({ exterior, holes }) => ({
@@ -78,14 +100,19 @@ export function useSmartShapeInsertion(args: UseSmartShapeInsertionArgs) {
      *  SmartShapeForm's own last live-preview fetch (same request, same resolution the ghost
      *  preview itself used) -- not a fresh round trip. Takes priority over `keepPartsSeparate`
      *  (a color-grouped shape is already one selectable `<g>` per Phase 5's own convention). */
-    const insertSmartShape = (polygons: number[][][][], label: string, dumb = false, shapeName?: string, args?: Record<string, unknown>, targetLayerId?: string, transform?: { scale: number; tx: number; ty: number }, treatLabelAsFinal = false, keepPartsSeparate = false, isBackground = false, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>) => {
+    const insertSmartShape = (polygons: number[][][][], label: string, dumb = false, shapeName?: string, args?: Record<string, unknown>, targetLayerId?: string, transform?: { scale: number; tx: number; ty: number }, treatLabelAsFinal = false, keepPartsSeparate = false, isBackground = false, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>, presetId?: string) => {
         if (!drawInstance.current || polygons.length === 0) return;
         const cls = dumb ? 'dumb-shape' : 'smart-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {} } : undefined;
+        const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {}, ...(presetId ? { presetId } : {}) } : undefined;
 
         const rawRings = backendPolygonsToRings(polygons);
-        const positionOffset = centeringOffset(rawRings, viewBoxCenter);
+        const overrideCenter = centerOverrideRef?.current ?? null;
+        if (centerOverrideRef) centerOverrideRef.current = null;
+        const base = overrideCenter ?? viewBoxCenter;
+        const ao = anchorOffsetRef?.current;
+        const positionOffset = centeringOffset(rawRings, { x: base.x + (ao?.x ?? 0), y: base.y + (ao?.y ?? 0) });
         const rings = translateRings(rawRings, positionOffset);
+        const anchorFromBox = anchorVectorFromBox(rawRings);
 
         const container = targetLayerId
             ? (shapeLayerGroupsRef.current.get(targetLayerId) ?? drawInstance.current!)
@@ -107,8 +134,9 @@ export function useSmartShapeInsertion(args: UseSmartShapeInsertionArgs) {
         const uniqueLabel = treatLabelAsFinal && !existingLabels.includes(label)
             ? label
             : nextShapeLabel(label.replace(/ \d+$/, ''), existingLabels);
-        createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label: uniqueLabel, origin, ...(isBackground ? { isBackground: true } : {}), ...(grouping ? { grouping } : {}), ...(groupColorRule ? { groupColorRule } : {}), ...(resolvedColors ? { resolvedColors } : {}), positionOffset }], 'action', targetLayerId ?? uniActiveIdRef.current);
-        setGhostPolygons(null);
+        createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: cls, id: '', label: uniqueLabel, origin, ...(isBackground ? { isBackground: true } : {}), ...(grouping ? { grouping } : {}), ...(groupColorRule ? { groupColorRule } : {}), ...(resolvedColors ? { resolvedColors } : {}), positionOffset, ...(anchorFromBox ? { anchorFromBox } : {}) }], 'action', targetLayerId ?? uniActiveIdRef.current);
+        // The preview stays after inserting (no `setGhostPolygons(null)`): more insertions are likely, and the
+        // user can close the panel when done.
     };
 
     /** Replace the currently selected smart shape with newly generated polygons (from the Edit
@@ -117,19 +145,45 @@ export function useSmartShapeInsertion(args: UseSmartShapeInsertionArgs) {
      *  `autoCommitIfUpdate` in SmartShapeForm.tsx), take priority over the old shape's own
      *  carried-forward rule (`recomputeGroupColorRule`) -- the user actively configured a rule in
      *  THIS session, so it should win over whatever the shape had before this edit started. */
-    const updateSmartShape = (polygons: number[][][][], dumb = false, shapeName?: string, args?: Record<string, unknown>, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>) => {
+    const updateSmartShape = (polygons: number[][][][], dumb = false, shapeName?: string, args?: Record<string, unknown>, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>, presetId?: string, asCopy = false) => {
         if (selectedShapeIds.length !== 1 || !drawInstance.current || polygons.length === 0) return;
         const id = selectedShapeIds[0][0];
         const shape = shapes[id];
         if (!shape) return;
         useEditorStore.getState().cleanRedoStack();
         const cls = dumb ? 'dumb-shape' : 'smart-shape';
-        const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {} } : undefined;
-        // REAPPLY the shape's own existing positionOffset (don't recompute it) so an edit doesn't
-        // silently snap the shape back to world origin -- see positionOffset's doc comment.
-        const positionOffset = shape.positionOffset ?? { x: 0, y: 0 };
+        const origin: ShapeOriginData | undefined = (!dumb && shapeName) ? { type: 'smart', shapeName, args: args ?? {}, ...(presetId ? { presetId } : {}) } : undefined;
+        // BUG FIX (direct ask: "when i have anchored a shape on the center or centroid - then
+        // changing the shape scale (or radius) would not alter the center or centroid... but
+        // changing the radius for circle sectors alters the position drastically. look at the
+        // anchor math and fix it"): this used to REAPPLY the shape's frozen `positionOffset`
+        // (recorded once at the ORIGINAL insert) verbatim onto the NEW geometry -- but a raw
+        // backend shape's own bounding-box-center-to-local-origin relationship is not fixed as
+        // radius/params change (confirmed for circle_sectors specifically: its anchor is stored as
+        // a FRACTION OF RADIUS, so the raw geometry's own local position shifts with radius even
+        // before any frontend offset is applied). Reapplying the old absolute offset therefore
+        // translated the new geometry to the wrong place -- the fix is to keep the shape's
+        // bounding-box center pinned at wherever it CURRENTLY sits on screen (recomputed fresh
+        // against the OLD instance's real on-canvas position), not to reuse a stale number.
+        const oldWorldCenter = boundingBoxCenter(
+            (() => { const p = allShapePoints(shape.shapeInstance.rings); return [{ exterior: p, holes: [] }]; })(),
+        ) ?? { x: 0, y: 0 };
+        // The shape's anchor point (when the generator reports one) is what stays put, not its box centre: that moves when a parameter changes the extent
+        // unevenly (circle rays n=4 -> n=3 grows no ray on one side). The old anchor lies where the old box centre is plus the stored box-to-anchor vector.
+        const newRaw = backendPolygonsToRings(polygons);
+        const newAnchorFromBox = anchorVectorFromBox(newRaw);
+        const baseOffset = (shape.anchorFromBox && newAnchorFromBox && boundingBoxCenter(newRaw))
+            ? (() => {
+                const nc = boundingBoxCenter(newRaw)!;
+                const oldAnchorWorld = { x: oldWorldCenter.x + shape.anchorFromBox.x, y: oldWorldCenter.y + shape.anchorFromBox.y };
+                return { x: oldAnchorWorld.x - (nc.x + newAnchorFromBox.x), y: oldAnchorWorld.y - (nc.y + newAnchorFromBox.y) };
+            })()
+            : centeringOffset(newRaw, oldWorldCenter);
+        // A copy sits a little beside the original (about 3% of the view) so both can be seen.
+        const copyShift = asCopy ? 300 / (useEditorStore.getState().zoom || 1) : 0;
+        const positionOffset = { x: baseOffset.x + copyShift, y: baseOffset.y + copyShift };
         const rings = translateRings(backendPolygonsToRings(polygons), positionOffset);
-        getAllInstances(shape).forEach(inst => inst.hide());
+        if (!asCopy) getAllInstances(shape).forEach(inst => inst.hide());
         const newId = Date.now().toString();
         const colorFields = groupColorRule
             ? { groupColorRule, resolvedColors: resolvedColors ?? {} }
@@ -142,7 +196,7 @@ export function useSmartShapeInsertion(args: UseSmartShapeInsertionArgs) {
         const newRecord: ShapeRecord = {
             id: newId, shapeClass: cls,
             shapeInstance: newInst,
-            label: shape.label,
+            label: asCopy ? `${shape.label ?? 'Shape'} copy` : shape.label,
             origin,
             // ROADMAP: shape creation/last-modified date tracking -- editing an existing smart
             // shape replaces its ShapeRecord under a brand-new id (see above), so `createdAt` must
@@ -152,9 +206,32 @@ export function useSmartShapeInsertion(args: UseSmartShapeInsertionArgs) {
             createdAt: shape.createdAt ?? new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             grouping,
-            ...(shape.positionOffset ? { positionOffset: shape.positionOffset } : {}),
+            // Store the freshly-recomputed offset (not the stale `shape.positionOffset`) -- this
+            // record's own geometry was translated by `positionOffset` above, so THIS is the value
+            // that actually corresponds to it now.
+            positionOffset,
+            ...(newAnchorFromBox ? { anchorFromBox: newAnchorFromBox } : {}),
             ...colorFields,
         };
+        if (asCopy) {
+            // The original stays as it is; the edited shape is added next to it.
+            useEditorStore.getState().pushUndoableAction({
+                label: 'CREATE_SHAPES',
+                undo: () => {
+                    newRecord.shapeInstance.hide();
+                    setShapes(prev => { const next = { ...prev }; delete next[newRecord.id]; return next; });
+                },
+                redo: () => {
+                    newRecord.shapeInstance.show();
+                    elementToShapeIdRef.current.set(newRecord.shapeInstance.node, newRecord.id);
+                    setShapes(prev => ({ ...prev, [newRecord.id]: newRecord }), shape.layerId);
+                },
+            });
+            setShapes(prev => ({ ...prev, [newId]: newRecord }), shape.layerId);
+            useEditorStore.getState().setSelectedShapeIds([[newId, [], []]]);
+            setGhostPolygons(null);
+            return;
+        }
         useEditorStore.getState().pushUndoableAction({
             label: 'UNION_SHAPES',
             undo: () => {

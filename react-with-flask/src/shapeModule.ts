@@ -5,6 +5,7 @@
  * Building (executing) always happens on the backend via /api/chain/execute.
  */
 
+import { askConfirm } from './stores/confirmStore';
 import type { ShapeModuleData, ChainNodeData, ChainNodeOpData } from './types';
 
 // ---------------------------------------------------------------------------
@@ -246,6 +247,30 @@ export function findDependentModuleShapes<T extends { id: string; origin?: { typ
     );
 }
 
+/** BUG FIX (live-diagnosed via Playwright while verifying the ROADMAP item "the 'modify'
+ *  dependency warning hasn't been live-verified end to end"): confirmed it silently never fires
+ *  for ANY real commit -- `grep`-ing the whole codebase for `updateShapes(` calls found every one
+ *  passes `'undo'`/`'redo'`, never `'action'` (or the default), so `P_Shapes.tsx`'s own
+ *  `if (originType === 'action')` dependency-check branch was unreachable dead code; every actual
+ *  geometry commit (bbox-corner resize, rotate/skew/buffer transform-handle drags) calls `setShapes`
+ *  directly instead. This is the shared "does committing `newRingsById` corrupt a chain module that
+ *  depends on one of these shapes" check, extracted so every real commit SITE can call it directly
+ *  right before its own `setShapes`, instead of relying on the (dead) `updateShapes` choke point.
+ *  `label` names the dependents by their CURRENT label (from `shapes`, not `newRingsById`).
+ *  Returns true if it's fine to proceed (no dependents, or the user confirmed anyway). */
+export async function confirmModifyDependents<T extends { id: string; label?: string; origin?: { type: string; chainNode?: ChainNodeData } }>(
+    shapes: Record<string, T>, changedIds: string[],
+): Promise<boolean> {
+    if (changedIds.length === 0) return true;
+    const dependents = findDependentModuleShapes(shapes, changedIds);
+    if (dependents.length === 0) return true;
+    const names = dependents.map(d => d.label || d.id).join(', ');
+    return askConfirm({ title: 'Other shapes depend on this', confirmLabel: 'Edit anyway', message: 
+        `Editing this will affect ${dependents.length} shape${dependents.length > 1 ? 's' : ''} that depend${dependents.length > 1 ? '' : 's'} on it: ${names}.\n\n` +
+        `They won't change now, but the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project) they may no longer match this shape's new geometry. Continue?`,
+    });
+}
+
 /** Build a human-readable expression string for display. */
 export function shapeModuleLabel(module: ShapeModuleData | string): string {
     if (typeof module === 'string') return module;
@@ -279,6 +304,11 @@ export function chainNodeToShapeModule(chain: ChainNodeData): ShapeModuleData {
     // Apply each op in sequence
     for (const op of chain.ops) {
         if (!op.operation) continue;
+        // A union with nothing to union WITH (unlike difference, say) is the union of the shape's own parts: it merges what overlaps or touches.
+        if (op.operation === 'union' && op.secondaryInput.shapes.length === 0 && op.secondaryInput.ops.length === 0) {
+            current = applyOperation(current, 'unary_union', op.params as Record<string, unknown>);
+            continue;
+        }
         const secondary = chainNodeToShapeModule(op.secondaryInput);
         const isCombine = ['intersection', 'difference_left', 'difference_right',
             'symmetric_difference', 'union', 'group', 'skeleton_of', 'bind_to_cell'].includes(op.operation);

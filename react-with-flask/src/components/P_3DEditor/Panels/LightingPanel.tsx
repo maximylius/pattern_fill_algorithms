@@ -1,4 +1,5 @@
-import { Form, Dropdown } from 'react-bootstrap';
+import { Button } from '../../ui/Button';
+import { DropdownMenu, DropdownMenuItem } from '../../ui/DropdownMenu';
 import { useScene3DStore } from '../store/scene3DStore';
 import ColorSwatchPicker from '../../ColorSwatchPicker';
 import type { LightKind } from '../types';
@@ -16,39 +17,40 @@ export default function LightingPanel() {
   const updateLight = useScene3DStore(s => s.updateLight);
 
   return (
-    <div className="px-1">
-      <Dropdown className="mb-2">
-        <Dropdown.Toggle size="sm" variant="outline-primary">Add Light</Dropdown.Toggle>
-        <Dropdown.Menu>
+    <div style={{ padding: '0 0.25rem' }}>
+      <div style={{ marginBottom: '0.5rem' }}>
+        <DropdownMenu trigger={<Button size="sm" variant="outline-primary">Add Light</Button>}>
           {LIGHT_KINDS.map(l => (
-            <Dropdown.Item key={l.kind} onClick={() => addLight(l.kind)}>{l.label}</Dropdown.Item>
+            <DropdownMenuItem key={l.kind} onSelect={() => addLight(l.kind)}>{l.label}</DropdownMenuItem>
           ))}
-        </Dropdown.Menu>
-      </Dropdown>
+        </DropdownMenu>
+      </div>
 
       {selectedLightId && light ? (
         <>
-          <Form.Group className="mb-2">
-            <Form.Label className="small mb-1">Color</Form.Label>
+          <div style={{ marginBottom: '0.5rem' }}>
+            <label style={{ display: 'block', fontSize: '0.875em', marginBottom: '0.25rem' }}>Color</label>
             <ColorSwatchPicker
               size={28}
               value={light.color}
               onChange={hex => updateLight(selectedLightId, { color: hex })}
             />
-          </Form.Group>
-          <Form.Group className="mb-2">
-            <Form.Label className="small mb-1">Intensity ({light.intensity.toFixed(2)})</Form.Label>
-            <Form.Range
+          </div>
+          <div style={{ marginBottom: '0.5rem' }}>
+            <label style={{ display: 'block', fontSize: '0.875em', marginBottom: '0.25rem' }}>Intensity ({light.intensity.toFixed(2)})</label>
+            <input
+              type="range"
               min={0}
               max={5}
               step={0.05}
               value={light.intensity}
               onChange={e => updateLight(selectedLightId, { intensity: Number(e.target.value) })}
+              style={{ width: '100%' }}
             />
-          </Form.Group>
+          </div>
         </>
       ) : (
-        <div className="text-muted small">Select a light to edit it.</div>
+        <div style={{ color: '#6c757d', fontSize: '0.875em' }}>Select a light to edit it.</div>
       )}
     </div>
   );

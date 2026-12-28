@@ -1,3 +1,17 @@
+/* `@import` rules must be the very first thing in a stylesheet (only `@charset` may precede
+   them) -- anywhere else and the browser silently ignores the import entirely. */
+@import './styles/glass.css';
+@import './styles/glass-forms.css';
+@import './styles/canvas-handles.css';
+
+/* ROADMAP ("when doing a drag interaction with the canvas... the text selection on the screen
+   shall become disabled -- currently when i draw i accidentally select panel text"): toggled on
+   `documentElement` by a mousedown-on-canvas/mouseup-on-window pair in `P_Shapes.tsx`, covering
+   every drag interaction (drawing, selection rectangle, panning) with one listener. */
+.canvas-drag-no-select, .canvas-drag-no-select * {
+  user-select: none;
+}
+
 /* BUG FIX (real, user-facing, found while chasing an intermittent Playwright drawing-test
    failure): react-bootstrap's `<Tooltip>` (used via `<OverlayTrigger>` on every split-button tool
    in ShapeToolbar.tsx -- Brush, dumb-shape, Lattice, ...) renders as a normal, unstyled DOM element
@@ -13,6 +27,7 @@
 .tooltip {
   pointer-events: none;
 }
+
 
 /* BUG FIX ("transition features are missing -- both color and resizing"): `--zoom` (set inline on
    #drawing-area, P_Shapes.tsx) was never registered via `@property`, so per spec the browser
@@ -65,14 +80,130 @@ a {
 
 #root {
   width: 100%;
+}
+
+/* --- GLOBAL DESIGN TOKENS (organization pass) --- everything below, down to the closing brace,
+   is THE single source of canvas-UI color tokens (`--handle-blue*`, `--marker-*`, `--accent-gold`,
+   `--default-*-color`, the vertex-sizing coefficients). Keep it that way -- these must stay on
+   `:root` specifically (not `#root`, not `body`), since every on-canvas handle is portaled to
+   `document.body`, a sibling of `#root`, and needs to see them too (see the BUG FIX below for what
+   happens when that invariant breaks). New handle/marker colors belong here, not as a new one-off
+   variable declared next to whatever rule first needs it. */
+/* BUG FIX (direct catch: "the bbox handles no longer [have] our main yellow/light blue color...
+   the skew handle is white"): every design-token custom property below (`--handle-blue`,
+   `--accent-gold`, `--marker-*`, ...) used to live inside `#root { ... }` -- scoped to the React
+   app's own mount div and its descendants only. Every on-canvas handle (bbox resize/rotate/skew,
+   offset markers, ring/cut handles, ...) is rendered via `createPortal(..., document.body, ...)`
+   -- a SIBLING of `#root`, not a descendant of it -- so none of them could ever see these
+   variables at all; every `var(--handle-blue)`/etc. reference on a portaled handle silently
+   resolved to nothing, and an invalid `background: var(--undefined-thing)` makes the WHOLE
+   shorthand declaration invalid, falling back to the UA default (transparent/white). Moved to
+   `:root` (merges with the plain Vite-default `:root` block above) so every element in the
+   document -- `#root`'s own tree AND anything portaled to `document.body` -- can see them. */
+:root {
   --default-line-preview-color: 106 106 106;
+  /* ROADMAP ("remove the color logic for different shape types"): the canvas shape-fill rules
+     below no longer use `--default-dumb-color`/`--default-simple-color`/`--default-text-color`/
+     `--default-smart-color`/`--default-chain-color` as their fallback -- "type" is no longer a
+     color-differentiating source (per your "one flat neutral default" choice), so every shape
+     with no individual/layer color falls back to this ONE shared value instead of five different
+     per-type ones. Matches the backend's own flat-gray `#808080` "no color resolved" fallback
+     (`api/CLAUDE.md`'s group-color-rule section) for consistency. The five `--default-*-color`
+     vars below are KEPT, not deleted -- `ShapesList.tsx`'s own row-tinting (`.shape-list-item.*`
+     rules further down) still uses them to visually distinguish shape types IN THE LIST, a
+     separate UI surface this ask wasn't about (the badge cluster, not list-row color, is what
+     replaced canvas-level type differentiation -- see `Transform/SelectionTypeBadges.tsx`). */
+  --default-neutral-shape-color: 250 195 130;
   --default-dumb-color: 106 146 255;
   --default-simple-color: 103 176 200;
   --default-text-color: 103 180 180;
   --default-smart-color: 100 200 130;
   --default-chain-color: 255 150 40;
   --default-lattice-color: 205 205 205;
-  --default-hover-hatch-color: 40 40 40;
+
+  /* ROADMAP ("please have the parameters that control [vertex size] defined in css so i can
+     tweak them myself"): tunable coefficients for `.shape-points`'s `--vertex-base-r` formula
+     below -- edit these directly, no code changes needed.
+       --vertex-edge-fraction:      vertex radius as a fraction of the shape's own average edge
+                                    length (the PRIMARY size driver).
+       --vertex-cap-fraction:       vertex radius as a fraction of the CAP reference (the smaller
+                                    of the shape's own largest bbox dimension, or the visible
+                                    viewport's largest dimension converted to world units) -- an
+                                    upper ceiling, not the primary driver.
+       --vertex-min-screen-px:      absolute floor, in real screen pixels, so a vertex never
+                                    shrinks below clickable regardless of either fraction above.
+       --vertex-selected-multiplier: how much bigger a SELECTED vertex renders than an unselected
+                                    one (same base radius, just scaled up). */
+  --vertex-edge-fraction: 0.15;
+  --vertex-cap-fraction: 0.1;
+  --vertex-min-screen-px: 4;
+  --vertex-selected-multiplier: 1.8;
+  --vertex-opacity: 0.7; /* selected and unselected vertex dots are slightly see-through */
+  /* The dots are drawn at this fraction of their computed radius (the invisible hit circle keeps the full one, so a dot is easy to
+     grab; hovering it enlarges all selected dots back to the full size). */
+  --vertex-visual-scale: 0.7;
+  /* A dot's radius is also capped at this fraction of the shorter of the two edges meeting at its vertex. */
+  --vertex-adj-fraction: 0.08;
+  /* Smallest a dot may get from that cap, and the smallest grab radius of a selected vertex, in screen pixels. */
+  --vertex-hard-min-screen-px: 1.5;
+  --vertex-hit-min-screen-px: 6;
+
+  /* Shared gold accent -- same hue the hover/select outline overlay uses (GOLD in
+     useHoverSelectOutlineOverlay.ts, a JS constant since it's computed per-shape there against a
+     fill-clash check), now also a real CSS token for the plain, non-clash-aware uses (the
+     rectangle/freehand selection-marquee preview below). */
+  --accent-gold: #ffd700;
+  /* Direct ask ("also make them yellow" -- the bbox resize handles): a full hover/active/dark
+     family for `--accent-gold`, matching every other handle color's own hover/active/dark set
+     (`--handle-blue*`, `--marker-*`) instead of reusing the bare base color for every state. */
+  --accent-gold-dark: #b8960a;
+  --accent-gold-hover: #ffdf33;
+  --accent-gold-active: #e6c200;
+
+  /* ROADMAP (color-coding pass, direct ask: "the cut handles in svg (orange) and some other
+     (purple) still have their default color. lets try to unify that and have at best one place
+     in css where we assign those colors with our (newly) defined color variables"): every
+     interactive edit-handle color used anywhere on the canvas, in ONE place -- previously each
+     handle family (cut-line, ring-radius, add-boundary, offset markers, image-layer handles, the
+     shape bbox rig) hardcoded its own copy of the same handful of hues, so changing one meant
+     hunting down every duplicate. Four semantic families, matching what was already established
+     ad hoc across this session's earlier color passes -- consolidated here, not invented fresh:
+       --handle-blue*   structural "drag to transform/add" handles (shape bbox resize/skew, image-
+                        layer transform handles, the ring-editor's add-boundary "+" button, the
+                        offset-ring background reference circle) -- previously 4 different blues
+                        (#1e40af/#0d6efd/#2563eb/#3b82f6) now share this one family.
+       --marker-purple* "this configures a shape parameter" markers (anchor/vanishing-point/
+                        concentric-offset markers, the skew pivot marker/line) -- already the same
+                        hex in 3 places, just not yet a shared variable.
+       --marker-orange* cut-line editing (the cut axis line, its midpoint/endpoint handles).
+       --marker-green*  ring-radius editing (the radius drag handle, the live-drag ring preview). */
+  --handle-blue: #1e40af;
+  --handle-blue-dark: #1e3a8a;
+  --handle-blue-hover: #2547b8;
+  --handle-blue-active: #17337e;
+  --handle-blue-tint: #eff6ff;
+  --handle-blue-tint-hover: #dbeafe;
+  --handle-blue-tint-active: #bfdbfe;
+
+  --marker-purple: #6d28d9;
+  --marker-purple-light: #e0d4fd;
+  --marker-purple-hover: #cbb6fb;
+  --marker-purple-active: #b795f8;
+  --marker-purple-line: #a78bfa;
+
+  --marker-orange: #ea580c;
+  --marker-orange-shifting: #f97316;
+  --marker-orange-lightest: #fff7ed;
+  --marker-orange-light: #ffedd5;
+  --marker-orange-hover: #fed7aa;
+  --marker-orange-active: #fdba74;
+  --marker-orange-dark: #9a3412;
+
+  --marker-green: #16a34a;
+  --marker-green-light: #dcfce7;
+  --marker-green-hover: #bbf7d0;
+  --marker-green-active: #86efac;
+  --marker-green-dark: #166534;
 }
 a:hover {
   color: #535bf2;
@@ -145,7 +276,8 @@ button:focus-visible {
 
   & g.shapes-layer:not(.active-layer) {
     pointer-events: none !important;
-    & :is(path, polygon):not(.lattice-shape) {
+    /* No edges on an inactive layer, unless its colour rules gave the shape an inline stroke (layer edge colour). */
+    & :is(path, polygon):not(.lattice-shape):not([style*="stroke:"]) {
       stroke: none !important;
     }
   }
@@ -160,14 +292,45 @@ button:focus-visible {
      combinations. The overlay now sets its own plain SVG stroke attributes directly (matching the
      real cursor-follow brush-tip preview's style, `useLineBrushDrawing.ts`'s `tipPreviewCursor`)
      and needs this rule to actually leave it alone to take effect. */
-  & > :is(path, polygon):not(.grid-bg):not(.brush-tip-preview),
-  & > g > :is(path, polygon):not(.grid-bg):not(.brush-tip-preview) {
-    stroke: none;
-    stroke: #000;
+  /* The brush tool's cursor-follow aiming reticle (`useLineBrushDrawing.ts`'s `tipPreviewCursor`)
+     -- styling moved here from inline SVG.js `.fill()`/`.stroke()`/`.attr('style', ...)` calls
+     (old TODO). A standalone rule, not nested in the generic path/polygon block below, since it
+     needs to be excluded from that block's own styling entirely (see that block's own `:not()`
+     list), not layered on top of it. */
+  /* The outline keeps a constant on-screen width (non-scaling-stroke), so it never swells with zoom: a 1-unit stroke
+     is a few pixels thick at normal zoom and covers the whole tip once zoomed in far. */
+  /* The eraser's radius circle: a fill in its edge colour at 10% opacity, and an outline that keeps a constant on-screen
+     width at any zoom (a plain SVG stroke is in user units and swells when zoomed in). */
+  & > .eraser-cursor {
+    fill: rgba(255, 0, 0, 0.1);
+    stroke: #ff0000;
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  & > :is(.brush-tip-cursor, .brush-tip-preview) {
+    fill: rgba(255, 255, 0, 0.5);
+    stroke: #ffd700;
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+
+  & > :is(path, polygon):not(.grid-bg):not(.brush-tip-preview):not(.brush-tip-cursor),
+  & > g > :is(path, polygon):not(.grid-bg):not(.brush-tip-preview):not(.brush-tip-cursor) {
+    stroke: none; /* no default edge: a border comes from the layer (black by default) or the shape's own edge colour */
     stroke-width: 2px;
     vector-effect: non-scaling-stroke;
-    fill-opacity: calc(0.5 * var(--layer-opacity, 1));
-    transition: fill-opacity 0.2s ease-out, stroke-width 0.2s ease-out;
+    /* ROADMAP (direct ask: "set the alpha value of the fill always to 1 but instead move the
+       default layer opacity to 0.7... achieves a similar effect but can simply be turned off by
+       sliding that up to 1"): fill-opacity is no longer state-dependent (see `.hovered`/`.selected`
+       below) -- it's always exactly the shape's own layer opacity, ONE user-controlled knob
+       (`--layer-opacity`, the Opacity slider in UnifiedLayersPanel), not a per-state multiplier
+       baked into this stylesheet that could never be fully turned off. New shapes-layers default
+       that slider to 0.7 now (`useUnifiedLayers.ts`'s `newLayer`) instead of encoding "see-through
+       by default" as a fixed factor here. */
+    fill-opacity: var(--layer-opacity, 1);
+    transition: stroke 0.1s ease-out, stroke-width 0.1s ease-out;
 
     &.lattice-shape {
       fill: none;
@@ -177,12 +340,58 @@ button:focus-visible {
       &.selected { pointer-events: auto; }
     }
 
+    /* ROADMAP (direct ask: "what is the best practice to visually distinguish shapes that are
+       neither hovered nor selected from shapes that are hovered and/or selected... a different
+       look for each of the 4 states" -- discussed and agreed on, then refined twice further: "the
+       outline color could potentially collide with custom [edge] colors" and then "it would be
+       good if that outline notices its actually in front of a background colored like it and
+       therefore would need to change... potentially everywhere"): the actual interaction-state
+       outline is NOT drawn here anymore -- moved to a dedicated overlay layer
+       (`Selection/useHoverSelectOutlineOverlay.ts`) using `mix-blend-mode: difference` so it
+       auto-inverts against whatever's actually behind it (any backdrop, not just this shape's own
+       fill/edgecolor), which a plain CSS `outline`/`stroke` color can't do. This class still only
+       needs to carry the parts a JS-driven overlay can't express as cleanly in CSS -- the lattice
+       hatch-fill highlight (lattice shapes have no real fill to vary otherwise) and the hover
+       cursor/flash/background-shape feedback below. Fill stays the shape's own true content color
+       always, untouched by any of this. */
+    /* BUG FIX (reported live: "why in you reasoning should there be a third color between the
+       outside border and the fill... maybe its the interaction with the original shapes border...
+       is it not then better to not show the original shape border at all anymore" -- exactly
+       right): every shape's own default black border (above, always on, regardless of hover/
+       select) sits centered on the true edge; the new outside selection/hover overlay
+       (`useHoverSelectOutlineOverlay.ts`) sits just past it. `mix-blend-mode: difference` against
+       that black border computes back to the overlay's OWN literal input color (difference
+       against pure black is a no-op per channel), while the region just beyond it (over plain
+       background) blends to something else entirely -- producing a real two-band transition (fill
+       -> true accent color where it overlaps this border -> a different blended shade further out
+       over open background), which reads as a spurious third color even though both bands are
+       "correct" per the blend math. Hiding this default border while hovered/selected removes the
+       collision outright -- costs nothing, since the overlay already traces the IDENTICAL true
+       geometry (same rings) right at this same boundary, so the true edge stays exactly as
+       legible via the overlay's own line. */
+    &.hovered, &.selected {
+      stroke: none;
+    }
+
     &.hovered {
-      stroke-width: 3px;
-      fill-opacity: calc(0.7 * var(--layer-opacity, 1));
-      transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
-      fill: url(#hatch-pattern-hover);
-      &.lattice-shape { fill: url(#hatch-pattern); }
+      /* BUG FIX (reported live: "when hovering a shape its fill still flickers - we agreed that
+         this behavior shall be removed"): this used to also apply `fill: url(#hatch-pattern-hover)
+         !important` to a hovered lattice shape -- a leftover from before the hover/select outline
+         overlay redesign that never got cleaned up, directly contradicting the "fill stays the
+         shape's own true content color always, untouched by any of this" principle already
+         documented above for every OTHER shape type. Lattice shapes now get the same outline-only
+         hover treatment as everything else -- no fill change at all. (The `&.selected.lattice-shape`
+         hatch below is unrelated and stays: lattice shapes have no real fill normally, so a STATIC
+         hatch is the only way a selected one is visible at all -- selection isn't a rapid on/off
+         hover toggle, so it doesn't read as a flicker the way this did.) */
+      /* ROADMAP ("the click tool cursor shall be the normal cursor when not hovering over a
+         shape but the click cursor when hovering over a clickable svg element") -- only while
+         the Click-only-selection tool is active (`#drawing-area.click-select-active`, set in
+         P_Shapes.tsx); elsewhere hovering a shape keeps whatever cursor that tool already implies.
+         ROADMAP follow-up (direct ask: "the cursor shall be the finger when hovering over a shape
+         ... when the color fill tool is active"): same rule, extended to Color Fill. */
+      #drawing-area.click-select-active &,
+      #drawing-area.color-fill-tool-active & { cursor: pointer; }
     }
 
     /* ROADMAP "Background Element" -- purely a visual confirmation that the toggle actually took
@@ -194,14 +403,7 @@ button:focus-visible {
     }
 
     &.selected {
-      stroke-width: 3px;
-      fill-opacity: calc(0.8 * var(--layer-opacity, 1));
-      &.lattice-shape { fill: url(#hatch-pattern); }
-      &.hovered { fill-opacity: calc(1 * var(--layer-opacity, 1)); }
-      /* Brief "just selected" feedback -- a fast in, slow fade-out stroke glow, one shot (not
-         looping). Class is added for ~1s and removed by JS (see the "Selection glow" effect),
-         same fire-and-forget pattern as .fade-out on substract-shape below. */
-      &.select-flash { animation: selectFlash 1s ease-out; }
+      &.lattice-shape { fill: url(#hatch-pattern) !important; }
     }
 
     /* ROADMAP (right-click ambiguous-click disambiguation menu): hovering a candidate row in
@@ -214,10 +416,24 @@ button:focus-visible {
 
     /* ROADMAP #41 dependency visualization -- toggled by P_Shapes.tsx's hoveredChannelId effect
        on every shape whose args currently reference the channel hovered in ChannelsPanel.
-       !important since this needs to win over .hovered/.selected's own fill (a shape can be both
-       selected AND channel-dependent at once). */
+       !important since this needs to win over the per-shape-class fill rules further down this
+       block (equal specificity, later source order -- see the fill-opacity rework above for the
+       full story on that specificity trap). `.hovered`/`.selected` no longer touch fill at all
+       (moved to stroke-only), so this only needs to out-rank the plain shape-class fill now. */
     &.channel-dependent-highlight {
       fill: url(#hatch-pattern-channel-dep) !important;
+    }
+
+    /* ROADMAP ("shapes not interactable by Substract/erase-vertices shall receive a striped
+       pattern and a lower z-index... to indicate that we won't modify them") -- toggled live by
+       VectorShape/useSubtractEraseExemptStriping.ts. `position: relative` + negative `z-index`
+       is enough to make modern browsers paint an SVG shape behind its un-negative siblings
+       without needing to actually reorder DOM nodes (which would risk disturbing click-handler
+       assumptions elsewhere that key off DOM/creation order). */
+    &.subtract-erase-exempt {
+      fill: url(#hatch-pattern-exempt) !important;
+      position: relative;
+      z-index: -1;
     }
 
     &.line-preview {
@@ -227,13 +443,26 @@ button:focus-visible {
       stroke: none !important;
     }
 
-    &.dumb-shape     { fill: rgb(var(--layer-color-dumb,  var(--default-dumb-color))); }
-    &.simple-shape   { fill: rgb(var(--layer-simple-dumb, var(--default-simple-color))); }
-    &.text-shape     { fill: rgb(var(--layer-text-dumb,   var(--default-text-color))); }
-    &.smart-shape    { fill: rgb(var(--layer-color-smart, var(--default-smart-color))); }
+    &.dumb-shape     { fill: rgb(var(--layer-color-dumb,  var(--default-neutral-shape-color))); }
+    &.simple-shape   { fill: rgb(var(--layer-simple-dumb, var(--default-neutral-shape-color))); }
+    &.text-shape     { fill: rgb(var(--layer-text-dumb,   var(--default-neutral-shape-color))); }
+    &.smart-shape    { fill: rgb(var(--layer-color-smart, var(--default-neutral-shape-color))); }
     &.chain-shape,
-    &.module-shape   { fill: rgb(var(--layer-color-chain, var(--default-chain-color))); }
-    &.selection      { fill: rgb(var(--layer-color-selection, var(--default-selection-color))); }
+    &.module-shape   { fill: rgb(var(--layer-color-chain, var(--default-neutral-shape-color))); }
+    /* ROADMAP (direct ask: "update the css of the rectangle and freehand selection shape to have
+       the gold edge"): the live marquee/lasso drag-preview (a plain `<polygon class="selection">`,
+       `useOutlineVectorPathDrawing.ts`'s catch-all rectangle-selection/freehand-selection branch)
+       -- gold stroke matches the shape's own hover/select outline accent
+       (`useHoverSelectOutlineOverlay.ts`). Recommended (not an opaque yellow, per direct question
+       asked back) a LIGHT translucent gold fill instead of fully opaque -- Figma/Illustrator/
+       Photoshop all use a translucent marquee fill for the same reason: an opaque one would hide
+       exactly the shapes you're trying to see while dragging over them to select. Also fixes a
+       real latent bug found while here: the old fill fell through `var(--layer-color-selection,
+       var(--default-selection-color))` -- `--default-selection-color` was never actually DEFINED
+       anywhere, and nothing ever sets `--layer-color-selection` either, so this always fell
+       through to CSS's own invalid-at-computed-value-time behavior (fill's initial value, black)
+       instead of a deliberate color. */
+    &.selection      { fill: rgba(255, 215, 0, 0.15); stroke: var(--accent-gold); }
   
     &.substract-shape {
       fill: #ff1493; /* Das typische Pink */
@@ -271,27 +500,34 @@ button:focus-visible {
   & > g > g:is(.dumb-shape, .line-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > path,
   & > g:is(.dumb-shape, .line-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path,
   & > g > g:is(.dumb-shape, .line-shape, .simple-shape, .text-shape, .smart-shape, .chain-shape, .module-shape, .selection, .hovered, .selected, .lattice-shape):not(.shapes-layer) > g > path {
-    stroke: #000;
+    stroke: none;
     stroke-width: 2px;
     vector-effect: non-scaling-stroke;
-    fill-opacity: calc(0.5 * var(--layer-opacity, 1));
-    transition: fill-opacity 0.2s ease-out, stroke-width 0.2s ease-out;
+    /* Same "fill-opacity is just the layer's own opacity knob, not a per-state multiplier" rework
+       as the plain path/polygon block above. */
+    fill-opacity: var(--layer-opacity, 1);
+    transition: stroke 0.1s ease-out, stroke-width 0.1s ease-out;
   }
 
+  /* Interaction-state outline for group shapes is now the SAME JS-driven blend-mode overlay the
+     plain path/polygon block above defers to (`Selection/useHoverSelectOutlineOverlay.ts`) --
+     nothing to duplicate here anymore; it reads a shape's own `rings` directly regardless of
+     whether the shape is a single path or a multi-part group, so one overlay mechanism now covers
+     every shape type uniformly (previously this group variant had no color distinction at all,
+     only an opacity/width bump -- that asymmetry is closed by the overlay covering it too, not by
+     more CSS here). Same "hide the shape's own default border while hovered/selected" fix as the
+     plain path/polygon block above -- see that block's own doc comment for the full reasoning
+     (the overlay's outside border colliding with this default border was producing a spurious
+     third color where the two overlapped). */
   & > g.hovered:not(.shapes-layer) > path,
   & > g > g.hovered:not(.shapes-layer) > path,
   & > g.hovered:not(.shapes-layer) > g > path,
-  & > g > g.hovered:not(.shapes-layer) > g > path {
-    stroke-width: 3px;
-    fill-opacity: calc(0.7 * var(--layer-opacity, 1));
-    transition: fill-opacity 0.01s ease-in, stroke-width 0.01s ease-in;
-  }
+  & > g > g.hovered:not(.shapes-layer) > g > path,
   & > g.selected:not(.shapes-layer) > path,
   & > g > g.selected:not(.shapes-layer) > path,
   & > g.selected:not(.shapes-layer) > g > path,
   & > g > g.selected:not(.shapes-layer) > g > path {
-    stroke-width: 3px;
-    fill-opacity: calc(0.8 * var(--layer-opacity, 1));
+    stroke: none;
   }
   /* Only an already-selected shape's body actually starts a drag on mousedown (see
      handleMouseDown's `isSelected` check in useTransformHandles.ts) -- hovering an unselected
@@ -303,12 +539,6 @@ button:focus-visible {
   & > g > g.selected:not(.shapes-layer) > g > path:hover {
     cursor: move;
   }
-  & > g.selected.hovered:not(.shapes-layer) > path,
-  & > g > g.selected.hovered:not(.shapes-layer) > path,
-  & > g.selected.hovered:not(.shapes-layer) > g > path,
-  & > g > g.selected.hovered:not(.shapes-layer) > g > path {
-    fill-opacity: calc(1 * var(--layer-opacity, 1));
-  }
   & > g.lattice-shape:not(.shapes-layer) > path,
   & > g > g.lattice-shape:not(.shapes-layer) > path,
   & > g.lattice-shape:not(.shapes-layer) > g > path,
@@ -317,19 +547,19 @@ button:focus-visible {
   & > g.dumb-shape:not(.shapes-layer) > path,
   & > g > g.dumb-shape:not(.shapes-layer) > path,
   & > g.dumb-shape:not(.shapes-layer) > g > path,
-  & > g > g.dumb-shape:not(.shapes-layer) > g > path    { fill: rgb(var(--layer-color-dumb,  var(--default-dumb-color))); }
+  & > g > g.dumb-shape:not(.shapes-layer) > g > path    { fill: rgb(var(--layer-color-dumb,  var(--default-neutral-shape-color))); }
   & > g.simple-shape:not(.shapes-layer) > path,
   & > g > g.simple-shape:not(.shapes-layer) > path,
   & > g.simple-shape:not(.shapes-layer) > g > path,
-  & > g > g.simple-shape:not(.shapes-layer) > g > path  { fill: rgb(var(--layer-simple-dumb, var(--default-simple-color))); }
+  & > g > g.simple-shape:not(.shapes-layer) > g > path  { fill: rgb(var(--layer-simple-dumb, var(--default-neutral-shape-color))); }
   & > g.text-shape:not(.shapes-layer) > path,
   & > g > g.text-shape:not(.shapes-layer) > path,
   & > g.text-shape:not(.shapes-layer) > g > path,
-  & > g > g.text-shape:not(.shapes-layer) > g > path    { fill: rgb(var(--layer-text-dumb,   var(--default-text-color))); }
+  & > g > g.text-shape:not(.shapes-layer) > g > path    { fill: rgb(var(--layer-text-dumb,   var(--default-neutral-shape-color))); }
   & > g.smart-shape:not(.shapes-layer) > path,
   & > g > g.smart-shape:not(.shapes-layer) > path,
   & > g.smart-shape:not(.shapes-layer) > g > path,
-  & > g > g.smart-shape:not(.shapes-layer) > g > path   { fill: rgb(var(--layer-color-smart, var(--default-smart-color))); }
+  & > g > g.smart-shape:not(.shapes-layer) > g > path   { fill: rgb(var(--layer-color-smart, var(--default-neutral-shape-color))); }
   & > g.chain-shape:not(.shapes-layer) > path,
   & > g > g.chain-shape:not(.shapes-layer) > path,
   & > g.chain-shape:not(.shapes-layer) > g > path,
@@ -337,19 +567,94 @@ button:focus-visible {
   & > g.module-shape:not(.shapes-layer) > path,
   & > g > g.module-shape:not(.shapes-layer) > path,
   & > g.module-shape:not(.shapes-layer) > g > path,
-  & > g > g.module-shape:not(.shapes-layer) > g > path  { fill: rgb(var(--layer-color-chain, var(--default-chain-color))); }
+  & > g > g.module-shape:not(.shapes-layer) > g > path  { fill: rgb(var(--layer-color-chain, var(--default-neutral-shape-color))); }
 
-  /* --- 3. VERTICES --- */
+  /* --- 2. VERTICES --- */
+  & > g.svg-points {
+    /* ROADMAP (bbox/outline color-coding pass, direct ask): matches `.selected-shapes-bbox`'s own
+       `isolation: isolate` fix earlier this session -- stops this group's `mix-blend-mode`
+       vertices from cross-blending with OTHER overlay chrome (the hover/select outline, the bbox
+       handles) that happens to paint as a sibling nearby, while vertices still blend normally
+       against the real shape fill/background beneath this whole group, exactly as intended. */
+    isolation: isolate;
+    /* `--px-per-world`/`--svg-screen-max-dim` are set here (JS, `svg_points.tsx`) once per render
+       -- the LIVE screen-px-per-world-unit scale and the visible viewport's own screen-pixel size
+       -- and inherit down to every `.shape-points` group below, so the formula there can convert
+       the viewport size into world units without re-measuring it per shape. */
+    & > g.shape-points {
+      /* ROADMAP (direct ask, refined twice -- final form: "lets make it depend on average edge
+         size and lets use the bbox to clamp the maximum size of the vertex: the maximum size
+         shall depend on min(max(shape_height,shape_width), max(svg_screen_width,
+         svg_screen_height))... this should of course be in comparison to the zoom level"):
+         `--avg-edge-len`/`--shape-max-dim` are set here (JS) per shape, in WORLD units.
+         `--svg-screen-max-dim` (inherited, SCREEN px) is converted to world units by dividing by
+         `--px-per-world` before it's compared against `--shape-max-dim` -- comparing a screen
+         quantity against a world one directly would be meaningless. All the tunable coefficients
+         (`--vertex-edge-fraction`/`--vertex-cap-fraction`/`--vertex-min-screen-px`, `:root`
+         above) live in CSS, not JS -- edit them there or live in devtools, no code changes needed.
+         average-edge-length is the PRIMARY driver (`--vertex-edge-fraction`); the bbox/viewport
+         cap only ever shrinks the result, never grows it past what the edge length already
+         implies -- an outer `min()`, not a separate additive term. */
+      --vertex-base-r: max(
+        calc(var(--vertex-min-screen-px, 4) / var(--px-per-world, 1)),
+        min(
+          calc(var(--avg-edge-len, 0) * var(--vertex-edge-fraction, 0.15)),
+          calc(min(var(--shape-max-dim, 0), var(--svg-screen-max-dim, 0) / var(--px-per-world, 1)) * var(--vertex-cap-fraction, 0.12))
+        )
+      );
+    }
+  }
   & > g > g > circle {
     cursor: move;
     will-change: r;
     vector-effect: non-scaling-stroke;
 
-    &.selected-vertex   { fill: red; r: 16px; }
-    &.unselected-vertex { fill: black; r: 8px; }
+    /* ROADMAP (direct ask, vertex-color redesign): selected vertices no longer a flat red --
+       `--vertex-selected-color` is set per-shape in JS (svg_points.tsx) to whichever of gold/blue
+       the shape's own outline DIDN'T pick (see useHoverSelectOutlineOverlay.ts's
+       `pickVertexColor`), so a vertex is always visually distinguishable from its own shape's
+       outline color. `mix-blend-mode: difference` on both variants (direct ask: "they should also
+       have the mix-blend-mode active") -- same contrast-against-any-backdrop technique the
+       outline/bbox overlays already use, requires the `isolation: isolate` above to not leak into
+       neighboring overlay chrome. Unselected vertices' old flat black replaced with
+       `--glass-icon-grey` (direct ask) -- this app's own existing neutral-chrome color, not a
+       bespoke one-off gray. */
+    /* Radii: the computed base radius (edge length / bbox / viewport, above), times --vertex-visual-scale for what is drawn, capped
+       by the shorter adjacent edge (`--adj-edge`, per circle, set in svg_points.tsx) but never below a hard minimum. */
+    --vertex-hard-min: calc(var(--vertex-hard-min-screen-px, 1.5) / var(--px-per-world, 1));
+    --vertex-edge-cap: calc(var(--adj-edge, 1000000) * var(--vertex-adj-fraction, 0.08));
+    &.selected-vertex   {
+      fill: var(--vertex-selected-color, #ffd700); opacity: var(--vertex-opacity, 0.7); mix-blend-mode: difference;
+      r: max(var(--vertex-hard-min), min(calc(var(--vertex-base-r, 8px) * var(--vertex-visual-scale, 0.7) * var(--vertex-selected-multiplier, 1.8)), var(--vertex-edge-cap)));
+      transition: r 0.12s ease-out;
+      pointer-events: none; /* the .vertex-hit circle above it takes the pointer */
+    }
+    &.unselected-vertex {
+      fill: var(--glass-icon-grey); opacity: var(--vertex-opacity, 0.7); mix-blend-mode: difference;
+      r: max(var(--vertex-hard-min), min(calc(var(--vertex-base-r, 4px) * var(--vertex-visual-scale, 0.7)), var(--vertex-edge-cap)));
+    }
+    /* Invisible grab area of a selected vertex: the full-size radius (at least --vertex-hit-min-screen-px), capped by the adjacent edge. */
+    &.vertex-hit {
+      fill: transparent; stroke: none; mix-blend-mode: normal; opacity: 1; pointer-events: all;
+      /* never smaller than the largest the dot gets (its hover size), with 20% extra */
+      r: max(calc(var(--vertex-hit-min-screen-px, 6) / var(--px-per-world, 1)), calc(min(calc(var(--vertex-base-r, 8px) * var(--vertex-selected-multiplier, 1.8)), var(--vertex-edge-cap)) * 1.2));
+    }
+  }
+  /* Hovering the grab area of ANY selected vertex enlarges all selected dots (of every selected shape) to their full size. */
+  & > g.svg-points:has(circle.vertex-hit:hover) > g > g > circle.selected-vertex {
+    r: max(var(--vertex-hard-min), min(calc(var(--vertex-base-r, 8px) * var(--vertex-selected-multiplier, 1.8)), var(--vertex-edge-cap)));
   }
 
-  /* --- 4. AXIS --- */
+  /* Eraser "edges" mode's own nearest-edge highlight (useEraserTool.ts's handleCursorMovement) --
+     same red-highlight language as .selected-vertex above, just a line instead of a dot. */
+  & .eraser-edge-highlights line.selected-edge {
+    stroke: red;
+    stroke-width: 4px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+
+  /* --- 3. AXIS --- */
   & line.bg-coord-axis {
     fill: none;
     stroke: #000;
@@ -357,7 +662,7 @@ button:focus-visible {
     vector-effect: non-scaling-stroke;
   }
 
-  /* --- 5. GRID DOTS --- */
+  /* --- 4. GRID DOTS --- */
   /* Dots are zero-length round-capped <line>s (svg_grid.tsx), not <rect>s/<circle>s.
      `stroke-width` (dot size) is a plain SVG world-unit value set per-line in svg_grid.tsx (a
      fraction of that level's own tile spacing `w`), NOT set here -- a world-unit size (scales
@@ -400,12 +705,57 @@ button:focus-visible {
   & defs > pattern > g > line.grid-dot-round { stroke-linecap: round; }
 
 
-  /* --- 6. BOUNDING BOX & HANDLES --- */
+  /* --- 5. BOUNDING BOX & HANDLES (SVG geometry only -- the actual draggable resize/rotate/skew
+     handles are separate HTML elements portaled to document.body, styled in the "BoundingBoxOverlay.tsx
+     handles" section near the end of this file, not here) --- */
+  /* ROADMAP (direct ask: "the border and the bbox handles currently cause each other... to
+     trigger their mix-blend-mode. is there an elegant way to prevent it -- both are actually ui
+     elements"): `isolation: isolate` gives this whole handle rig its own stacking context --
+     `mix-blend-mode` only ever blends against backdrop content painted within the SAME stacking
+     context as the blending element, so this stops the outline overlay
+     (`Selection/useHoverSelectOutlineOverlay.ts`, `mix-blend-mode: difference`, appended as a
+     LATER sibling at the SVG root) from reading these handles as part of its backdrop at all --
+     both are pure UI chrome, neither should ever blend against the other, only against real
+     canvas content (shapes/background). */
+  & .selected-shapes-bbox {
+    isolation: isolate;
+  }
+
+  /* ROADMAP (direct ask: "when not dragging specific vertices but the whole shape then i want the
+     vertices to disappear and the old footprint to be visible lightly"): one faint dashed path per
+     dragged shape, at its PRE-drag geometry, shown only for the duration of a body (whole-shape)
+     drag -- created/removed directly in useTransformHandles.ts's body-drag mousedown/mouseup
+     handlers (same imperative, no-React-render approach as the live bbox-follow fix alongside it). */
+  & .body-drag-ghost path {
+    fill: none;
+    stroke: var(--glass-icon-grey);
+    stroke-width: calc(3px / var(--zoom, 1));
+    stroke-dasharray: 5, 5;
+    opacity: 0.4;
+    vector-effect: non-scaling-stroke;
+  }
+  /* ROADMAP (direct ask: "the bbox line should be solid and bit thicker"): was dashed
+     4,6/6px-thick -- solid reads as more deliberate/less "sketchy" now that the handles
+     themselves are solid dark-blue circles too, and the small thickness bump keeps it legible
+     next to them. */
   & .bbox-rect {
     fill: none;
-    stroke: black;
-    stroke-dasharray: 4, 6;
-    stroke-width: calc(6px / var(--zoom, 1));
+    /* BUG FIX (direct catch: "the bbox of selected shapes no longer is of our main yellow (or
+       light blue) color but thick black"): restored to this app's own established selection
+       accent (`--accent-gold`, the same gold the hover/select outline overlay uses) instead of a
+       flat black. */
+    stroke: var(--accent-gold);
+    /* BUG FIX (reported live: "when i zoom out very [far] some handles start grow relative to
+       the screen size" -- root cause fully written up in BoundingBoxOverlay.tsx's own top-of-file
+       doc comment): was `calc(8px / var(--px-per-world, 1))`, with `--px-per-world` computed at
+       RENDER time -- structurally always one tick stale. `vector-effect: non-scaling-stroke` is
+       the correct native fix for "constant screen-space stroke width regardless of zoom", same as
+       every other handle-adjacent stroke in this file already uses -- no JS/CSS-var tracking
+       needed at all. */
+    /* BUG FIX (direct catch: "the line is too thick currently - a third would look better"): was
+       8px. */
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
     pointer-events: stroke;
 
     /* Always mounted (see BoundingBoxOverlay.tsx) -- invisible by default; the buffer handle's
@@ -415,70 +765,68 @@ button:focus-visible {
     &.bbox-rect-old { stroke: #999; opacity: 0; pointer-events: none; }
   }
 
-  /* Corner/edge bbox-resize declutter: greys in the pre-drag outline and hides the rotate/skew/
-     buffer handles for the duration of the drag. Toggled by BoundingBoxOverlay.tsx's own
-     mousedown/mouseup handlers directly setting/clearing this class -- see that file's comment on
-     why (avoids re-running this whole ~4,400-line P_Shapes tree on every drag pixel). */
+  /* Corner/edge bbox-resize declutter: greys in the pre-drag outline for the duration of the
+     drag. Toggled by BoundingBoxOverlay.tsx's own mousedown/mouseup handlers directly setting/
+     clearing this class -- see that file's comment on why (avoids re-running this whole
+     ~4,400-line P_Shapes tree on every drag pixel). The rotate/skew/buffer handles' own
+     equivalent hide-during-drag rule lives outside this SVG-scoped block (see
+     `body.bbox-corner-dragging` further down) -- they're plain HTML now, not descendants of this
+     SVG group. */
   & .selected-shapes-bbox.bbox-corner-dragging {
     & .bbox-rect-old { opacity: 0.3; }
-    & .transform-handle { display: none; }
   }
 
+  /* ROADMAP (direct ask: "make the skewpoint and axis only appear when mousedown on skew handle
+     or when hovering over it long enough... disappear when not interacted with... for 5 seconds"):
+     the skew axis line, only rendered at all while `pivotUiVisible` (BoundingBoxOverlay.tsx) --
+     reuses the same muted purple already established for the pivot marker/offset-marker family
+     ("this configures a parameter", not a vivid structural handle). */
+  & .skew-axis-line {
+    stroke: var(--marker-purple-line);
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
+    stroke-dasharray: 5, 5;
+    opacity: 0.8;
+    pointer-events: none;
+  }
+
+  /* ROADMAP (bbox/marker color-coding pass, direct ask: "not sure if yellow is a good color for
+     these ui elements themselves. but yes try to reuse already used colors and make them mix
+     blend mode"): ring/join-path/selection-badge markers don't sit ON a shape's own fill the way
+     vertices do, so gold's fill-clash logic doesn't really apply to them -- reusing
+     `--glass-icon-blue` (already this app's established "active UI" identity color, and already
+     what join-path/the badge used) consolidates green/purple/blue-ish one-offs onto one existing
+     color instead of introducing gold here too. `mix-blend-mode: difference` added for the same
+     any-backdrop contrast-safety the outline/vertices already use. */
   & .ring-marker {
     fill: none;
-    stroke: #16a34a;
+    stroke: var(--glass-icon-blue);
     stroke-dasharray: 3, 5;
     stroke-width: calc(4px / var(--zoom, 1));
-    opacity: 0.85;
+    mix-blend-mode: difference;
   }
 
-  & .bbox-handle {
-    fill: white;
-    stroke: black;
-    stroke-width: calc(7.2px / var(--zoom, 1));
-    cursor: move;
-    will-change: fill;
-
-    &:hover  { fill: #ccc; }
-    &:active { fill: #aaa; opacity: 1; }
-
-    &.nw, &.se { cursor: nwse-resize; }
-    &.ne, &.sw { cursor: nesw-resize; }
-    &.n,  &.s  { cursor: ns-resize; }
-    &.e,  &.w  { cursor: ew-resize; }
-  }
-
-  & .transform-handle-hit {
-    fill: white;
-    stroke: #666;
-    stroke-width: calc(6px / var(--zoom, 1));
-
-    &:hover  { fill: #e0e7ff; stroke: #3b82f6; }
-    &:active { fill: #c7d2fe; }
-  }
-
-  & .transform-handle.active .transform-handle-hit {
-    fill: #c7d2fe;
-    stroke: #3b82f6;
-  }
-
-  & .transform-handle-symbol {
-    fill: #333;
-  }
+  /* `.bbox-handle`/`.transform-handle-hit`/`.transform-handle-symbol` (the old SVG resize/rotate/
+     skew/buffer circles+glyphs) were replaced by `.bbox-resize-html`/`.bbox-rotate-html`/
+     `.transform-handle-html`/`.pivot-marker-html` (see the "BoundingBoxOverlay.tsx handles"
+     section further down) -- removed rather than left dead, same as the earlier smart-shape
+     handle conversion's own cleanup. */
 
   /* ROADMAP (join path tool): hover/picked endpoint markers for useJoinPathTool.ts's click-to-pick
      flow -- hollow ring while just hovering-near, solid fill once actually picked. */
   & .join-path-hover-marker {
     fill: none;
-    stroke: #0d6efd;
+    stroke: var(--glass-icon-blue);
     stroke-width: calc(4px / var(--zoom, 1));
     stroke-dasharray: calc(6px / var(--zoom, 1)) calc(4px / var(--zoom, 1));
+    mix-blend-mode: difference;
   }
   & .join-path-picked-marker {
-    fill: #0d6efd;
+    fill: var(--glass-icon-blue);
     fill-opacity: 0.6;
-    stroke: #0d6efd;
+    stroke: var(--glass-icon-blue);
     stroke-width: calc(4px / var(--zoom, 1));
+    mix-blend-mode: difference;
   }
 
   & .selection-type-badge-bg {
@@ -488,58 +836,38 @@ button:focus-visible {
   }
 
   & .selection-type-badge-count-bg {
-    fill: #3b82f6;
+    fill: var(--glass-icon-blue);
     stroke: white;
     stroke-width: calc(4px / var(--zoom, 1));
+    mix-blend-mode: difference;
   }
 
   & .selection-type-badge-count-text {
     fill: white;
   }
 
-  & .pivot-line {
-    stroke: #999;
-    stroke-width: calc(6px / var(--zoom, 1));
-    stroke-dasharray: 6, 5;
-    pointer-events: none;
-  }
+  /* ROADMAP (marker color-coding follow-up, direct ask: "yellow might not be the best color for
+     these ui elements... the colors used for the edge glow might be too bright to be used for
+     symbols... try to unify the colors"): the skew pivot marker/line no longer has its own
+     pale-yellow/brown-gold scheme -- gold/blue is a deliberately VIVID pair (a mix-blend-mode
+     "survive any backdrop" trick for the outline/handles/vertices), the wrong tool for a small
+     persistent configuration symbol. Reuses `.offset-marker`'s existing muted purple verbatim
+     (same fill/stroke/hover/active hex, `.offset-marker-line`'s dashed lilac for the line) instead
+     of inventing a third palette -- the two markers now share one calmer "this configures a
+     parameter" color language, distinct from both the neutral vertex grey and the vivid
+     outline/handle accent. */
+  /* `.pivot-line`/`.pivot-line-hit`/`.pivot-marker` (the SVG dashed connector + circle handle
+     for a custom rotate/skew pivot) were replaced by `.pivot-marker-html` (see the
+     "BoundingBoxOverlay.tsx handles" section further down) -- the connecting line itself was
+     dropped as purely decorative (not load-bearing) in that same conversion. */
 
-  & .pivot-line-hit {
-    stroke: transparent;
-    stroke-width: calc(24px / var(--zoom, 1));
-  }
-
-  & .pivot-marker {
-    fill: #fff3cd;
-    stroke: #b38600;
-    stroke-width: calc(3px / var(--zoom, 1));
-
-    &:hover  { fill: #ffe69c; }
-    &:active { fill: #ffda6a; }
-  }
-
-  & .offset-marker {
-    fill: #e0d4fd;
-    stroke: #6d28d9;
-    /* stroke-width: calc(3px / var(--zoom, 1)); */
-    stroke-width: 3px;
-    vector-effect: non-scaling-stroke;
-
-    &:hover  { fill: #cbb6fb; }
-    &:active { fill: #b795f8; }
-  }
-
-  & .offset-marker-icon-stroke {
-    stroke: #6d28d9;
-    /* stroke-width: calc(6px / var(--zoom, 1)); */
-    stroke-width: 1px;
-    vector-effect: non-scaling-stroke;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
+  /* `.offset-marker`/`.offset-marker-icon-stroke` (the SVG circle+glyph handle) were replaced by
+     `.offset-marker-html`/`.offset-marker-icon-stroke-html` below (OffsetPointsOverlay.tsx's
+     marker handles are now plain HTML, see the "HTML canvas-overlay handles" section) -- removed
+     rather than left dead. `.offset-marker-line` (the anchor→marker connecting line, real SVG
+     geometry) is unrelated and stays. */
   & .offset-marker-line {
-    stroke: #a78bfa;
+    stroke: var(--marker-purple-line);
     stroke-width: calc(3px / var(--zoom, 1));
     stroke-width: 3px;
     vector-effect: non-scaling-stroke;
@@ -547,91 +875,77 @@ button:focus-visible {
     opacity: 0.8;
   }
 
+  /* ROADMAP (color-coding pass): image-layer transform handles are the same "structural drag to
+     transform" role as the shape bbox rig -- unified onto `--handle-blue` (was its own #0d6efd). */
   & .image-layer-handle {
     fill: white;
-    stroke: #0d6efd;
+    stroke: var(--handle-blue);
     stroke-width: 2;
   }
 
   & .image-layer-rotate-stick,
   & .image-layer-skew-stick {
-    stroke: #0d6efd;
+    stroke: var(--handle-blue);
     stroke-width: 2;
     stroke-dasharray: 3, 3;
   }
 
-  /* --- Interactive cut-line handles (ROADMAP 0.3) --- */
-  & .cut-line {
-    stroke: #ea580c;
-    stroke-width: calc(4px / var(--zoom, 1));
-    stroke-dasharray: 3, 5;
-    opacity: 0.7;
-    fill: none;
-  }
-  & .cut-line-shifting {
-    stroke: #f97316;
-    stroke-dasharray: none;
-    opacity: 1;
-    stroke-width: calc(7px / var(--zoom, 1));
-  }
-  & .cut-midpoint-handle {
-    fill: #ffedd5;
-    stroke: #ea580c;
-    stroke-width: calc(3px / var(--zoom, 1));
+  /* --- 6. Interactive cut-line handles (ROADMAP 0.3): moved into `styles/canvas-handles.css`
+     (direct ask: "why is this not styled in canvas-handles.css? it should") so the whole cut
+     handle family (line + `.cut-midpoint-html`/`.cut-endpoint-html`) lives in one file instead of
+     split across two by SVG-vs-HTML -- see that file's own comment on the rule. --- */
 
-    &:hover  { fill: #fed7aa; }
-    &:active { fill: #fdba74; }
-  }
-  /* ROADMAP: "the cut axis should have the same orange color as the cut points" -- the endpoint
-     handle's stroke used to be a distinctly darker rust-orange (#c2410c) than the cut axis
-     line/midpoint handle's #ea580c, reading as a different color. Unified to #ea580c; the
-     active/hover states below still darken further for feedback, just from the same base hue. */
-  & .cut-endpoint-handle {
-    fill: #fff7ed;
-    stroke: #ea580c;
-    stroke-width: calc(4px / var(--zoom, 1));
-
-    &:hover  { fill: #ffedd5; }
-    &:active, &.cut-endpoint-active { fill: #fdba74; stroke: #9a3412; }
-  }
-
+  /* ROADMAP (readability follow-up, direct ask: "concentric offset rings and their diameter line
+     have the same color"): was its own green -- now the same purple as `.offset-marker`/
+     `.diameter-line`/`.center-dot` below, since all of these are the SAME concentric-offset
+     feature (the ring circles, their radial tick marks, and the draggable marker itself),
+     previously split across three unrelated hues (green preview, blue background, purple
+     marker/ticks) with no reason for the difference. */
   & .offset-ring-preview-circle {
     fill: none;
-    stroke: #16a34a;
+    stroke: var(--marker-purple);
     stroke-width: calc(4px / var(--zoom, 1));
     stroke-dasharray: 3, 5;
     opacity: 0.7;
   }
 
-  /* ROADMAP: persistent (not just while-dragging) background ring circles -- same blue as the
-     anchor/offset markers, low-opacity so they read as a passive reference and don't compete
-     visually with the shape's own outline or the brighter green live-drag preview above. */
+  /* Persistent (not just while-dragging) background ring circle -- same purple as the rest of the
+     concentric-offset feature now (was its own blue), low-opacity so it still reads as a passive
+     reference and doesn't compete visually with the shape's own outline or the brighter live-drag
+     preview above. */
   & .offset-ring-background-circle {
     fill: none;
-    stroke: #3b82f6;
+    stroke: var(--marker-purple);
     stroke-width: calc(3px / var(--zoom, 1));
     opacity: 0.25;
   }
 
-  /* --- Ring-radius drag handles + "+" add-cut/add-ring buttons (ROADMAP 0.3) --- */
+  /* --- 7. Ring-radius drag handles + "+" add-cut/add-ring buttons (ROADMAP 0.3) -- SVG geometry
+     (ring-preview circles/tick lines) only; the actual `.ring-radius-html`/`.add-boundary-html`
+     handles live in the "HTML canvas-overlay handles" section near the end of this file --- */
   & .ring-radius-handle {
-    fill: #dcfce7;
-    stroke: #16a34a;
+    fill: var(--marker-green-light);
+    stroke: var(--marker-green);
     stroke-width: calc(3px / var(--zoom, 1));
 
-    &:hover  { fill: #bbf7d0; }
-    &:active, &.ring-radius-handle-active { fill: #86efac; stroke: #166534; }
+    &:hover  { fill: var(--marker-green-hover); }
+    &:active, &.ring-radius-handle-active { fill: var(--marker-green-active); stroke: var(--marker-green-dark); }
   }
+  /* ROADMAP (color-coding pass): was its own slightly different blue (#2563eb/#eff6ff family) --
+     unified onto the same `--handle-blue` stroke as every other structural handle, with its own
+     light-tint fill variants (this button's fill was always much lighter than the solid bbox/
+     image-layer handles, so it keeps that lighter look, just as named tokens now instead of raw
+     hex). */
   & .add-boundary-handle {
-    fill: #eff6ff;
-    stroke: #2563eb;
+    fill: var(--handle-blue-tint);
+    stroke: var(--handle-blue);
     stroke-width: calc(3px / var(--zoom, 1));
 
-    &:hover  { fill: #dbeafe; }
-    &:active { fill: #bfdbfe; }
+    &:hover  { fill: var(--handle-blue-tint-hover); }
+    &:active { fill: var(--handle-blue-tint-active); }
   }
   & .add-boundary-handle-glyph {
-    stroke: #2563eb;
+    stroke: var(--handle-blue);
     stroke-width: calc(4px / var(--zoom, 1));
     stroke-linecap: round;
     pointer-events: none;
@@ -641,7 +955,7 @@ button:focus-visible {
     pointer-events: none;
 
     & .diameter-line {
-      stroke: #6d28d9;
+      stroke: var(--marker-purple);
       stroke-width: 2px;                 /* Konstante Dicke auf dem Bildschirm */
       opacity: 0.4;                      /* Subtil im Hintergrund */
       vector-effect: non-scaling-stroke; /* Verhindert das "Fettwerden" beim Zoomen */
@@ -649,14 +963,14 @@ button:focus-visible {
 
     & .center-dot {
       r: 12px;                            /* Feste Punktgröße im CSS */
-      fill: #6d28d9;
+      fill: var(--marker-purple);
       opacity: 0.9;                      /* Höhere Deckkraft für den Fokus */
       vector-effect: non-scaling-stroke; /* Schützt den Kreisinhalt vor dem Schrumpfen */
     }
   }
 
 
-  /* --- 7. ANCHORS & LATTICE ELEMENTS --- */
+  /* --- 8. ANCHORS & LATTICE ELEMENTS --- */
   & :is(line, circle).circle-anchor {
     stroke: black;
     vector-effect: non-scaling-stroke;
@@ -691,23 +1005,51 @@ button:focus-visible {
     pointer-events: none;
   }
 
+  /* The background lattice preview: solid edges in the same blue as the standard shape fill/ghost (#0d6efd), blended into what is
+     behind them (`--lattice-preview-blend`, multiply by default) instead of painted over it. */
   & path.lattice-element {
     fill: none;
-    stroke: #999;
-    stroke-width: 1;
-    stroke-dasharray: 2, 4;
+    stroke: var(--lattice-preview-color, #0d6efd);
+    stroke-width: 1.2;
+    stroke-dasharray: none;
+    mix-blend-mode: var(--lattice-preview-blend, multiply);
     opacity: 0.6;
     pointer-events: none;
     vector-effect: non-scaling-stroke;
 
     &.center-element {
       stroke: #0d6efd;
-      stroke-width: 2;
-      opacity: 0.9;
+      stroke-width: 3;
+      stroke-dasharray: none;
+      opacity: 1;
     }
   }
 
-  /* --- 8. GHOST OVERLAY --- */
+  /* --- 9. GHOST OVERLAY --- */
+  /* The Background Lattice preview (it is the shape insert's ghost, positioned by CanvasViewSync): solid edges, no fill, blended. */
+  /* (child selectors + classes: must out-rank the generic `& > g > path { stroke: none }` shape rule above) */
+  & > g.ghost-overlay.lattice-ghost > path.lattice-ghost-cells,
+  & > g.ghost-overlay.lattice-ghost > path.lattice-ghost-center {
+    fill: none;
+    stroke: var(--lattice-preview-color, #0d6efd);
+    stroke-width: 1.2;
+    vector-effect: non-scaling-stroke;
+    mix-blend-mode: var(--lattice-preview-blend, multiply);
+    opacity: 0.6;
+    pointer-events: none;
+  }
+  & > g.ghost-overlay.lattice-ghost > path.lattice-ghost-center.highlighted {
+    stroke-width: 3;
+    opacity: 1;
+  }
+  /* The Create Pattern preview: thin outlines, no fill (a translucent fill on every one of thousands of parts, zoomed in, adds up to a solid blue mass). */
+  /* (the :not()s only raise the specificity above the generic `& > g > path:not(...)` shape rule, which would otherwise take the stroke away) */
+  & > g.ghost-overlay.pattern-ghost > path:not(.grid-bg):not(.brush-tip-preview):not(.brush-tip-cursor) {
+    fill: none;
+    stroke: var(--lattice-preview-color, #0d6efd);
+    stroke-width: 1;
+    opacity: 0.7;
+  }
   & g.ghost-overlay :is(polygon, path) {
     fill: rgba(13, 110, 253, 0.15);
     stroke: rgba(13, 110, 253, 0.8);
@@ -719,10 +1061,16 @@ button:focus-visible {
     vector-effect: non-scaling-stroke;
   }
   
-  &#svg-background-elements { 
-    pointer-events: none; 
+  &#svg-background-elements {
+    pointer-events: none;
   }
 }
+
+/* --- HTML canvas-overlay handles (bbox resize/rotate/skew, cut-line, ring-radius/add-boundary,
+   offset markers) -- moved into their own file, `styles/canvas-handles.css` (organization pass,
+   direct ask), imported at the top of this file. See its own header comment for why, and see the
+   numbered SVG-shape-layer list above (sections 5-7) for each of these same handle families' own
+   SVG-side geometry half (the bbox outline, cut-axis line, ring-preview circles). --- */
 
 /* --- OUTSIDE ROOT LOGIC --- */
 #drawing-area {
@@ -731,6 +1079,22 @@ button:focus-visible {
      seconds -- back to 0.15s. @property --zoom above still fixes the real frame-by-frame
      smoothness bug regardless of this duration. */
   transition: --zoom 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  /* ROADMAP ("add the pinch gesture for zooming... prevent the default behavior for the pinch
+     gesture"): belt-and-suspenders alongside `usePanZoom.ts`'s own `e.preventDefault()` on
+     touchstart/touchmove -- some browsers (notably iOS Safari) apply their native page pinch-zoom/
+     double-tap-zoom gesture at a level `preventDefault()` alone doesn't reliably stop; `touch-
+     action: none` opts this whole element out of the browser's own touch gesture handling so our
+     own two-finger pinch handler is the only thing that reacts to it. */
+  touch-action: none;
+}
+
+/* ROADMAP (direct ask: "when the color fill tool is active cursor shall have the color fill
+   bucket added to the lower right"): a small custom cursor -- the normal pointer arrow with a
+   paint-bucket badge at its lower-right, same "arrow + small badge" convention every OS's own
+   copy/alias cursor already uses. Overridden to a plain pointer while hovering a paintable target
+   (`.hovered` rule above) -- this is only the "not currently over anything" resting cursor. */
+#drawing-area.color-fill-tool-active {
+  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path d='M4 3 L4 23 L9.5 18.5 L13.5 27 L17 25.3 L13 17 L20 17 Z' fill='black' stroke='white' stroke-width='1.2'/><g transform='translate(17,15)'><path d='M7 9 L1.5 3 L10 3 Z' fill='%236d4c2f' stroke='white' stroke-width='0.6'/><rect x='0.5' y='8' width='8.5' height='2.4' rx='1' fill='%23e0a53a' stroke='white' stroke-width='0.5'/></g></svg>") 4 3, auto;
 }
 
 svg.selected-bbox {
@@ -744,99 +1108,11 @@ svg.selected-bbox {
 
 .shape-list-item {
   transition: background-color 0.2s ease-out;
-  display: 'flex';
-  justify-content: 'space-between';
-  padding: '5px';
-  border-bottom: '1px solid #444';
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.5);
+  background-color: #fff;
 }
-.shape-list-item.hovered {
-  transition: background-color 0.01s ease-in;
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.7);
-}
-.shape-list-item.freehand {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.5);
-}
-.shape-list-item.hovered.freehand {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.7);
-}
-.shape-list-item.selected {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.8);
-}
-.shape-list-item.selected.freehand {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.8);
-}
-.shape-list-item.hovered.selected {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 1);
-}
-.shape-list-item.hovered.selected.freehand {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 1);
-}
-
-.shape-list-item.dumb-shape {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.5);
-}
-.shape-list-item.dumb-shape.hovered {
-  background-color: rgb( var(--layer-color-dumb, var(--default-dumb-color)) / 0.7);
-}
-.shape-list-item.dumb-shape.selected {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 0.8);
-}
-.shape-list-item.dumb-shape.selected.hovered {
-  background-color: rgb(var(--layer-color-dumb, var(--default-dumb-color)) / 1);
-}
-
-.shape-list-item.line-shape {
-  background-color: rgb(220 53 69 / 0.15);
-}
-.shape-list-item.line-shape.hovered {
-  background-color: rgb(220 53 69 / 0.3);
-}
-.shape-list-item.line-shape.selected {
-  background-color: rgb(220 53 69 / 0.45);
-}
-.shape-list-item.line-shape.selected.hovered {
-  background-color: rgb(220 53 69 / 0.6);
-}
-
-.shape-list-item.lattice-shape {
-  background-color: rgb(var(--layer-color-lattice, var(--default-lattice-color)) / 0.5);
-}
-.shape-list-item.lattice-shape.hovered {
-  background-color: rgb(var(--layer-color-lattice, var(--default-lattice-color)) / 0.7);
-}
-.shape-list-item.lattice-shape.selected {
-  background-color: rgb(var(--layer-color-lattice, var(--default-lattice-color)) / 0.8);
-}
-.shape-list-item.lattice-shape.selected.hovered {
-  background-color: rgb(var(--layer-color-lattice, var(--default-lattice-color)) / 1);
-}
-
-.shape-list-item.smart-shape {
-  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 0.5);
-}
-.shape-list-item.smart-shape.hovered {
-  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 0.7);
-}
-.shape-list-item.smart-shape.selected {
-  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 0.8);
-}
-.shape-list-item.smart-shape.selected.hovered {
-  background-color: rgb(var(--layer-color-smart, var(--default-smart-color)) / 1);
-}
-
-.shape-list-item.chain-shape, .shape-list-item.module-shape {
-  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 0.5);
-}
-.shape-list-item.chain-shape.hovered, .shape-list-item.module-shape.hovered {
-  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 0.7);
-}
-.shape-list-item.chain-shape.selected, .shape-list-item.module-shape.selected {
-  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 0.8);
-}
-.shape-list-item.chain-shape.selected.hovered, .shape-list-item.module-shape.selected.hovered {
-  background-color: rgb(var(--layer-color-chain, var(--default-chain-color)) / 1);
-}
+.shape-list-item.hovered { transition: background-color 0.01s ease-in; background-color: #f1f5ff; }
+.shape-list-item.selected { background-color: #dbe9fd; }
+.shape-list-item.hovered.selected { background-color: #cbdffa; }
 
 .shape-id {
   font-size: clamp(0.5rem, 1vw, 1rem);
@@ -875,15 +1151,5 @@ svg.selected-bbox {
 }
 
 /* Newly-selected shape's border glows brightly then settles back to normal over ~1s. */
-@keyframes selectFlash {
-  0% {
-    stroke: #fff;
-    filter: drop-shadow(0 0 6px rgb(255 255 255 / 0.9));
-  }
-  100% {
-    stroke: #000;
-    filter: drop-shadow(0 0 0 rgb(255 255 255 / 0));
-  }
-}
 
 

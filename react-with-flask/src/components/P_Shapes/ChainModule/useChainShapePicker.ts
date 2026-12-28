@@ -31,7 +31,7 @@ export function useChainShapePicker(
             e.preventDefault();
             let pickedId: string | null = null;
             // Walk up from the click target to the nearest registered shape node — a click
-            // on a multi-ring shape (SvgGroupShape, e.g. circle_segments/circle_sectors/ngon
+            // on a multi-ring shape (SvgGroupShape, e.g. circle_sectors/circle_rays/ngon
             // with cuts) lands on an inner <path> child, not the <g> that's actually keyed
             // in elementToShapeIdRef, so a direct Map.get(target) would miss it.
             let el: Element | null = e.target as Element;

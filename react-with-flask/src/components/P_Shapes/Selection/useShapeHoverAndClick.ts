@@ -70,6 +70,34 @@ export function useShapeHoverAndClick(
                 applyColorFillRef.current(hit.id);
                 return;
             }
+            // ROADMAP: "while the eraser tool is active you shouldn't be able to select shapes" --
+            // the Eraser tool has its own dedicated click handling (useEraserTool.ts), so a plain
+            // select here would fight with it.
+            if (useEditorStore.getState().shapeType === 'eraser') return;
+            // ROADMAP ("the click-select mode should also receive ... a 'Select All' option that
+            // selects everything at that position as if the click passed through every shape"):
+            // `hit` above is already exactly "Select Top" (the browser's own native hit-testing on
+            // `e.target` naturally resolves to the topmost element) -- "Select All" instead walks
+            // EVERY element stacked at this screen point (`elementsFromPoint`, not just the one the
+            // click actually landed on) and resolves each to its own shape id, deduping. Only takes
+            // effect for the dedicated "Select (Click)" tool -- every other selection-capable tool
+            // (plain click during Rectangle/Freehand select, Color Fill already returned above,
+            // etc.) keeps single-topmost behavior regardless of this setting.
+            if (useEditorStore.getState().shapeType === 'click-only-selection'
+                && useEditorStore.getState().clickSelectMode === 'all') {
+                const stackedIds = new Set<ShapeId>();
+                for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+                    const stackedHit = resolveShape(el);
+                    if (!stackedHit) continue;
+                    if (stackedHit.el.classList.contains('lattice-shape')) continue;
+                    if (shapesRef.current[stackedHit.id]?.isBackground) continue;
+                    stackedIds.add(stackedHit.id);
+                }
+                if (stackedIds.size > 0) {
+                    selectShapesRef.current(e, [...stackedIds].map(id => [id, [], []] as const));
+                    return;
+                }
+            }
             selectShapesRef.current(e, [[hit.id, [], []]]);
         };
         // Double-click a shape to focus/zoom onto it (roadmap ask). Reuses the same "Fit to

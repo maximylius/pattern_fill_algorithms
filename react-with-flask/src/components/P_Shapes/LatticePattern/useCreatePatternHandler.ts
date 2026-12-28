@@ -3,6 +3,8 @@ import type { CreatePatternParams, ImageLayerOption } from './CreatePatternPanel
 import type { ImageLayerEntry } from '../LayerList/useUnifiedLayers';
 import type { ShapeId } from '../../../types';
 import { useEditorStore } from '../../../stores/editorStore';
+import { useHeightLayerRegistry } from '../../../stores/heightLayerRegistry';
+import { buildInputLayersPayload } from './patternImageLayers';
 
 export interface UseCreatePatternHandlerArgs {
     setCreatePatternRunning: (running: boolean) => void;
@@ -16,7 +18,7 @@ export interface UseCreatePatternHandlerArgs {
     // of a dedicated type rather than inventing one just for this hook's signature.
     shapesDataForPattern: any;
     insertSmartShape: (polygons: number[][][][], label: string, dumb?: boolean, shapeName?: string, args?: Record<string, unknown>, targetLayerId?: string, transform?: { scale: number; tx: number; ty: number }, treatLabelAsFinal?: boolean, keepPartsSeparate?: boolean, isBackground?: boolean) => void;
-    insertPatternGrouped: (patternId: string, cells: { cell_id: string; polygons: number[][][][]; source_id?: string; seed?: number | null }[], targetLayerId?: string, isBackground?: boolean) => void;
+    insertPatternGrouped: (patternId: string, cells: { cell_id: string; polygons: number[][][][]; source_id?: string; seed?: number | null }[], targetLayerId?: string, isBackground?: boolean, name?: string) => void;
     uniUpdateLayerProps: (id: string, patch: Record<string, unknown>) => void;
 }
 
@@ -70,12 +72,26 @@ export function useCreatePatternHandler(args: UseCreatePatternHandlerArgs) {
                         face_element_repetition: params.face_element_repetition,
                         proj_meth: params.proj_meth,
                         seed: params.seed ?? null,
-                        cell_positions: params.repetition_group !== 'p1' ? latticeCellPositionsByShapeIdRef.current[params.lattice] : undefined,
+                        clip_box: params.clip_box ?? null,
+                        face_element_affine: params.face_element_affine ?? null,
+                        // The wallpaper group (p3, p6, ...): without it the inserted pattern was always plain p1, translations only.
+                        repetition_group: params.repetition_group,
+                        custom_transforms: params.custom_transforms ?? {},
                         shapes: shapesDataForPattern,
                         // ROADMAP #41: same channels-registry contract as the other channel-aware
                         // routes -- a face element's own params can be channel-bound.
                         channels: useEditorStore.getState().channels,
+                        // A reactive input's own `warp` field (ReactivePicker.tsx's "Sample at
+                        // warp" section) resolves against this, same `{id: specs}` wire shape as
+                        // ChainModulesPanel.tsx's `height_map_layers` -- read imperatively, same
+                        // as `channels` right above, since this is a plain callback, not a
+                        // component body.
+                        height_map_layers: Object.fromEntries(
+                            useHeightLayerRegistry.getState().layers.map(l => [l.id, l.specs])
+                        ),
                         image_transform: imageTransform,
+                        // The image layers reactive inputs sample (by id): see patternImageLayers.ts.
+                        input_layers: buildInputLayersPayload(imageLayerOptions, [shapesDataForPattern, useEditorStore.getState().channels, params.lattice?.args]),
                         output_layer_assignment: {
                             layers: params.output_layer_assignment.layers,
                             split_multipolygons: params.output_layer_assignment.split_multipolygons,
@@ -115,12 +131,12 @@ export function useCreatePatternHandler(args: UseCreatePatternHandlerArgs) {
                         if (Array.isArray(layerData)) {
                             // Legacy flat format
                             if ((layerData as FlatLayer).length > 0) {
-                                insertSmartShape(layerData as FlatLayer, 'Pattern', false, undefined, undefined, layerId, sharedTransform, undefined, undefined, params.insert_as_background);
+                                insertSmartShape(layerData as FlatLayer, params.name?.trim() || 'Pattern', false, undefined, undefined, layerId, sharedTransform, !!params.name?.trim(), undefined, params.insert_as_background);
                             }
                         } else {
                             // Grouped format: {pattern_id, cells: [{cell_id, polygons}]}
                             const grouped = layerData as GroupedLayer;
-                            insertPatternGrouped(grouped.pattern_id, grouped.cells, layerId, params.insert_as_background);
+                            insertPatternGrouped(grouped.pattern_id, grouped.cells, layerId, params.insert_as_background, params.name);
                         }
                     }
                     insertedByLayer = true;
@@ -128,7 +144,7 @@ export function useCreatePatternHandler(args: UseCreatePatternHandlerArgs) {
                     polygons = Array.isArray(data.polygons) && data.polygons.length ? data.polygons as number[][][][] : null;
                 }
             }
-            if (!insertedByLayer && polygons) insertSmartShape(polygons, 'Pattern', false, undefined, undefined, undefined, undefined, undefined, undefined, params.insert_as_background);
+            if (!insertedByLayer && polygons) insertSmartShape(polygons, params.name?.trim() || 'Pattern', false, undefined, undefined, undefined, undefined, !!params.name?.trim(), undefined, params.insert_as_background);
             // Persist output layer colors to layer metadata
             for (const entry of params.output_layer_assignment.layers) {
                 if (entry.layerId && entry.color !== null) {

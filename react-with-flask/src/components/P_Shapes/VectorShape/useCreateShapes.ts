@@ -1,3 +1,4 @@
+import { schedulePatternWrap } from '../PatternDraw/patternDrawWrap';
 import type { RefObject } from 'react';
 import { createSvgShape, ringsFromExterior, applyShapeStyleOverride } from './svg_shape';
 import { nextShapeLabel, toDefaultLabel } from '../../../utils/shapeLabels';
@@ -90,10 +91,10 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
             // Phase 1: All DOM mutations and side effects BEFORE setShapes.
             // React StrictMode double-invokes state setter callbacks in development,
             // so createSvgShape/addHoverListeners must NOT run inside setShapes.
-            type PreparedShape = { finalInstance: SvgShape; shapeClass: string; id: ShapeId; label: string; origin?: ShapeOriginData; skeleton?: { path: Point[]; timestamps: number[] }; styleOverride?: ShapeStyleOverride; isBackground?: boolean; grouping?: ShapeGrouping; groupColorRule?: GroupColorRule; resolvedColors?: Record<string, string>; positionOffset?: { x: number; y: number } };
+            type PreparedShape = { finalInstance: SvgShape; shapeClass: string; id: ShapeId; label: string; origin?: ShapeOriginData; skeleton?: { path: Point[]; timestamps: number[] }; styleOverride?: ShapeStyleOverride; isBackground?: boolean; grouping?: ShapeGrouping; groupColorRule?: GroupColorRule; resolvedColors?: Record<string, string>; positionOffset?: { x: number; y: number }; anchorFromBox?: { x: number; y: number } };
             const preparedShapes: PreparedShape[] = [];
             const usedLabels = Object.values(shapesRef.current).map(s => s.label ?? '');
-            for (const { shapeInstance, shapeClass, id, label, labelBase, origin, skeleton, styleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset } of shapeObjArr) {
+            for (const { shapeInstance, shapeClass, id, label, labelBase, origin, skeleton, styleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset, anchorFromBox } of shapeObjArr) {
                 if (!shapeInstance) continue;
                 let finalInstance: SvgShape;
                 if (typeof (shapeInstance as SvgPolygon).draw === 'function') {
@@ -150,14 +151,14 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
                     (colorFillStyleOverride && Object.keys(colorFillStyleOverride).length > 0) || styleOverride
                         ? { ...classDefault, ...colorFillStyleOverride, ...styleOverride }
                         : undefined;
-                if (effectiveStyleOverride) applyShapeStyleOverride(finalInstance.node as SVGElement, effectiveStyleOverride);
-                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton, styleOverride: effectiveStyleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset });
+                if (effectiveStyleOverride) applyShapeStyleOverride(finalInstance.node as SVGElement, effectiveStyleOverride, false, finalInstance.isLine);
+                preparedShapes.push({ finalInstance, shapeClass, id: currentId, label: autoLabel, origin, skeleton, styleOverride: effectiveStyleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset, anchorFromBox });
             }
             sendSvgToBackend(preparedShapes.map(({ finalInstance, shapeClass, id, label }) => ({ shapeInstance: finalInstance, shapeClass, id, label })));
             // Phase 2: Pure state update — no DOM mutations or side effects.
             setShapes(prev => {
                 const updatedShapes = { ...prev };
-                for (const { finalInstance, shapeClass, id, label, origin, skeleton, styleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset } of preparedShapes) {
+                for (const { finalInstance, shapeClass, id, label, origin, skeleton, styleOverride, isBackground, grouping, groupColorRule, resolvedColors, positionOffset, anchorFromBox } of preparedShapes) {
                     updatedShapes[id] = {
                         id,
                         shapeClass,
@@ -172,6 +173,7 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
                         ...(groupColorRule ? { groupColorRule } : {}),
                         ...(resolvedColors ? { resolvedColors } : {}),
                         ...(positionOffset ? { positionOffset } : {}),
+                        ...(anchorFromBox ? { anchorFromBox } : {}),
                         // ROADMAP: shape creation-date tracking -- this is the one real choke
                         // point every new shape passes through (dumb, smart, chain), so it's set
                         // here rather than scattered across each drawing tool's own commit path.
@@ -181,12 +183,23 @@ export function useCreateShapes(args: UseCreateShapesArgs) {
                 return updatedShapes;
             }, layerId);
 
+            // Pattern Draw: fold the new shapes into the cell (no-op unless the mode is on and has a cell).
+            if (originType === 'action') {
+                schedulePatternWrap(
+                    preparedShapes.map(p => ({ id: p.id, instance: p.finalInstance, isLine: !!p.finalInstance.isLine, shapeClass: p.shapeClass, label: p.label })),
+                    {
+                        setShapes: updater => setShapes(updater, layerId),
+                        createExtraLine: (rings, cls, lineLabel) => createShapes(e, [{ shapeInstance: createSvgShape(getActiveContainer(), rings, true), shapeClass: cls, id: '', label: lineLabel }], 'action', layerId),
+                    },
+                );
+            }
+
             if (originType === 'action') {
                 // Push preparedShapes (real generated ids + finalized instances), not the raw
                 // input shapeObjArr — new shapes are created with id: '' and only get their
                 // real id assigned above, so pushing the input verbatim breaks undo/redo lookup.
-                const finalizedShapeObjArr: ShapeObjItem[] = preparedShapes.map(({ finalInstance, shapeClass, id, label, origin, skeleton, isBackground, grouping, groupColorRule, resolvedColors, positionOffset }) => ({
-                    shapeInstance: finalInstance, shapeClass, id, label, origin, skeleton, isBackground, grouping, groupColorRule, resolvedColors, positionOffset,
+                const finalizedShapeObjArr: ShapeObjItem[] = preparedShapes.map(({ finalInstance, shapeClass, id, label, origin, skeleton, isBackground, grouping, groupColorRule, resolvedColors, positionOffset, anchorFromBox }) => ({
+                    shapeInstance: finalInstance, shapeClass, id, label, origin, skeleton, isBackground, grouping, groupColorRule, resolvedColors, positionOffset, anchorFromBox,
                 }));
                 useEditorStore.getState().pushUndoableAction({
                     label: 'CREATE_SHAPES',

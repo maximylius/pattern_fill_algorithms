@@ -11,7 +11,14 @@ React + TypeScript + Vite, talks to the Flask API in `../../api` (see `api/CLAUD
   attempt to split it per `../../REFACTORING_PLAN.md` (`components/P_Shapes/{hooks,handlers,services}`)
   was abandoned and removed as dead code; a second, current attempt is the category-folder
   restructure below — check which categories exist under `components/P_Shapes/` before assuming a
-  piece of logic still lives inline in `P_Shapes.tsx`.
+  piece of logic still lives inline in `P_Shapes.tsx`. Now ~2,200 lines. Floating-panel
+  orchestration lives in `components/P_Shapes/FloatingPanels/usePanelToolSelection.ts` (tool-panel
+  selection + sibling tool panels auto-minimize to bubbles when another tool panel's tool is
+  selected) and `useShapeEditPanelOrchestration.ts`; keyboard shortcuts in
+  `hooks/useCanvasKeyboardShortcuts.ts`; per-layer panel memory (remember on layer leave, restore
+  on re-enter) uses the shared `hooks/useScopedPanelMemory.ts`. `SmartShapeForm.tsx` helpers/sub-
+  editors are split into sibling files in `SmartShape/`. The 3D editor store is composed from
+  `scene3DStore.ts` + `meshWrapSlice.ts` + `lightingSlice.ts`.
 - `P_Stencil.tsx` — separate page/panel, largely self-contained. Confirmed (by grep, not just historically) that it doesn't import anything from `components/P_Shapes/` — everything under there is P_Shapes-only today, despite this file previously claiming otherwise for a few files. Re-check with a grep before trusting this note if it's been a while.
 - `P_3DEditor.tsx` — the 3D object/scene editor (`/3d-editor`, before "Services" in the nav). Basic
   scene editor (insert/arrange primitives + glTF meshes, transform gizmos + numeric inputs, material
@@ -101,7 +108,7 @@ editing) landed and got moved once clean. `components/P_Shapes/` currently conta
   file/export name mismatch while here: the default export was `ShapeModulePanel` with a
   half-finished "backward-compat" `ChainModulesPanelProps` alias; both are now consistently
   named `ChainModulesPanel`/`ChainModulesPanelProps`.
-- `LatticePattern/` — `LatticeElementPanel.tsx`, `LatticeElementForm.tsx`, `CreatePatternPanel.tsx`,
+- `LatticePattern/` — `LatticeElementForm.tsx` (the lattice accordion inside `CreatePatternPanel.tsx`: the pattern owns its lattice as a recipe, only its centre element is ever inserted into the drawing; the old standalone Lattice panel/tool is gone), `CreatePatternPanel.tsx`,
   `latticeCellIndex.ts`, `CurvatureHandleOverlay.tsx`, `useLatticeInsertion.ts`. The last one
   originally held just `handleInsertLatticeAsDumbShapes`/`materializeLatticeCell`/
   `getLatticeCellForShapeId`; `handleLatticeUpdate`/`handleInsertCenterElementCb`/
@@ -250,8 +257,9 @@ per-area verification.
 
 ## Per-polygon color/optimization architecture — Phase 4 (frontend consumption of structural grouping)
 Backend gives a group-capable smart shape's response a `grouping` field (`{groupBy, groupKeys}`)
-whenever its generator supports it (circle_sectors/circle_rays/circle_segments) -- design
-correction (post-Phase-4): this is now ALWAYS present for those three shapes, regardless of the
+whenever its generator supports it (circle_sectors/circle_rays -- circle_segments used to be a
+third before it was deleted as a redundant special case of circle_sectors(n=1)) -- design
+correction (post-Phase-4): this is now ALWAYS present for those shapes, regardless of the
 shape's own `meld` setting. It used to be gated behind `meld:false` (the bug this correction
 fixed: the common `meld:true` default shape had no per-part grouping at all, so Explode/per-group
 color were silently unavailable on it). `meld` now only controls whether touching/overlapping
@@ -458,3 +466,6 @@ hook, not a Color-Fill-local patch.
 
 ## Browser/UI verification — Playwright
 There is no Playwright *tool* — it's a CLI test runner installed in this project (`@playwright/test` in `package.json`), invoked via Bash, not ToolSearch. Config at `react-with-flask/playwright.config.ts`, specs in `react-with-flask/tests/` (e.g. `shapes.spec.ts`). Run from `react-with-flask/`: `npx playwright test` (or `npm run test:e2e`). It runs on its own dedicated port **5175** (not 5173) and spins up its own `npm run dev -- --port 5175 --strictPort` webServer automatically — it never touches, reuses, or kills whatever's running on the normal dev ports (5173/5000), so it's always safe to run even while the user has their own dev session open. For one-off manual checks (not a committed spec), write a throwaway spec under `tests/_probe_*.spec.ts` and delete it immediately after use — don't leave probe files committed.
+- `Library/` — global library (saved shapes + patterns): `libraryHelpers.ts` (channel collection/import), `userShapes.ts` (library shapes as presets, synced from `stores/libraryStore.ts`), `patternMotif.ts` (motif collection / id remap, `LibraryPatternPayload`), `SaveToLibraryModal.tsx`. Backend: `api/db/persistence.py` `*_library_item`, routes in `routes/persistence.py`.
+- **Image layers in generate requests**: a generator parameter named `image_layer` (Voronoi Lattice, Vein Network) renders as an image-layer picker (`SmartShapeInputs.renderInput`), and every caller that generates such a shape sends `input_layers: buildInputLayersPayload(imageLayers, [args, ...])` (`LatticePattern/patternImageLayers.ts`; it collects the ids under the keys `layer_id` and `image_layer`). Callers: `LatticeElementForm`, `SmartShapeForm`, `CreatePatternPanel` (preview, commit via `useCreatePatternHandler`, Stamp/Fill), `SavedPatternForm`, `Channels/useChannelLiveUpdate`, and project load (`Project/useProjectPersistence.restoreShapesIntoLayer`, from the saved layers). A new caller of `/smart-shapes/generate` or `/lattice-elements/generate` must do the same, or an image-following shape silently loses its image. The lattice form shows the response's `warnings`.
+- **Colour sources and colour fitting**: params named `*_color` (string default) render as `SmartShape/ColorSourceInput.tsx` (our colour picker or a colour image) and `palette` as `PaletteInput` (list of those), via `SmartShapeInputs.renderInput`. A group colour rule's `imageFit` (types.ts) is edited in `GroupColorRuleSection` ("Fit colours to an image", offered on placed shapes only: `allowImageFit`), applied by `useGroupColorRule` through `/api/resolve-group-color-rule` with the shape's current rings (`group_geoms`) and `input_layers`; the rule logic (`flattenHierarchicalRule`, `migrateFlatToHierarchical`, axis helpers) lives only in `groupColorRuleHelpers.ts` (the component file exports components only, for Fast Refresh).

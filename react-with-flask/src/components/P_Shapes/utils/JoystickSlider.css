@@ -1,0 +1,28 @@
+/* ROADMAP ("the erase tool radius input field shall not have the nudges buttons, as we can use
+   the slider for that"): every `editable` JoystickSlider pairs the slider with a real number
+   input, which shows native up/down spin buttons by default -- removed since the slider already
+   covers increment/decrement, same precedent as `zoom-slider.css`'s `.zoom-value-input`. Scoped
+   to this one class so it applies to every JoystickSlider-paired input app-wide (eraser radius,
+   brush radius, ...), not just the eraser. */
+.joystick-slider-value-input::-webkit-outer-spin-button,
+.joystick-slider-value-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+/* BUG FIX (direct catch: "still the zoom slider have this white background shading - its
+   inherited from being a glass input - but for the zoom slider this shall not apply" -- this is
+   the sibling gap to `.zoom-value-input`'s own identical bug, fixed earlier in zoom-slider.css):
+   had no background rule of its own at all, so it showed the browser's default opaque-white
+   number-input box. Unlike `.zoom-value-input` (a value permanently hidden behind its own overlay
+   label, so it should have NO visible box at all), this one IS the real, directly-editable field
+   every non-zoom JoystickSlider-paired input actually shows (eraser radius, brush radius, ...) --
+   it should look like every other glass input, not disappear. Real translucent-glass recessed
+   look, same convention `.glass-input` (glass-forms.css) uses. */
+.joystick-slider-value-input {
+  -moz-appearance: textfield;
+  background: var(--glass-form-bg, rgba(255, 255, 255, 0.22));
+  border: 1px solid var(--glass-form-border, rgba(255, 255, 255, 0.5));
+  border-radius: var(--glass-form-radius, 5px);
+  box-shadow: inset 0.5px 1px 1px rgba(0, 0, 0, 0.28), inset -0.5px -0.5px 0 rgba(255, 255, 255, 0.4);
+  color: var(--glass-form-text, #000);
+}

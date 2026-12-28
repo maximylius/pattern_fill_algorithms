@@ -187,7 +187,7 @@ export default function HierarchyPanel() {
         </span>
       </div>
       {selectedObjectIds.length > 0 && (
-        <div className="d-flex align-items-center justify-content-between bg-white border rounded px-2 py-1 my-1">
+        <div className="d-flex align-items-center justify-content-between border rounded px-2 py-1 my-1">
           <span className="small text-muted">{selectedObjectIds.length} selected</span>
           <span className="d-flex gap-1">
             <Button size="sm" variant="outline-secondary" title="Copy (Ctrl+C)" onClick={() => copySelection(selectedObjectIds)}>⧉ Copy</Button>

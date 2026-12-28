@@ -1,4 +1,4 @@
-import type { ShapesDict, ShapeId } from '../../../types';
+import type { ShapesDict, ShapeId, AnyChannel } from '../../../types';
 
 /** Recursively scan a value (a shape's origin.args, or any nested part of it -- wiggle_args
  *  dicts, list-of-randomizer args, etc.) for a ChannelBinding referencing `channelId`.
@@ -54,4 +54,36 @@ export function channelIdsUsedByShape(origin: { args?: Record<string, unknown> }
     const out = new Set<string>();
     collectChannelRefs(origin.args, out);
     return [...out];
+}
+
+/** ROADMAP ("Optimizing channel's reference-shape comparison is fully stubbed"): every request
+ *  that already sends a `channels` registry dict (SmartShapeForm.tsx, ChainModulesPanel.tsx,
+ *  LatticeElementForm.tsx, ...) should send this alongside it whenever that registry contains an
+ *  Optimizing channel with `referenceShapeIds` set -- `api.py`'s
+ *  `set_current_reference_geoms_registry_from_request` converts these rings into real Shapely
+ *  geometries server-side, keyed by the same shape id `resolve_optimizing_channel` looks up.
+ *  Computed generically from whichever channels are actually being sent (not the whole project's
+ *  worth of shapes) so this stays small even in a project with many shapes/channels. */
+export function buildReferenceShapesPayload(
+    channels: Record<string, AnyChannel>,
+    shapesPerLayer: Record<string, ShapesDict>,
+): Record<string, unknown> {
+    const neededIds = new Set<string>();
+    for (const channel of Object.values(channels)) {
+        if (channel.kind === 'optimizing') {
+            for (const id of channel.referenceShapeIds ?? []) neededIds.add(id);
+        }
+    }
+    if (neededIds.size === 0) return {};
+    const payload: Record<string, unknown> = {};
+    for (const dict of Object.values(shapesPerLayer)) {
+        for (const [id, record] of Object.entries(dict)) {
+            if (!neededIds.has(id)) continue;
+            // Same wire shape sendSvgToBackend already uses for shape geometry: one ring per
+            // entry, exterior first then holes -- rings_to_polygon (api.py) accepts this list
+            // format directly.
+            payload[id] = record.shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes]);
+        }
+    }
+    return payload;
 }

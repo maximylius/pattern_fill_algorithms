@@ -21,18 +21,44 @@ export type ParamInfo = {
     description?: string;
     element_type?: string;
     element_options?: unknown[];
-    constraints?: Record<string, number | null>[];
+    constraints?: Record<string, unknown>[];
+    /** Positive value without an upper bound that still gets a slider (0 to infinity), e.g. a side length ratio. */
+    open_upper?: boolean;
 };
 
 /** Map annotated-types constraints to HTML input min/max/step props. */
-export function constraintsToInputProps(constraints?: Record<string, number | null>[]) {
+/** The `AppliesWhen` marker (backend smart_shape_helpers.py) among a parameter's constraints, if any. */
+export function appliesWhenOf(info: { constraints?: Record<string, unknown>[] }): { param: string; values: unknown[] } | undefined {
+    const c = (info.constraints ?? []).find(c => typeof c.param === 'string' && Array.isArray(c.values));
+    return c ? { param: c.param as string, values: c.values as unknown[] } : undefined;
+}
+
+/** Whether a parameter is shown: its `AppliesWhen` condition holds on the controlling parameter's current value, and that parameter is itself shown (a chain,
+ *  e.g. the image colour needs the colour-distance source, which needs an image). The value `'*'` in the condition means "any value that is set" (an image
+ *  layer was picked), as opposed to a list of the values it must be one of. */
+export function appliesWhenHolds(
+    p: { constraints?: Record<string, unknown>[] },
+    params: { name: string; default?: unknown; constraints?: Record<string, unknown>[] }[],
+    args: Record<string, unknown>,
+    depth = 0,
+): boolean {
+    const cond = appliesWhenOf(p);
+    if (!cond) return true;
+    const parent = params.find(q => q.name === cond.param);
+    if (parent && depth < 8 && !appliesWhenHolds(parent, params, args, depth + 1)) return false;
+    const v = args[cond.param] ?? parent?.default;
+    if (cond.values.includes('*')) return !(v === null || v === undefined || v === '');
+    return cond.values.includes(v);
+}
+
+export function constraintsToInputProps(constraints?: Record<string, unknown>[]) {
     const props: { min?: number; max?: number; step?: number } = {};
     for (const c of constraints ?? []) {
-        if (c.ge != null) props.min = c.ge;
-        else if (c.gt != null) props.min = c.gt;
-        if (c.le != null) props.max = c.le;
-        else if (c.lt != null) props.max = c.lt;
-        if (c.multiple_of != null) props.step = c.multiple_of;
+        if (c.ge != null) props.min = c.ge as number;
+        else if (c.gt != null) props.min = c.gt as number;
+        if (c.le != null) props.max = c.le as number;
+        else if (c.lt != null) props.max = c.lt as number;
+        if (c.multiple_of != null) props.step = c.multiple_of as number;
     }
     return props;
 }
@@ -57,6 +83,9 @@ export type ChannelBoundValue = {
     easing_kwargs: { lowerbound: number; upperbound: number };
     default?: number;
     res_order: number;
+    /** Only for an entry of a list parameter: how many values it stands for (a random channel gives that many independent draws, any other
+     *  channel that many copies of its value). Absent / 1 = one value. */
+    n?: number;
     /** Group-color phase only (ShapePropsPanel's GroupColorRuleSection): when this binding drives
      *  a COLOR (any channel kind other than Static/`manual_color`), the resolved float is mapped
      *  onto a gradient between these two hex endpoints (`api/py_patterns/models/channels.py`'s
@@ -80,7 +109,14 @@ export type NumberInputConfig = {
 // Sequence item (represents numpy.linspace)
 // ---------------------------------------------------------------------------
 
-export type SeqItem = { __seq__: true; start: number; stop: number; num: number; __config_id__?: string };
+/** start/stop/num are plain numbers or Dynamic (channel-bound) values; a Seq with a dynamic part is expanded by the backend (`apply_classes`). */
+export type SeqItem = { __seq__: true; start: number | ChannelBoundValue; stop: number | ChannelBoundValue; num: number | ChannelBoundValue; __config_id__?: string };
+export type StaticSeqItem = SeqItem & { start: number; stop: number; num: number };
+
+export function isStaticSeqItem(v: unknown): v is StaticSeqItem {
+    if (!isSeqItem(v)) return false;
+    return typeof v.start === 'number' && typeof v.stop === 'number' && typeof v.num === 'number';
+}
 
 export function isSeqItem(v: unknown): v is SeqItem {
     return !!v && typeof v === 'object' && (v as Record<string, unknown>).__seq__ === true;
@@ -101,6 +137,8 @@ export function isRandomizerValue(v: unknown): v is RandomizerValue {
 export function pickBestRandomizer(param: ParamInfo | undefined, allTypes: string[]): string {
     const has = (name: string) => allTypes.includes(name);
     if (!param) return allTypes[0] ?? '';
+    // A parameter with a fixed set of choices (a dropdown, or a list of such): draw from the choices.
+    if ((param.element_options?.length ?? 0) > 0 && has('RandomizerChoice')) return 'RandomizerChoice';
     if (param.type === 'bool'  && has('RandomizerBool'))    return 'RandomizerBool';
     if (param.type === 'int'   && has('RandomizerIntStep')) return 'RandomizerIntStep';
     if (param.type === 'float' && has('RandomizerUniform')) return 'RandomizerUniform';
@@ -115,7 +153,7 @@ export function pickBestRandomizer(param: ParamInfo | undefined, allTypes: strin
  *  A randomizer with size=N (and no realization) is expanded to N copies with size=null. */
 export function flattenListItems(items: unknown[]): unknown[] {
     return items.flatMap(item => {
-        if (isSeqItem(item)) {
+        if (isStaticSeqItem(item)) {
             const { start, stop, num } = item;
             if (num <= 0) return [];
             if (num === 1) return [start];
@@ -158,7 +196,7 @@ export function explodeAndSetListValue(items: unknown[], flatIndex: number, newV
     let consumed = 0;
     for (let i = 0; i < items.length; i++) {
         const item = items[i];
-        if (isSeqItem(item)) {
+        if (isStaticSeqItem(item)) {
             const { start, stop, num } = item;
             const slots = Math.max(num, 0);
             if (flatIndex >= consumed && flatIndex < consumed + slots) {
@@ -218,19 +256,33 @@ export function stripConfigIds(v: unknown): unknown {
 // triangle). These two names are excluded from the fallback so they reach the backend genuinely
 // empty, matching what `create_ngon` already expects.
 const EMPTY_ARRAY_SAFE_PARAMS = new Set(['angles', 'side_lengths']);
-const emptyArrayFallback = (arr: unknown[], paramName?: string): unknown[] =>
-    arr.length > 0 || (paramName && EMPTY_ARRAY_SAFE_PARAMS.has(paramName)) ? arr : [0];
+// BUG FIX (direct catch: "the regularity field in smart shapes: it says the default is 1 - but
+// when left empty it throws an error instead of using that default"): the flat `[0]` fallback
+// above was itself the bug for any param whose real declared default ISN'T `[0]` -- `regularity`'s
+// own default is `[1]`, and `[0]` there crashes the backend with "cannot convert float NaN to
+// integer" (a regularity factor of 0 divides by zero somewhere in the generator math), just a
+// different crash than the empty-list one it was meant to prevent. Now prefers the param's own
+// REAL default (via `getParamDefault`, when the caller has one) over the generic `[0]` guess.
+const emptyArrayFallback = (arr: unknown[], paramName?: string, getParamDefault?: (name: string) => unknown): unknown[] => {
+    if (arr.length > 0 || (paramName && EMPTY_ARRAY_SAFE_PARAMS.has(paramName))) return arr;
+    const realDefault = paramName ? getParamDefault?.(paramName) : undefined;
+    if (Array.isArray(realDefault) && realDefault.length > 0) return realDefault;
+    return [0];
+};
 
 /** Recursively flatten SeqItems in args (handles lists and dicts of lists).
  *  Scalar randomizers with a stored realization are replaced by their concrete value
  *  so the backend receives a plain number instead of a randomizer object. */
-export function prepareArgsForApi(args: Record<string, unknown>): Record<string, unknown> {
+export function prepareArgsForApi(
+    args: Record<string, unknown>,
+    getParamDefault?: (name: string) => unknown,
+): Record<string, unknown> {
     return Object.fromEntries(Object.entries(args).map(([k, v]) => {
         // Scalar randomizer with a stored realization → send the value directly
         if (isRandomizerValue(v) && v.realization !== undefined && v.realization !== null) {
             return [k, v.realization];
         }
-        if (Array.isArray(v)) return [k, emptyArrayFallback(flattenListItems(v).map(stripConfigIds), k)];
+        if (Array.isArray(v)) return [k, emptyArrayFallback(flattenListItems(v).map(stripConfigIds), k, getParamDefault)];
         if (v && typeof v === 'object' && !isSeqItem(v)) {
             // e.g. wiggle_args dict whose values are lists
             return [k, stripConfigIds(Object.fromEntries(

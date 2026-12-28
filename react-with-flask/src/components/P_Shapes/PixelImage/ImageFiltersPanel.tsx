@@ -1,19 +1,20 @@
 import { useState } from 'react';
-import { Button, Form } from 'react-bootstrap';
+import { Form } from 'react-bootstrap';
+import { GlassButton } from '../GlassForm/GlassButton';
 import { FaTrash } from 'react-icons/fa';
 import {
   applyGrayscale, applyInvert, applyThreshold, applyBrightnessContrast,
-  applyBlur, applyEdgeDetection, applyPixelToDiscrete, applyResize, guessDiscreteCategories,
+  applyBlur, applyEdgeDetection, applyPixelToDiscrete, guessDiscreteCategories,
   type Category, type ImageLayer, uid,
 } from './useImageLayers';
 import ColorPicker from '../InputFields/ColorPicker';
 
-/** "Filters" tab of the image-layer editor -- pixel-transform operations (point-wise,
- * brightness/contrast, spatial, resize, pixel-to-discrete). Loading an image and its
- * placement (rotation/SVG width) live in `ImageLayerPanel.tsx`'s "Image" tab; Detect
- * Pattern/Extract Stencil Layers/Pixel Color Score live in `ImageServicesPanel.tsx`'s
- * "Services" tab -- this used to be one monolithic panel, split per ROADMAP's image-layer
- * reorganization (mirrors the shape editor's tabbed layout). */
+/** Filters tool panel (image mode) -- pixel-transform operations (point-wise, brightness/
+ * contrast, spatial, pixel-to-discrete). Resize moved OUT to `ImageLayerPanel.tsx`'s "Position"
+ * tool (ROADMAP: "move the resize tool from the filter tab also to there" -- it's placement-
+ * shaped, not a pixel filter). Loading an image/placement live in `ImageLayerPanel.tsx`'s Insert/
+ * Position tools; Detect Pattern/Extract Stencil Layers/Pixel Color Score live in
+ * `ImageServicesPanel.tsx`, shared by the 3 Services toolbar buttons (`ImageToolbar.tsx`). */
 interface Props {
   selectedLayer: ImageLayer | null;
   onApplyFilter: (fn: (px: ImageData) => ImageData) => void;
@@ -24,7 +25,6 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
   const [brightness, setBrightness] = useState(0);
   const [contrast,   setContrast]   = useState(0);
   const [blurRadius, setBlurRadius] = useState(2);
-  const [resizeScale, setResizeScale] = useState(2.0);
   const [guessMinShare, setGuessMinShare] = useState(2);
 
   // Categories (pixel to discrete)
@@ -52,10 +52,10 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
   );
 
   const applyBtn = (label: string, fn: () => void, disabled = false) => (
-    <Button size="sm" variant="outline-secondary" className="w-100 mb-1" onClick={fn} disabled={disabled}
+    <GlassButton size="sm" variant="outline-secondary" className="w-100 mb-1" onClick={fn} disabled={disabled}
       style={{ fontSize: '0.72rem', padding: '2px 0' }}>
       {label}
-    </Button>
+    </GlassButton>
   );
 
   return (
@@ -64,14 +64,14 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
 
       {sec('Point-wise')}
       <div className="d-flex gap-1 mb-1">
-        <Button size="sm" variant="outline-secondary" className="flex-grow-1" style={{ fontSize: '0.72rem' }}
+        <GlassButton size="sm" variant="outline-secondary" className="flex-grow-1" style={{ fontSize: '0.72rem' }}
           onClick={() => onApplyFilter(applyGrayscale)} disabled={!hasPixels}>
           Grayscale
-        </Button>
-        <Button size="sm" variant="outline-secondary" className="flex-grow-1" style={{ fontSize: '0.72rem' }}
+        </GlassButton>
+        <GlassButton size="sm" variant="outline-secondary" className="flex-grow-1" style={{ fontSize: '0.72rem' }}
           onClick={() => onApplyFilter(applyInvert)} disabled={!hasPixels}>
           Invert
-        </Button>
+        </GlassButton>
       </div>
 
       <div className="d-flex align-items-center gap-1 mb-1">
@@ -103,20 +103,6 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
       {applyBtn('Apply Blur', () => onApplyFilter(px => applyBlur(px, blurRadius)), !hasPixels)}
       {applyBtn('Edge Detection (Sobel)', () => onApplyFilter(applyEdgeDetection), !hasPixels)}
 
-      {sec('Resize')}
-      <div className="d-flex align-items-center gap-1 mb-1">
-        <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0, width: '3.5rem' }}>Scale ×</span>
-        <Form.Control size="sm" type="number" value={resizeScale} min={0.1} max={8} step={0.1}
-          onChange={e => setResizeScale(Number(e.target.value) || 1)}
-          style={{ fontSize: '0.72rem', width: '5rem' }} />
-        {selectedLayer?.pixels && (
-          <span style={{ fontSize: '0.66rem', color: '#888' }}>
-            → {Math.round(selectedLayer.pixels.width * resizeScale)}×{Math.round(selectedLayer.pixels.height * resizeScale)}
-          </span>
-        )}
-      </div>
-      {applyBtn('Apply Resize', () => onApplyFilter(px => applyResize(px, resizeScale, resizeScale)), !hasPixels)}
-
       {sec('Pixel to Discrete')}
       {categories.map(cat => (
         <div key={cat.id} className="d-flex align-items-center gap-1 mb-1">
@@ -127,10 +113,10 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
           <Form.Control size="sm" value={cat.name}
             onChange={e => updateCategory(cat.id, { name: e.target.value })}
             style={{ fontSize: '0.72rem' }} />
-          <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
+          <GlassButton size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
             onClick={() => removeCategory(cat.id)}>
             <FaTrash size={10} />
-          </Button>
+          </GlassButton>
         </div>
       ))}
       <div className="d-flex align-items-center gap-1 mb-1">
@@ -138,7 +124,7 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
         <Form.Control size="sm" type="number" value={guessMinShare} min={0.1} max={50} step={0.1}
           onChange={e => setGuessMinShare(Number(e.target.value) || 0.1)}
           style={{ fontSize: '0.72rem', width: '4.5rem' }} />
-        <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem', flex: 1 }}
+        <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem', flex: 1 }}
           disabled={!hasPixels}
           onClick={() => {
             if (!selectedLayer?.pixels) return;
@@ -146,10 +132,10 @@ export default function ImageFiltersPanel({ selectedLayer, onApplyFilter }: Prop
             if (guessed.length > 0) setCategories(guessed);
           }}>
           Guess
-        </Button>
+        </GlassButton>
       </div>
       <div className="d-flex gap-1 mb-1">
-        <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem' }} onClick={addCategory}>+ Category</Button>
+        <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.72rem' }} onClick={addCategory}>+ Category</GlassButton>
         {applyBtn('Apply Discrete', () => onApplyFilter(px => applyPixelToDiscrete(px, categories)), !hasPixels || categories.length === 0)}
       </div>
     </div>

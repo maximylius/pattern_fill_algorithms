@@ -21,7 +21,16 @@ export function usePerformHoleSubtraction(args: UsePerformHoleSubtractionArgs) {
     return async (shapeIds: ShapeId[], holePath: Point[]) => {
         const setApiError = useEditorStore.getState().setApiError;
         try {
-            const shapesToSubtract = shapeIds.map(id => ({
+            // A 1D LineString (line-shape) has no interior area to cut a hole out of -- this used
+            // to be excluded further upstream, by `isShapeExemptFromSubtractErase` blanket-
+            // exempting every line-shape from ANY subtract/erase operation, but that blanket rule
+            // also blocked the NEW line-shape-aware operations (Vector Path + Substract's line-
+            // split, Eraser's vertices/edges modes) once those were added -- see that predicate's
+            // own updated doc comment. Guard locally here instead, since this is the one call site
+            // that's actually AREA-shaped and genuinely can't apply to a line.
+            const areaShapeIds = shapeIds.filter(id => !shapesRef.current[id]?.shapeInstance.isLine);
+            if (areaShapeIds.length === 0) return;
+            const shapesToSubtract = areaShapeIds.map(id => ({
                 shapeId: id,
                 rings: shapesRef.current[id]?.shapeInstance.rings
             }));

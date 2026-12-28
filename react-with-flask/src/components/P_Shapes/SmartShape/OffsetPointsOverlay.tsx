@@ -1,17 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { OffsetMarker } from './SmartShapeForm';
+import { useLiveScreenHandles } from '../../../hooks/useLiveScreenHandles';
+import { registerCanvasHandle, unregisterCanvasHandle } from '../Selection/canvasHandleRegistry';
 
 interface OffsetPointsOverlayProps {
     svgRef: SVGSVGElement;
     /** Draggable anchor/vanishing_point/concentric_offset markers for the currently-open
      *  SmartShapeForm, in declaration order (anchor first) — see SmartShapeForm.tsx. */
     markers: OffsetMarker[] | null;
+    /** See CutOverlay.tsx's own doc comment on this same prop -- identical convention: set only
+     *  for the not-yet-inserted INSERT-mode ghost, which CanvasViewSync.tsx renders inside a
+     *  transformed `<g>`. Only affects the marker handles (the picker popup below already portals
+     *  to `document.body` in fixed screen coordinates, unaffected either way). */
+    transformTarget?: SVGGraphicsElement | null;
 }
 
 /** Screen-pixel radius within which a mousedown is considered to have hit a marker, and within
- *  which multiple markers are considered "coincident" (same screen spot) and trigger the picker
- *  popup instead of an unambiguous direct drag. */
+ *  which multiple markers are considered "coincident" (same screen spot) -- used only to decide
+ *  drag priority (declaration order, anchor first) now that the on-canvas disambiguation POPUP
+ *  itself is gone (direct ask: "the select option ... shall replace that pivot point menu" --
+ *  right-click "Select..." on the canvas context menu is now the sole way to tell coincident
+ *  markers apart; see `canvasHandleRegistry.ts`/`P_Shapes.tsx`). */
 const HIT_TOLERANCE_PX = 14;
 /** Minimum ms between live onDrag calls during a drag — each one triggers a SmartShapeForm
  *  re-render + a debounced preview fetch, so this is throttled well below animation-frame rate to
@@ -20,53 +31,112 @@ const HIT_TOLERANCE_PX = 14;
  *  on-screen position still only updates at this same rate (a small compromise for simplicity —
  *  acceptable since these markers move over a much smaller range than a whole shape). */
 const DRAG_THROTTLE_MS = 60;
+/** Direct ask ("handles are UI elements, not proper shapes... positioned outside their anchor
+ *  coordinate to not overlap the shape"): every non-anchor marker (vanishing_point,
+ *  concentric_offset, cut_axis) renders this many SCREEN pixels further from the anchor than its
+ *  true point -- they all default to the SAME point as anchor, so without this every marker would
+ *  render exactly on top of the anchor's own handle. The anchor marker itself is never pushed (it
+ *  IS the reference point). */
+const MARKER_PUSH_PX = 34;
 
-type PopupState = {
-    candidates: OffsetMarker[];
-    selectedIndex: number;
-    screenX: number;
-    screenY: number;
-};
+/** Extends `to` (screen coords) `pushPx` further from `from` (screen coords) along their own
+ *  direction -- shared by both the live DOM positioning (`useLiveScreenHandles`) and this
+ *  component's own coincidence/popup math below, which both need to agree on where a marker
+ *  ACTUALLY renders, not just its true (unpushed) world point. */
+function pushScreenPoint(from: { x: number; y: number }, to: { x: number; y: number }, pushPx: number) {
+    if (pushPx === 0) return to;
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const len = Math.hypot(dx, dy);
+    if (len <= 0.001) return to;
+    return { x: to.x + (dx / len) * pushPx, y: to.y + (dy / len) * pushPx };
+}
 
 /** On-canvas draggable markers for a smart shape's anchor/vanishing_point/concentric_offset
  *  params. When a mousedown lands where multiple markers coincide (common — they all default to
- *  the same point), a small keyboard-navigable popup opens to pick which one to drag; dragging
- *  without engaging the popup defaults to the first (topmost) candidate, which is always anchor
- *  when anchor is one of the coincident points, matching declaration order. */
-export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOverlayProps) {
+ *  the same point), drag always targets the first (topmost) candidate in declaration order (anchor,
+ *  when anchor is one of the coincident points) -- disambiguating which coincident marker is which
+ *  is the canvas right-click "Select..." menu's job now (direct ask: "it shall replace that pivot
+ *  point menu" -- this component used to show its own small keyboard-navigable popup on a
+ *  coincident mousedown; removed in favor of that one shared mechanism, see
+ *  `canvasHandleRegistry.ts`/`P_Shapes.tsx`). Marker handles are plain HTML elements (fixed screen
+ *  size, pushed outward from the anchor -- see CutOverlay.tsx's identical reasoning) rather than
+ *  SVG shapes; the connecting lines/ring-preview circles/ring-tick diameter markers stay real SVG
+ *  geometry, since their position and extent genuinely represent the shape's own configuration and
+ *  must scale with it. */
+export default function OffsetPointsOverlay({ svgRef, markers, transformTarget }: OffsetPointsOverlayProps) {
     const groupRef = useRef<SVGGElement | null>(null);
-    const [popup, setPopup] = useState<PopupState | null>(null);
     const [draggingKey, setDraggingKey] = useState<string | null>(null);
     const dragRef = useRef<{ activeKey: string; candidates: OffsetMarker[]; lastCall: number } | null>(null);
+    const markerNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
+    // See CutOverlay.tsx's identical `ctmSource` for why.
+    const ctmSource: SVGGraphicsElement = transformTarget ?? svgRef;
 
-    // BoundingBoxOverlay re-appends its own portaled group to the end of the SVG on every
-    // selection/drag-relevant update (see its groupRef effect), which pushes it in front of
-    // whatever else was already in the SVG -- including this overlay's markers, silently
-    // eating their mousedowns even though this component renders later in JSX. Match that
-    // same self-reorder trick here so these markers stay on top and clickable regardless of
-    // which overlay last re-appended itself.
+    const anchor = markers?.find(m => m.key === 'anchor');
+    const concentric = markers?.find(m => m.key === 'concentric_offset');
+    const concentricDragging = draggingKey === 'concentric_offset' ? concentric : null;
+
+    const pushPxFor = (m: OffsetMarker) => (m.key === 'anchor' ? 0 : MARKER_PUSH_PX);
+    const handleSpecs = (markers ?? []).map(m => ({
+        key: m.key,
+        fromX: anchor ? anchor.x : m.x, fromY: anchor ? anchor.y : m.y,
+        toX: m.x, toY: m.y,
+        pushPx: pushPxFor(m),
+    }));
+    const refFor = useLiveScreenHandles(ctmSource, handleSpecs);
+
+    // ROADMAP (direct ask: "when right clicking in the canvas it should also show a 'select...'
+    // option if elements are closeby... like anchor, vanishing point or concentric offset"):
+    // registers each currently-rendered marker's live DOM node into the shared registry
+    // (`canvasHandleRegistry.ts`) so `P_Shapes.tsx`'s right-click handler can find it. Keyed on the
+    // marker keys' own identity (not every render) -- the registry reads the node's LIVE
+    // `getBoundingClientRect()` at query time, so it doesn't need re-registering on every pan/zoom
+    // tick, only when which markers exist at all changes (a param opened/closed).
+    const markerKeysSignature = (markers ?? []).map(m => m.key).join(',');
     useEffect(() => {
-        const g = groupRef.current;
-        if (g && g.parentNode) g.parentNode.appendChild(g);
-    });
+        const ids: string[] = [];
+        for (const m of markers ?? []) {
+            const node = markerNodesRef.current[m.key];
+            if (!node) continue;
+            const id = `offset-marker-${m.key}`;
+            ids.push(id);
+            registerCanvasHandle(id, {
+                node,
+                label: m.label,
+                activate: () => {
+                    node.classList.add('canvas-handle-highlight');
+                    window.setTimeout(() => node.classList.remove('canvas-handle-highlight'), 900);
+                },
+            });
+        }
+        return () => { for (const id of ids) unregisterCanvasHandle(id); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally keyed on the marker
+        // KEYS' identity only (markerKeysSignature), not the `markers` array itself (a fresh
+        // object every render) or `m.label` individually -- re-registering on every render would
+        // work but is unnecessary churn for something that only needs updating when markers are
+        // added/removed.
+    }, [markerKeysSignature]);
 
     if (!markers || markers.length === 0) return null;
 
-    const anchor = markers.find(m => m.key === 'anchor');
-    const concentric = markers.find(m => m.key === 'concentric_offset');
-    const concentricDragging = draggingKey === 'concentric_offset' ? concentric : null;
-
     const toScreenPoint = (svgX: number, svgY: number) => {
-        const ctm = svgRef.getScreenCTM();
+        const ctm = ctmSource.getScreenCTM();
         if (!ctm) return { x: 0, y: 0 };
         const pt = svgRef.createSVGPoint();
         pt.x = svgX; pt.y = svgY;
         const p = pt.matrixTransform(ctm);
         return { x: p.x, y: p.y };
     };
+    // The screen point a marker ACTUALLY renders at (after the outward push above) -- coincidence
+    // detection and the popup's own position must agree with this, not the true (unpushed) point,
+    // since that's what the user actually sees and clicks.
+    const toRenderedScreenPoint = (m: OffsetMarker) => {
+        const from = anchor ? toScreenPoint(anchor.x, anchor.y) : toScreenPoint(m.x, m.y);
+        const to = toScreenPoint(m.x, m.y);
+        return pushScreenPoint(from, to, pushPxFor(m));
+    };
 
     const toSvgPoint = (clientX: number, clientY: number) => {
-        const ctm = svgRef.getScreenCTM();
+        const ctm = ctmSource.getScreenCTM();
         if (!ctm) return { x: 0, y: 0 };
         const pt = svgRef.createSVGPoint();
         pt.x = clientX; pt.y = clientY;
@@ -74,14 +144,13 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
         return { x: p.x, y: p.y };
     };
 
-    // SVG hit-testing already determined which single marker's circle was clicked (this fires
-    // from that marker's own onMouseDown), so coincidence is checked marker-center-to-marker-
-    // center against the clicked one — not against the (less precise) raw click coordinates,
-    // which would make edge-of-circle clicks miss the very marker that was actually clicked.
+    // Coincidence is checked against RENDERED (pushed) marker-center-to-marker-center distance,
+    // not raw click coordinates -- an edge-of-handle click must still find the very marker that
+    // was actually clicked.
     const findCoincident = (clicked: OffsetMarker): OffsetMarker[] => {
-        const clickedScreen = toScreenPoint(clicked.x, clicked.y);
+        const clickedScreen = toRenderedScreenPoint(clicked);
         return markers!.filter(m => {
-            const s = toScreenPoint(m.x, m.y);
+            const s = toRenderedScreenPoint(m);
             return Math.hypot(s.x - clickedScreen.x, s.y - clickedScreen.y) <= HIT_TOLERANCE_PX;
         });
     };
@@ -94,10 +163,6 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
 
         dragRef.current = { activeKey: candidates[0].key, candidates, lastCall: 0 };
         setDraggingKey(candidates[0].key);
-        if (candidates.length > 1) {
-            const s = toScreenPoint(candidates[0].x, candidates[0].y);
-            setPopup({ candidates, selectedIndex: 0, screenX: s.x, screenY: s.y });
-        }
 
         const handleMouseMove = (e: MouseEvent) => {
             const drag = dragRef.current;
@@ -116,7 +181,6 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                 drag.candidates.find(m => m.key === drag.activeKey)?.onDrag(svgPt.x, svgPt.y);
             }
             dragRef.current = null;
-            setPopup(null);
             setDraggingKey(null);
             window.removeEventListener('mousemove', handleMouseMove);
             window.removeEventListener('mouseup', handleMouseUp);
@@ -125,61 +189,48 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
         window.addEventListener('mouseup', handleMouseUp);
     };
 
-    const movePopupSelection = (delta: number) => {
-        setPopup(prev => {
-            if (!prev) return prev;
-            const newIndex = Math.max(0, Math.min(prev.candidates.length - 1, prev.selectedIndex + delta));
-            if (dragRef.current) dragRef.current.activeKey = prev.candidates[newIndex].key;
-            return { ...prev, selectedIndex: newIndex };
-        });
-    };
-
-    // Icon glyph per marker kind, drawn on top of the (now ~2x bigger) marker circle:
+    // Icon glyph per marker kind, rendered inside a small fixed-size (viewBox -45..45) inline SVG
+    // within the marker's own HTML handle div -- unchanged geometry from before, just no longer
+    // living inside the big ancestor-scaled SVG group.
     //  - anchor: a simple crosshair/anchor-like plus
     //  - concentric_offset: concentric rings glyph (matches what it actually controls)
     //  - vanishing_point: a "V" with its narrow tip pointing at the point itself and the open
     //    end toward the anchor (rotated to face the anchor direction)
     const markerIcon = (m: OffsetMarker) => {
-        const r = 45; // local icon-space radius, scaled by the marker's own transform below
+        const r = 45;
+        let inner: ReactNode = null;
         if (m.key === 'anchor') {
-            return (
-                <g style={{ pointerEvents: 'none' }}>
-                    <line x1={-r * 0.6} y1={0} x2={r * 0.6} y2={0} className="offset-marker-icon-stroke" />
-                    <line x1={0} y1={-r * 0.6} x2={0} y2={r * 0.6} className="offset-marker-icon-stroke" />
+            inner = (
+                <g>
+                    <line x1={-r * 0.6} y1={-r * 0.6} x2={r * 0.6} y2={r * 0.6} className="offset-marker-icon-stroke-html" />
+                    <line x1={-r * 0.6} y1={r * 0.6} x2={r * 0.6} y2={-r * 0.6} className="offset-marker-icon-stroke-html" />
                 </g>
             );
-        }
-        if (m.key === 'concentric_offset') {
-            return (
-                <g style={{ pointerEvents: 'none' }}>
-                    <circle cx={0} cy={0} r={r * 0.6} className="offset-marker-icon-stroke" fill="none" />
-                    <circle cx={0} cy={0} r={r * 0.3} className="offset-marker-icon-stroke" fill="none" />
+        } else if (m.key === 'concentric_offset') {
+            inner = (
+                <g>
+                    <circle cx={0} cy={0} r={r * 0.6} className="offset-marker-icon-stroke-html" fill="none" />
+                    <circle cx={0} cy={0} r={r * 0.3} className="offset-marker-icon-stroke-html" fill="none" />
                 </g>
             );
-        }
-        if (m.key === 'cut_axis') {
-            // A simple scissors-like "X" crossing, matching what it controls -- the whole cut
-            // assembly's shared axis (ROADMAP 87).
-            return (
-                <g style={{ pointerEvents: 'none' }}>
-                    <line x1={-r * 0.45} y1={-r * 0.45} x2={r * 0.45} y2={r * 0.45} className="offset-marker-icon-stroke" />
-                    <line x1={-r * 0.45} y1={r * 0.45} x2={r * 0.45} y2={-r * 0.45} className="offset-marker-icon-stroke" />
-                </g>
-            );
-        }
-        if (m.key === 'vanishing_point') {
+        } else if (m.key === 'cut_axis') {
+            // The direction of the whole cut assembly's shared axis: an orange circle, in the colour of the cuts it belongs to.
+            inner = <circle cx={0} cy={0} r={r * 0.4} className="offset-marker-icon-stroke-html" fill="none" />;
+        } else if (m.key === 'vanishing_point') {
             // Point the narrow tip at (0,0) (the marker itself) and open toward the anchor.
             const dx = anchor ? anchor.x - m.x : -1;
             const dy = anchor ? anchor.y - m.y : 0;
             const angle = Math.atan2(dy, dx) * 180 / Math.PI;
-            return (
-                <g style={{ pointerEvents: 'none' }} transform={`rotate(${angle})`}>
+            inner = (
+                <g transform={`rotate(${angle})`}>
                     <path d={`M 0 0 L ${r * 0.9} ${-r * 0.45} L ${r * 0.55} 0 L ${r * 0.9} ${r * 0.45} Z`}
-                        className="offset-marker-icon-stroke" fill="none" />
+                        className="offset-marker-icon-stroke-html" fill="none" />
                 </g>
             );
         }
-        return null;
+        if (!inner) return null;
+        // The glyph twice: a wide, faint copy behind it that only shows on hover (the "shadow").
+        return <svg viewBox={`${-r} ${-r} ${r * 2} ${r * 2}`}><g className="offset-marker-shadow">{inner}</g>{inner}</svg>;
     };
 
     return (
@@ -188,9 +239,9 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                 <g className="offset-points-overlay" ref={groupRef}>
                     {/* ROADMAP: persistent background ring circles at each ring's actual radius,
                         centered on the anchor/concentric-offset funnel geometry -- rendered FIRST
-                        (behind the connecting lines/markers below) and low-opacity so they're a
-                        visible reference at all times without cluttering the preview shape, not
-                        just during an active concentric_offset drag (that livelier variant is the
+                        (behind the connecting lines below) and low-opacity so they're a visible
+                        reference at all times without cluttering the preview shape, not just
+                        during an active concentric_offset drag (that livelier variant is the
                         `offset-ring-preview` block right below, unchanged). */}
                     {concentric?.ringFractions && concentric.rOuter && anchor && (
                         <g style={{ pointerEvents: 'none' }} className="offset-ring-background">
@@ -209,7 +260,7 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                     {anchor && markers.filter(m => m.key !== 'anchor').map(m => (
                         <line key={'line-' + m.key}
                             x1={anchor.x} y1={anchor.y} x2={m.x} y2={m.y}
-                            className={'offset-marker-line offset-marker-line-' + m.key}
+                            className={m.key === 'cut_axis' ? 'cut-line-lead' : 'offset-marker-line offset-marker-line-' + m.key}
                             style={{ pointerEvents: 'none' }} />
                     ))}
                     {/* Ring borders funneling toward the concentric_offset point, shown live only
@@ -231,39 +282,14 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                             })}
                         </g>
                     )}
-                    {markers.map(m => (
-                        <g key={m.key} transform={`translate(${m.x}, ${m.y})`}>
-                            <circle
-                                className={'offset-marker offset-marker-' + m.key}
-                                cx={0}
-                                cy={0}
-                                r="calc(90px / var(--zoom, 1))"
-                                onMouseDown={e => {
-                                    // Left button only -- a middle-click pan gesture that happens
-                                    // to start on top of a marker (e.g. the anchor marker sitting
-                                    // at world (0,0), a common shape-insert spot) must fall through
-                                    // to the canvas's own pan handler instead of being hijacked
-                                    // into a marker drag.
-                                    if (e.button !== 0) return;
-                                    e.preventDefault(); e.stopPropagation(); startDrag(m);
-                                }}
-                                style={{ pointerEvents: 'auto', cursor: 'pointer' }}
-                            />
-                            {markerIcon(m)}
-                        </g>
-                    ))}
                     {/* Tick marks along the anchor→concentric_offset line at each ring's funneled
                         position (ROADMAP 0.3, "improved handles" — visual aid, plus a draggable
                         center-dot per tick via concentric.onDragRing, ROADMAP — a second,
                         more compact way to adjust the same `rings` fraction RingMarker's own
                         full-circle handles already control, see commitRingFraction's own doc
                         comment in SmartShapeForm.tsx for the shared commit logic and the projection
-                        math). Rendered AFTER the marker circles above (not alongside the other
-                        ticks/lines earlier in this group) so each small center-dot's hit area wins
-                        against the much bigger 90px marker hit-circles that would otherwise overlap
-                        and swallow its mousedown first. The group itself keeps pointer-events: none
-                        (the diameter lines stay non-interactive decoration); only each .center-dot
-                        circle opts back in. */}
+                        math). These stay real SVG geometry (the diameter reflects the ring's own
+                        true current radius) with a small always-fixed-size center-dot handle. */}
                     {anchor && concentric?.ringFractions && concentric.ringFractions.length > 0 && (
                         <g style={{ pointerEvents: 'none' }} className="offset-marker-ticks">
                             {concentric.ringFractions.map((f, i) => {
@@ -318,37 +344,35 @@ export default function OffsetPointsOverlay({ svgRef, markers }: OffsetPointsOve
                         </g>
                     )}
                 </g>,
-                svgRef
+                transformTarget ?? svgRef
             )}
-            {popup && createPortal(
+            {markers.map(m => createPortal(
                 <div
-                    tabIndex={-1}
-                    ref={el => el?.focus()}
-                    onKeyDown={e => {
-                        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); movePopupSelection(-1); }
-                        else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); movePopupSelection(1); }
-                    }}
-                    onWheel={e => { e.preventDefault(); movePopupSelection(e.deltaY > 0 ? 1 : -1); }}
-                    style={{
-                        position: 'fixed', left: popup.screenX + 14, top: popup.screenY - 10,
-                        background: 'white', border: '1px solid #999', borderRadius: '4px',
-                        boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 2000, fontSize: '0.75rem',
-                        minWidth: '140px', overflow: 'hidden', outline: 'none',
+                    key={m.key}
+                    ref={node => { refFor(m.key)(node); markerNodesRef.current[m.key] = node; }}
+                    // BUG FIX (direct catch: "the cut axis rotate handle is missing" -- it existed
+                    // but shared the same pale purple styling as anchor/vanishing_point/
+                    // concentric_offset, making it blend in and easy to miss next to the bold
+                    // orange cut-endpoint scissors it's functionally part of): its own modifier
+                    // class gives it that same orange family instead.
+                    className={'html-canvas-handle offset-marker-html'
+                        + (m.key === 'cut_axis' ? ' offset-marker-cut-axis' : '')
+
+                        + (draggingKey === m.key ? ' active' : '')}
+                    style={{ cursor: 'pointer' }}
+                    onMouseDown={e => {
+                        // Left button only -- a middle-click pan gesture that happens to start on
+                        // top of a marker (e.g. the anchor marker sitting at world (0,0), a common
+                        // shape-insert spot) must fall through to the canvas's own pan handler
+                        // instead of being hijacked into a marker drag.
+                        if (e.button !== 0) return;
+                        e.preventDefault(); e.stopPropagation(); startDrag(m);
                     }}
                 >
-                    {popup.candidates.map((c, i) => (
-                        <div key={c.key} style={{
-                            padding: '4px 8px',
-                            background: i === popup.selectedIndex ? '#dbeafe' : 'white',
-                            fontWeight: i === popup.selectedIndex ? 600 : 400,
-                            color: i === popup.selectedIndex ? '#1d4ed8' : '#333',
-                        }}>
-                            {c.label}
-                        </div>
-                    ))}
+                    {markerIcon(m)}
                 </div>,
-                document.body
-            )}
+                document.body, m.key
+            ))}
         </>
     );
 }

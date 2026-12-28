@@ -10,7 +10,7 @@ export interface UseImageLoadingArgs {
     setUniLayers: (fn: (layers: UnifiedLayer[]) => UnifiedLayer[]) => void;
     uniSetActive: (id: string) => void;
     imgPushAction: (action: { type: 'ADD'; layer: ImageLayerEntry }) => void;
-    uniLoadFromImageEl: (img: HTMLImageElement, cx: number, cy: number, zoom: number, fileName?: string, layoutOverride?: { svgX: number; svgY: number; svgW: number; svgH: number }) => void;
+    uniLoadFromImageEl: (img: HTMLImageElement, cx: number, cy: number, zoom: number, fileName?: string, layoutOverride?: { svgX: number; svgY: number; svgW: number; svgH: number }, targetLayerId?: string) => void;
 }
 
 /** Image-layer loading/creation -- extracted verbatim out of P_Shapes.tsx (ROADMAP.md's "continue
@@ -72,7 +72,7 @@ export function useImageLoading(args: UseImageLoadingArgs) {
 
     // Load image from a file/drag-drop <img> element -- covers the current shapes (lattice)
     // bounding box if shapes exist, otherwise falls back to the current viewport.
-    const handleLoadImageFromEl = useCallback((img: HTMLImageElement, fileName?: string) => {
+    const handleLoadImageFromEl = useCallback((img: HTMLImageElement, fileName?: string, targetLayerId?: string) => {
         const { viewBoxCenter, zoom, shapesPerLayer } = useEditorStore.getState();
         let layoutOverride: { svgX: number; svgY: number; svgW: number; svgH: number } | undefined;
         const allShapes = Object.values(shapesPerLayer).flatMap(d => Object.values(d));
@@ -90,7 +90,7 @@ export function useImageLoading(args: UseImageLoadingArgs) {
                 layoutOverride = { svgX: cx - svgW / 2, svgY: cy - svgH / 2, svgW, svgH };
             }
         }
-        uniLoadFromImageEl(img, viewBoxCenter.x, viewBoxCenter.y, zoom, fileName, layoutOverride);
+        uniLoadFromImageEl(img, viewBoxCenter.x, viewBoxCenter.y, zoom, fileName, layoutOverride, targetLayerId);
     }, [uniLoadFromImageEl]);
 
     // Sets the viewbox so this image layer fills the canvas.

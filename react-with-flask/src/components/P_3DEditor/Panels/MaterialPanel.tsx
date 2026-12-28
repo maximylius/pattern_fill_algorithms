@@ -44,6 +44,37 @@ function MaterialFieldsEditor({
         <Form.Label className="small mb-1">Metalness ({material.metalness.toFixed(2)})</Form.Label>
         <Form.Range min={0} max={1} step={0.01} value={material.metalness} onChange={e => onChange({ metalness: Number(e.target.value) })} />
       </Form.Group>
+      <Form.Group className="mb-2">
+        <Form.Label className="small mb-1">Surface bump ({(material.bumpStrength ?? 0).toFixed(2)})</Form.Label>
+        <Form.Range
+          min={0}
+          max={1}
+          step={0.02}
+          value={material.bumpStrength ?? 0}
+          onChange={e => onChange({ bumpStrength: Number(e.target.value) })}
+          title='"Lay a blanket over the scene" pattern distortion -- procedural speckle bump, distorts how light scatters off the surface. 0 = off.'
+        />
+      </Form.Group>
+      {(material.bumpStrength ?? 0) > 0 && (
+        <>
+          <Form.Group className="mb-2">
+            <Form.Label className="small mb-1">Bump size ({(material.bumpScale ?? 8).toFixed(1)})</Form.Label>
+            <Form.Range
+              min={1}
+              max={30}
+              step={0.5}
+              value={material.bumpScale ?? 8}
+              onChange={e => onChange({ bumpScale: Number(e.target.value) })}
+              title="Higher = smaller/denser speckle, lower = broader undulations"
+            />
+          </Form.Group>
+          <div className="d-flex gap-2 mb-2">
+            <Button size="sm" variant="outline-secondary" onClick={() => onChange({ bumpSeed: Math.floor(Math.random() * 10000) })}>
+              Randomize pattern
+            </Button>
+          </div>
+        </>
+      )}
       {supportsTexture && (
         <>
           <Form.Group className="mb-2">
@@ -375,6 +406,42 @@ export default function MaterialPanel() {
       <div className="px-1">
         {modeToggle}
         <div className="text-muted small px-1">Groups have no material of their own.</div>
+      </div>
+    );
+  }
+  if (object.kind === 'water') {
+    return (
+      <div className="px-1">
+        {modeToggle}
+        <MaterialFieldsEditor
+          material={object.material}
+          onChange={patch => updateMaterial(selectedObjectId, patch)}
+          supportsTexture={false}
+        />
+        <div className="text-muted small px-1">Wave shape and ripples are in the Water panel below.</div>
+      </div>
+    );
+  }
+  if (object.kind === 'image2d') {
+    return (
+      <div className="px-1">
+        {modeToggle}
+        <div className="text-muted small px-1">Image source is in the Image panel below -- this object is textured directly, no separate material.</div>
+      </div>
+    );
+  }
+  if (object.kind === 'blanket') {
+    return (
+      <div className="px-1">
+        {modeToggle}
+        <MaterialFieldsEditor
+          material={object.material}
+          onChange={patch => updateMaterial(selectedObjectId, patch)}
+          supportsTexture
+        />
+        <div className="text-muted small px-1 mb-2">Drape shape/simulation settings (mode, resolution, smoothing, lift, ...) are in the Blanket panel below.</div>
+        <hr />
+        <DecalEditor object={object} />
       </div>
     );
   }

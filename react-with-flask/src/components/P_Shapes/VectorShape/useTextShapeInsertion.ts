@@ -3,6 +3,7 @@ import { createSvgShape, backendPolygonsToRings } from './svg_shape';
 import { svgPathDToRings } from './textToRings';
 import { rotatePointsAroundCentroid, getOriginForPoints } from '../Transform/transformMath';
 import { nextTextShapeLabel } from '../../../utils/shapeLabels';
+import { minMax } from '../../../utils/mathUtils';
 import { extractApiErrorMessage } from '../../../utils/apiError';
 import { useEditorStore } from '../../../stores/editorStore';
 import type {
@@ -99,19 +100,29 @@ export function useTextShapeInsertion(args: UseTextShapeInsertionArgs) {
         // `shapeInstance.rings` already holds the shape's live, post-drag absolute coordinates
         // (dragging bakes the translation directly into rings, see useTransformHandles.ts), so its
         // own bbox center is the right target rather than `viewBoxCenter`.
+        // BUG FIX ("RangeError: Maximum call stack size exceeded"): `Math.min(...pts)`-style
+        // spreads have a per-call argument limit a large enough point set can exceed -- confirmed
+        // live in the sibling ghost-preview bbox computation. `minMax` has no such limit.
         const allPts = baseRings.flatMap(r => [...r.exterior, ...r.holes.flat()]);
-        const xs = allPts.map(p => p[0]), ys = allPts.map(p => p[1]);
-        const minX = Math.min(...xs), maxX = Math.max(...xs);
-        const minY = Math.min(...ys), maxY = Math.max(...ys);
+        const [minX, maxX] = minMax(allPts.map(p => p[0]));
+        const [minY, maxY] = minMax(allPts.map(p => p[1]));
         const pw = maxX - minX || 1, ph = maxY - minY || 1;
 
         const existingRings = existingId ? shapes[existingId]?.shapeInstance?.rings as ShapeRings | undefined : undefined;
-        let targetCenter = viewBoxCenter;
+        // ROADMAP: "move the text ... before inserting it" -- a fresh insert's target center is
+        // viewBoxCenter PLUS whatever pre-insert offset the user picked in TextToolPanel (defaults
+        // to {x:0,y:0}, reproducing the always-centered behavior exactly). Only applies on a fresh
+        // insert -- editing an existing shape re-centers on ITS OWN current bbox below regardless,
+        // same as before this field existed (repositioning an already-placed shape is the normal
+        // shape-drag mechanism's job, not this field's).
+        let targetCenter = existingId ? viewBoxCenter : {
+            x: viewBoxCenter.x + (textParams.positionOffset?.x ?? 0),
+            y: viewBoxCenter.y + (textParams.positionOffset?.y ?? 0),
+        };
         if (existingRings && existingRings.length > 0) {
             const exPts = existingRings.flatMap(r => [...r.exterior, ...r.holes.flat()]);
-            const exXs = exPts.map(p => p[0]), exYs = exPts.map(p => p[1]);
-            const exMinX = Math.min(...exXs), exMaxX = Math.max(...exXs);
-            const exMinY = Math.min(...exYs), exMaxY = Math.max(...exYs);
+            const [exMinX, exMaxX] = minMax(exPts.map(p => p[0]));
+            const [exMinY, exMaxY] = minMax(exPts.map(p => p[1]));
             targetCenter = { x: (exMinX + exMaxX) / 2, y: (exMinY + exMaxY) / 2 };
         }
         const tx = targetCenter.x - (minX + pw / 2);

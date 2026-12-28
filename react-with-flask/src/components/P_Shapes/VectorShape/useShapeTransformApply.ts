@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import { cloneRings, backendPolygonsToRings } from './svg_shape';
+import { clipboardItemFor } from './clipboardShape';
 import { useEditorStore } from '../../../stores/editorStore';
+import { migrateLegacyTransformToSteps } from '../SmartShape/TransformChainEditor';
 import type {
     Point, ShapeId, ShapeRecord, ShapeRings, ShapesDict, ShapeObjItem, SelectedShapeEntry, OriginType,
     TextShapeParams,
@@ -34,27 +36,51 @@ export interface UseShapeTransformApplyArgs {
 export function useShapeTransformApply(args: UseShapeTransformApplyArgs) {
     const { shapes, selectedShapeIds, setShapes, sendSvgToBackend, updateShapes } = args;
 
+    /** The undo / redo of a geometry change made in place (`plot` on the same shape instance): the old and the new record share that instance, so
+     *  `updateShapes` alone swaps nothing visible. Each side therefore plots its own copy of the rings first. */
+    const geometryUndo = (before: Map<ShapeId, ShapeRings>, after: Map<ShapeId, ShapeRings>, oldShapeArr: ShapeRecord[], shapeUpdateArr: ShapeObjItem[]) => ({
+        undo: () => {
+            for (const rec of oldShapeArr) { const r = before.get(rec.id); if (r) rec.shapeInstance.plot(cloneRings(r)); }
+            updateShapes(oldShapeArr, 'undo');
+        },
+        redo: () => {
+            for (const u of shapeUpdateArr) { const r = after.get(u.id); if (r) (u.shapeInstance as ShapeRecord['shapeInstance']).plot(cloneRings(r)); }
+            updateShapes(shapeUpdateArr, 'redo');
+        },
+    });
+
     /** Apply a point transform to all currently selected shapes (undo-aware, label-preserving).
      *  `recordOp`, when given, is also appended onto `textParams.postOps` for any selected shape
      *  whose origin is a text shape (see that field's doc comment) -- pass it only from a call site
      *  that used an anchor-free / own-center-relative transform, so it composes correctly on replay. */
-    const applyTransformToSelected = useCallback((getNewPts: (pts: Point[]) => Point[], recordOp?: RecordableOp) => {
+    const applyTransformToSelected = useCallback((getNewPts: (pts: Point[]) => Point[], recordOp?: RecordableOp, smartStep?: Record<string, unknown>) => {
         const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
         const oldShapeArr: ShapeRecord[] = [];
         const shapeUpdateArr: ShapeObjItem[] = [];
+        const before = new Map<ShapeId, ShapeRings>(), after = new Map<ShapeId, ShapeRings>();
         setShapes(prev => {
             const updated = { ...prev };
             for (const id of ids) {
                 if (id in prev) {
                     oldShapeArr.push({ ...prev[id] });
+                    before.set(id, cloneRings(prev[id].shapeInstance.rings));
                     const newRings: ShapeRings = prev[id].shapeInstance.rings.map(({ exterior, holes }) => ({
                         exterior: getNewPts(exterior),
                         holes: holes.map(h => getNewPts(h)),
                     }));
+                    after.set(id, cloneRings(newRings));
                     prev[id].shapeInstance.plot(newRings);
                     let newOrigin = prev[id].origin;
                     if (recordOp && newOrigin?.type === 'text') {
                         newOrigin = { ...newOrigin, textParams: { ...newOrigin.textParams, postOps: [...(newOrigin.textParams.postOps ?? []), recordOp] } };
+                        prev[id].origin = newOrigin;
+                    }
+                    // A smart shape keeps the step in its own transform chain (legacy flat transform args become steps first), so
+                    // regenerating it from its args keeps the flip.
+                    if (smartStep && newOrigin?.type === 'smart') {
+                        const existing = Array.isArray(newOrigin.args['transform_steps']) ? newOrigin.args['transform_steps'] as unknown[] : [];
+                        const steps = existing.length > 0 ? existing : migrateLegacyTransformToSteps(newOrigin.args);
+                        newOrigin = { ...newOrigin, args: { ...newOrigin.args, transform_steps: [...steps, smartStep] } };
                         prev[id].origin = newOrigin;
                     }
                     shapeUpdateArr.push({ id, shapeInstance: prev[id].shapeInstance, shapeClass: prev[id].shapeClass, label: prev[id].label, origin: newOrigin });
@@ -64,11 +90,7 @@ export function useShapeTransformApply(args: UseShapeTransformApplyArgs) {
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
             return updated;
         });
-        useEditorStore.getState().pushUndoableAction({
-            label: 'UPDATE_SHAPES',
-            undo: () => updateShapes(oldShapeArr, 'undo'),
-            redo: () => updateShapes(shapeUpdateArr, 'redo'),
-        });
+        useEditorStore.getState().pushUndoableAction({ label: 'UPDATE_SHAPES', ...geometryUndo(before, after, oldShapeArr, shapeUpdateArr) });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see P_Shapes.tsx's own
     // ref/functional-setState note near shapesRef; mirrors the original inline deps exactly.
     }, [selectedShapeIds, shapes]);
@@ -77,12 +99,15 @@ export function useShapeTransformApply(args: UseShapeTransformApplyArgs) {
     const applyRingsMapToShapes = useCallback((ringsMap: Record<ShapeId, number[][][][]>) => {
         const oldShapeArr: ShapeRecord[] = [];
         const shapeUpdateArr: ShapeObjItem[] = [];
+        const before = new Map<ShapeId, ShapeRings>(), after = new Map<ShapeId, ShapeRings>();
         setShapes(prev => {
             const updated = { ...prev };
             for (const [id, backendPolys] of Object.entries(ringsMap)) {
                 if (id in prev) {
                     oldShapeArr.push({ ...prev[id] });
+                    before.set(id, cloneRings(prev[id].shapeInstance.rings));
                     const newRings = backendPolygonsToRings(backendPolys);
+                    after.set(id, cloneRings(newRings));
                     prev[id].shapeInstance.plot(newRings);
                     shapeUpdateArr.push({ id, shapeInstance: prev[id].shapeInstance, shapeClass: prev[id].shapeClass, label: prev[id].label });
                     updated[id] = { ...prev[id] };
@@ -91,11 +116,7 @@ export function useShapeTransformApply(args: UseShapeTransformApplyArgs) {
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
             return updated;
         });
-        useEditorStore.getState().pushUndoableAction({
-            label: 'UPDATE_SHAPES',
-            undo: () => updateShapes(oldShapeArr, 'undo'),
-            redo: () => updateShapes(shapeUpdateArr, 'redo'),
-        });
+        useEditorStore.getState().pushUndoableAction({ label: 'UPDATE_SHAPES', ...geometryUndo(before, after, oldShapeArr, shapeUpdateArr) });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- safe, see P_Shapes.tsx's own
     // ref/functional-setState note near shapesRef; mirrors the original inline deps exactly.
     }, [shapes]);
@@ -103,11 +124,7 @@ export function useShapeTransformApply(args: UseShapeTransformApplyArgs) {
     const handleCopySelected = useCallback(() => {
         const items = selectedShapeIds
             .filter(([id]) => id in shapes)
-            .map(([id]) => ({
-                rings: cloneRings(shapes[id].shapeInstance.rings),
-                shapeClass: shapes[id].shapeClass,
-                label: shapes[id].label,
-            }));
+            .map(([id]) => clipboardItemFor(shapes[id]));
         if (items.length > 0) useEditorStore.getState().setClipboard(items);
     }, [selectedShapeIds, shapes]);
 

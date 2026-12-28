@@ -5,12 +5,13 @@ import type { CameraPreset } from '../types';
 
 const PRESETS: { preset: CameraPreset; label: string }[] = [
   { preset: 'orbit', label: 'Orbit' },
+  { preset: 'object', label: 'Object' },
   { preset: 'front', label: 'Front' },
   { preset: 'top', label: 'Top' },
   { preset: 'side', label: 'Side' },
 ];
 
-function BookmarksDropdown() {
+export function BookmarksDropdown({ drop }: { drop?: 'up' | 'down' }) {
   const bookmarks = useScene3DStore(s => s.cameraBookmarks);
   const requestCaptureBookmark = useScene3DStore(s => s.requestCaptureBookmark);
   const requestGoToBookmark = useScene3DStore(s => s.requestGoToBookmark);
@@ -28,7 +29,7 @@ function BookmarksDropdown() {
   };
 
   return (
-    <Dropdown autoClose="outside">
+    <Dropdown autoClose="outside" drop={drop}>
       <Dropdown.Toggle size="sm" variant="outline-secondary">Camera Views</Dropdown.Toggle>
       <Dropdown.Menu style={{ minWidth: 220, padding: '0.5rem' }}>
         <div className="d-flex gap-1 mb-2">
@@ -92,6 +93,7 @@ export default function CameraPanel() {
             key={p.preset}
             variant={cameraPreset === p.preset ? 'primary' : 'outline-secondary'}
             onClick={() => setCameraPreset(p.preset)}
+            title={p.preset === 'object' ? 'Keeps the selected object(s) tightly framed every frame -- orbit freely, zoom re-adjusts automatically to fit' : undefined}
           >
             {p.label}
           </Button>

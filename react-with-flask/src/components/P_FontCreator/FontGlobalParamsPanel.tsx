@@ -1,7 +1,8 @@
+import type { JSX } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import type { FontLayerMeta } from '../P_Shapes/LayerList/useUnifiedLayers';
 import type { FontBaseMetrics, GlyphTransformParams, StyleFallbackConfig, FontStyleFallback } from '../../types';
-import { OPERATIONS, type OpParam } from '../P_Shapes/ChainModule/ChainModulesPanel';
+import { EDIT_OPS_SIMPLE, type SimpleOpParam } from '../P_Shapes/ChainModule/ChainModulesPanel';
 
 interface FontGlobalParamsPanelProps {
   fontLayer: FontLayerMeta;
@@ -11,7 +12,12 @@ interface FontGlobalParamsPanelProps {
   onReroll: () => void;
 }
 
-const EDIT_OPS = OPERATIONS.filter(op => op.group === 'edit');
+// `EDIT_OPS_SIMPLE` (not `OPERATIONS`/`OpParam` directly) -- see that export's own doc comment in
+// ChainModulesPanel.tsx: importing the full `OpParam`-typed `OPERATIONS` here pushes TypeScript's
+// own union-complexity limit past its threshold ("Expression produces a union type that is too
+// complex to represent") the moment it's referenced, and `warp_height_map` is already excluded
+// from it (its `height_map_layer_id` param has no meaning for a glyph style-fallback transform).
+const EDIT_OPS = EDIT_OPS_SIMPLE;
 
 /** Font-wide settings: metric lines, the plain rotation default, and -- per the conversation on
  *  how real fonts handle bold/italic -- the italic/bold FALLBACK config used only when a glyph
@@ -20,7 +26,7 @@ const EDIT_OPS = OPERATIONS.filter(op => op.group === 'edit');
  *  reused verbatim, not a second invented list) against a base variant, or just keep showing the
  *  plain default/regular rendering. `boldItalicBasis` picks which variant to start from when
  *  synthesizing the bold+italic combination specifically. */
-export default function FontGlobalParamsPanel({ fontLayer, onUpdate, onUpdateMetrics, onUpdateStyleFallback, onReroll }: FontGlobalParamsPanelProps) {
+export default function FontGlobalParamsPanel({ fontLayer, onUpdate, onUpdateMetrics, onUpdateStyleFallback, onReroll }: FontGlobalParamsPanelProps): JSX.Element {
   const p = fontLayer.globalParameters;
   const m = fontLayer.baseFont;
   const sf = fontLayer.styleFallback;
@@ -77,7 +83,7 @@ export default function FontGlobalParamsPanel({ fontLayer, onUpdate, onUpdateMet
     );
   };
 
-  const paramRow = (axis: 'italic' | 'bold', param: OpParam) => {
+  const paramRow = (axis: 'italic' | 'bold', param: SimpleOpParam) => {
     const config = sf[axis];
     const current = config.params?.[param.name] ?? param.default;
     const setParam = (value: unknown) => updateAxis(axis, { params: { ...config.params, [param.name]: value } });
@@ -85,7 +91,7 @@ export default function FontGlobalParamsPanel({ fontLayer, onUpdate, onUpdateMet
       return (
         <Form.Select key={param.name} size="sm" value={String(current)} onChange={e => setParam(e.target.value)}
           style={{ fontSize: '0.68rem', padding: '1px 4px', width: '5.5rem' }}>
-          {param.options.map(o => <option key={o} value={o}>{param.label ?? param.name}: {o}</option>)}
+          {(param.options ?? []).map(o => <option key={o} value={o}>{param.label ?? param.name}: {o}</option>)}
         </Form.Select>
       );
     }

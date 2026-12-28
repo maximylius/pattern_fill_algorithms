@@ -15,6 +15,8 @@ export interface UseAmbiguousRightClickArgs {
      *  lets the caller chain into its own normal right-click behavior (e.g. opening the existing
      *  copy/cut/paste context menu) at the same screen position. */
     onResolved?: (x: number, y: number) => void;
+    /** Hovering a candidate row hovers its shape on the canvas (-1 clears). */
+    setHoveredShapeId?: (id: ShapeId | number) => void;
 }
 
 /** ROADMAP ("if right clicked in the canvas: when there are multiple clickable instances
@@ -36,7 +38,10 @@ export interface UseAmbiguousRightClickArgs {
  *  `elementToShapeIdRef` WeakMap the app's one delegated hover/click listener already uses
  *  (`Selection/useShapeHoverAndClick.ts`), so this stays consistent with how "which shape is this
  *  element" is answered everywhere else. */
-export function useAmbiguousRightClick({ elementToShapeIdRef, shapes, selectShapes, onResolved }: UseAmbiguousRightClickArgs) {
+export function useAmbiguousRightClick({ elementToShapeIdRef, shapes, selectShapes, onResolved, setHoveredShapeId }: UseAmbiguousRightClickArgs) {
+    // The right-click handler is registered once and would otherwise read the shapes (their names) from an old render.
+    const shapesRef = useRef(shapes);
+    shapesRef.current = shapes;
     const [ambiguousMenu, setAmbiguousMenu] = useState<{ x: number; y: number; candidates: AmbiguousCandidate[] } | null>(null);
     const ambiguousMenuRef = useRef<HTMLDivElement | null>(null);
     const highlightedNodeRef = useRef<Element | null>(null);
@@ -91,7 +96,7 @@ export function useAmbiguousRightClick({ elementToShapeIdRef, shapes, selectShap
         const ids = findNearbyShapeCandidates(e.clientX, e.clientY);
         if (ids.length < 2) return false;
         e.preventDefault();
-        const candidates = ids.map(id => ({ id, label: shapes[id]?.label || id }));
+        const candidates = ids.map(id => ({ id, label: shapesRef.current[id]?.label || id }));
         setAmbiguousMenu({ x: e.clientX, y: e.clientY, candidates });
         return true;
     };
@@ -101,13 +106,15 @@ export function useAmbiguousRightClick({ elementToShapeIdRef, shapes, selectShap
             highlightedNodeRef.current.classList.remove('ambiguous-click-preview');
             highlightedNodeRef.current = null;
         }
+        setHoveredShapeId?.(-1);
     };
 
     /** Hovering a candidate row temporarily outlines the real canvas element it refers to, so the
      *  user can confirm before clicking (per the ROADMAP's own ask). */
     const previewCandidate = (id: ShapeId) => {
         clearHighlight();
-        const node = shapes[id]?.shapeInstance.node as Element | undefined;
+        setHoveredShapeId?.(id);
+        const node = shapesRef.current[id]?.shapeInstance.node as Element | undefined;
         if (node) {
             node.classList.add('ambiguous-click-preview');
             highlightedNodeRef.current = node;

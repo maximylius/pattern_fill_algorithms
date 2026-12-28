@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useEditorStore } from '../../../stores/editorStore';
 import { cloneRings, allExteriorPoints, ringsAreEqual } from '../VectorShape/svg_shape';
+import { confirmModifyDependents } from '../../../shapeModule';
 import type { BboxDragState, TransformHandleKind } from './BoundingBoxOverlay';
 import type { ShapeId, ShapeObjItem, ShapeRings, ShapesDict, SelectedShapeEntry } from '../../../types';
 
@@ -24,6 +25,17 @@ export interface UseBboxDragHandlersArgs {
     pivotDragLastPosRef: RefObject<[number, number] | null>;
     resolvedRotatePivot: [number, number] | null;
     resolvedSkewPivot: [number, number] | null;
+    /** BUG FIX (direct catch: "the skew pivot point is somehow buggy. it jumps back and forth when
+     *  dragging it"): root cause -- `BoundingBoxOverlay.tsx`'s `useLiveScreenHandles` reactively
+     *  repositions the pivot marker from the (STALE-during-a-live-drag) `skewPivot` store value on
+     *  every render, fighting `processPivotDrag`'s own direct DOM write of the live cursor position
+     *  (the store value only actually updates once, on drag-end -- see this same file's mouseup
+     *  handler). Any incidental re-render mid-drag snapped the marker back to the old position,
+     *  which the next mousemove then immediately overwrote again -- a visible fight. Set true here
+     *  (drag start) and false in `useTransformHandles.ts`'s own mouseup handler (drag end);
+     *  `BoundingBoxOverlay.tsx` excludes the pivot from its own reactive positioning while true, so
+     *  `processPivotDrag`'s direct write is the sole, uncontested authority for the duration. */
+    setIsPivotDragging: (v: boolean) => void;
 }
 
 /** `BoundingBoxOverlay`'s drag-finalize handlers (bbox-corner drag commit, rotate/skew/buffer
@@ -37,7 +49,7 @@ export function useBboxDragHandlers(args: UseBboxDragHandlersArgs) {
     const {
         selectedShapeIds, shapes, setShapes, sendSvgToBackend, bboxDragRef, bboxOriginalRingsRef,
         setBboxDragPreview, transformOriginalRingsRef, transformDragRef, setActiveTransformHandle,
-        pivotDragRef, pivotDragLastPosRef, resolvedRotatePivot, resolvedSkewPivot,
+        pivotDragRef, pivotDragLastPosRef, resolvedRotatePivot, resolvedSkewPivot, setIsPivotDragging,
     } = args;
 
     const onDragStart = (dragState: BboxDragState) => {
@@ -54,35 +66,26 @@ export function useBboxDragHandlers(args: UseBboxDragHandlersArgs) {
         }
     };
 
-    const onDragEnd = () => {
+    const onDragEnd = async () => {
         // Finalize bbox drag - shapes are already transformed during drag
         if (!bboxDragRef.current) return;
-        const shapeUpdateArr: ShapeObjItem[] = [];
+        // BUG FIX (live-diagnosed via Playwright while verifying the ROADMAP item "the 'modify'
+        // dependency warning hasn't been live-verified end to end"): confirmed it never actually
+        // fired for a real bbox-corner resize -- this whole commit went through `setShapes`
+        // directly, never `updateShapes` (the only place the dependency check lived). Compute the
+        // old/new rings BEFORE touching any state now, so `confirmModifyDependents` can gate the
+        // commit -- and revert the already-live-plotted drag geometry back to its pre-drag rings
+        // on decline, since the shape's own SVG instance was mutated directly during the drag
+        // regardless of React state.
         const bboxDragData: Array<{ id: ShapeId; oldRings: ShapeRings; newRings: ShapeRings }> = [];
-
-        setShapes(prev => {
-            const updated = { ...prev };
-            for (const [shapeId] of selectedShapeIds) {
-                if (!(shapeId in prev)) continue;
-                // Store both original and transformed rings for undo/redo
-                if (bboxOriginalRingsRef.current[shapeId]) {
-                    bboxDragData.push({
-                        id: shapeId,
-                        oldRings: bboxOriginalRingsRef.current[shapeId],
-                        newRings: updated[shapeId].shapeInstance.rings.map(ring => ({
-                            exterior: [...ring.exterior],
-                            holes: ring.holes.map(hole => [...hole])
-                        }))
-                    });
-                }
-
-                // Shapes are already transformed during drag, just update state
-                updated[shapeId] = { ...prev[shapeId] };
-                shapeUpdateArr.push({ id: shapeId, shapeInstance: updated[shapeId].shapeInstance, shapeClass: updated[shapeId].shapeClass, label: updated[shapeId].label });
-            }
-            sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
-            return updated;
-        });
+        for (const [shapeId] of selectedShapeIds) {
+            if (!(shapeId in shapes) || !bboxOriginalRingsRef.current[shapeId]) continue;
+            bboxDragData.push({
+                id: shapeId,
+                oldRings: bboxOriginalRingsRef.current[shapeId],
+                newRings: cloneRings(shapes[shapeId].shapeInstance.rings),
+            });
+        }
 
         // ROADMAP: "only count as an action if the state actually changed" -- a click-drag-release
         // with zero net movement (mousedown then mouseup at the same spot) previously still pushed
@@ -94,6 +97,31 @@ export function useBboxDragHandlers(args: UseBboxDragHandlersArgs) {
             setBboxDragPreview(null);
             return;
         }
+
+        const changedIds = bboxDragData.filter(d => !ringsAreEqual(d.oldRings, d.newRings)).map(d => d.id);
+        if (!(await confirmModifyDependents(shapes, changedIds))) {
+            for (const { id, oldRings } of bboxDragData) {
+                if (id in shapes) shapes[id].shapeInstance.plot(oldRings);
+            }
+            bboxDragRef.current = null;
+            bboxOriginalRingsRef.current = {};
+            setBboxDragPreview(null);
+            return;
+        }
+
+        const shapeUpdateArr: ShapeObjItem[] = [];
+        setShapes(prev => {
+            const updated = { ...prev };
+            for (const [shapeId] of selectedShapeIds) {
+                if (!(shapeId in prev)) continue;
+                // Shapes are already transformed during drag, just update state
+                updated[shapeId] = { ...prev[shapeId] };
+                shapeUpdateArr.push({ id: shapeId, shapeInstance: updated[shapeId].shapeInstance, shapeClass: updated[shapeId].shapeClass, label: updated[shapeId].label });
+            }
+            sendSvgToBackend(shapeUpdateArr.map(({ id }) => updated[id]));
+            return updated;
+        });
+
         useEditorStore.getState().cleanRedoStack();
         // Only bboxDragData (oldRings/newRings) is captured for undo/redo — shapeUpdateArr was
         // already sent to the backend above and isn't needed again here (the old dispatcher never
@@ -155,6 +183,7 @@ export function useBboxDragHandlers(args: UseBboxDragHandlersArgs) {
     };
 
     const onPivotDragStart = (kind: 'rotate' | 'skew') => {
+        setIsPivotDragging(true);
         pivotDragRef.current = { kind };
         const start = kind === 'rotate' ? resolvedRotatePivot : resolvedSkewPivot;
         pivotDragLastPosRef.current = start ?? null;

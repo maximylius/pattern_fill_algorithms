@@ -1,70 +1,40 @@
-// Zustand store for P_Shapes editor state — see ROADMAP.md item 11 for the migration plan.
+// Zustand store for P_Shapes editor state (migration plan: ROADMAP.md item 11).
 //
-// Step 2: done. `view` and `tool` slices are fully wired into P_Shapes.tsx/ZoomInput.tsx.
-//
-// Step 3 (this file's `shapes` slice): `shapesPerLayer`/`undoStack`/`redoStack`, wired into
-// P_Shapes.tsx. Deliberately a thin mirror of the useState API it replaced (raw state + a
-// functional setter each) rather than baking stack push/pop semantics into the store: undoStack
-// pushes/pops at the END, but redoStack pushes/pops at the FRONT (`[action, ...prev]`) -- an
-// asymmetry only visible by reading the actual undoLast/redoLast logic. `undoLast`/`redoLast`
-// themselves stay in P_Shapes.tsx (they orchestrate a lot of shape/DOM state beyond the stacks),
-// but `pushUndoableAction`/`cleanRedoStack` moved into the store as real actions in Step 4 below
-// once it turned out their bodies only ever touched undoStack/redoStack anyway.
-//
-// Step 4 (this file's `selection` slice): `selectedShapeIds`/`hoveredShapeId`/`apiError`/
-// `clipboard`/`selectionMode`, plus `pushUndoableAction`/`cleanRedoStack` as real store actions.
-// Motivation: every P_Shapes.tsx extraction hook (useShapeBooleanOps, useTransformHandles,
-// useRerollSmartShape, ...) had to take these as explicit args purely because they lived in local
-// useState -- 10-40-prop hook signatures were prop-drilling this state, not a Zustand problem, it
-// just hadn't been migrated yet. Moving them here let every already-extracted hook drop the props
-// entirely and read `useEditorStore.getState().X` directly instead. Refs (`drawInstance`,
-// `elementToShapeIdRef`, `shapesRef`, ...) deliberately did NOT move here -- a ref's whole point is
-// that mutating `.current` doesn't trigger a re-render, which is orthogonal to what this store is
-// for; stuffing them in here would invite someone eventually writing a selector against
-// `.current` that silently never updates. High-frequency per-frame state (live drag coordinates,
-// etc.) also deliberately stayed local/ref-based to avoid every subscriber re-rendering on every
-// drag tick.
-//
-// `currentShape` was scaffolded here originally and then dropped: it turned out to hold the
-// live in-progress SVG.js drawing instance (not a shape ID as assumed while scaffolding),
-// already tightly coupled to its own ref for the same reason every canvas-interaction ref in
-// this file exists -- wrong fit for a global store, left as local state.
-//
-// Two decisions made along the way:
-//  - No snapshot-based undo middleware (e.g. zundo): the existing UndoableAction type
-//    (types.ts) already holds `undo`/`redo` closures per action -- that's a manual, not a
-//    snapshot, undo model, so nothing about switching the surrounding state to Zustand changes
-//    how undo/redo works, and adding snapshot middleware on top would be redundant.
-//  - NOT using immer middleware, despite `shapesPerLayer: Record<string, ShapesDict>` being
-//    nested: tried it first, but ShapeRecord (types.ts) holds a live SVG.js instance wrapping a
-//    real DOM node, and immer's Draft<T> type tries to recursively make that whole live DOM
-//    object graph (NamedNodeMap, HTMLElement, ShadowRoot, ...) "writable", which TypeScript
-//    cannot resolve -- a real, not cosmetic, type error, not a workaround-able one. Matches how
-//    the existing useState-based setShapesPerLayer already updates it in P_Shapes.tsx: plain
-//    functional updates with a shallow top-level spread (`{ ...prev, [layerId]: ... }`), never a
-//    deep in-place mutation, so immer wasn't actually buying anything here anyway.
+// Invariants:
+//  - undoStack pushes/pops at the END, redoStack at the FRONT (`[action, ...prev]`).
+//  - Refs (`drawInstance`, `elementToShapeIdRef`, `shapesRef`, ...) stay out: mutating `.current`
+//    doesn't re-render, so a selector on it would silently never update.
+//  - High-frequency per-frame state (live drag coordinates) stays local/ref-based so subscribers
+//    don't re-render on every tick. Hooks read via `useEditorStore.getState()`.
+//  - No snapshot undo middleware: `UndoableAction` (types.ts) already carries undo/redo closures.
+//  - No immer middleware: `ShapeRecord` holds a live SVG.js/DOM instance, and immer's `Draft<T>`
+//    cannot resolve that type. Update `shapesPerLayer` with shallow spreads (`{ ...prev, [layerId]: ... }`).
 import { create } from 'zustand';
-import type { ShapesDict, UndoableAction, ShapeId, SelectedShapeEntry, ShapeRings, SelectionMode, AnyChannel, ChannelId, DumbShapeKind } from '../types';
+import type { ShapesDict, UndoableAction, ShapeId, SelectedShapeEntry, ShapeRings, SelectionMode, AnyChannel, ChannelId, ShapeOriginData, ShapeStyleOverride, ShapeGrouping } from '../types';
 import type { LinePenOptions } from '../components/P_Shapes/utils/line-polygon';
 import { DEFAULT_PEN_OPTIONS } from '../components/P_Shapes/utils/line-polygon';
 import type { ColorFillConfig } from '../components/P_Shapes/Toolbar/useColorFillApply';
 import type { SmartShapesData, RandomizersData, ShapeParams } from '../components/P_Shapes/SmartShape/SmartShapeForm';
+import { getFloatingPanelBounds, persistFloatingPanelBounds, getFloatingPanelMinimized, persistFloatingPanelAutoHeight, type FloatingPanelBounds } from '../components/P_Shapes/FloatingPanels/floatingPanelStorage';
+import { nearestBubbleDock, clampBubbleAlong, BUBBLE_SIZE, BUBBLE_STACK_GAP, type BubbleEdge } from '../components/P_Shapes/FloatingPanels/bubbleDock';
+import { getChromeVerticalBounds } from '../components/P_Shapes/FloatingPanels/glassZoom';
+import { DEFAULT_PROJECT_NAME } from '../components/P_Shapes/Project/projectNaming';
 
 export type OutlineTool = 'freehand' | 'click-poly';
 export type BrushTool = 'draw-brush' | 'click-brush';
 export type VectorPathTool = 'draw-vector-path' | 'vector-path';
 export type DumbShapeTool = 'drag-dumb-shape' | 'click-dumb-shape';
 
-export type ClipboardShape = { rings: ShapeRings; shapeClass: string; label?: string };
+export type ClipboardShape = {
+    rings: ShapeRings; shapeClass: string; label?: string;
+    /** The recipe (smart shape args / module chain), so a pasted copy stays linked; see `VectorShape/clipboardShape.ts`. */
+    origin?: ShapeOriginData; styleOverride?: ShapeStyleOverride; isBackground?: boolean; grouping?: ShapeGrouping;
+};
 
 /** One entry in the project-level color palette (see ProjectSlice.paletteColors below). */
 export type PaletteColor = { id: string; name?: string; hex: string };
 
-/** Where the rotate/skew handles pivot for the current selection -- previously duplicated as a
- *  component-body-local type in both P_Shapes.tsx and useTransformHandles.ts (not exported,
- *  copy-pasted identically in both places since they needed the same shape but neither owned it).
- *  Canonical definition now lives here since the state itself moved to this store (see
- *  TransformSlice below). */
+/** Where the rotate/skew handles pivot for the current selection (see TransformSlice). */
 export type RotCenterMode = 'shape' | 'group' | 'origin' | 'custom' | 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 
 type Point = { x: number; y: number };
@@ -73,60 +43,51 @@ interface ViewSlice {
     zoom: number;
     viewBoxCenter: Point;
     isPanning: boolean;
+    /** True while Space is held but the mouse isn't down yet (drives the "grab" cursor).
+     *  Low-frequency, unlike `zoom`/`viewBoxCenter`, so a plain subscription is fine. */
+    isSpacePanArmed: boolean;
     setZoom: (zoom: number | ((prev: number) => number)) => void;
     setViewBoxCenter: (center: Point | ((prev: Point) => Point)) => void;
     setIsPanning: (panning: boolean) => void;
-    /** ROADMAP: Detail Map painted directly on the main canvas (over the real image), not a side
-     *  preview -- while true, panning (usePanZoom.ts) and image-layer drag/resize (SvgImageLayers.tsx)
-     *  are disabled so a paint stroke can't accidentally move/pan the canvas. Store-backed (not
-     *  local state) since it's read by 3 unrelated consumers (the panel, the paint overlay,
-     *  usePanZoom/SvgImageLayers), the textbook "reach for Zustand" case. */
+    setIsSpacePanArmed: (armed: boolean) => void;
+    /** "Size follows camera" ghost rescale between backend fetches. Store-backed so SmartShapeForm
+     *  can write every zoom tick without re-rendering P_Shapes.tsx; GhostPreviewOverlaySync reads
+     *  it via an isolated selector. */
+    ghostExtraScale: number;
+    /** The pointer is over the Background Lattice panel's Center element section: the lattice's centre cell shows highlighted. */
+    /** An area (in the generating shape's own units, before the preview's extra scale) shown as a square at the canvas centre while its input row is hovered. */
+    areaHint: number | null;
+    setAreaHint: (a: number | null) => void;
+    latticeCenterHover: boolean;
+    setLatticeCenterHover: (v: boolean) => void;
+    setGhostExtraScale: (v: number) => void;
+    /** Live Scale value shown on every zoom tick by LiveScaleField (SmartShapeForm.tsx), so only that
+     *  input re-renders instead of the form via `args`. `null` = not camera-tracking; show `args`. */
+    liveSizeMultiplier: number | null;
+    setLiveSizeMultiplier: (v: number | null) => void;
+    /** While true, panning (usePanZoom.ts) and image-layer drag/resize (SvgImageLayers.tsx) are
+     *  disabled so a Detail Map paint stroke can't move the canvas. */
     isPaintingDetailMap: boolean;
     setIsPaintingDetailMap: (v: boolean) => void;
-    /** Brush settings shared between DetailMapPanel.tsx's controls and DetailMapCanvasOverlay.tsx's
-     *  actual paint logic -- same cross-component-state reasoning as isPaintingDetailMap above.
-     *  'neutral' (ROADMAP: "a third neutral color to make an area more neutral") repaints back
-     *  toward the unpainted midpoint (128) instead of toward either extreme. */
+    /** Brush settings shared by DetailMapPanel.tsx and DetailMapCanvasOverlay.tsx. 'neutral'
+     *  repaints toward the unpainted midpoint (128) instead of either extreme. */
     detailMapBrush: { size: number; shape: 'circle' | 'square'; fade: number; intensity: number; direction: 'detail' | 'smooth' | 'neutral' };
     setDetailMapBrush: (patch: Partial<ViewSlice['detailMapBrush']>) => void;
-    /** Which map the paint overlay currently reads/writes -- the overall/default map, or one of
-     *  the per-parameter maps (ROADMAP: multi-parameter detail maps). Store-backed for the same
-     *  reason as isPaintingDetailMap: read by both DetailMapPanel.tsx (the selector UI) and
-     *  DetailMapCanvasOverlay.tsx (the actual paint target). */
+    /** Which map the paint overlay reads/writes: the default map or a per-parameter map. */
     detailMapActiveParam: 'overall' | 'blur' | 'minArea' | 'simplify';
     setDetailMapActiveParam: (v: ViewSlice['detailMapActiveParam']) => void;
-    /** ROADMAP ("add a snap to grid mode, you can choose any spacing level"): store-backed since
-     *  it's read by several independent drawing/editing hooks (useSimpleShapeDrawing.ts,
-     *  useOutlineVectorPathDrawing.ts, ...) that have no other reason to share props, plus the
-     *  header toggle UI that sets it -- same "3+ unrelated consumers" reasoning as
-     *  isPaintingDetailMap above. `snapToGridSpacing` is in the same SVG world-unit space shapes
-     *  themselves are drawn in (not screen pixels), so it stays meaningful across zoom levels --
-     *  "any spacing level" is a free-typed number, not a fixed preset list. */
+    /** `snapToGridSpacing` is in SVG world units (not screen pixels), so it holds across zoom. */
     snapToGrid: boolean;
     setSnapToGrid: (v: boolean) => void;
     snapToGridSpacing: number;
     setSnapToGridSpacing: (v: number) => void;
-    /** ROADMAP ("the snap to grid shall get an arrow like the other tools and there you can
-     *  specify the anchor coordinate (origin of the snap-to-grid grid)"): the world-space point
-     *  every grid line is measured FROM (`snapPointToGrid` rounds to the nearest multiple of
-     *  spacing relative to this, not to world (0,0)) -- lets the grid's own alignment match a
-     *  shape that doesn't itself sit on a round-number coordinate. Default (0,0) is byte-for-byte
-     *  the old always-origin-aligned behavior. */
+    /** World-space point grid lines are measured from (`snapPointToGrid` rounds relative to this,
+     *  not world (0,0)). */
     snapToGridOrigin: { x: number; y: number };
     setSnapToGridOrigin: (v: { x: number; y: number }) => void;
-    /** BUG FIX/REVERT (brush-corner-cut investigation, ROADMAP): started as a debug toggle to
-     *  isolate whether per-segment splitting caused the reported corner cuts -- confirmed live
-     *  (with the debug flag ON, i.e. segmentation OFF) that it does, AND that opening alone
-     *  (erode-then-dilate, `api.py::open_geom`) already keeps a U's notch open with NO
-     *  segmentation at all -- the closing->opening switch is what structurally prevents bridging
-     *  (erosion-first can never reach across a gap it wasn't already touching), independent of
-     *  segmentation. Segmentation was a SEPARATE, later feature purely for preserving sharp
-     *  corners, confirmed to cost more (the cut bug) than it reliably delivers. Inverted and
-     *  renamed: segmentation is now OFF by default (the flat-cut/corner-preservation feature is
-     *  opt-in, experimental, and known to risk cutting curved strokes) rather than on-by-default
-     *  with an opt-out debug flag. Store-backed for the same reason as before -- the toggle UI
-     *  (`ShapeToolbar.tsx`'s brush menu) and the consumer (`useLineBrushDrawing.ts`, called from
-     *  P_Shapes.tsx) are two unrelated components. */
+    /** Brush per-segment splitting preserves sharp corners but is known to cut curved strokes, so it
+     *  is OFF by default (opt-in, experimental). Bridging is prevented by opening, not this flag
+     *  (`api.py::open_geom`). */
     enableBrushCornerSegmentation: boolean;
     setEnableBrushCornerSegmentation: (v: boolean) => void;
 }
@@ -142,74 +103,71 @@ interface ToolSlice {
     setBrushTool: (tool: BrushTool) => void;
     setVectorPathTool: (tool: VectorPathTool) => void;
     setDumbShapeTool: (tool: DumbShapeTool) => void;
-    /** ROADMAP ("continue refactoring P_Shapes... a lot of prop-drilling instead of relying on
-     *  Zustand"): used to be `useState` in `P_Shapes.tsx`, prop-drilled to `ShapeToolbar.tsx` AND
-     *  `CanvasHeaderTools.tsx` -- two siblings, not a parent-child pair, the textbook case
-     *  `src/CLAUDE.md`'s own "Best practice standards" section says belongs here instead. Single
-     *  global drag/click-mode toggle for every tool that supports both interaction styles
-     *  (replaces the old per-tool right-click submenu toggle) -- true = drag mode, per the
-     *  original request's default. */
+    /** Height Brush tool config (read by `useHeightBrushDrawing.ts`). Only `penScaleX` (tip size /
+     *  footprint radius), `penScaleYPercent`, `tipAngle` and `jitterFilterMs` are used; the rest
+     *  of `LinePenOptions` stays at `DEFAULT_PEN_OPTIONS`, unused. */
+    heightBrushLinePenOptions: LinePenOptions;
+    setHeightBrushLinePenOptions: (v: LinePenOptions) => void;
+    heightBrushPeak: number;
+    heightBrushProfile: 'flat' | 'hemisphere' | 'custom' | 'curve';
+    heightBrushExpr: string;
+    /** `[t, heightFraction]` control points for the 'curve' profile (`CurveEditor.tsx`/`_eval_curve`). */
+    heightBrushCurvePoints: [number, number][];
+    setHeightBrushPeak: (v: number) => void;
+    setHeightBrushProfile: (v: 'flat' | 'hemisphere' | 'custom' | 'curve') => void;
+    setHeightBrushExpr: (v: string) => void;
+    setHeightBrushCurvePoints: (v: [number, number][]) => void;
+    /** Global drag/click-mode toggle for every tool supporting both styles; true = drag mode. */
     globalDragMode: boolean;
     setGlobalDragMode: (v: boolean) => void;
-    /** Was `useState` in `P_Shapes.tsx`, read only by `ShapeToolbar.tsx` -- moved alongside
-     *  `globalDragMode` since the effect that reacts to `globalDragMode` changes also needs this
-     *  (computing the live selection-tool's drag/click variant). */
+    /** Lives with `globalDragMode`: the effect reacting to it also needs this. */
     selectionTool: 'freehand-selection' | 'rectangle-selection' | 'click-only-selection';
     setSelectionTool: (t: 'freehand-selection' | 'rectangle-selection' | 'click-only-selection') => void;
-    /** ROADMAP ("continue refactoring P_Shapes... a lot of prop-drilling instead of relying on
-     *  Zustand"): whether the currently active draw/click gesture SUBTRACTS from existing geometry
-     *  instead of adding to it -- read by `ShapeToolbar.tsx`/`CanvasHeaderTools.tsx` (siblings) AND
-     *  several drawing hooks (`useSimpleShapeDrawing.ts`, `useOutlineVectorPathDrawing.ts`,
-     *  `useLineBrushDrawing.ts`, `usePerformPathSplit.ts`) called directly from `P_Shapes.tsx` --
-     *  was `useState` there purely to have somewhere to hold it before threading it through as an
-     *  arg/prop to all of those. Consumers keep receiving it exactly the same way (as a plain
-     *  value passed in); only where it's DECLARED moved. */
+    /** Only for the plain "Select (Click)" tool (`shapeType === 'click-only-selection'`); read by
+     *  `useShapeHoverAndClick.ts`. */
+    clickSelectMode: 'top' | 'all';
+    setClickSelectMode: (m: 'top' | 'all') => void;
+    /** Whether the active draw/click gesture SUBTRACTS from existing geometry instead of adding. */
     substractMode: boolean;
     setSubstractMode: (v: boolean) => void;
-    /** Same "read by 2+ sibling components/hooks" reasoning as `substractMode` above. Whether a
-     *  finalized Vector Path splits whatever it crosses instead of adding a plain line shape. */
-    splitPathMode: boolean;
-    setSplitPathMode: (v: boolean) => void;
-    /** Split Path's own precise-cut vs. snap-to-vertices sub-mode -- same reasoning. */
-    splitPathSnapToVertices: boolean;
-    setSplitPathSnapToVertices: (v: boolean) => void;
-    /** Whether newly-drawn shapes auto-merge into whatever they touch -- same reasoning. */
+    /** Whether newly-drawn shapes auto-merge into whatever they touch. With the Vector Path tool
+     *  active it also gates endpoint-bridging/auto-close (see `useJoinPathTool.ts`'s `active`). */
     autoMergeOnDraw: boolean;
     setAutoMergeOnDraw: (v: boolean) => void;
-    /** Vertex-eraser tool's hit-radius (SVG units) -- same reasoning. */
+    /** Vertex-eraser tool's hit-radius (SVG units). */
     vertexRemovalRadius: number;
+    /** Eraser footprint: a circle (default) or an axis-aligned square of the same half-size. */
+    eraserShape: 'circle' | 'square';
+    setEraserShape: (shape: 'circle' | 'square') => void;
     setVertexRemovalRadius: (v: number) => void;
-    /** ROADMAP ("P_Shapes migration list"): was `useState` in `P_Shapes.tsx`, read by
-     *  `ShapeToolbar.tsx`, `BrushTipPreviewOverlay.tsx`, and `useLineBrushDrawing.ts` -- 3 sibling
-     *  consumers, the textbook case for the store per `src/CLAUDE.md`'s "Best practice standards".
-     *  Current pen config for the freehand Brush tool. */
+    /** Pen config for the freehand Brush tool. */
     linePenOptions: LinePenOptions;
     setLinePenOptions: (v: LinePenOptions) => void;
-    /** Same reasoning as `linePenOptions` -- read by `CanvasHeaderTools.tsx` and `useEraserTool.ts`. */
-    eraserMode: 'shapes' | 'vertices';
-    setEraserMode: (v: 'shapes' | 'vertices') => void;
-    /** Dumb-shape kind/segment-count/rotation, moved together -- all three are read by
-     *  `ShapeToolbar.tsx`, and `nSegmentsDump`/`rotationDumb` are also read by
-     *  `useSimpleShapeDrawing.ts`. */
-    dumbShapeType: DumbShapeKind;
-    setDumbShapeType: (v: DumbShapeKind) => void;
-    nSegmentsDump: number;
-    setnSegmentsDump: (v: number) => void;
-    rotationDumb: number;
-    setRotationDumb: (v: number) => void;
-    /** Color Fill tool's current fill/border config -- only one real external consumer today
-     *  (`CanvasHeaderTools.tsx`), borderline vs. the ">~2 sibling" rule, but moved alongside the
-     *  rest of this tool-config batch for consistency. */
+    /** Outline and Vector Path each get their own slot (not Brush's `linePenOptions`) so
+     *  reconfiguring one doesn't change the others. */
+    outlineLinePenOptions: LinePenOptions;
+    setOutlineLinePenOptions: (v: LinePenOptions) => void;
+    vectorPathLinePenOptions: LinePenOptions;
+    setVectorPathLinePenOptions: (v: LinePenOptions) => void;
+    /** 'shapes' = delete the whole grouped shape (incl. group-member siblings); 'polygons' = just
+     *  the hit shape record; 'vertices' = only touched vertices; 'edges' = a touched EDGE (see
+     *  `ShapeToolbar.tsx`'s `EraserMode`). */
+    eraserMode: 'shapes' | 'polygons' | 'vertices' | 'edges';
+    setEraserMode: (v: 'shapes' | 'polygons' | 'vertices' | 'edges') => void;
+    /** How a picked generator/preset gets onto the canvas (Insert Shape panel's "Insert method"). */
+    shapeInsertMode: ShapeInsertMode;
+    setShapeInsertMode: (mode: ShapeInsertMode) => void;
+    /** Draw method: keep the shape's aspect ratio while dragging its box (otherwise x and y scale independently). */
+    shapeDrawLockProportions: boolean;
+    setShapeDrawLockProportions: (lock: boolean) => void;
+    /** Draw method: the shape mirrors with the drag direction (dragging up or left flips it), like the simple shapes. */
+    shapeDrawMirror: boolean;
+    setShapeDrawMirror: (mirror: boolean) => void;
+    /** Color Fill tool's current fill/border config. */
     colorFillConfig: ColorFillConfig;
     setColorFillConfig: (v: ColorFillConfig | ((prev: ColorFillConfig) => ColorFillConfig)) => void;
-    /** ROADMAP ("the brush shall also receive color properties... Answer: i changed my mind: the
-     *  color fill tool shall be reused for this purpose: any drawing tool and shape insertion
-     *  shall receive the color fill while that toggle is on"): a persistent "apply
-     *  `colorFillConfig` to every newly created shape" mode, independent of `shapeType` -- unlike
-     *  the Color Fill TOOL (`shapeType === 'color-fill'`, click-to-paint an EXISTING shape), this
-     *  toggle survives switching to Brush/Outline/dumb-shape/smart-shape insert etc., so whatever
-     *  you draw next still gets colored. The toolbar button is dual-purpose: toggling this ON also
-     *  activates the Color Fill tool itself (so click-to-paint keeps working too), per the ask. */
+    /** Persistent "apply `colorFillConfig` to every newly created shape" mode, independent of
+     *  `shapeType` (unlike the click-to-paint Color Fill TOOL). Toggling it ON also activates that tool. */
     colorFillStickyMode: boolean;
     setColorFillStickyMode: (v: boolean) => void;
 }
@@ -221,13 +179,9 @@ interface ShapesSlice {
     setShapesPerLayer: (value: Record<string, ShapesDict> | ((prev: Record<string, ShapesDict>) => Record<string, ShapesDict>)) => void;
     setUndoStack: (value: UndoableAction[] | ((prev: UndoableAction[]) => UndoableAction[])) => void;
     setRedoStack: (value: UndoableAction[] | ((prev: UndoableAction[]) => UndoableAction[])) => void;
-    /** Pops the last undo action, runs its `.undo()`, and moves it to the front of the redo stack
-     *  -- was a plain closure in P_Shapes.tsx (`undoLast`) that only ever touched undoStack/
-     *  redoStack, so it's a real store action now, same reasoning as pushUndoableAction/
-     *  cleanRedoStack above. */
+    /** Pops the last undo action, runs its `.undo()`, and moves it to the front of the redo stack. */
     undoLast: () => void;
-    /** Pops the first redo action, runs its `.redo()`, and appends it back onto the undo stack --
-     *  store-equivalent of the old `redoLast` closure. */
+    /** Pops the first redo action, runs its `.redo()`, and appends it back onto the undo stack. */
     redoLast: () => void;
 }
 
@@ -242,76 +196,60 @@ interface SelectionSlice {
     setApiError: (msg: string | null) => void;
     setClipboard: (value: ClipboardShape[] | null) => void;
     setSelectionMode: (mode: SelectionMode) => void;
-    /** Pushes an undo entry and clears the redo stack -- was a plain closure in P_Shapes.tsx that
-     *  only ever touched undoStack/redoStack, so it's a real store action now, not a passed prop. */
+    /** Pushes an undo entry and clears the redo stack. */
     pushUndoableAction: (action: UndoableAction) => void;
-    /** Discards every pending redo action's `discard` cleanup (if any) then clears the redo stack
-     *  -- same "was already store-only" reasoning as pushUndoableAction above. */
+    /** Runs every pending redo action's `discard` cleanup (if any), then clears the redo stack. */
     cleanRedoStack: () => void;
 }
 
-/** Which project (if any) the canvas currently reflects, plus a registration slot for the File
- *  menu's actual Save/Open/New logic (ROADMAP_DATABASE.md's File-menu ask). The top nav
- *  (App.tsx) renders the File menu, but the real save/load logic needs the actual shape/layer
- *  data, which only P_Shapes.tsx has -- rather than prop-drill through the 3 simultaneously-
- *  mounted pages (App.tsx shows/hides them via CSS, doesn't unmount), P_Shapes.tsx registers its
- *  handlers here on mount and the File menu just calls whatever's currently registered. null
- *  handlers (e.g. while on the Repetition/Stencil page, or before P_Shapes has mounted) means
- *  the File menu's actions are disabled. */
+/** Which project (if any) the canvas reflects, plus a slot where P_Shapes.tsx (the only holder of
+ *  shape/layer data) registers its Save/Open/New handlers on mount for App.tsx's File menu. null
+ *  handlers (before mount) disable the menu actions. */
 interface ProjectSlice {
     currentProjectId: string | null;
     currentProjectName: string;
     setCurrentProject: (id: string | null, name: string) => void;
     fileMenuHandlers: {
         onNew: (name: string, props?: Record<string, unknown>) => void;
-        onOpen: (projectId: string) => void;
+        /** `askVersion: false` (a URL that names the project, not the user picking it) opens the saved version without asking about a newer autosave. */
+        onOpen: (projectId: string, options?: { askVersion?: boolean }) => void;
         onSave: () => void;
         onSaveAs: (name: string) => void;
     } | null;
     setFileMenuHandlers: (h: ProjectSlice['fileMenuHandlers']) => void;
-    /** Project-level, ordered, named color palette (Phase 1 of the color/optimization
-     *  architecture) -- a simple convenience list a shared ColorPicker offers as one-click swatches
-     *  ("copy hex in", not a live reference: renaming/recoloring a palette entry later does NOT
-     *  retroactively change any shape that already picked its hex). Lives at the project level
-     *  (not per-layer/per-shape) since it's meant to be a project-wide swatch set, round-tripped
-     *  via buildProjectSnapshot/openProjectFromBackend (Project/useProjectPersistence.ts) as a
-     *  top-level `paletteColors` field, defaulting to `[]` for older saved projects that predate it. */
+    /** Opening a project that has an autosave newer than its manual save asks which version to open (OpenVersionDialog). `resolve` gets
+     *  the choice, or null for Cancel (the project isn't opened at all, so the decision can wait). */
+    /** Pattern Draw mode (header toggle): while `active` with a `cell`, new shapes are folded into the cell (patternDrawWrap.ts). */
+    patternDraw: { active: boolean; cell: import('../components/P_Shapes/PatternDraw/patternCell').PatternCell | null };
+    setPatternDraw: (p: Partial<ProjectSlice['patternDraw']>) => void;
+    /** Named brush tips the user saved for THIS project (the shapes brush's settings); stored with the project, cleared by New/Open. */
+    customBrushTips: { id: string; name: string; options: LinePenOptions }[];
+    setCustomBrushTips: (tips: ProjectSlice['customBrushTips']) => void;
+    versionPrompt: { projectName: string; manualAt: string; autosaveAt: string; resolve: (choice: 'manual' | 'autosave' | null) => void } | null;
+    setVersionPrompt: (p: ProjectSlice['versionPrompt']) => void;
+    /** Project-wide swatch list for ColorPicker. Copies hex in, not a live reference: editing an
+     *  entry does not change shapes that already picked it. Persisted as top-level `paletteColors`
+     *  via buildProjectSnapshot/openProjectFromBackend; older projects default to `[]`. */
     paletteColors: PaletteColor[];
     setPaletteColors: (value: PaletteColor[] | ((prev: PaletteColor[]) => PaletteColor[])) => void;
 }
 
-/** Project-level channel registry (ROADMAP.md item 41) -- channels are shareable across shapes
- *  (decided explicitly, not per-shape-private), so they live at the project/store level, not
- *  nested inside any one shape. `shape.channel_ids` (on ShapeRecord, still TODO) tracks which
- *  channels a given shape created/"owns" for its own picker's "mine first" ordering, but any
- *  shape's param bindings can reference any channel in this registry. State-only for now (this
- *  is the "channel CRUD UI standalone, unwired" step from the phased plan) -- no UI reads/writes
- *  this yet. */
+/** Project-level channel registry: channels are shared across shapes, so any shape's param
+ *  bindings can reference any channel here. */
 interface ChannelsSlice {
     channels: Record<ChannelId, AnyChannel>;
     addChannel: (channel: AnyChannel) => void;
     updateChannel: (id: ChannelId, patch: Partial<AnyChannel>) => void;
     removeChannel: (id: ChannelId) => void;
-    /** Bulk replace -- used by project load (P_Shapes.tsx's openProjectFromBackend) and reset
-     *  (resetCanvasForNewOrOpenProject clears to {}) rather than one addChannel() call per entry. */
+    /** Bulk replace, for project load (openProjectFromBackend) and reset (resetCanvasForNewOrOpenProject). */
     setChannels: (channels: Record<ChannelId, AnyChannel>) => void;
-    /** ROADMAP #41 dependency visualization -- which channel (if any) is currently hovered in
-     *  ChannelsPanel, so P_Shapes.tsx's canvas-highlight effect knows which shapes to hatch.
-     *  Deliberately store-level (not local ChannelsPanel state) since the canvas that needs to
-     *  react to it lives in a completely different component tree. */
+    /** Channel hovered in ChannelsPanel; drives P_Shapes.tsx's canvas hatch-highlight effect. */
     hoveredChannelId: ChannelId | null;
     setHoveredChannelId: (id: ChannelId | null) => void;
 }
 
-/** Step 5 of the ongoing P_Shapes.tsx Zustand migration (see the file-header comment above):
- *  `rotCenterMode`/`customRotCenter`/`skewPivot` used to live in local `useState` in P_Shapes.tsx,
- *  each with its own `*Ref` mirror (a `useRef` + a `useEffect` copying state -> ref on every
- *  change) purely so `useTransformHandles.ts`'s long-lived drag-handler effect could read the
- *  LATEST value without itself re-running on every change -- exactly the stale-closure problem
- *  the store's `getState()` escape hatch already exists to solve for every other already-migrated
- *  piece of state. Moving these here deletes 3 refs + 3 mirror effects from P_Shapes.tsx and lets
- *  `useTransformHandles.ts` read `useEditorStore.getState().rotCenterMode` directly instead of
- *  taking a `rotCenterModeRef` as an explicit arg. */
+/** Rotate/skew pivot state. `useTransformHandles.ts`'s long-lived drag effect reads it via
+ *  `getState()` to avoid stale closures. */
 interface TransformSlice {
     rotCenterMode: RotCenterMode;
     customRotCenter: [number, number];
@@ -324,13 +262,18 @@ interface TransformSlice {
     setSkewPivot: (pos: [number, number] | null) => void;
 }
 
-/** Prefetched app-data interfaces (smart shapes, randomizers, wiggle defaults, lattice elements)
- *  -- ROADMAP ("continue refactoring P_Shapes... a lot of prop-drilling instead of relying on
- *  Zustand"). Was `useState` in `P_Shapes.tsx`, populated once on mount by `usePrefetchAppData.ts`
- *  and read by multiple non-parent-child siblings (`ShapeToolbar.tsx`, `ShapePropsPanel.tsx` ->
- *  `SmartShapeForm.tsx`, a second direct `SmartShapeForm.tsx` call site, `LatticeElementPanel.tsx`)
- *  -- the textbook case `src/CLAUDE.md`'s "Best practice standards" section says belongs here. */
+/** Prefetched app data (smart shapes, randomizers, wiggle defaults, lattice elements), populated
+ *  once on mount by `usePrefetchAppData.ts`. */
 interface AppDataSlice {
+    /** An image that arrived by paste or from the File menu and waits for the answer to "which image layer gets it" (ImageIntakeDialog). */
+    /** Set when the smart-shape form generalizes the shape to another preset / generator: the toolbar's shape key group follows it (like a pick from Browse). */
+    smartShapeGeneralizedTo: { presetId?: string; generatorName: string; seq: number } | null;
+    setSmartShapeGeneralizedTo: (to: { presetId?: string; generatorName: string } | null) => void;
+    /** A saved pattern picked in Browse Shapes (library item id): the Create Pattern panel loads it as soon as it is open. */
+    pendingPatternLoad: string | null;
+    setPendingPatternLoad: (id: string | null) => void;
+    pendingImage: { blob: Blob; name?: string } | null;
+    setPendingImage: (pending: { blob: Blob; name?: string } | null) => void;
     preloadedShapesData: SmartShapesData | undefined;
     setPreloadedShapesData: (v: SmartShapesData | undefined) => void;
     preloadedRandomizersData: RandomizersData | undefined;
@@ -343,12 +286,168 @@ interface AppDataSlice {
     setPreloadedLatticesData: (v: Record<string, any> | undefined) => void;
 }
 
-export type EditorStore = ViewSlice & ToolSlice & ShapesSlice & SelectionSlice & ProjectSlice & ChannelsSlice & TransformSlice & AppDataSlice;
+/** One open floating window; several instances of the same `kind` may coexist. Position/size is
+ *  restored and re-persisted per-KIND (`floatingPanelStorage.ts`; the last moved/resized instance
+ *  wins). Content is the caller's concern: `kind` is an arbitrary string. */
+export interface PanelInstance {
+    id: string;
+    kind: string;
+    title: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    minimized: boolean;
+    maximized: boolean;
+    zIndex: number;
+    /** Bounds saved immediately before maximizing, restored exactly on un-maximize. */
+    preMaximizeBounds?: FloatingPanelBounds;
+    /** Set while the panel is minimized only because another panel was opened (the selection tool's panel): not remembered as the
+     *  tool's own minimized state, and cleared by any real minimize/restore. */
+    autoMinimized?: boolean;
+    /** `autoWidth` before maximizing (maximized panels use the fixed modal width). */
+    preMaximizeAutoWidth?: boolean;
+    /** Bumped by `fitPanelToContent` so `FloatingPanel` clears imperatively-written pixel sizes. */
+    fitNonce?: number;
+    /** How `FloatingPanel` renders this panel while `minimized`: `'strip'` (default) is a title-bar
+     *  strip, `'bubble'` a round bubble pinned to the right edge. Set once at `openPanel` via `opts`. */
+    minimizedVariant?: 'strip' | 'bubble';
+    /** Width before a drag-to-edge shrink that ended still narrower (not a collapse-to-bubble).
+     *  `undefined` = not shrunk, no expand button. Cleared on restore or when width regrows past it. */
+    preShrinkWidth?: number;
+    /** When true (default), height fits content instead of `height`; false once the user drags a
+     *  vertical handle ('s'/'se'), persisted per-KIND. */
+    autoHeight?: boolean;
+    /** Width twin of `autoHeight` (`width: 'auto'`, capped to the viewport), but defaults to false so
+     *  a user-set width sticks; reset to false when a horizontal handle ('e'/'w'/'se'/'sw') is dragged. */
+    autoWidth?: boolean;
+    /** Bumped by `openOrFocusPanel` when it reuses an open instance; `FloatingPanel.tsx` plays a
+     *  pulse on change. */
+    pulseNonce?: number;
+    /** An `autoHeight` panel's real height differs from the assumed one, so a bottom-anchored
+     *  `defaultBounds.y` floats too high. When set (fresh opens only; a restored position wins),
+     *  `FloatingPanel.tsx` measures once after mount and re-anchors `y` so the bottom edge sits this
+     *  many px above the viewport bottom, then persists it. */
+    anchorBottomMargin?: number;
+    /** `opts.defaultBounds` size captured at `openPanel` (unlike `width`/`height`, which track
+     *  user resizes); used to reopen a dragged-away bubble at default dimension. */
+    defaultWidth: number;
+    defaultHeight: number;
+    /** Where this panel's bubble is docked while minimized: the screen edge and the coordinate along
+     *  it (y for left/right, x for top/bottom). Set whenever the panel minimizes, so the bubble
+     *  appears where the panel was; not persisted across reloads. */
+    bubbleEdge?: BubbleEdge;
+    bubbleAlong?: number;
+    /** Increases with every placement, so the most recently placed bubble wins its spot. */
+    bubbleStamp?: number;
+}
+
+interface WindowManagerSlice {
+    panels: Record<string, PanelInstance>;
+    /** Opens a new instance of `kind`, returning its id. First open uses `opts.defaultBounds`; later
+     *  opens restore the remembered bounds, cascaded per already-open instance of that kind.
+     *  `neverRestoreMinimized`: skip restoring the kind's last `minimized` state, for panels whose
+     *  existence is tool-select-driven. */
+    openPanel: (kind: string, opts?: { title?: string; defaultBounds?: FloatingPanelBounds; minimizedVariant?: 'strip' | 'bubble'; anchorBottomMargin?: number; neverRestoreMinimized?: boolean; pinDefaultX?: boolean }) => string;
+    /** Like `openPanel`, but reuses an existing instance of `kind` (un-minimizes, brings to front).
+     *  `reused: true` tells the caller to play the "already open" pulse (`FloatingPanel.tsx`'s `pulseKey`). */
+    openOrFocusPanel: (kind: string, opts?: { title?: string; defaultBounds?: FloatingPanelBounds; minimizedVariant?: 'strip' | 'bubble'; anchorBottomMargin?: number; neverRestoreMinimized?: boolean; pinDefaultX?: boolean }) => { id: string; reused: boolean };
+    closePanel: (id: string) => void;
+    toggleMinimizePanel: (id: string) => void;
+    /** Minimizes into the 'bubble' variant regardless of the panel's own `minimizedVariant` (used by
+     *  drag-to-edge collapse). No-op if already minimized. */
+    minimizePanelAsBubble: (id: string, edge?: BubbleEdge, center?: { x: number; y: number }) => void;
+    /** Folds a panel into a bubble for now only: not remembered (`autoMinimized`, nothing persisted), so it opens as it did the next time it is shown. */
+    foldPanelAsBubbleForNow: (id: string) => void;
+    /** Docks a minimized bubble at `edge`/`along`, nudged along the edge to avoid other bubbles. */
+    dockBubble: (id: string, edge: BubbleEdge, along: number) => void;
+    /** The bubble (or panel about to become one) currently being dragged, so the others make way live. */
+    bubbleDrag: { id: string; along: number } | null;
+    /** Slot inside the Insert Shape panel (`ShapeToolbar.tsx`) that `P_Shapes.tsx` portals the smart-shape form into. */
+    smartFormHost: HTMLElement | null;
+    setSmartFormHost: (el: HTMLElement | null) => void;
+    setBubbleDrag: (drag: { id: string; along: number } | null) => void;
+    /** Gives a minimized bubble that has no dock yet (restored minimized at load) one. */
+    ensureBubbleDock: (id: string) => void;
+    /** Non-toggle setter: the shared 'tool-config' panel is forced to the newly-active tool's
+     *  remembered state (`ShapeToolbar.tsx`, `getToolConfigMinimized`). No-op if unchanged. */
+    setPanelMinimized: (id: string, minimized: boolean) => void;
+    setPanelTitle: (id: string, title: string) => void;
+    /** Maximize snapshots bounds into `preMaximizeBounds` (restored exactly on un-maximize). */
+    toggleMaximizePanel: (id: string) => void;
+    /** `persist` defaults to true; the drag loop passes `false` per frame and `true` on mouseup,
+     *  since persisting is a synchronous localStorage read-parse-write. */
+    movePanel: (id: string, x: number, y: number, persist?: boolean) => void;
+    /** `manualHeight: true` (dragging the 's'/'se' handle) flips `autoHeight` off for this panel
+     *  KIND from now on -- dragging only the 'e' handle (width-only) leaves it untouched. */
+    resizePanel: (id: string, width: number, height: number, manualHeight?: boolean) => void;
+    /** Records/clears `preShrinkWidth` (`undefined` clears). */
+    setPanelPreShrinkWidth: (id: string, width: number | undefined) => void;
+    /** Restores `panel.width` to `panel.preShrinkWidth` (no-op if unset) and clears the flag. */
+    restoreNaturalWidth: (id: string) => void;
+    /** Sets `autoWidth` directly (the resize-drag handler clears it on a horizontal drag). */
+    setPanelAutoWidth: (id: string, autoWidth: boolean) => void;
+    /** Sets BOTH `autoHeight`/`autoWidth` true (title-bar double-click) and clears `preShrinkWidth`. */
+    fitPanelToContent: (id: string) => void;
+    /** Bumps zIndex above every other open panel. No-op if already on top. */
+    bringPanelToFront: (id: string) => void;
+    /** Re-clamps bounds to the CURRENT viewport (same math as `getFloatingPanelBounds`); called on
+     *  reuse in `openOrFocusPanel` and on window resize. A minimized bubble only re-clamps Y (X is
+     *  pinned right via CSS). */
+    ensurePanelInView: (id: string) => void;
+}
+
+export type ShapeInsertMode = 'manual' | 'draw' | 'stamp';
+
+export type EditorStore = ViewSlice & ToolSlice & ShapesSlice & SelectionSlice & ProjectSlice & ChannelsSlice & TransformSlice & AppDataSlice & WindowManagerSlice;
+
+// Exported so `useFitToShapes.ts`'s "reset to start position" reads the same value.
+export const DEFAULT_ZOOM = 1;
+
+// Minimizing a maximized panel must un-maximize it, or the modal backdrop stays up.
+function unmaximized<T extends { maximized?: boolean; autoWidth?: boolean; preMaximizeAutoWidth?: boolean; x: number; y: number; width: number; height: number; autoHeight?: boolean; preMaximizeBounds?: { x: number; y: number; width: number; height: number; autoHeight?: boolean } }>(p: T): T {
+    if (!p.maximized) return p;
+    const r = p.preMaximizeBounds ?? p;
+    return { ...p, maximized: false, x: r.x, y: r.y, width: r.width, height: r.height, autoHeight: r.autoHeight, autoWidth: p.preMaximizeAutoWidth ?? p.autoWidth, preMaximizeAutoWidth: undefined, preMaximizeBounds: undefined };
+}
+
+let bubbleStampCounter = 0;
+
+/** Home position for `p`'s bubble: the right edge at the height of the panel's centre (or `center`). */
+function bubbleDockFor(p: PanelInstance, _forceEdge?: BubbleEdge, center?: { x: number; y: number }) {
+    const along = nearestBubbleDock(center?.x ?? p.x + p.width / 2, center?.y ?? p.y + p.height / 2).along;
+    return { bubbleEdge: 'right' as BubbleEdge, bubbleAlong: along, bubbleStamp: ++bubbleStampCounter };
+}
+
+/** Minimizing without a drag position: the existing bubbles pack as far up as they go (keeping their
+ *  order) and the new bubble goes right below the train, so it knows where it is flying to. */
+function bubbleTrainAppend(panels: Record<string, PanelInstance>, id: string) {
+    const step = BUBBLE_SIZE + BUBBLE_STACK_GAP;
+    const first = clampBubbleAlong('right', -1e9);
+    const existing = Object.values(panels)
+        .filter(o => o.id !== id && o.minimized && o.minimizedVariant === 'bubble' && o.bubbleAlong !== undefined)
+        .sort((a, b) => (a.bubbleAlong as number) - (b.bubbleAlong as number));
+    const next = { ...panels };
+    existing.forEach((o, i) => { next[o.id] = { ...o, bubbleAlong: first + i * step }; });
+    return {
+        panels: next,
+        dock: { bubbleEdge: 'right' as BubbleEdge, bubbleAlong: clampBubbleAlong('right', first + existing.length * step), bubbleStamp: ++bubbleStampCounter },
+    };
+}
 
 export const useEditorStore = create<EditorStore>((set, get) => ({
-    zoom: 4,
+    zoom: DEFAULT_ZOOM,
     viewBoxCenter: { x: 0, y: 0 },
     isPanning: false,
+    isSpacePanArmed: false,
+    ghostExtraScale: 1,
+    areaHint: null,
+    setAreaHint: (a) => set({ areaHint: a }),
+    latticeCenterHover: false,
+    setLatticeCenterHover: (v) => set({ latticeCenterHover: v }),
+    setGhostExtraScale: (v) => set({ ghostExtraScale: v }),
+    liveSizeMultiplier: null,
+    setLiveSizeMultiplier: (v) => set({ liveSizeMultiplier: v }),
     isPaintingDetailMap: false,
     setIsPaintingDetailMap: (v) => set({ isPaintingDetailMap: v }),
     detailMapBrush: { size: 60, shape: 'circle', fade: 0.6, intensity: 0.5, direction: 'smooth' },
@@ -363,19 +462,9 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     setSnapToGridOrigin: (v) => set({ snapToGridOrigin: v }),
     enableBrushCornerSegmentation: false,
     setEnableBrushCornerSegmentation: (v) => set({ enableBrushCornerSegmentation: v }),
-    // BUG FIX/REVERT ("does this mean caching isn't the problem?" investigation): significant-
-    // figure rounding was tried HERE, in this shared store action, to eliminate accumulated
-    // floating-point drift from repeated multiplicative zoom changes (wheel/joystick/+- buttons).
-    // It fixed that, but broke something else entirely: verified live that drawing a circle (or a
-    // second rectangle right after a first one) silently failed to commit as a real shape while
-    // this rounding was active, and reverting it here fixed shape drawing immediately. Some other,
-    // unrelated code path evidently calls `setZoom` with the current value as a no-op "refresh"
-    // and depends on getting back EXACTLY what it passed in -- rounding in the SHARED action broke
-    // that assumption for every caller, not just the multiplicative zoom-rate handlers that
-    // actually needed it. The rounding now lives only at the specific call sites that repeatedly
-    // multiply zoom (ZoomInput.tsx's wheel-rate loop and +/- buttons, usePanZoom.ts's scroll-wheel
-    // handler) via zoomBounds.ts's `roundZoomSigFigs` helper, leaving this shared action a plain
-    // passthrough again.
+    // Keep a plain passthrough: rounding here broke shape drawing, since some callers call `setZoom`
+    // with the current value and need it back EXACTLY. Rounding (`roundZoomSigFigs`) lives at the
+    // multiplicative call sites (ZoomInput.tsx, usePanZoom.ts).
     setZoom: (zoom) => set((state) => ({
         zoom: typeof zoom === 'function' ? zoom(state.zoom) : zoom,
     })),
@@ -383,8 +472,10 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
         viewBoxCenter: typeof center === 'function' ? center(state.viewBoxCenter) : center,
     })),
     setIsPanning: (isPanning) => set({ isPanning }),
+    setIsSpacePanArmed: (isSpacePanArmed) => set({ isSpacePanArmed }),
 
-    shapeType: 'freehand',
+    // Must match `ShapeToolbar.tsx`'s resolution from `globalDragMode`/`selectionTool` defaults below.
+    shapeType: 'rectangle-selection',
     outlineTool: 'freehand',
     brushTool: 'draw-brush',
     vectorPathTool: 'draw-vector-path',
@@ -396,30 +487,45 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     setBrushTool: (brushTool) => set({ brushTool }),
     setVectorPathTool: (vectorPathTool) => set({ vectorPathTool }),
     setDumbShapeTool: (dumbShapeTool) => set({ dumbShapeTool }),
+    // Defaults match `makeStrokeLayerDraft` (HeightMapLabPanel.tsx).
+    heightBrushLinePenOptions: { ...DEFAULT_PEN_OPTIONS, penScaleX: 150, penScaleYPercent: 100, tipAngle: 0, jitterFilterMs: 40 },
+    setHeightBrushLinePenOptions: (heightBrushLinePenOptions) => set({ heightBrushLinePenOptions }),
+    heightBrushPeak: 300,
+    heightBrushProfile: 'hemisphere',
+    heightBrushExpr: '1 - t',
+    heightBrushCurvePoints: [[0, 1], [1, 0]],
+    setHeightBrushPeak: (heightBrushPeak) => set({ heightBrushPeak }),
+    setHeightBrushProfile: (heightBrushProfile) => set({ heightBrushProfile }),
+    setHeightBrushExpr: (heightBrushExpr) => set({ heightBrushExpr }),
+    setHeightBrushCurvePoints: (heightBrushCurvePoints) => set({ heightBrushCurvePoints }),
     globalDragMode: true,
     setGlobalDragMode: (globalDragMode) => set({ globalDragMode }),
     selectionTool: 'rectangle-selection',
     setSelectionTool: (selectionTool) => set({ selectionTool }),
+    clickSelectMode: 'top',
+    setClickSelectMode: (clickSelectMode) => set({ clickSelectMode }),
     substractMode: false,
     setSubstractMode: (substractMode) => set({ substractMode }),
-    splitPathMode: false,
-    setSplitPathMode: (splitPathMode) => set({ splitPathMode }),
-    splitPathSnapToVertices: false,
-    setSplitPathSnapToVertices: (splitPathSnapToVertices) => set({ splitPathSnapToVertices }),
     autoMergeOnDraw: false,
     setAutoMergeOnDraw: (autoMergeOnDraw) => set({ autoMergeOnDraw }),
     vertexRemovalRadius: 20,
+    eraserShape: 'circle',
+    setEraserShape: (eraserShape) => set({ eraserShape }),
     setVertexRemovalRadius: (vertexRemovalRadius) => set({ vertexRemovalRadius }),
     linePenOptions: { ...DEFAULT_PEN_OPTIONS },
     setLinePenOptions: (linePenOptions) => set({ linePenOptions }),
+    outlineLinePenOptions: { ...DEFAULT_PEN_OPTIONS },
+    setOutlineLinePenOptions: (outlineLinePenOptions) => set({ outlineLinePenOptions }),
+    vectorPathLinePenOptions: { ...DEFAULT_PEN_OPTIONS },
+    setVectorPathLinePenOptions: (vectorPathLinePenOptions) => set({ vectorPathLinePenOptions }),
     eraserMode: 'shapes',
     setEraserMode: (eraserMode) => set({ eraserMode }),
-    dumbShapeType: 'circle',
-    setDumbShapeType: (dumbShapeType) => set({ dumbShapeType }),
-    nSegmentsDump: 64,
-    setnSegmentsDump: (nSegmentsDump) => set({ nSegmentsDump }),
-    rotationDumb: 0,
-    setRotationDumb: (rotationDumb) => set({ rotationDumb }),
+    shapeInsertMode: 'manual',
+    setShapeInsertMode: (shapeInsertMode) => set({ shapeInsertMode }),
+    shapeDrawLockProportions: true,
+    setShapeDrawLockProportions: (shapeDrawLockProportions) => set({ shapeDrawLockProportions }),
+    shapeDrawMirror: true,
+    setShapeDrawMirror: (shapeDrawMirror) => set({ shapeDrawMirror }),
     colorFillConfig: { color: '#ff0000' },
     setColorFillConfig: (value) => set((state) => ({
         colorFillConfig: typeof value === 'function' ? value(state.colorFillConfig) : value,
@@ -476,8 +582,14 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     },
 
     currentProjectId: null,
-    currentProjectName: 'Untitled',
+    currentProjectName: DEFAULT_PROJECT_NAME,
     setCurrentProject: (currentProjectId, currentProjectName) => set({ currentProjectId, currentProjectName }),
+    patternDraw: { active: false, cell: null },
+    setPatternDraw: (p) => set((s) => ({ patternDraw: { ...s.patternDraw, ...p } })),
+    customBrushTips: [],
+    setCustomBrushTips: (customBrushTips) => set({ customBrushTips }),
+    versionPrompt: null,
+    setVersionPrompt: (versionPrompt) => set({ versionPrompt }),
     fileMenuHandlers: null,
     setFileMenuHandlers: (fileMenuHandlers) => set({ fileMenuHandlers }),
     paletteColors: [],
@@ -510,6 +622,12 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     hoveredChannelId: null,
     setHoveredChannelId: (hoveredChannelId) => set({ hoveredChannelId }),
 
+    smartShapeGeneralizedTo: null,
+    setSmartShapeGeneralizedTo: (to) => set(s => ({ smartShapeGeneralizedTo: to ? { ...to, seq: (s.smartShapeGeneralizedTo?.seq ?? 0) + 1 } : null })),
+    pendingPatternLoad: null,
+    setPendingPatternLoad: (pendingPatternLoad) => set({ pendingPatternLoad }),
+    pendingImage: null,
+    setPendingImage: (pendingImage) => set({ pendingImage }),
     preloadedShapesData: undefined,
     setPreloadedShapesData: (preloadedShapesData) => set({ preloadedShapesData }),
     preloadedRandomizersData: undefined,
@@ -518,4 +636,232 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     setPreloadedWiggleDefaults: (preloadedWiggleDefaults) => set({ preloadedWiggleDefaults }),
     preloadedLatticesData: undefined,
     setPreloadedLatticesData: (preloadedLatticesData) => set({ preloadedLatticesData }),
+
+    panels: {},
+    openPanel: (kind, opts) => {
+        const state = get();
+        const id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const restored = getFloatingPanelBounds(kind);
+        const defaults = opts?.defaultBounds ?? { x: 120, y: 120, width: 360, height: 400 };
+        // Only position survives a reload; size always starts at its natural default.
+        const bounds = restored ? { ...restored, width: defaults.width, height: defaults.height } : defaults;
+        const sameKindCount = Object.values(state.panels).filter((p) => p.kind === kind).length;
+        // Fresh defaults are right-edge staggered by the panel shadow width (`SHADOW_STAGGER_PX` =
+        // `--glass-panel-shadow` blur in glass.css); a restored position always wins. `pinDefaultX`
+        // opts out and honors `bounds.x` verbatim.
+        const SHADOW_STAGGER_PX = 32;
+        const x = (restored || opts?.pinDefaultX) ? bounds.x : Math.max(0, window.innerWidth - bounds.width - sameKindCount * SHADOW_STAGGER_PX);
+        const maxZ = Object.values(state.panels).reduce((m, p) => Math.max(m, p.zIndex), 0);
+        const panel: PanelInstance = {
+            id,
+            kind,
+            title: opts?.title ?? kind,
+            x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+            // Only honor the persisted `minimized` for kinds with a `minimizedVariant`: others have no
+            // un-minimize control, so a stale `minimized:true` in localStorage would reopen them as a
+            // title bar with no body, forever.
+            minimized: (!opts?.neverRestoreMinimized && opts?.minimizedVariant) ? getFloatingPanelMinimized(kind) : false,
+            maximized: false,
+            zIndex: maxZ + 1,
+            minimizedVariant: opts?.minimizedVariant,
+            autoHeight: true,
+            autoWidth: true,
+            // Fresh opens only; a restored position already wins.
+            anchorBottomMargin: restored ? undefined : opts?.anchorBottomMargin,
+            defaultWidth: opts?.defaultBounds?.width ?? 360,
+            defaultHeight: opts?.defaultBounds?.height ?? 400,
+        };
+        set((s) => ({ panels: { ...s.panels, [id]: panel } }));
+        return id;
+    },
+    openOrFocusPanel: (kind, opts) => {
+        // Opening another panel folds the selection tool's panel away for now (not remembered: see `autoMinimized`).
+        // (the 3D editor's panels, `3d:` kinds, belong to the other page and leave the 2D selection tool's panel alone)
+        if (kind !== 'tool-config' && kind !== 'color-fill-config' && !kind.startsWith('3d:')) {
+            const tc = Object.values(get().panels).find((p) => p.kind === 'tool-config');
+            if (tc && !tc.minimized && ['rectangle-selection', 'freehand-selection', 'click-only-selection'].includes(get().shapeType)) {
+                set((s) => ({ panels: { ...s.panels, [tc.id]: { ...unmaximized(tc), minimized: true, autoMinimized: true } } }));
+            }
+        }
+        const state = get();
+        const existing = Object.values(state.panels).find((p) => p.kind === kind);
+        if (existing) {
+            const maxZ = Object.values(state.panels).reduce((m, p) => Math.max(m, p.zIndex), 0);
+            set((s) => ({
+                panels: {
+                    ...s.panels,
+                    [existing.id]: {
+                        ...existing,
+                        minimized: false,
+                        zIndex: existing.zIndex === maxZ ? maxZ : maxZ + 1,
+                        pulseNonce: (existing.pulseNonce ?? 0) + 1,
+                    },
+                },
+            }));
+            // The panel may be off-screen after a window resize.
+            get().ensurePanelInView(existing.id);
+            return { id: existing.id, reused: true };
+        }
+        return { id: get().openPanel(kind, opts), reused: false };
+    },
+    closePanel: (id) => set((s) => {
+        const next = { ...s.panels };
+        delete next[id];
+        return { panels: next };
+    }),
+    toggleMinimizePanel: (id) => set((s) => {
+        const cur = s.panels[id];
+        if (!cur) return s;
+        const minimized = !cur.minimized;
+        const p = minimized ? unmaximized(cur) : cur;
+        persistFloatingPanelBounds(p.kind, { x: p.x, y: p.y, width: p.width, height: p.height, minimized });
+        const train = minimized && p.minimizedVariant === 'bubble' ? bubbleTrainAppend(s.panels, id) : null;
+        return { panels: { ...(train?.panels ?? s.panels), [id]: { ...p, minimized, autoMinimized: undefined, ...(train?.dock ?? {}) } } };
+    }),
+    setPanelMinimized: (id, minimized) => set((s) => {
+        const p = s.panels[id];
+        if (!p || p.minimized === minimized) return p && p.autoMinimized ? { panels: { ...s.panels, [id]: { ...p, autoMinimized: undefined } } } : s;
+        persistFloatingPanelBounds(p.kind, { x: p.x, y: p.y, width: p.width, height: p.height, minimized });
+        const train = minimized && p.minimizedVariant === 'bubble' ? bubbleTrainAppend(s.panels, id) : null;
+        return { panels: { ...(train?.panels ?? s.panels), [id]: { ...p, minimized, autoMinimized: undefined, ...(train?.dock ?? {}) } } };
+    }),
+    minimizePanelAsBubble: (id, edge, center) => set((s) => {
+        const cur = s.panels[id];
+        if (!cur || cur.minimized) return s;
+        const p = unmaximized(cur);
+        // Persists the STORE's bounds, not transient DOM styles; drag-collapse relies on this to
+        // restore the pre-drag position.
+        persistFloatingPanelBounds(p.kind, { x: p.x, y: p.y, width: p.width, height: p.height, minimized: true });
+        if (center) return { panels: { ...s.panels, [id]: { ...p, minimized: true, minimizedVariant: 'bubble', ...bubbleDockFor(p, edge, center) } } };
+        const train = bubbleTrainAppend(s.panels, id);
+        return { panels: { ...train.panels, [id]: { ...p, minimized: true, minimizedVariant: 'bubble', ...train.dock } } };
+    }),
+    foldPanelAsBubbleForNow: (id) => set((s) => {
+        const cur = s.panels[id];
+        if (!cur || cur.minimized) return s;
+        const p = unmaximized(cur);
+        const train = bubbleTrainAppend(s.panels, id);
+        return { panels: { ...train.panels, [id]: { ...p, minimized: true, minimizedVariant: 'bubble', autoMinimized: true, ...train.dock } } };
+    }),
+    dockBubble: (id, edge, along) => set((s) => {
+        const p = s.panels[id];
+        if (!p) return s;
+        return { panels: { ...s.panels, [id]: { ...p, bubbleEdge: edge, bubbleAlong: clampBubbleAlong(edge, along), bubbleStamp: ++bubbleStampCounter } } };
+    }),
+    bubbleDrag: null,
+    smartFormHost: null,
+    setSmartFormHost: (smartFormHost) => set({ smartFormHost }),
+    setBubbleDrag: (drag) => set((s) => {
+        const cur = s.bubbleDrag;
+        if (cur === drag || (cur && drag && cur.id === drag.id && Math.abs(cur.along - drag.along) < 1)) return s;
+        return { bubbleDrag: drag };
+    }),
+    ensureBubbleDock: (id) => set((s) => {
+        const p = s.panels[id];
+        if (!p || p.bubbleEdge) return s;
+        const train = bubbleTrainAppend(s.panels, id);
+        return { panels: { ...train.panels, [id]: { ...p, ...train.dock } } };
+    }),
+    // Lets ShapeToolbar retitle the shared 'tool-config' panel per active tool without recreating it.
+    setPanelTitle: (id, title) => set((s) => {
+        const p = s.panels[id];
+        if (!p || p.title === title) return s;
+        return { panels: { ...s.panels, [id]: { ...p, title } } };
+    }),
+    toggleMaximizePanel: (id) => set((s) => {
+        const p = s.panels[id];
+        if (!p) return s;
+        if (!p.maximized) {
+            const vw = window.innerWidth, vh = window.innerHeight;
+            const width = Math.min(1100, vw * 0.82);
+            const height = Math.min(820, vh * 0.82);
+            const x = (vw - width) / 2;
+            const y = (vh - height) / 2;
+            return {
+                panels: {
+                    ...s.panels,
+                    // autoHeight is off while maximized; restored via `preMaximizeBounds.autoHeight`.
+                    [id]: { ...p, maximized: true, preMaximizeBounds: { x: p.x, y: p.y, width: p.width, height: p.height, autoHeight: p.autoHeight }, x, y, width, height, autoHeight: false, autoWidth: false, preMaximizeAutoWidth: p.autoWidth },
+                },
+            };
+        }
+        const restore = p.preMaximizeBounds ?? { x: p.x, y: p.y, width: p.width, height: p.height, autoHeight: p.autoHeight };
+        return {
+            panels: {
+                ...s.panels,
+                [id]: { ...p, maximized: false, x: restore.x, y: restore.y, width: restore.width, height: restore.height, autoHeight: restore.autoHeight, autoWidth: p.preMaximizeAutoWidth ?? p.autoWidth, preMaximizeAutoWidth: undefined, preMaximizeBounds: undefined },
+            },
+        };
+    }),
+    movePanel: (id, x, y, persist = true) => set((s) => {
+        const p = s.panels[id];
+        if (!p) return s;
+        if (persist) persistFloatingPanelBounds(p.kind, { x, y, width: p.width, height: p.height });
+        return { panels: { ...s.panels, [id]: { ...p, x, y } } };
+    }),
+    resizePanel: (id, width, height, manualHeight) => set((s) => {
+        const p = s.panels[id];
+        if (!p) return s;
+        const autoHeight = manualHeight ? false : p.autoHeight;
+        persistFloatingPanelBounds(p.kind, { x: p.x, y: p.y, width, height, autoHeight });
+        if (manualHeight) persistFloatingPanelAutoHeight(p.kind, false);
+        return { panels: { ...s.panels, [id]: { ...p, width, height, autoHeight } } };
+    }),
+    setPanelPreShrinkWidth: (id, width) => set((s) => {
+        const p = s.panels[id];
+        if (!p || p.preShrinkWidth === width) return s;
+        return { panels: { ...s.panels, [id]: { ...p, preShrinkWidth: width } } };
+    }),
+    restoreNaturalWidth: (id) => set((s) => {
+        const p = s.panels[id];
+        if (!p || p.preShrinkWidth === undefined) return s;
+        const width = p.preShrinkWidth;
+        // Grow leftward: the panel was squeezed against the right edge, so keep its right edge where it
+        // is and move x left by the regained width (never past the toolbar, which pins the left side).
+        const { left: chromeLeft } = getChromeVerticalBounds();
+        // Then keep the whole panel inside the window: when it can't grow left far enough (the toolbar is in the way), it moves right.
+        const x = Math.max(chromeLeft + 8, Math.min(p.x + p.width - width, window.innerWidth - width - 8));
+        persistFloatingPanelBounds(p.kind, { x, y: p.y, width, height: p.height, autoHeight: p.autoHeight });
+        return { panels: { ...s.panels, [id]: { ...p, x, width, preShrinkWidth: undefined } } };
+    }),
+    setPanelAutoWidth: (id, autoWidth) => set((s) => {
+        const p = s.panels[id];
+        if (!p || p.autoWidth === autoWidth) return s;
+        return { panels: { ...s.panels, [id]: { ...p, autoWidth } } };
+    }),
+    fitPanelToContent: (id) => set((s) => {
+        const p = s.panels[id];
+        if (!p) return s;
+        return { panels: { ...s.panels, [id]: { ...p, autoHeight: true, autoWidth: true, preShrinkWidth: undefined, fitNonce: (p.fitNonce ?? 0) + 1 } } };
+    }),
+    bringPanelToFront: (id) => set((s) => {
+        const p = s.panels[id];
+        if (!p) return s;
+        const maxZ = Object.values(s.panels).reduce((m, pp) => Math.max(m, pp.zIndex), 0);
+        if (p.zIndex === maxZ) return s;
+        return { panels: { ...s.panels, [id]: { ...p, zIndex: maxZ + 1 } } };
+    }),
+    ensurePanelInView: (id) => set((s) => {
+        const p = s.panels[id];
+        if (!p) return s;
+        const MIN_VISIBLE = 80;
+        // Same chrome extent as `FloatingPanel.tsx`'s drag/resize clamps.
+        const { top: chromeTop, bottom: chromeBottom, left: chromeLeft } = getChromeVerticalBounds();
+        if (p.minimized) {
+            const BUBBLE_SIZE = 40;
+            const y = Math.min(Math.max(p.y, chromeTop + 8), Math.max(chromeTop + 8, chromeBottom - BUBBLE_SIZE));
+            if (Math.abs(y - p.y) < 0.5) return s;
+            return { panels: { ...s.panels, [id]: { ...p, y } } };
+        }
+        const width = Math.min(p.width, Math.max(MIN_VISIBLE, window.innerWidth - chromeLeft - 40));
+        const height = Math.min(p.height, Math.max(100, chromeBottom - chromeTop - 40));
+        const x = Math.min(Math.max(p.x, chromeLeft), window.innerWidth - MIN_VISIBLE);
+        const y = Math.min(Math.max(p.y, chromeTop), chromeBottom - MIN_VISIBLE);
+        if (x === p.x && y === p.y && width === p.width && height === p.height) return s;
+        persistFloatingPanelBounds(p.kind, { x, y, width, height, autoHeight: p.autoHeight });
+        return { panels: { ...s.panels, [id]: { ...p, x, y, width, height } } };
+    }),
 }));

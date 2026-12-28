@@ -1,5 +1,8 @@
+import { PanelChoice } from '../GlassForm/PanelChoice';
+import { MdFormatAlignLeft, MdFormatAlignCenter, MdFormatAlignRight, MdFormatAlignJustify } from 'react-icons/md';
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Button, Form, ButtonGroup } from 'react-bootstrap';
+import { GlassInput, GlassSelect, GlassCheck, GlassTextarea } from '../GlassForm/GlassInput';
+import { GlassButton } from '../GlassForm/GlassButton';
 import type { TextShapeParams } from '../../../types';
 import { FONT_PRESETS, FONT_PRESET_CATEGORIES, FONT_ANCESTORS, getCustomFontPresets, addCustomFontPreset, removeCustomFontPreset, setCustomFontAncestor, type FontPresetCategory, type FontAncestor } from '../../../fontPresets';
 import { JoystickSlider } from '../utils/JoystickSlider';
@@ -70,6 +73,10 @@ interface TextStyleOpts {
     /** Index-aligned with the FULL `text` string (including newlines) -- ROADMAP: styles apply
      *  per letter, not to the whole text block. */
     charStyles?: CharStyle[];
+    /** ROADMAP ("native bold font version"): a separate, real Bold-weight font, used instead of
+     *  `BOLD_STAMP_OFFSETS`'s faux-bold stamp for any character styled bold -- null/undefined
+     *  falls back to the stamp hack exactly as before. */
+    boldFont?: OTFont | null;
     lineHeightMult?: number;
     /** ROADMAP: "linksbündig/centered/rechtsbündig/Blocksatz" (left/center/right/justify) --
      *  see TextShapeParams.textAlign's own doc for the "measured against the widest line" and
@@ -85,7 +92,7 @@ interface TextStyleOpts {
  *  accepted trade-off for per-letter styling support, flagged rather than silently dropped. */
 function textToPathD(font: OTFont, text: string, fontSize: number, letterSpacing: number, opts: TextStyleOpts = {}): string {
     if (!text) return '';
-    const { charStyles, lineHeightMult = 1.2, textAlign = 'left' } = opts;
+    const { charStyles, boldFont, lineHeightMult = 1.2, textAlign = 'left' } = opts;
     const lines = text.split('\n');
     const extraSpacing = (letterSpacing / 1000) * fontSize;
     const thickness = Math.max(1, fontSize * 0.05);
@@ -160,13 +167,30 @@ function textToPathD(font: OTFont, text: string, fontSize: number, letterSpacing
             const boldOffset = chSize * 0.012;
             const startX = penX;
             if (ch.trim()) {
-                const stamps = style.bold ? BOLD_STAMP_OFFSETS : [[0, 0] as [number, number]];
-                for (const [dx, dy] of stamps) {
-                    const path = font.getPath(ch, penX + dx * boldOffset, baselineY + dy * boldOffset, chSize);
+                // ROADMAP ("native bold font version"): a real Bold-weight font (its own,
+                // differently-drawn letterforms) wins over the stamp hack whenever both `boldFont`
+                // is provided AND this character is actually a glyph that font has -- guards
+                // against a bold file that's missing a glyph the regular font has (falls back to
+                // the stamp hack for just that character rather than silently rendering nothing).
+                // Advance width is still measured from the REGULAR font uniformly (not per-font) --
+                // a real multi-font-metrics layout engine is out of scope; this avoids visually
+                // jarring pen-position jumps between styled/unstyled runs on the same line, at the
+                // cost of the bold glyph's own natural width not being used exactly.
+                if (style.bold && boldFont && boldFont.charToGlyph(ch).index > 0) {
+                    const path = boldFont.getPath(ch, penX, baselineY, chSize);
                     if (style.italic) shearPathCommands(path, ITALIC_SHEAR);
                     const svg = path.toSVG(2);
                     const m = svg.match(/\sd="([^"]+)"/);
                     if (m) dParts.push(m[1]);
+                } else {
+                    const stamps = style.bold ? BOLD_STAMP_OFFSETS : [[0, 0] as [number, number]];
+                    for (const [dx, dy] of stamps) {
+                        const path = font.getPath(ch, penX + dx * boldOffset, baselineY + dy * boldOffset, chSize);
+                        if (style.italic) shearPathCommands(path, ITALIC_SHEAR);
+                        const svg = path.toSVG(2);
+                        const m = svg.match(/\sd="([^"]+)"/);
+                        if (m) dParts.push(m[1]);
+                    }
                 }
             }
             penX += font.getAdvanceWidth(ch, chSize) + extraSpacing;
@@ -221,8 +245,11 @@ function resyncCharStyles(oldText: string, newText: string, oldStyles?: CharStyl
 
 export type TextToolPanelProps = {
     onClose: () => void;
-    /** Called with the path 'd' string whenever it changes (live preview in main SVG) */
-    onPreviewUpdate: (pathD: string | null) => void;
+    /** Called with the path 'd' string whenever it changes (live preview in main SVG), plus the
+     *  current pre-insert position offset (ROADMAP: "move the text ... before inserting it") so
+     *  the ghost preview can center itself on the same point the real insert will use, instead of
+     *  always dead-center regardless of what's been picked. */
+    onPreviewUpdate: (pathD: string | null, positionOffset?: { x: number; y: number }) => void;
     /** Called to insert/update the shape */
     onInsert: (params: TextShapeParams, pathD: string) => void;
     /** When set: panel is in edit mode for an existing text shape */
@@ -236,15 +263,28 @@ export type TextToolPanelProps = {
      *  produces from opentype.js, so the rest of the insert flow is unchanged. Null when nothing
      *  renderable resulted (e.g. no glyphs drawn yet). */
     resolveFontLayerPathD?: (fontLayerId: string, text: string, fontSize: number, charStyles?: CharStyle[]) => string | null;
+    /** ROADMAP: "the text tool need a way to move the text i.e. by moving anchor before inserting
+     *  it" -- arms the shared one-shot canvas click-to-pick mechanism
+     *  (`hooks/useCanvasPointPick.ts`, same one `SmartShapeForm`/lattice/module panels already use
+     *  via `onStartAnchorPick`) so the user can click the canvas to set where the text will be
+     *  inserted, before Insert is pressed. Optional so the panel still compiles/renders standalone
+     *  without it. */
+    onStartAnchorPick?: (callback: (x: number, y: number) => void) => void;
+    onCancelAnchorPick?: () => void;
 };
 
-export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, initialParams, fontLayerOptions, resolveFontLayerPathD }: TextToolPanelProps) {
+export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, initialParams, fontLayerOptions, resolveFontLayerPathD, onStartAnchorPick, onCancelAnchorPick }: TextToolPanelProps) {
     const [params, setParams] = useState<TextShapeParams>(initialParams ?? DEFAULT_PARAMS);
     const [customUrl, setCustomUrl] = useState('');
     const [useCustomUrl, setUseCustomUrl] = useState(false);
     const [font, setFont] = useState<OTFont | null>(null);
     const [fontLoading, setFontLoading] = useState(false);
     const [fontError, setFontError] = useState<string | null>(null);
+    // ROADMAP ("native bold font version"): optional second font file, used for bold text instead
+    // of the BOLD_STAMP_OFFSETS faux-bold hack -- same load-and-cache pattern as the regular font.
+    const [boldFont, setBoldFont] = useState<OTFont | null>(null);
+    const [boldFontError, setBoldFontError] = useState<string | null>(null);
+    const boldFontCacheRef = useRef<Record<string, OTFont>>({});
     const [pathD, setPathD] = useState('');
     const fontCacheRef = useRef<Record<string, OTFont>>({});
     // ROADMAP: "Custom" category at the top of the font dropdown, above Sans Serif -- localStorage-
@@ -267,6 +307,11 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
     // render, and wouldn't re-render the display on selection change anyway).
     const [selectionStart, setSelectionStart] = useState(0);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    // ROADMAP: "move the text ... before inserting it" -- whether a canvas click-to-pick is
+    // currently armed for the position offset, so the button can show "picking…" and a second
+    // click on it cancels instead of silently re-arming (same convention SmartShapeForm's own
+    // anchor-pick buttons use).
+    const [pickingPosition, setPickingPosition] = useState(false);
     const captureSelection = () => {
         const el = textareaRef.current;
         if (!el) return;
@@ -282,8 +327,8 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
         setUseCustomUrl(false);
     }, [initialParams]);
 
-    // Clear preview when panel unmounts
-    useEffect(() => () => { onPreviewUpdate(null); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+    // Clear preview (and cancel any pending position-pick) when panel unmounts
+    useEffect(() => () => { onPreviewUpdate(null); onCancelAnchorPick?.(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
 
     // Load font whenever effective URL changes
     const effectiveUrl = useCustomUrl ? customUrl : params.fontUrl;
@@ -301,6 +346,19 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
             .catch(e => { setFont(null); setFontError(String(e)); })
             .finally(() => setFontLoading(false));
     }, [effectiveUrl]);
+
+    // Load the optional bold font whenever its URL changes -- mirrors the regular-font effect
+    // above, kept separate since it's independently optional (absent for the vast majority of
+    // text shapes, which keep using the stamp hack exactly as before).
+    useEffect(() => {
+        const url = params.boldFontUrl;
+        if (!url) { setBoldFont(null); setBoldFontError(null); return; }
+        if (boldFontCacheRef.current[url]) { setBoldFont(boldFontCacheRef.current[url]); setBoldFontError(null); return; }
+        setBoldFontError(null);
+        loadFont(url)
+            .then(f => { boldFontCacheRef.current[url] = f; setBoldFont(f); })
+            .catch(e => { setBoldFont(null); setBoldFontError(String(e)); });
+    }, [params.boldFontUrl]);
 
     // Register the same font file as a real, browser-usable CSS font (separately from the
     // opentype.js parse above, which only reads glyph paths -- it never makes a font renderable by
@@ -349,19 +407,19 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
         if (params.fontLayerId) {
             const d = resolveFontLayerPathD?.(params.fontLayerId, params.text, params.fontSize, params.charStyles) ?? '';
             setPathD(d);
-            onPreviewUpdate(d || null);
+            onPreviewUpdate(d || null, params.positionOffset);
             return;
         }
         if (!font) { setPathD(''); onPreviewUpdate(null); return; }
         try {
             const d = textToPathD(font, params.text, params.fontSize, params.letterSpacing, {
-                charStyles: params.charStyles, lineHeightMult: params.lineHeightMult, textAlign: params.textAlign,
+                charStyles: params.charStyles, boldFont, lineHeightMult: params.lineHeightMult, textAlign: params.textAlign,
             });
             setPathD(d);
-            onPreviewUpdate(d || null);
+            onPreviewUpdate(d || null, params.positionOffset);
         } catch { setPathD(''); onPreviewUpdate(null); }
-    }, [font, params.text, params.fontSize, params.letterSpacing, params.fontLayerId, resolveFontLayerPathD, // eslint-disable-line react-hooks/exhaustive-deps
-        params.charStyles, params.lineHeightMult, params.textAlign]);
+    }, [font, boldFont, params.text, params.fontSize, params.letterSpacing, params.fontLayerId, resolveFontLayerPathD, // eslint-disable-line react-hooks/exhaustive-deps
+        params.charStyles, params.lineHeightMult, params.textAlign, params.positionOffset]);
 
     const set = useCallback(<K extends keyof TextShapeParams>(k: K, v: TextShapeParams[K]) => {
         setParams(p => ({ ...p, [k]: v }));
@@ -396,27 +454,17 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
     const isEdit = !!initialParams;
 
     return (
-        <div className="bg-white border-bottom" style={{ fontSize: '0.8rem' }}>
-            {/* Header */}
-            <div className="d-flex justify-content-between align-items-center mb-2">
-                <span className="fw-semibold" style={{ fontSize: '0.85rem' }}>
-                    <span style={{ fontFamily: 'serif', fontWeight: 700, marginRight: '5px' }}>T</span>
-                    {isEdit ? 'Edit Text' : 'Text'}
-                </span>
-                <Button variant="outline-secondary" size="sm"
-                    onClick={() => { onPreviewUpdate(null); onClose(); }}
-                    style={{ lineHeight: 1, padding: '1px 6px' }}>
-                    ×
-                </Button>
-            </div>
+        <div className="border-bottom" style={{ fontSize: '0.8rem' }}>
+            {/* BUG FIX (direct catch: "the panel content itself starts with a redundant Text
+                header"): removed -- the FloatingPanel titlebar hosting this content already shows
+                a title ("Add Text"/"Edit Text", see P_Shapes.tsx's own panel-title effect) and a
+                real close button; this inner header duplicated both. */}
 
             {/* Text input */}
-            <Form.Group className="mb-2">
-                <Form.Label style={{ fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>Text</Form.Label>
-                <Form.Control
+            <div className="mb-2">
+                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>Text</label>
+                <GlassTextarea
                     ref={textareaRef}
-                    as="textarea"
-                    size="sm"
                     rows={3}
                     value={params.text}
                     onChange={e => setText(e.target.value)}
@@ -433,7 +481,7 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                 {!currentBuiltInPreset && (
                     <div className="d-flex align-items-center gap-1 mt-1">
                         <span style={{ fontSize: '0.68rem', color: '#777' }}>Looks like:</span>
-                        <Form.Select size="sm" style={{ fontSize: '0.72rem', width: 'auto' }}
+                        <GlassSelect size="sm" style={{ fontSize: '0.72rem', width: 'auto' }}
                             value={currentCustomPreset?.ancestor ?? adHocAncestor}
                             onChange={e => {
                                 const next = e.target.value as FontAncestor;
@@ -441,10 +489,10 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                                 else setAdHocAncestor(next);
                             }}>
                             {FONT_ANCESTORS.map(a => <option key={a} value={a}>{a}</option>)}
-                        </Form.Select>
+                        </GlassSelect>
                     </div>
                 )}
-            </Form.Group>
+            </div>
 
             {/* Style buttons -- ROADMAP: styles apply per LETTER, not to the whole text block,
                 and this section should sit immediately below the text input (moved here from
@@ -453,36 +501,36 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                 selected char already has it, otherwise on). `onMouseDown`+`preventDefault` (not
                 `onClick`) so clicking the button doesn't steal focus/collapse the textarea's own
                 selection first. */}
-            <Form.Group className="mb-2">
+            <div className="mb-2">
                 <div className="d-flex align-items-center gap-2">
-                    <ButtonGroup size="sm">
-                        <Button
-                            id="text-style-bold" variant="outline-secondary"
+                    <div className="d-flex" style={{ gap: '1px' }}>
+                        <GlassButton
+                            id="text-style-bold" title="Bold" hint="Applies to the selected text." variant="outline-secondary" size="sm"
                             style={{ fontWeight: 700, fontSize: '0.78rem', padding: '2px 8px' }}
                             onMouseDown={e => { e.preventDefault(); toggleStyleOnSelection('bold'); }}
-                        >B</Button>
-                        <Button
-                            id="text-style-italic" variant="outline-secondary"
+                        >B</GlassButton>
+                        <GlassButton
+                            id="text-style-italic" title="Italic" hint="Applies to the selected text." variant="outline-secondary" size="sm"
                             style={{ fontStyle: 'italic', fontSize: '0.78rem', padding: '2px 8px' }}
                             onMouseDown={e => { e.preventDefault(); toggleStyleOnSelection('italic'); }}
-                        >I</Button>
-                        <Button
-                            id="text-style-underline" variant="outline-secondary"
+                        >I</GlassButton>
+                        <GlassButton
+                            id="text-style-underline" title="Underline" hint="Applies to the selected text." variant="outline-secondary" size="sm"
                             style={{ textDecoration: 'underline', fontSize: '0.78rem', padding: '2px 8px' }}
                             onMouseDown={e => { e.preventDefault(); toggleStyleOnSelection('underline'); }}
-                        >U</Button>
-                        <Button
-                            id="text-style-strikethrough" variant="outline-secondary"
+                        >U</GlassButton>
+                        <GlassButton
+                            id="text-style-strikethrough" title="Strikethrough" hint="Applies to the selected text." variant="outline-secondary" size="sm"
                             style={{ textDecoration: 'line-through', fontSize: '0.78rem', padding: '2px 8px' }}
                             onMouseDown={e => { e.preventDefault(); toggleStyleOnSelection('strikethrough'); }}
-                        >S</Button>
-                    </ButtonGroup>
+                        >S</GlassButton>
+                    </div>
                     {/* Per-selection font size (ROADMAP: "different font sizes within the same
                         text input") -- same selection-range mechanism as the style buttons above,
                         but SETS a value rather than toggling a flag, so there's no "off" state to
                         compute; shows the first selected character's own size (or the base
                         fontSize if unset) so re-opening a selection reflects what's already there. */}
-                    <Form.Control type="number" size="sm" title="Font size for the current selection"
+                    <GlassInput type="number" size="sm" title="Font size for the current selection"
                         style={{ width: '4.2rem', fontSize: '0.75rem' }}
                         value={params.charStyles?.[selectionStart]?.fontSize ?? params.fontSize}
                         onChange={e => {
@@ -498,57 +546,109 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                         }}
                     />
                 </div>
-            </Form.Group>
+            </div>
 
             {/* Paragraph alignment (ROADMAP: "linksbündig/centered/rechtsbündig/Blocksatz" --
                 left/center/right/justify) -- applies to the whole text block, unlike the per-
                 character style buttons above, so no selection is needed to use it. */}
-            <Form.Group className="mb-2">
-                <ButtonGroup size="sm">
-                    {([
-                        ['left', '⯇≡', 'Align left'],
-                        ['center', '≡', 'Center'],
-                        ['right', '≡⯈', 'Align right'],
-                        ['justify', '☰', 'Justify (last line stays left-aligned)'],
-                    ] as const).map(([value, icon, title]) => (
-                        <Button key={value} id={`text-align-${value}`}
-                            variant={(params.textAlign ?? 'left') === value ? 'secondary' : 'outline-secondary'}
-                            title={title} style={{ fontSize: '0.78rem', padding: '2px 8px' }}
-                            onClick={() => set('textAlign', value)}>
-                            {icon}
-                        </Button>
-                    ))}
-                </ButtonGroup>
-            </Form.Group>
+            <div className="mb-2">
+                <PanelChoice label="Alignment" value={params.textAlign ?? 'left'} onChange={v => set('textAlign', v)}
+                    options={[
+                        { value: 'left' as const, id: 'text-align-left', title: 'Align left', icon: <MdFormatAlignLeft /> },
+                        { value: 'center' as const, id: 'text-align-center', title: 'Center', icon: <MdFormatAlignCenter /> },
+                        { value: 'right' as const, id: 'text-align-right', title: 'Align right', icon: <MdFormatAlignRight /> },
+                        { value: 'justify' as const, id: 'text-align-justify', title: 'Justify', hint: 'The last line stays left-aligned.', icon: <MdFormatAlignJustify /> },
+                    ]} />
+            </div>
+
+            {/* Position (ROADMAP: "the text tool need a way to move the text i.e. by moving
+                anchor before inserting it") -- a fresh insert always centers the text on the
+                current viewport (`useTextShapeInsertion.ts`); this offset (added on top of that
+                center) is the only way to move it BEFORE Insert -- after insert, the normal shape-
+                drag/Transform handles already do the job. Hidden while editing an existing text
+                shape: the Update path re-centers on that shape's own current bbox regardless (see
+                `positionOffset`'s doc in types.ts), so this control would have no visible effect
+                there. */}
+            {!isEdit && (
+                <div className="mb-2">
+                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>
+                        Position <span className="text-muted" style={{ fontWeight: 400 }}>(offset from view center)</span>
+                    </label>
+                    <div className="d-flex align-items-center gap-1">
+                        <GlassInput type="number" size="sm" title="X offset"
+                            style={{ width: '5rem', fontSize: '0.75rem' }}
+                            value={params.positionOffset?.x ?? 0}
+                            onChange={e => set('positionOffset', { x: parseFloat(e.target.value) || 0, y: params.positionOffset?.y ?? 0 })}
+                        />
+                        <GlassInput type="number" size="sm" title="Y offset"
+                            style={{ width: '5rem', fontSize: '0.75rem' }}
+                            value={params.positionOffset?.y ?? 0}
+                            onChange={e => set('positionOffset', { x: params.positionOffset?.x ?? 0, y: parseFloat(e.target.value) || 0 })}
+                        />
+                        {onStartAnchorPick && (
+                            <GlassButton
+                                type="button" size="sm" variant="outline-secondary"
+                                onClick={() => {
+                                    // Clicking again while a pick is already pending cancels it instead of
+                                    // silently re-arming an equivalent listener (SmartShapeForm's convention).
+                                    if (pickingPosition) {
+                                        onCancelAnchorPick?.();
+                                        setPickingPosition(false);
+                                        return;
+                                    }
+                                    setPickingPosition(true);
+                                    onStartAnchorPick((x, y) => {
+                                        setPickingPosition(false);
+                                        set('positionOffset', { x, y });
+                                    });
+                                }}
+                                style={{
+                                    fontSize: '0.68rem', padding: '2px 6px', lineHeight: '1.2',
+                                    color: pickingPosition ? 'rgb(var(--glass-accent-rgb))' : undefined,
+                                }}
+                                title={pickingPosition ? 'Click on the canvas, or click again to cancel' : 'Click a point on the canvas'}>
+                                {pickingPosition ? 'picking…' : '⊕ Pick'}
+                            </GlassButton>
+                        )}
+                        {(params.positionOffset?.x || params.positionOffset?.y) ? (
+                            <GlassButton variant="outline-secondary" size="sm" title="Reset to view center"
+                                style={{ fontSize: '0.7rem', padding: '2px 5px' }}
+                                onClick={() => set('positionOffset', undefined)}>
+                                ×
+                            </GlassButton>
+                        ) : null}
+                    </div>
+                </div>
+            )}
 
             {/* Font Creator layer picker -- ROADMAP item 5, first slice: render through a font
                 layer's own drawn glyphs instead of an opentype.js browser font. Only shown when
                 at least one font layer exists in the project. */}
             {fontLayerOptions && fontLayerOptions.length > 0 && (
-                <Form.Group className="mb-1">
-                    <Form.Label style={{ fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>
+                <div className="mb-1">
+                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>
                         Use Font Creator layer
-                    </Form.Label>
-                    <Form.Select size="sm" value={params.fontLayerId ?? ''}
+                    </label>
+                    <GlassSelect size="sm" value={params.fontLayerId ?? ''}
                         onChange={e => set('fontLayerId', e.target.value || undefined)}
                         style={{ fontSize: '0.78rem' }}>
                         <option value="">(browser font, below)</option>
                         {fontLayerOptions.map(fl => <option key={fl.id} value={fl.id}>{fl.name}</option>)}
-                    </Form.Select>
+                    </GlassSelect>
                     {params.fontLayerId && (
                         <div className="text-muted mt-1" style={{ fontSize: '0.62rem' }}>
                             Single line only; doesn't yet compose that glyph's own rotation/stroke.
                         </div>
                     )}
-                </Form.Group>
+                </div>
             )}
 
             {/* Font */}
-            <Form.Group className="mb-1" style={params.fontLayerId ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
-                <Form.Label style={{ fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>Font</Form.Label>
+            <div className="mb-1" style={params.fontLayerId ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
+                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>Font</label>
                 {!useCustomUrl ? (
                     <div className="d-flex gap-1 align-items-center">
-                        <Form.Select
+                        <GlassSelect
                             size="sm"
                             value={params.fontUrl}
                             onChange={e => set('fontUrl', e.target.value)}
@@ -565,25 +665,25 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                                     </optgroup>
                                 );
                             })}
-                        </Form.Select>
+                        </GlassSelect>
                         {customFonts.some(f => f.url === params.fontUrl) && (
-                            <Button variant="outline-secondary" size="sm" title="Remove from Custom fonts"
+                            <GlassButton variant="outline-secondary" size="sm" title="Remove from Custom fonts"
                                 style={{ fontSize: '0.7rem', padding: '2px 5px', flexShrink: 0 }}
                                 onClick={() => setCustomFonts(removeCustomFontPreset(params.fontUrl))}>
                                 ×
-                            </Button>
+                            </GlassButton>
                         )}
                     </div>
                 ) : (
                     <div className="d-flex gap-1 align-items-center">
-                        <Form.Control
+                        <GlassInput
                             size="sm"
                             value={customUrl}
                             onChange={e => setCustomUrl(e.target.value)}
                             placeholder=".ttf / .otf / .woff URL"
                             style={{ fontSize: '0.78rem' }}
                         />
-                        <Button variant="outline-secondary" size="sm" title="Save to Custom fonts"
+                        <GlassButton variant="outline-secondary" size="sm" title="Save to Custom fonts"
                             disabled={!customUrl || currentUrlIsCustomSaved}
                             style={{ fontSize: '0.7rem', padding: '2px 5px', flexShrink: 0, whiteSpace: 'nowrap' }}
                             onClick={() => {
@@ -592,10 +692,10 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                                 setCustomFonts(addCustomFontPreset(label, customUrl, adHocAncestor));
                             }}>
                             {currentUrlIsCustomSaved ? 'Saved' : '+ Save'}
-                        </Button>
+                        </GlassButton>
                     </div>
                 )}
-                <Form.Check
+                <GlassCheck
                     type="checkbox"
                     id="text-custom-url"
                     checked={useCustomUrl}
@@ -604,7 +704,38 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                     className="mt-1"
                     style={{ fontSize: '0.72rem', color: '#666' }}
                 />
-            </Form.Group>
+            </div>
+
+            {/* ROADMAP ("the bold version somehow does not seem to use the native font version"):
+                an optional, separate Bold-weight font file -- when set, any character styled bold
+                (the B toolbar button below) uses THIS font's own letterforms instead of stamping
+                the regular font's outline. A plain URL field (no preset dropdown/save-to-custom-
+                list like the regular Font picker above) -- a first draft, not the full preset
+                machinery, since a dedicated Bold master is a much rarer pick than the base font. */}
+            <div className="mb-1" style={params.fontLayerId ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
+                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px' }}>
+                    Bold Font <span className="text-muted" style={{ fontWeight: 400 }}>(optional -- native bold letterforms)</span>
+                </label>
+                <div className="d-flex gap-1 align-items-center">
+                    <GlassInput
+                        size="sm"
+                        value={params.boldFontUrl ?? ''}
+                        onChange={e => set('boldFontUrl', e.target.value || undefined)}
+                        placeholder="(none -- faux-bold stamp used instead)"
+                        style={{ fontSize: '0.78rem' }}
+                    />
+                    {params.boldFontUrl && (
+                        <GlassButton variant="outline-secondary" size="sm" title="Remove bold font"
+                            style={{ fontSize: '0.7rem', padding: '2px 5px', flexShrink: 0 }}
+                            onClick={() => set('boldFontUrl', undefined)}>
+                            ×
+                        </GlassButton>
+                    )}
+                </div>
+                {boldFontError && (
+                    <div className="text-danger mt-1" style={{ fontSize: '0.62rem' }}>{boldFontError}</div>
+                )}
+            </div>
 
             {/* Font size / letter spacing / row spacing -- all joystick-style rate sliders
                 (ROADMAP: "same type of joystick like zoomslider" + "the alternative option to
@@ -614,17 +745,17 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
                 move a value away from exactly 0, which letter-spacing's own default is. */}
             <div className="mb-2" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <JoystickSlider
-                    label="Size" unit="" inline editable
+                    label="Size" unit="" inline editable size="sm"
                     value={params.fontSize} min={1} max={10000000}
                     onChange={v => set('fontSize', Math.round(v))}
                 />
                 <JoystickSlider
-                    label="Spacing" unit="" inline editable
+                    label="Spacing" unit="" inline editable size="sm"
                     value={params.letterSpacing} min={-100000} max={100000} additiveRatePerSec={400}
                     onChange={v => set('letterSpacing', Math.round(v))}
                 />
                 <JoystickSlider
-                    label="Row ht" unit="×" inline editable
+                    label="Row ht" unit="×" inline editable size="sm"
                     value={params.lineHeightMult ?? 1.2} min={-100} max={1000} additiveRatePerSec={1}
                     onChange={v => set('lineHeightMult', Math.round(v * 100) / 100)}
                 />
@@ -642,15 +773,16 @@ export default function TextToolPanel({ onClose, onPreviewUpdate, onInsert, init
             )}
 
             {/* Insert button */}
-            <Button
+            <GlassButton
                 size="sm"
                 variant="primary"
+                title={isEdit ? 'Update' : 'Insert'} hint={isEdit ? 'Apply the changes to this text.' : 'Place the text on the canvas.'}
                 onClick={handleInsert}
                 disabled={!pathD || fontLoading}
                 style={{ width: '100%', fontSize: '0.8rem' }}
             >
                 {isEdit ? 'Update' : 'Insert'}
-            </Button>
+            </GlassButton>
         </div>
     );
 }

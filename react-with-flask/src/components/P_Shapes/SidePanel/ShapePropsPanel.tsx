@@ -1,85 +1,25 @@
+import { Tip, TipText } from '../../ui/Tooltip';
 import { useState, useEffect, memo } from 'react';
-import { Button, Form, InputGroup } from 'react-bootstrap';
+import { Form, InputGroup } from 'react-bootstrap';
+import { GlassButton } from '../GlassForm/GlassButton';
 import { FaCopy, FaCut, FaCrosshairs } from 'react-icons/fa';
 import { GiRollingDices } from 'react-icons/gi';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker } from '../SmartShape/SmartShapeForm';
+import SavedPatternForm, { SAVED_PATTERN_SHAPE } from '../LatticePattern/SavedPatternForm';
 import { normalizeLinePenOptions, type LinePenOptions, type LineStyleOptions } from '../utils/line-polygon';
 import { JoystickSlider } from '../utils/JoystickSlider';
 import { COLORMAPS } from '../utils/colormaps';
 import type { Point, ShapeStyleOverride, ShapeGrouping, GroupColorRule, HierarchicalGroupColorRule } from '../../../types';
 import { isRandomizerValue } from '../../../parameterHelpers';
 import type { LayerOption } from '../../../reactiveHelpers';
+import type { ImageLayerOption } from '../LatticePattern/CreatePatternPanel';
 import { GroupColorRuleSection } from '../ParamValueEditors/GroupColorRuleSection';
 import ColorPicker from '../InputFields/ColorPicker';
 import { useEditorStore } from '../../../stores/editorStore';
 import { channelIdsUsedByShape } from '../Channels/channelDependents';
 import { KIND_COLOR } from '../Channels/ChannelsPanel';
-
-/** ROADMAP #41: per-shape "channels used by this shape" collapsed section -- the reverse of
- *  ChannelsPanel's own per-channel "used by N shapes" dependency check. Hovering a row reuses the
- *  exact same `hoveredChannelId` highlight mechanism ChannelsPanel's own rows already drive. */
-function ChannelsUsedSection({ origin }: { origin?: { args: Record<string, unknown> } }) {
-  const channels = useEditorStore(s => s.channels);
-  const setHoveredChannelId = useEditorStore(s => s.setHoveredChannelId);
-  const [expanded, setExpanded] = useState(false);
-  const ids = channelIdsUsedByShape(origin);
-  if (ids.length === 0) return null;
-  return (
-    <div className="mb-2">
-      <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-        onClick={() => setExpanded(x => !x)}>
-        <span style={{ display: 'inline-block', transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s', fontSize: '0.65rem' }}>▶</span>
-        <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Channels used ({ids.length})</span>
-      </div>
-      {expanded && (
-        <div className="d-flex flex-column gap-1 mt-1" style={{ paddingLeft: '0.9rem' }}>
-          {ids.map(id => {
-            const ch = channels[id];
-            if (!ch) return (
-              <div key={id} className="text-muted" style={{ fontSize: '0.68rem' }}>(deleted channel)</div>
-            );
-            return (
-              <div key={id} style={{ fontSize: '0.7rem', display: 'flex', alignItems: 'center', gap: '5px', cursor: 'default' }}
-                onMouseEnter={() => setHoveredChannelId(id)} onMouseLeave={() => setHoveredChannelId(null)}>
-                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: KIND_COLOR[ch.kind], flexShrink: 0 }} />
-                <span>{ch.name}</span>
-                <span className="text-muted">({ch.kind})</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Every smart-shape generator's wiggle params follow this naming convention (ngon/circle_rays/
- *  circle_sectors/circle_segments -- see their own Annotated[dict, ...] signatures): a non-empty
- *  dict here means real organic-distortion randomness is in play, same as the backend's own
- *  `if len(edge_wiggle) > 0:` gate. Not a RandomizerValue (`{__type__: ...}`), so the ordinary
- *  isRandomizerValue check alone doesn't see it -- this is what "re-roll not active when wiggle
- *  is true" (ROADMAP) turned out to actually mean: wiggle wasn't counted as a source of
- *  randomness at all when deciding whether re-roll has anything to do. */
-const WIGGLE_ARG_NAMES = ['edge_wiggle', 'ring_wiggle', 'cut_wiggle'] as const;
-
-/** Whether re-rolling this smart shape's args would actually change anything. False when either
- *  (a) it has no randomness source at all (no Randomizer-valued arg, no configured wiggle), or
- *  (b) it does, but an explicit top-level `seed` pins the shape's ENTIRE generation call --
- *  `np.random.seed(seed)` at the start of a smart-shape generator affects every subsequent
- *  `np.random.*` call in that request, including a wiggle dict's own internal (unseeded) noise,
- *  so a seeded shape's wiggle is just as reproducible as everything else about it, and re-roll
- *  (a fresh generate call with unchanged args) is a guaranteed silent no-op -- correct behavior
- *  for a seeded shape, but the button shouldn't pretend it'll do something. */
-function isRerollMeaningful(args: Record<string, unknown>): boolean {
-    if (args.seed !== null && args.seed !== undefined) return false;
-    const hasRandomizerArg = Object.values(args).some(v => isRandomizerValue(v) ||
-        (Array.isArray(v) && v.some(isRandomizerValue)));
-    const hasWiggle = WIGGLE_ARG_NAMES.some(name => {
-        const w = args[name];
-        return w && typeof w === 'object' && Object.keys(w).length > 0;
-    });
-    return hasRandomizerArg || hasWiggle;
-}
+import { ChannelsUsedSection } from './ChannelsUsedSection';
+import { isRerollMeaningful } from './shapePropsHelpers';
 
 // GroupColorBindingRow / GroupColorRuleSection now live in
 // ParamValueEditors/GroupColorRuleSection.tsx -- shared with SmartShapeForm.tsx's pre-insert
@@ -95,6 +35,8 @@ interface ShapePropsPanelProps {
   onRotate: (angleDeg: number) => void;
   onScale: (xfact: number, yfact: number, origin: TransformOrigin | [number, number]) => void;
   onSkew: (xs: number, ys: number, origin: TransformOrigin | [number, number]) => void;
+  /** Mirror across an axis at `angleDeg` (90 = vertical) through the origin: 'center' (each shape), 'group' or a point. */
+  onMirror: (angleDeg: number, origin: string | [number, number]) => void;
   onBuffer: (distance: number) => void;
   onSimplify: (tolerance: number) => void;
   onSkeleton: (kwargs: { progress: number; hole_bias: number; join_style: number; mitre_limit: number; resolution: number; simplify_tolerance: number; dist_factor: number }) => void;
@@ -102,8 +44,6 @@ interface ShapePropsPanelProps {
   onDensifyPolygon: (kwargs: { points_per_segment: number }) => void;
   onDensifySmart: (kwargs: { iterations: number; curvature_influence: number; sharp_corner_threshold: number }) => void;
   hasSmartInSelection?: boolean;
-  onConvertToDumb?: () => void;
-  onCopyAsDumb?: () => void;
   /** Combine Path's simpler alternative (ROADMAP): toggle selected polygon(s) <->
    *  Vector Path(s) in place. True when at least one selected shape is eligible (single-ring,
    *  hole-free dumb-shape or line-shape) -- see convertPathPolygonEligible's own comment in
@@ -126,7 +66,7 @@ interface ShapePropsPanelProps {
   pickingRotCenter: boolean;
   onStartPickCenter: () => void;
   onDeselect: () => void;
-  selectedSmartOrigin?: { shapeName: string; args: Record<string, unknown> };
+  selectedSmartOrigin?: { shapeName: string; args: Record<string, unknown>; presetId?: string };
   selectedLineOrigin?: { lineParams: Record<string, unknown>; skeleton?: { path: Point[]; timestamps: number[] } };
   /** Cheap live-preview while dragging a slider -- replots the shape, no undo entry. */
   onPreviewLineParams?: (params: LinePenOptions) => void;
@@ -152,7 +92,7 @@ interface ShapePropsPanelProps {
   /** Layer options for the per-group-key binding editor's Reactive channel picker (same shape
    *  `SmartShapeForm`/`ChannelParamEditorModal` already take) -- optional since Reactive supports
    *  non-layer `rel`s too (e.g. 'pixel'), so an empty/omitted list still leaves Reactive usable. */
-  groupColorImageLayers?: LayerOption[];
+  groupColorImageLayers?: ImageLayerOption[];
   groupColorShapeLayers?: LayerOption[];
   isTextShape?: boolean;
   onEditText?: () => void;
@@ -163,7 +103,7 @@ interface ShapePropsPanelProps {
    *  shape landed on this same generic props panel, same as a dumb shape). */
   isModuleShape?: boolean;
   onEditModule?: () => void;
-  onUpdateSmartShape?: (polygons: number[][][][], dumb?: boolean, shapeName?: string, args?: Record<string, unknown>, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>) => void;
+  onUpdateSmartShape?: (polygons: number[][][][], dumb?: boolean, shapeName?: string, args?: Record<string, unknown>, grouping?: ShapeGrouping, groupColorRule?: GroupColorRule, resolvedColors?: Record<string, string>, presetId?: string, asCopy?: boolean) => void;
   onPreviewSmartUpdate?: (polygons: number[][][][], colors?: (string | undefined)[]) => void;
   preloadedShapesData?: SmartShapesData;
   preloadedRandomizersData?: RandomizersData;
@@ -219,6 +159,7 @@ function ShapePropsPanel({
   onRotate,
   onScale,
   onSkew,
+  onMirror,
   onBuffer,
   onSimplify,
   onSkeleton,
@@ -226,8 +167,6 @@ function ShapePropsPanel({
   onDensifyPolygon,
   onDensifySmart,
   hasSmartInSelection,
-  onConvertToDumb,
-  onCopyAsDumb,
   canConvertPathPolygon,
   convertPathPolygonToLine,
   onConvertPathPolygon,
@@ -276,7 +215,6 @@ function ShapePropsPanel({
   selectedCreatedAt,
   selectedUpdatedAt,
 }: ShapePropsPanelProps) {
-  const [collapsed, setCollapsed] = useState(false);
   const [styleExpanded, setStyleExpanded] = useState(false);
   // ROADMAP 45: "apply to future dumb/smart/module shapes" checkboxes -- unchecked (selection-
   // only, current/default behavior) unless the user explicitly opts in.
@@ -312,9 +250,12 @@ function ShapePropsPanel({
   const [skewY, setSkewY] = useState(0);
   const [scaleOrigin, setScaleOrigin] = useState<TransformOrigin>('center');
   const [skewOrigin, setSkewOrigin] = useState<TransformOrigin>('center');
+  const [mirrorAngle, setMirrorAngle] = useState(90);
+  const [mirrorOrigin, setMirrorOrigin] = useState<'center' | 'group' | 'custom'>('center');
   const [bufferDist, setBufferDist] = useState(10);
   const [simplifyTol, setSimplifyTol] = useState(5);
-  const [skelMoreExpanded, setSkelMoreExpanded] = useState(false);
+  const [shapeModExpanded, setShapeModExpanded] = useState(false);
+  const [colorExpanded, setColorExpanded] = useState(false);
   const [skelProgress, setSkelProgress] = useState(0.01);
   const [skelHoleBias, setSkelHoleBias] = useState(1.0);
   const [skelJoinStyle, setSkelJoinStyle] = useState(2);
@@ -328,322 +269,273 @@ function ShapePropsPanel({
   const [dsCurvature, setDsCurvature] = useState(0.5);
   const [dsThreshold, setDsThreshold] = useState(45.0);
 
-  const labelStyle = { width: '4.5rem', flexShrink: 0, color: '#555', fontSize: '0.78rem' } as const;
+  const labelStyle = { width: '4.5rem', flexShrink: 0, color: 'rgba(0,0,0,0.67)', fontSize: '0.78rem' } as const;
   const applyBtn = (onClick: () => void) => (
-    <Button size="sm" variant="outline-primary" onClick={onClick}
+    <GlassButton size="sm" variant="outline-primary" onClick={onClick}
       style={{ flexShrink: 0, fontSize: '0.72rem', padding: '1px 6px', lineHeight: 1.6 }}>
       Apply
-    </Button>
+    </GlassButton>
   );
 
   return (
-    <div className="border rounded p-2 mb-2 bg-white shadow-sm" style={{ fontSize: '0.8rem' }}>
+    <>
       {/* Header */}
       <div className="d-flex justify-content-between align-items-center mb-2">
-        <span className="fw-semibold" style={{ fontSize: '0.85rem' }}>
-          {selectedCount} shape{selectedCount !== 1 ? 's' : ''} selected
-        </span>
         <div className="d-flex gap-1">
-          <Button variant="outline-secondary" size="sm" onClick={onCopy}
+          <GlassButton variant="outline-secondary" size="sm" onClick={onCopy}
             title="Copy (Ctrl/Cmd+C)" style={{ padding: '2px 7px' }}>
             <FaCopy style={{ fontSize: '0.8rem' }} />
-          </Button>
-          <Button variant="outline-secondary" size="sm" onClick={onCut}
+          </GlassButton>
+          <GlassButton variant="outline-secondary" size="sm" onClick={onCut}
             title="Cut (Ctrl/Cmd+X)" style={{ padding: '2px 7px' }}>
             <FaCut style={{ fontSize: '0.8rem' }} />
-          </Button>
-          <Button variant="outline-secondary" size="sm" onClick={() => setCollapsed(c => !c)}
-            title={collapsed ? 'Expand' : 'Minimize'} style={{ padding: '2px 7px', fontWeight: 'bold' }}>
-            {collapsed ? '+' : '−'}
-          </Button>
-          <Button variant="outline-secondary" size="sm" onClick={onDeselect}
-            title="Clear selection" style={{ padding: '2px 7px' }}>
-            ×
-          </Button>
+          </GlassButton>
         </div>
       </div>
 
-      {!collapsed && selectedCount === 1 && (selectedCreatedAt || selectedUpdatedAt) && (
-        <div className="text-muted mb-2" style={{ fontSize: '0.68rem' }}>
-          {selectedCreatedAt && <span>Created: {new Date(selectedCreatedAt).toLocaleString()}</span>}
-          {selectedCreatedAt && selectedUpdatedAt && <span> · </span>}
-          {selectedUpdatedAt && <span>Modified: {new Date(selectedUpdatedAt).toLocaleString()}</span>}
-        </div>
-      )}
-
-      {!collapsed && onToggleBackground && (
-        <div className="d-flex align-items-center gap-1 mb-2 pb-2 border-bottom">
-          <Form.Check
-            type="switch"
-            id="shape-is-background"
-            checked={!!isBackgroundChecked}
-            onChange={e => onToggleBackground(e.target.checked)}
-            label={<span style={{ fontSize: '0.75rem' }}>Background Element</span>}
-          />
-        </div>
-      )}
-
-      {!collapsed && hasSmartInSelection && (onConvertToDumb || onCopyAsDumb) && (
-        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
-          {onConvertToDumb && (
-            <Button size="sm" variant="outline-warning" onClick={onConvertToDumb}
-              title="Replace the selected smart shape(s) with plain dumb shapes (same geometry, no longer re-editable)"
-              style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
-              Convert to Dumb
-            </Button>
-          )}
-          {onCopyAsDumb && (
-            <Button size="sm" variant="outline-secondary" onClick={onCopyAsDumb}
-              title="Add a plain dumb-shape copy of the selected smart shape(s), keeping the originals"
-              style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
-              Copy as Dumb
-            </Button>
-          )}
-        </div>
-      )}
-
-      {!collapsed && canConvertPathPolygon && onConvertPathPolygon && (
-        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
-          <Button size="sm" variant="outline-secondary" onClick={onConvertPathPolygon}
-            title={convertPathPolygonToLine
-              ? 'Open the selected polygon(s) into an unclosed Vector Path (drops any holes)'
-              : 'Close the selected Vector Path(s) into a filled polygon'}
-            style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
-            {convertPathPolygonToLine ? 'Convert to Vector Path' : 'Convert to Polygon'}
-          </Button>
-        </div>
-      )}
-
-      {!collapsed && canConvertToSmartNgon && onConvertToSmartNgon && (
-        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
-          <Button size="sm" variant="outline-secondary" onClick={onConvertToSmartNgon}
-            title="Infer a Smart Ngon (side lengths + interior angles) that exactly reproduces this polygon's shape, position, and rotation -- editable afterward like any other smart shape."
-            style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
-            Convert to Smart Ngon
-          </Button>
-        </div>
-      )}
-
-      {!collapsed && <>{selectedSmartOrigin && (() => {
+      {selectedSmartOrigin && (() => {
         const rerollMeaningful = isRerollMeaningful(selectedSmartOrigin.args);
         const seeded = selectedSmartOrigin.args.seed !== null && selectedSmartOrigin.args.seed !== undefined;
         return (
       <div className="d-flex align-items-center gap-1 mb-2 pb-2 border-bottom">
-        <GiRollingDices style={{ color: '#888', fontSize: '1rem', flexShrink: 0 }} />
-        <span style={{ flex: 1, fontSize: '0.72rem', color: '#555' }}>
+        <GiRollingDices style={{ color: 'rgba(0,0,0,0.47)', fontSize: '1rem', flexShrink: 0 }} />
+        <span style={{ flex: 1, fontSize: '0.72rem', color: 'rgba(0,0,0,0.67)' }}>
           <span style={{ fontWeight: 600 }}>{selectedSmartOrigin.shapeName}</span>
         </span>
-        <Button size="sm" variant="outline-primary" onClick={onReroll} disabled={!rerollMeaningful}
+        <GlassButton size="sm" variant="outline-primary" onClick={onReroll} disabled={!rerollMeaningful}
           style={{ fontSize: '0.72rem', padding: '1px 8px', lineHeight: 1.6, flexShrink: 0 }}
           title={seeded
             ? 'A seed is set — re-roll would reproduce the exact same result, so it\'s disabled'
             : rerollMeaningful ? 'Re-generate with new random values' : 'No randomizer/wiggle values to re-roll'}>
           <GiRollingDices style={{ marginRight: '3px' }} />Re-roll
-        </Button>
+        </GlassButton>
         {canExplode && (
-          <Button size="sm" variant="outline-secondary" onClick={onExplode}
+          <GlassButton size="sm" variant="outline-secondary" onClick={onExplode}
             style={{ fontSize: '0.72rem', padding: '1px 8px', lineHeight: 1.6, flexShrink: 0 }}
             title="Split this shape's structural parts into separate leaf shapes, one per group (Phase 4: per-polygon color/optimization architecture)">
             Explode
-          </Button>
+          </GlassButton>
         )}
       </div>
         );
       })()}
-      {/* Ungrouped-shape color fix: the color section only needs SOME grouping to key off (real
-          or the implicit single-group fallback), not real structural grouping like Explode does —
-          decoupled from `canExplode` so a plain/ungrouped shape still gets live channel-driven
-          color, per types.ts's `IMPLICIT_SINGLE_GROUP`/`getEffectiveGrouping`. */}
-      {!collapsed && selectedGrouping && onApplyGroupColorRule && (
-        <GroupColorRuleSection
-          grouping={selectedGrouping}
-          rule={selectedGroupColorRule}
-          onApply={onApplyGroupColorRule}
-          randomizersData={preloadedRandomizersData}
-          imageLayers={groupColorImageLayers}
-          shapeLayers={groupColorShapeLayers}
-        />
-      )}
-      {!collapsed && selectedSmartOrigin && <ChannelsUsedSection origin={selectedSmartOrigin} />}
-      {/* Rotate/Scale/Skew/Buffer — raw geometry transforms via backend ops, redundant with (and
-          not synced to) a smart shape's own Transform section args, which regenerates the shape
-          from scratch with the new rotation/scale_x/scale_y/skew_x/skew_y/buffer values instead
-          of just mutating rendered geometry. Hidden entirely when a single smart shape is
-          selected, per feedback ("we dont need any of this though") — still shown for dumb
-          shapes and multi-selections, where there's no args-based equivalent. */}
-      {!selectedSmartOrigin && (<>
-      {/* Rotate */}
-      <div className="d-flex align-items-center gap-1 mb-1">
-        <span style={labelStyle}>Rotate</span>
-        <InputGroup size="sm" style={{ flex: 1 }}>
-          <Form.Control type="number" value={rotateAngle} step="1"
-            onChange={e => setRotateAngle(parseFloat(e.target.value) || 0)}
-            style={{ fontSize: '0.75rem' }} />
-          <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
-        </InputGroup>
-        <Form.Select size="sm" value={rotCenterMode} onChange={e => setRotCenterMode(e.target.value as RotCenterMode)}
-          style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
-          <option value="shape">Centroid</option>
-          {selectedCount > 1 && <option value="group">Group ctr</option>}
-          <option value="origin">Origin</option>
-          <option value="custom">Custom</option>
-          <option value="bottom-left">Bot-L</option>
-          <option value="bottom-right">Bot-R</option>
-          <option value="top-left">Top-L</option>
-          <option value="top-right">Top-R</option>
-        </Form.Select>
-        {applyBtn(() => onRotate(rotateAngle))}
-      </div>
-      {rotCenterMode === 'custom' && (
-        <div className="d-flex align-items-center gap-1 mb-1 ms-1">
-          <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: '#888' }}>Center</span>
-          <InputGroup size="sm" style={{ flex: 1 }}>
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
-            <Form.Control type="number" value={customRotCenter[0]} step="any"
-              onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-          <InputGroup size="sm" style={{ flex: 1 }}>
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
-            <Form.Control type="number" value={customRotCenter[1]} step="any"
-              onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-          <Button size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
-            onClick={onStartPickCenter} title="Click a point on the canvas"
-            style={{ flexShrink: 0, padding: '1px 6px' }}>
-            <FaCrosshairs style={{ fontSize: '0.8rem' }} />
-          </Button>
-        </div>
-      )}
-
-      {/* Scale */}
-      <div className="d-flex align-items-center gap-1 mb-1">
-        <span style={labelStyle}>Scale</span>
-        <div className="d-flex gap-1" style={{ flex: 1 }}>
-          <InputGroup size="sm">
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
-            <Form.Control type="number" value={scaleX} step="0.1"
-              onChange={e => setScaleX(parseFloat(e.target.value) || 1)}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-          <InputGroup size="sm">
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
-            <Form.Control type="number" value={scaleY} step="0.1"
-              onChange={e => setScaleY(parseFloat(e.target.value) || 1)}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-        </div>
-        <Form.Select size="sm" value={scaleOrigin} onChange={e => setScaleOrigin(e.target.value as TransformOrigin)}
-          style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
-          <option value="center">Center</option>
-          <option value="centroid">Centroid</option>
-          <option value="custom">Custom</option>
-          <option value="bottom-left">Bot-L</option>
-          <option value="bottom-right">Bot-R</option>
-          <option value="top-left">Top-L</option>
-          <option value="top-right">Top-R</option>
-        </Form.Select>
-        {applyBtn(() => onScale(scaleX, scaleY, scaleOrigin === 'custom' ? customRotCenter : scaleOrigin))}
-      </div>
-      {scaleOrigin === 'custom' && (
-        <div className="d-flex align-items-center gap-1 mb-1 ms-1">
-          <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: '#888' }}>Center</span>
-          <InputGroup size="sm" style={{ flex: 1 }}>
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
-            <Form.Control type="number" value={customRotCenter[0]} step="any"
-              onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-          <InputGroup size="sm" style={{ flex: 1 }}>
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
-            <Form.Control type="number" value={customRotCenter[1]} step="any"
-              onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-          <Button size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
-            onClick={onStartPickCenter} title="Click a point on the canvas"
-            style={{ flexShrink: 0, padding: '1px 6px' }}>
-            <FaCrosshairs style={{ fontSize: '0.8rem' }} />
-          </Button>
-        </div>
-      )}
-
-      {/* Skew */}
-      <div className="d-flex align-items-center gap-1 mb-1">
-        <span style={labelStyle}>Skew</span>
-        <div className="d-flex gap-1" style={{ flex: 1 }}>
-          <InputGroup size="sm">
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
-            <Form.Control type="number" value={skewX} step="1"
-              onChange={e => setSkewX(parseFloat(e.target.value) || 0)}
-              style={{ fontSize: '0.75rem' }} />
-            <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
-          </InputGroup>
-          <InputGroup size="sm">
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
-            <Form.Control type="number" value={skewY} step="1"
-              onChange={e => setSkewY(parseFloat(e.target.value) || 0)}
-              style={{ fontSize: '0.75rem' }} />
-            <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
-          </InputGroup>
-        </div>
-        <Form.Select size="sm" value={skewOrigin} onChange={e => setSkewOrigin(e.target.value as TransformOrigin)}
-          style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
-          <option value="center">Center</option>
-          <option value="centroid">Centroid</option>
-          <option value="custom">Custom</option>
-          <option value="bottom-left">Bot-L</option>
-          <option value="bottom-right">Bot-R</option>
-          <option value="top-left">Top-L</option>
-          <option value="top-right">Top-R</option>
-        </Form.Select>
-        {applyBtn(() => onSkew(skewX, skewY, skewOrigin === 'custom' ? customRotCenter : skewOrigin))}
-      </div>
-      {skewOrigin === 'custom' && (
-        <div className="d-flex align-items-center gap-1 mb-1 ms-1">
-          <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: '#888' }}>Center</span>
-          <InputGroup size="sm" style={{ flex: 1 }}>
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
-            <Form.Control type="number" value={customRotCenter[0]} step="any"
-              onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-          <InputGroup size="sm" style={{ flex: 1 }}>
-            <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
-            <Form.Control type="number" value={customRotCenter[1]} step="any"
-              onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
-              style={{ fontSize: '0.75rem' }} />
-          </InputGroup>
-          <Button size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
-            onClick={onStartPickCenter} title="Click a point on the canvas"
-            style={{ flexShrink: 0, padding: '1px 6px' }}>
-            <FaCrosshairs style={{ fontSize: '0.8rem' }} />
-          </Button>
-        </div>
-      )}
-
-      {/* Buffer */}
-      <div className="d-flex align-items-center gap-1 mb-1">
-        <span style={labelStyle}>Buffer</span>
-        <InputGroup size="sm" style={{ flex: 1 }}>
-          <Form.Control type="number" value={bufferDist} step="any"
-            onChange={e => setBufferDist(parseFloat(e.target.value) || 0)}
-            style={{ fontSize: '0.75rem' }} />
-        </InputGroup>
-        {applyBtn(() => onBuffer(bufferDist))}
-      </div>
-      </>)}
-
       {/* More — collapsible */}
       <div className="border-top mt-1">
         <div className="d-flex align-items-center gap-1 pt-1" style={{ cursor: 'pointer' }}
-          onClick={() => setSkelMoreExpanded(x => !x)}>
-          <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>{skelMoreExpanded ? 'Show Less' : 'Show More'}</span>
-          <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{skelMoreExpanded ? '−' : '+'}</span>
+          onClick={() => setShapeModExpanded(x => !x)}>
+          <Tip side="top" content={<TipText title="Shape modifications">Rotate, scale, skew, buffer, simplify and other operations on the selection.</TipText>}><span style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.6)', fontWeight: 600 }}>{shapeModExpanded ? 'Hide' : 'Show'} Shape Modifications</span></Tip>
+          <span style={{ fontSize: '0.7rem', color: 'rgba(0,0,0,0.33)', marginLeft: 'auto' }}>{shapeModExpanded ? '−' : '+'}</span>
         </div>
-        {skelMoreExpanded && (
-          <div className="mt-1">
+        {shapeModExpanded && (
+          
+          <>
+            {/* Rotate/Scale/Skew/Buffer — raw geometry transforms via backend ops, redundant with (and
+                not synced to) a smart shape's own Transform section args, which regenerates the shape
+                from scratch with the new rotation/scale_x/scale_y/skew_x/skew_y/buffer values instead
+                of just mutating rendered geometry. Hidden entirely when a single smart shape is
+                selected, per feedback ("we dont need any of this though") — still shown for dumb
+                shapes and multi-selections, where there's no args-based equivalent. */}
+            {!selectedSmartOrigin && (<>
+            {/* Rotate */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <span style={labelStyle}>Rotate</span>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <Form.Control type="number" value={rotateAngle} step="1"
+                  onChange={e => setRotateAngle(parseFloat(e.target.value) || 0)}
+                  style={{ fontSize: '0.75rem' }} />
+                <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
+              </InputGroup>
+              <Form.Select size="sm" value={rotCenterMode} onChange={e => setRotCenterMode(e.target.value as RotCenterMode)}
+                style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
+                <option value="shape">Centroid</option>
+                {selectedCount > 1 && <option value="group">Group ctr</option>}
+                <option value="origin">Origin</option>
+                <option value="custom">Custom</option>
+                <option value="bottom-left">Bot-L</option>
+                <option value="bottom-right">Bot-R</option>
+                <option value="top-left">Top-L</option>
+                <option value="top-right">Top-R</option>
+              </Form.Select>
+              {applyBtn(() => onRotate(rotateAngle))}
+            </div>
+            {rotCenterMode === 'custom' && (
+              <div className="d-flex align-items-center gap-1 mb-1 ms-1">
+                <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: 'rgba(0,0,0,0.47)' }}>Center</span>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[0]} step="any"
+                    onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[1]} step="any"
+                    onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <GlassButton size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
+                  onClick={onStartPickCenter} title="Click a point on the canvas"
+                  style={{ flexShrink: 0, padding: '1px 6px' }}>
+                  <FaCrosshairs style={{ fontSize: '0.8rem' }} />
+                </GlassButton>
+              </div>
+            )}
+
+            {/* Scale */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <span style={labelStyle}>Scale</span>
+              <div className="d-flex gap-1" style={{ flex: 1 }}>
+                <InputGroup size="sm">
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+                  <Form.Control type="number" value={scaleX} step="0.1"
+                    onChange={e => setScaleX(parseFloat(e.target.value) || 1)}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <InputGroup size="sm">
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+                  <Form.Control type="number" value={scaleY} step="0.1"
+                    onChange={e => setScaleY(parseFloat(e.target.value) || 1)}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+              </div>
+              <Form.Select size="sm" value={scaleOrigin} onChange={e => setScaleOrigin(e.target.value as TransformOrigin)}
+                style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
+                <option value="center">Center</option>
+                <option value="centroid">Centroid</option>
+                <option value="custom">Custom</option>
+                <option value="bottom-left">Bot-L</option>
+                <option value="bottom-right">Bot-R</option>
+                <option value="top-left">Top-L</option>
+                <option value="top-right">Top-R</option>
+              </Form.Select>
+              {applyBtn(() => onScale(scaleX, scaleY, scaleOrigin === 'custom' ? customRotCenter : scaleOrigin))}
+            </div>
+            {scaleOrigin === 'custom' && (
+              <div className="d-flex align-items-center gap-1 mb-1 ms-1">
+                <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: 'rgba(0,0,0,0.47)' }}>Center</span>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[0]} step="any"
+                    onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[1]} step="any"
+                    onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <GlassButton size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
+                  onClick={onStartPickCenter} title="Click a point on the canvas"
+                  style={{ flexShrink: 0, padding: '1px 6px' }}>
+                  <FaCrosshairs style={{ fontSize: '0.8rem' }} />
+                </GlassButton>
+              </div>
+            )}
+
+            {/* Skew */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <span style={labelStyle}>Skew</span>
+              <div className="d-flex gap-1" style={{ flex: 1 }}>
+                <InputGroup size="sm">
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+                  <Form.Control type="number" value={skewX} step="1"
+                    onChange={e => setSkewX(parseFloat(e.target.value) || 0)}
+                    style={{ fontSize: '0.75rem' }} />
+                  <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
+                </InputGroup>
+                <InputGroup size="sm">
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+                  <Form.Control type="number" value={skewY} step="1"
+                    onChange={e => setSkewY(parseFloat(e.target.value) || 0)}
+                    style={{ fontSize: '0.75rem' }} />
+                  <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
+                </InputGroup>
+              </div>
+              <Form.Select size="sm" value={skewOrigin} onChange={e => setSkewOrigin(e.target.value as TransformOrigin)}
+                style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
+                <option value="center">Center</option>
+                <option value="centroid">Centroid</option>
+                <option value="custom">Custom</option>
+                <option value="bottom-left">Bot-L</option>
+                <option value="bottom-right">Bot-R</option>
+                <option value="top-left">Top-L</option>
+                <option value="top-right">Top-R</option>
+              </Form.Select>
+              {applyBtn(() => onSkew(skewX, skewY, skewOrigin === 'custom' ? customRotCenter : skewOrigin))}
+            </div>
+            {skewOrigin === 'custom' && (
+              <div className="d-flex align-items-center gap-1 mb-1 ms-1">
+                <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: 'rgba(0,0,0,0.47)' }}>Center</span>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[0]} step="any"
+                    onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[1]} step="any"
+                    onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <GlassButton size="sm" variant={pickingRotCenter ? 'primary' : 'outline-secondary'}
+                  onClick={onStartPickCenter} title="Click a point on the canvas"
+                  style={{ flexShrink: 0, padding: '1px 6px' }}>
+                  <FaCrosshairs style={{ fontSize: '0.8rem' }} />
+                </GlassButton>
+              </div>
+            )}
+
+            {/* Mirror: across an axis at an angle (90 = vertical axis, a left-right flip; 0 = horizontal axis). */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <span style={labelStyle}>Mirror</span>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }} title="Angle of the mirror axis from the x axis: 90 is vertical (left-right flip), 0 horizontal (up-down flip)">axis</InputGroup.Text>
+                <Form.Control type="number" value={mirrorAngle} step="1"
+                  onChange={e => setMirrorAngle(parseFloat(e.target.value) || 0)}
+                  style={{ fontSize: '0.75rem' }} />
+                <InputGroup.Text style={{ fontSize: '0.7rem' }}>°</InputGroup.Text>
+              </InputGroup>
+              <Form.Select size="sm" value={mirrorOrigin} onChange={e => setMirrorOrigin(e.target.value as 'center' | 'group' | 'custom')}
+                style={{ fontSize: '0.72rem', width: '3.5rem', flexShrink: 0, minWidth: 0 }}>
+                <option value="center">Center</option>
+                {selectedCount > 1 && <option value="group">Group ctr</option>}
+                <option value="custom">Custom</option>
+              </Form.Select>
+              {applyBtn(() => onMirror(mirrorAngle, mirrorOrigin === 'custom' ? customRotCenter : mirrorOrigin))}
+            </div>
+            {mirrorOrigin === 'custom' && (
+              <div className="d-flex align-items-center gap-1 mb-1 ms-1">
+                <span style={{ ...labelStyle, width: '3rem', fontSize: '0.7rem', color: 'rgba(0,0,0,0.47)' }}>Through</span>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>x</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[0]} step="any"
+                    onChange={e => setCustomRotCenter([parseFloat(e.target.value) || 0, customRotCenter[1]])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+                <InputGroup size="sm" style={{ flex: 1 }}>
+                  <InputGroup.Text style={{ fontSize: '0.65rem', padding: '1px 4px' }}>y</InputGroup.Text>
+                  <Form.Control type="number" value={customRotCenter[1]} step="any"
+                    onChange={e => setCustomRotCenter([customRotCenter[0], parseFloat(e.target.value) || 0])}
+                    style={{ fontSize: '0.75rem' }} />
+                </InputGroup>
+              </div>
+            )}
+
+            {/* Buffer */}
+            <div className="d-flex align-items-center gap-1 mb-1">
+              <span style={labelStyle}>Buffer</span>
+              <InputGroup size="sm" style={{ flex: 1 }}>
+                <Form.Control type="number" value={bufferDist} step="any"
+                  onChange={e => setBufferDist(parseFloat(e.target.value) || 0)}
+                  style={{ fontSize: '0.75rem' }} />
+              </InputGroup>
+              {applyBtn(() => onBuffer(bufferDist))}
+            </div>
+            </>)}
+
+
             {/* Simplify */}
             <div className="d-flex align-items-center gap-1 mb-2">
               <span style={{ ...labelStyle, fontSize: '0.7rem' }}>Simplify</span>
@@ -704,11 +596,11 @@ function ShapePropsPanel({
               </InputGroup>
             </div>
             <div className="mb-1">
-              <Button size="sm" variant="outline-primary"
+              <GlassButton size="sm" variant="outline-primary"
                 onClick={() => onSkeleton({ progress: skelProgress, hole_bias: skelHoleBias, join_style: skelJoinStyle, mitre_limit: skelMitreLimit, resolution: skelResolution, simplify_tolerance: skelSimplifyTol, dist_factor: skelDistFactor })}
                 style={{ fontSize: '0.72rem', padding: '1px 6px', lineHeight: 1.6 }}>
                 Add skeleton
-              </Button>
+              </GlassButton>
             </div>
 
             {/* remove_collinear_points */}
@@ -758,10 +650,34 @@ function ShapePropsPanel({
               </div>
               {applyBtn(() => onDensifySmart({ iterations: dsIterations, curvature_influence: dsCurvature, sharp_corner_threshold: dsThreshold }))}
             </div>
-          </div>
+          </>
         )}
       </div>
-
+      
+      {/* Ungrouped-shape color fix: the color section only needs SOME grouping to key off (real
+          or the implicit single-group fallback), not real structural grouping like Explode does —
+          decoupled from `canExplode` so a plain/ungrouped shape still gets live channel-driven
+          color, per types.ts's `IMPLICIT_SINGLE_GROUP`/`getEffectiveGrouping`. */}
+      <div className="border-top mt-1">
+        <div className="d-flex align-items-center gap-1 pt-1" style={{ cursor: 'pointer' }}
+          onClick={() => setColorExpanded(x => !x)}>
+          <Tip side="top" content={<TipText title="Color settings">Fill and border colour of the selection.</TipText>}><span style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.6)', fontWeight: 600 }}>{colorExpanded ? 'Hide' : 'Show'} Color Settings</span></Tip>
+          <span style={{ fontSize: '0.7rem', color: 'rgba(0,0,0,0.33)', marginLeft: 'auto' }}>{colorExpanded ? '−' : '+'}</span>
+        </div>
+        {colorExpanded && selectedGrouping && onApplyGroupColorRule && (
+          <GroupColorRuleSection
+            grouping={selectedGrouping}
+            rule={selectedGroupColorRule}
+            onApply={onApplyGroupColorRule}
+            randomizersData={preloadedRandomizersData}
+            imageLayers={groupColorImageLayers}
+            shapeLayers={groupColorShapeLayers}
+          />
+        )}
+      </div>
+      
+      {selectedSmartOrigin && <ChannelsUsedSection origin={selectedSmartOrigin} />}
+      
       {/* Style — collapsible, whenever at least one shape is selected (ROADMAP 2.20). Explicit
           override wins; a field left unset falls through to the layer's default CSS-variable
           color, applied via applyShapeStyleOverride() as inline style on the shape's own node.
@@ -772,8 +688,8 @@ function ShapePropsPanel({
         <div className="border-top mt-2 pt-1">
           <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
             onClick={() => setStyleExpanded(x => !x)}>
-            <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Style</span>
-            <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{styleExpanded ? '−' : '+'}</span>
+            <Tip side="top" content={<TipText title="Style">Line and fill style of the selection.</TipText>}><span style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.6)', fontWeight: 600 }}>Style</span></Tip>
+            <span style={{ fontSize: '0.7rem', color: 'rgba(0,0,0,0.33)', marginLeft: 'auto' }}>{styleExpanded ? '−' : '+'}</span>
           </div>
           {styleExpanded && (() => {
             const ov = selectedStyleOverride ?? {};
@@ -787,11 +703,11 @@ function ShapePropsPanel({
               if (futureClasses.length > 0) onSetFutureStyleDefault?.(futureClasses, patch);
             };
             const rowStyle = { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' } as const;
-            const labelSty = { width: '4.5rem', flexShrink: 0, color: '#555', fontSize: '0.72rem' } as const;
+            const labelSty = { width: '4.5rem', flexShrink: 0, color: 'rgba(0,0,0,0.67)', fontSize: '0.72rem' } as const;
             return (
               <div className="mt-1">
                 {onSetFutureStyleDefault && (
-                  <div className="d-flex gap-2 mb-2 pb-1 border-bottom" style={{ fontSize: '0.65rem', color: '#888' }}>
+                  <div className="d-flex gap-2 mb-2 pb-1 border-bottom" style={{ fontSize: '0.65rem', color: 'rgba(0,0,0,0.47)' }}>
                     <span style={{ flexShrink: 0 }}>Apply to future:</span>
                     <Form.Check inline type="checkbox" id="future-dumb" label="Dumb" checked={applyFutureDumb}
                       onChange={e => setApplyFutureDumb(e.target.checked)} style={{ fontSize: '0.65rem', margin: 0 }} />
@@ -809,12 +725,12 @@ function ShapePropsPanel({
                       removes the override entirely and falls back to the layer default) --
                       matches the postponed-roadmap "Color Fill tool" ask that both fill and
                       border be independently settable to None = transparent. */}
-                  <Button size="sm" variant={ov.color === 'transparent' ? 'secondary' : 'outline-secondary'}
+                  <GlassButton size="sm" variant={ov.color === 'transparent' ? 'secondary' : 'outline-secondary'}
                     style={{ padding: '0 6px', fontSize: '0.65rem' }}
-                    onClick={() => set({ color: 'transparent' })}>None</Button>
-                  <Button size="sm" variant="link" disabled={ov.color === undefined}
+                    title="No fill" hint="Sets an explicit transparent fill." onClick={() => set({ color: 'transparent' })}>None</GlassButton>
+                  <GlassButton size="sm" variant="link" disabled={ov.color === undefined}
                     style={{ padding: '0 4px', fontSize: '0.65rem' }}
-                    onClick={() => set({ color: undefined })}>Clear</Button>
+                    onClick={() => set({ color: undefined })}>Clear</GlassButton>
                 </div>
                 <div style={rowStyle}>
                   {/* ROADMAP 45: cmap rendering -- wins over Fill above when set (see
@@ -832,12 +748,12 @@ function ShapePropsPanel({
                   <input type="color" value={ov.edgecolor && ov.edgecolor !== 'transparent' ? ov.edgecolor : '#000000'}
                     onChange={e => set({ edgecolor: e.target.value })}
                     style={{ width: '1.8rem', height: '1.5rem', padding: 0, border: 'none', cursor: 'pointer', borderRadius: '2px' }} />
-                  <Button size="sm" variant={ov.edgecolor === 'transparent' ? 'secondary' : 'outline-secondary'}
+                  <GlassButton size="sm" variant={ov.edgecolor === 'transparent' ? 'secondary' : 'outline-secondary'}
                     style={{ padding: '0 6px', fontSize: '0.65rem' }}
-                    onClick={() => set({ edgecolor: 'transparent' })}>None</Button>
-                  <Button size="sm" variant="link" disabled={ov.edgecolor === undefined}
+                    title="No border" hint="Sets an explicit transparent border." onClick={() => set({ edgecolor: 'transparent' })}>None</GlassButton>
+                  <GlassButton size="sm" variant="link" disabled={ov.edgecolor === undefined}
                     style={{ padding: '0 4px', fontSize: '0.65rem' }}
-                    onClick={() => set({ edgecolor: undefined })}>Clear</Button>
+                    onClick={() => set({ edgecolor: undefined })}>Clear</GlassButton>
                 </div>
                 <div style={rowStyle}>
                   <span style={labelSty}>Line width</span>
@@ -868,12 +784,12 @@ function ShapePropsPanel({
                     {ov.opacity === undefined ? 'default' : `${Math.round(ov.opacity * 100)}%`}
                   </span>
                 </div>
-                <Button size="sm" variant="outline-secondary" className="w-100 mt-1"
+                <GlassButton size="sm" variant="outline-secondary" className="w-100 mt-1"
                   disabled={Object.keys(ov).length === 0}
                   style={{ fontSize: '0.7rem' }}
                   onClick={() => set({ color: undefined, cmap: undefined, edgecolor: undefined, linewidth: undefined, linestyle: undefined, opacity: undefined })}>
                   Clear All Overrides
-                </Button>
+                </GlassButton>
               </div>
             );
           })()}
@@ -883,10 +799,10 @@ function ShapePropsPanel({
       {/* Edit Text — only when a text shape is selected */}
       {isTextShape && (
         <div className="border-top mt-2 pt-2">
-          <Button size="sm" variant="outline-secondary" onClick={onEditText}
+          <GlassButton size="sm" variant="outline-secondary" onClick={onEditText}
             style={{ fontSize: '0.78rem', padding: '2px 10px', width: '100%' }}>
             Edit Text
-          </Button>
+          </GlassButton>
         </div>
       )}
 
@@ -895,10 +811,10 @@ function ShapePropsPanel({
           way back into ChainModulesPanel to see/confirm the chain, matching Edit Text's pattern. */}
       {isModuleShape && (
         <div className="border-top mt-2 pt-2">
-          <Button size="sm" variant="outline-secondary" onClick={onEditModule}
+          <GlassButton size="sm" variant="outline-secondary" onClick={onEditModule}
             style={{ fontSize: '0.78rem', padding: '2px 10px', width: '100%' }}>
             Edit Module Chain
-          </Button>
+          </GlassButton>
         </div>
       )}
 
@@ -907,18 +823,29 @@ function ShapePropsPanel({
         <div className="border-top mt-2 pt-1">
           <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
             onClick={() => setEditSmartExpanded(x => !x)}>
-            <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Edit Smart Shape</span>
-            <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{editSmartExpanded ? '−' : '+'}</span>
+            <Tip side="top" content={<TipText title="Edit smart shape">Change the parameters this shape was generated from.</TipText>}><span style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.6)', fontWeight: 600 }}>Edit Smart Shape</span></Tip>
+            <span style={{ fontSize: '0.7rem', color: 'rgba(0,0,0,0.33)', marginLeft: 'auto' }}>{editSmartExpanded ? '−' : '+'}</span>
           </div>
           {editSmartExpanded && (
             <div className="mt-1">
+              {selectedSmartOrigin.shapeName === SAVED_PATTERN_SHAPE ? (
+                <SavedPatternForm
+                  key={`saved-pattern:${String(selectedSmartOrigin.args?.['pattern_id'] ?? '')}`}
+                  mode="update"
+                  initialArgs={selectedSmartOrigin.args}
+                  onPreviewUpdate={polys => { if (polys) onPreviewSmartUpdate?.(polys); }}
+                  onCommit={(polygons, _label, args) => onUpdateSmartShape?.(polygons, false, SAVED_PATTERN_SHAPE, args)}
+                />
+              ) : (
               <SmartShapeForm
+                key={`${selectedSmartOrigin.shapeName}:${selectedSmartOrigin.presetId ?? ''}`}
                 mode="update"
                 initialShapeName={selectedSmartOrigin.shapeName}
                 initialArgs={selectedSmartOrigin.args}
+                initialPresetId={selectedSmartOrigin.presetId}
                 onPreviewUpdate={onPreviewSmartUpdate ?? (() => {})}
-                onInsert={(polygons, _label, dumb, shapeName, args, _keepPartsSeparate, grouping, groupColorRule, resolvedColors) =>
-                  onUpdateSmartShape?.(polygons, dumb, shapeName, args, grouping, groupColorRule, resolvedColors)
+                onInsert={(polygons, _label, dumb, shapeName, args, _keepPartsSeparate, grouping, groupColorRule, resolvedColors, presetId, asCopy) =>
+                  onUpdateSmartShape?.(polygons, dumb, shapeName, args, grouping, groupColorRule, resolvedColors, presetId, asCopy)
                 }
                 preloadedShapesData={preloadedShapesData}
                 preloadedRandomizersData={preloadedRandomizersData}
@@ -930,7 +857,10 @@ function ShapePropsPanel({
                 onCutMarkersChange={onCutMarkersChange}
                 onRingMarkersChange={onRingMarkersChange}
                 onAddMarkersChange={onAddMarkersChange}
+                imageLayers={groupColorImageLayers}
+                shapeLayers={groupColorShapeLayers}
               />
+              )}
             </div>
           )}
         </div>
@@ -958,8 +888,8 @@ function ShapePropsPanel({
         <div className="border-top mt-2 pt-1">
           <div className="d-flex align-items-center gap-1" style={{ cursor: 'pointer' }}
             onClick={() => setEditLineExpanded(x => !x)}>
-            <span style={{ fontSize: '0.72rem', color: '#666', fontWeight: 600 }}>Edit Line</span>
-            <span style={{ fontSize: '0.7rem', color: '#aaa', marginLeft: 'auto' }}>{editLineExpanded ? '−' : '+'}</span>
+            <span style={{ fontSize: '0.72rem', color: 'rgba(0,0,0,0.6)', fontWeight: 600 }}>Edit Line</span>
+            <span style={{ fontSize: '0.7rem', color: 'rgba(0,0,0,0.33)', marginLeft: 'auto' }}>{editLineExpanded ? '−' : '+'}</span>
           </div>
           {editLineExpanded && (
             <div className="mt-1 d-flex flex-column gap-2">
@@ -1069,7 +999,7 @@ function ShapePropsPanel({
 
                   {lineDraft.lineStyle?.type === 'custom' && (
                     <div className="d-flex flex-column gap-1 mt-1 p-1" style={{ border: '1px solid #444', borderRadius: '4px' }}>
-                      <span style={{ fontSize: '0.65rem', fontWeight: 'bold', color: '#aaa' }}>CUSTOM ELEMENTS</span>
+                      <span style={{ fontSize: '0.65rem', fontWeight: 'bold', color: 'rgba(0,0,0,0.33)' }}>CUSTOM ELEMENTS</span>
                       {lineDraft.lineStyle.customElements?.map((el, idx) => (
                         <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', paddingBottom: '6px', borderBottom: '1px solid #333' }}>
                           <div className="d-flex flex-column">
@@ -1129,8 +1059,46 @@ function ShapePropsPanel({
         </div>
         );
       })()}
-      </>}
-    </div>
+      {selectedCount === 1 && (selectedCreatedAt || selectedUpdatedAt) && (
+        <div className="text-muted mb-2" style={{ fontSize: '0.68rem' }}>
+          {selectedCreatedAt && <span>Created: {new Date(selectedCreatedAt).toLocaleString()}</span>}
+          {selectedCreatedAt && selectedUpdatedAt && <span> · </span>}
+          {selectedUpdatedAt && <span>Modified: {new Date(selectedUpdatedAt).toLocaleString()}</span>}
+        </div>
+      )}
+
+      {onToggleBackground && (
+        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
+          <GlassButton size="sm" variant={isBackgroundChecked ? "outline-warning" : "outline-secondary"} onClick={e => onToggleBackground(!isBackgroundChecked)}
+              title="Replace the selected smart shape(s) with plain dumb shapes (same geometry, no longer re-editable)"
+              style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
+              {!isBackgroundChecked ? "Convert Background Element" : "Move from Background to Foreground"}
+            </GlassButton>
+        </div>
+      )}
+
+      {canConvertPathPolygon && onConvertPathPolygon && (
+        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
+          <GlassButton size="sm" variant="outline-secondary" onClick={onConvertPathPolygon}
+            title={convertPathPolygonToLine
+              ? 'Open the selected polygon(s) into an unclosed Vector Path (drops any holes)'
+              : 'Close the selected Vector Path(s) into a filled polygon'}
+            style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
+            {convertPathPolygonToLine ? 'Convert to Vector Path' : 'Convert to Polygon'}
+          </GlassButton>
+        </div>
+      )}
+
+      {canConvertToSmartNgon && onConvertToSmartNgon && (
+        <div className="d-flex gap-1 mb-2 pb-2 border-bottom">
+          <GlassButton size="sm" variant="outline-secondary" onClick={onConvertToSmartNgon}
+            title="Infer a Smart Ngon (side lengths + interior angles) that exactly reproduces this polygon's shape, position, and rotation -- editable afterward like any other smart shape."
+            style={{ flex: 1, fontSize: '0.72rem', padding: '2px 6px' }}>
+            Convert to Smart Ngon
+          </GlassButton>
+        </div>
+      )}
+    </>
   );
 }
 

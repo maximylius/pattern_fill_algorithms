@@ -1,7 +1,8 @@
 import type { RefObject } from 'react';
-import { createSvgShape } from '../VectorShape/svg_shape';
+import { createSvgShape, allShapePoints } from '../VectorShape/svg_shape';
 import { prepareArgsForApi } from '../../../parameterHelpers';
 import { extractApiErrorMessage } from '../../../utils/apiError';
+import { minMax } from '../../../utils/mathUtils';
 import { useEditorStore } from '../../../stores/editorStore';
 import { recomputeGroupMembers, recomputeGroupColorRule } from './useGroupExplode';
 import type {
@@ -50,7 +51,7 @@ export function useRerollSmartShape(args: UseRerollSmartShapeArgs) {
                 // generate_smart_shape) -- no request flag needed. When it does, the response
                 // carries `grouping`, which lets a re-roll of a shape with exploded leaves
                 // recompute them below.
-                body: JSON.stringify({ shape_name: shapeName, args: prepareArgsForApi(shapeArgs as Record<string, unknown>) }),
+                body: JSON.stringify({ shape_name: shapeName, args: prepareArgsForApi(shapeArgs as Record<string, unknown>), channels: useEditorStore.getState().channels }),
             });
             if (!res.ok) { useEditorStore.getState().setApiError(`Re-roll failed: ${await extractApiErrorMessage(res)}`); return; }
             const data = await res.json();
@@ -58,11 +59,37 @@ export function useRerollSmartShape(args: UseRerollSmartShapeArgs) {
             if (!data.polygons?.length) return;
             const polygons: number[][][][] = data.polygons;
             const cls = shape.shapeClass;
-            // REAPPLY the shape's own existing positionOffset (don't recompute it) so a re-roll
-            // doesn't silently snap the shape back to world origin -- see positionOffset's own
-            // doc comment in types.ts.
-            const off = shape.positionOffset ?? { x: 0, y: 0 };
-            const rings = backendPolygonsToRings(polygons).map(({ exterior, holes }) => ({
+            // BUG FIX (direct ask: "when i have anchored a shape on the center or centroid - then
+            // changing the shape scale (or radius) would not alter the center or centroid... but
+            // changing the radius for circle sectors alters the position drastically. look at the
+            // anchor math and fix it" -- same root cause fixed in `useSmartShapeInsertion.ts`'s
+            // `updateSmartShape`, see its own doc comment for the full explanation): reapplying the
+            // shape's FROZEN `positionOffset` verbatim assumes the raw backend geometry's own
+            // bounding-box-center-to-local-origin relationship never changes, which is false for at
+            // least circle_sectors (its anchor is stored as a fraction of radius, so re-rolling a
+            // Randomizer-driven radius shifts the raw geometry's own local position). Recompute the
+            // offset fresh each time, pinned to the shape's CURRENT on-canvas bounding-box center,
+            // so the shape stays visually put instead of drifting.
+            // BUG FIX ("RangeError: Maximum call stack size exceeded"): `Math.min(...pts)`-style
+            // spreads have a per-call argument limit that a large enough point set (e.g. a
+            // lattice-bound module) can exceed -- confirmed live in the sibling ghost-preview bbox
+            // computation. `minMax` has no such limit.
+            const oldPts = allShapePoints(shape.shapeInstance.rings);
+            let oldCenter = { x: 0, y: 0 };
+            if (oldPts.length > 0) {
+                const [oldMinX, oldMaxX] = minMax(oldPts.map(p => p[0]));
+                const [oldMinY, oldMaxY] = minMax(oldPts.map(p => p[1]));
+                oldCenter = { x: (oldMinX + oldMaxX) / 2, y: (oldMinY + oldMaxY) / 2 };
+            }
+            const newRawRings = backendPolygonsToRings(polygons);
+            const newRawPts = newRawRings.flatMap(({ exterior, holes }) => [...exterior, ...holes.flat()]);
+            let off = { x: 0, y: 0 };
+            if (newRawPts.length > 0) {
+                const [newMinX, newMaxX] = minMax(newRawPts.map(p => p[0]));
+                const [newMinY, newMaxY] = minMax(newRawPts.map(p => p[1]));
+                off = { x: oldCenter.x - (newMinX + newMaxX) / 2, y: oldCenter.y - (newMinY + newMaxY) / 2 };
+            }
+            const rings = newRawRings.map(({ exterior, holes }) => ({
                 exterior: exterior.map(([x, y]: number[]) => [x + off.x, y + off.y] as Point),
                 holes: holes.map(hole => hole.map(([x, y]: number[]) => [x + off.x, y + off.y] as Point)),
             }));
@@ -77,7 +104,10 @@ export function useRerollSmartShape(args: UseRerollSmartShapeArgs) {
                 label: shape.label,
                 origin: { type: 'smart', shapeName, args: shapeArgs },
                 grouping: data.grouping,
-                ...(shape.positionOffset ? { positionOffset: shape.positionOffset } : {}),
+                // Store the freshly-recomputed offset (not the stale `shape.positionOffset`) --
+                // this record's own geometry was translated by `off` above, so THIS is the value
+                // that actually corresponds to it now.
+                positionOffset: off,
                 // Phase 5: carry the old shape's color rule/cache forward onto the reroll's
                 // replacement, pruned against the fresh grouping -- see recomputeGroupColorRule.
                 ...recomputeGroupColorRule(shape, data.grouping),

@@ -1,6 +1,8 @@
 import { useCallback, type RefObject } from 'react';
 import { createSvgShape, backendPolygonsToRings, allExteriorPoints } from './svg_shape';
 import { rotatePointsAround, rotatePointsAroundCentroid, getOriginForPoints } from '../Transform/transformMath';
+import { alignDeltas } from '../Transform/alignMath';
+import type { AlignAxis, AlignMode, AlignReference } from '../Transform/alignMath';
 import { extractApiErrorMessage } from '../../../utils/apiError';
 import { nextShapeLabel } from '../../../utils/shapeLabels';
 import { useEditorStore } from '../../../stores/editorStore';
@@ -27,7 +29,7 @@ export interface UseShapeOperationHandlersArgs {
     addHoverListeners: (shape: SvgShape, id: ShapeId) => void;
     rotCenterMode: RotCenterMode;
     customRotCenter: [number, number];
-    applyTransformToSelected: (getNewPts: (pts: Point[]) => Point[], recordOp?: RecordableOp) => void;
+    applyTransformToSelected: (getNewPts: (pts: Point[]) => Point[], recordOp?: RecordableOp, smartStep?: Record<string, unknown>) => void;
     applyRingsMapToShapes: (ringsMap: Record<ShapeId, number[][][][]>) => void;
     deleteShapes: (ids: ShapeId[], originType?: OriginType) => void;
     handleCopySelected: () => void;
@@ -93,6 +95,45 @@ export function useShapeOperationHandlers(args: UseShapeOperationHandlersArgs) {
             origin === 'center' ? { op: 'skew', kwargs: { xs, ys } } : undefined,
         );
     }, [applyTransformToSelected]);
+
+    /** Mirrors the selected shapes across a line at `angleDeg` from the x axis (90 = vertical axis, i.e. a left-right flip; 0 =
+     *  horizontal axis) through `origin`: each shape's own centre ('center'), the centre of the whole selection ('group'), or a
+     *  point. Plain reflection p' = o + M (p - o) with M = [[cos 2a, sin 2a], [sin 2a, -cos 2a]], same as the backend's `mirror`. */
+    const handleMirrorSelected = useCallback((angleDeg: number, origin: string | [number, number] = 'center') => {
+        const theta = (angleDeg * Math.PI) / 180;
+        const a = Math.cos(2 * theta), b = Math.sin(2 * theta);
+        let groupCenter: [number, number] | null = null;
+        if (origin === 'group') {
+            const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+            const pts = ids.flatMap(id => allExteriorPoints(shapes[id].shapeInstance.rings));
+            if (pts.length === 0) return;
+            const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+            groupCenter = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+        }
+        // An axis through the shape's own centre (a lone shape's group centre is its centre too) is replayable: smart shapes keep it as a
+        // Mirror step in their transform chain.
+        const ownCentre = origin === 'center' || (origin === 'group' && selectedShapeIds.length === 1);
+        applyTransformToSelected(pts => {
+            const [cx, cy] = groupCenter ?? (origin === 'group' ? [0, 0] : getOriginForPoints(pts, origin));
+            return pts.map(([x, y]) => [cx + a * (x - cx) + b * (y - cy), cy + b * (x - cx) - a * (y - cy)] as Point);
+        }, undefined, ownCentre ? { type: 'mirror', angle: ((angleDeg % 180) + 180) % 180, pivot: 'center' } : undefined);
+    }, [applyTransformToSelected, selectedShapeIds, shapes]);
+
+    /** Moves the selected shapes (two or more) so their left / centre / centroid / right edges (x) or top / centre / centroid / bottom edges (y) line up, on the
+     *  whole selection or on the first selected shape (which stays where it is). One undo step. */
+    const handleAlignSelected = useCallback((axis: AlignAxis, mode: AlignMode, reference: AlignReference) => {
+        const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
+        if (ids.length < 2) return;
+        const deltas = alignDeltas(ids.map(id => shapes[id].shapeInstance.rings), axis, mode, reference);
+        const ringsMap: Record<ShapeId, number[][][][]> = {};
+        ids.forEach((id, i) => {
+            const d = deltas[i];
+            if (Math.abs(d) < 1e-9) return;
+            const dx = axis === 'x' ? d : 0, dy = axis === 'y' ? d : 0;
+            ringsMap[id] = shapes[id].shapeInstance.rings.map(({ exterior, holes }) => [exterior, ...holes].map(ring => ring.map(([x, y]) => [x + dx, y + dy])));
+        });
+        if (Object.keys(ringsMap).length > 0) applyRingsMapToShapes(ringsMap);
+    }, [applyRingsMapToShapes, selectedShapeIds, shapes]);
 
     const handleBufferSelected = useCallback(async (distance: number) => {
         const ids = selectedShapeIds.map(([id]) => id).filter(id => id in shapes);
@@ -271,7 +312,7 @@ export function useShapeOperationHandlers(args: UseShapeOperationHandlersArgs) {
     }, [selectedShapeIds, shapes, applyRingsMapToShapes]);
 
     return {
-        handleCutSelected, handleRotateSelected, handleScaleSelected, handleSkewSelected,
+        handleCutSelected, handleRotateSelected, handleScaleSelected, handleSkewSelected, handleMirrorSelected, handleAlignSelected,
         handleBufferSelected, handleSimplifySelected, handleAddSkeletonToSelected,
         handleRemoveCollinear, handleDensifyPolygon, handleDensifySmart,
     };

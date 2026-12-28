@@ -19,11 +19,16 @@ export class ShapesPage {
     await this.canvas.waitFor({ state: 'visible' });
   }
 
-  /** Select a dumb-shape kind (rectangle, circle, ...) as the active drawing tool. */
+  /**
+   * Select a dumb-shape kind (rectangle, circle, ...) as the active drawing tool.
+   * Clicking the main tool button activates the dumb-shape tool and opens its floating
+   * "Tool Options" config panel (see ShapeToolbar.tsx's `configToolActive === 'dumb-shape'`
+   * block); the panel's quick-access favorite-kind buttons (`dumb-shape-${kind}`) then pick
+   * the specific kind. (Replaces an older dropdown-arrow-based flow from before the config
+   * panel existed -- the arrow no longer exists as a sibling of tool-dumb-shape.)
+   */
   async selectDumbShape(kind: string) {
-    // The dumb-shape split button's dropdown arrow is its sibling in the same wrapper div.
-    const arrow = this.page.getByTestId('tool-dumb-shape').locator('xpath=../button[text()="▾"]');
-    await arrow.click();
+    await this.page.getByTestId('tool-dumb-shape').click();
     await this.page.getByTestId(`dumb-shape-${kind}`).click();
   }
 

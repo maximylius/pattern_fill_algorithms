@@ -9,14 +9,12 @@ import { makeDefaultTransformParams, makeDefaultStyleFallback } from '../../../t
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
-/** ROADMAP 45: the four competing color sources for a shape in a shapes layer, most-specific
- *  first in the default order -- 'groupRule' (the shape's OWN per-group-key resolved color, from
- *  a Phase-5 `groupColorRule`/`resolvedColors` pair, see types.ts), 'individual' (the shape's own
- *  plain `styleOverride.color`/`edgecolor`), 'layer' (this layer's `color`/`edgeColor`), 'type'
- *  (the shape-type default from index.css -- always has a value, the final fallback). */
-export type ColorSource = 'groupRule' | 'individual' | 'layer' | 'type';
-
-export const DEFAULT_COLOR_PRIORITY: ColorSource[] = ['groupRule', 'individual', 'layer', 'type'];
+/** Per-category layer color mode, resolved in `useLayerColorPriorityResolution.ts`:
+ *    - 'off':      layer contributes no color; the shape's own color/type default applies.
+ *    - 'default':  layer color only wins if the shape has no more specific color (groupRule/individual).
+ *    - 'enforced': layer color always wins.
+ *  Fill and edge are independent. `groupRule` only ever applies to FILL, never edge. */
+export type ColorMode = 'off' | 'default' | 'enforced';
 
 export interface ShapesLayerMeta {
   kind: 'shapes';
@@ -24,25 +22,21 @@ export interface ShapesLayerMeta {
   name: string;
   visible: boolean;
   collapsed: boolean;
-  color: string | null;  // "r g b" space-separated (0-255), null = no color
-  opacity: number;       // 0-1, drives the --layer-opacity CSS var (index.css already reads it
-                          // everywhere, e.g. fill-opacity: calc(0.5 * var(--layer-opacity, 1)) --
-                          // it was just always hardcoded to 1 with no way to actually change it)
-  /** ROADMAP 45: layer-level border/edge color, parallel to `color` (the layer's face color) --
-   *  same "r g b" format, null = no edge color set for this layer. */
+  color: string | null;  // "r g b" (0-255); remembered even while fillColorMode is 'off'
+  opacity: number;       // 0-1, drives the --layer-opacity CSS var
+  /** Border/edge color, "r g b"; remembered across edgeColorMode 'off'. */
   edgeColor?: string | null;
-  /** ROADMAP 45: ordered list of `ColorSource`s -- the first source (front to back) that actually
-   *  has a value for a given shape wins. Unset means `DEFAULT_COLOR_PRIORITY`, which replicates
-   *  the pre-existing fixed 3-way 'individual' behavior exactly (groupRule was a brand-new
-   *  4th source added after that 3-way enum existed, so putting it first changes nothing for any
-   *  shape that doesn't have one; individual -> layer -> type after it matches the old default
-   *  fallback chain verbatim). Resolved in P_Shapes.tsx's layer-color-priority effect and
-   *  useShapesLayerGroups.ts. */
-  colorPriority?: ColorSource[];
-  /** ROADMAP 45: layer-level background fill, rendered as a rect behind this layer's shapes
-   *  (see useShapesLayerGroups.ts's group-creation effect). Same "r g b" format as `color`;
-   *  null/unset = no background (transparent, current/existing behavior). */
+  /** Unset means 'default' if `color` is set, else 'off' (legacy layers). */
+  fillColorMode?: ColorMode;
+  /** Independent of `fillColorMode`; same unset rule. */
+  edgeColorMode?: ColorMode;
+  /** Background rect behind this layer's shapes (see useShapesLayerGroups.ts), "r g b". */
   backgroundColor?: string | null;
+  /** Separate from `backgroundColor` so toggling off keeps the picked color. Unset means
+   *  `backgroundColor != null` (legacy layers). */
+  backgroundColorEnabled?: boolean;
+  /** Per-layer border toggle (borders can misrepresent precision for laser cutting). Unset means true. */
+  showBorders?: boolean;
 }
 
 export interface ImageLayerEntry extends ImageLayer {
@@ -50,13 +44,9 @@ export interface ImageLayerEntry extends ImageLayer {
   autoNameBase?: string;
 }
 
-// Font Creator layer -- see FONT_CREATOR.md and types.ts's "Font Creator data model" section.
-// A font layer's glyph cells are NOT plain shapes on this layer's own shapesPerLayer entry;
-// each glyph holds `variants`, each variant a ChainNodeData composition whose leaves can
-// reference shapes on any OTHER layer (existing cross-layer leaf-id resolution in
-// shapeModule.ts already supports this). `linkedInputLayerIds` are the layers whose shapes are
-// considered part of this font when saving (whole-layer scope, not just referenced leaves --
-// "what's linked is what's saved").
+// Font Creator layer (see FONT_CREATOR.md). Glyph cells are NOT plain shapes on this layer's own
+// shapesPerLayer entry: each glyph variant is a ChainNodeData whose leaves can reference shapes on
+// other layers. `linkedInputLayerIds` are saved whole-layer with the font.
 export interface FontLayerMeta {
   kind: 'font';
   id: string;
@@ -66,8 +56,7 @@ export interface FontLayerMeta {
   linkedInputLayerIds: string[];
   baseFont: FontBaseMetrics | null;
   watermarks: Record<number, import('../../../types').ShapeRings | null>;
-  /** Base font's own advance width per glyph (font units) -- drives the vertical "glyph width"
-   *  guide lines in FontGrid.tsx, the horizontal-axis counterpart to baseline/x-height/etc. */
+  /** Base font's advance width per glyph (font units); drives FontGrid.tsx's glyph-width guides. */
   advanceWidths: Record<number, number>;
   globalParameters: GlyphTransformParams;
   styleFallback: FontStyleFallback;
@@ -77,7 +66,27 @@ export interface FontLayerMeta {
   selectedUnicode: number | null;
 }
 
-export type UnifiedLayer = ShapesLayerMeta | ImageLayerEntry | FontLayerMeta;
+// Height Map / Distortion Layer (ROADMAP_HEIGHTMAPS.md). Renders on the main canvas as an `<image>`
+// of its composited preview PNG at `bounds` (`SvgHeightMapLayers.tsx`); shapes don't consume the
+// height field yet.
+export interface HeightMapLayerMeta {
+  kind: 'height-map';
+  id: string;
+  name: string;
+  visible: boolean;
+  collapsed: boolean;
+  /** The editor's draft shape, NOT the backend wire spec (kept lossless); converted only before a preview fetch. */
+  layers: import('../FloatingPanels/HeightMapLabPanel').LayerDraft[];
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /** How overlapping layers combine: 'override' = topmost wins; others blend all covering layers
+   *  (see `sample_height_field` in height_layer.py). Sent to `/api/height-layers/preview`. */
+  blendMode?: 'override' | 'max' | 'min' | 'add';
+  /** Last `/api/height-layers/preview` PNG (data URL). Only HeightMapLabPanel fetches it and pushes
+   *  it here; the canvas renders it with no fetch of its own. Null until the first success. */
+  previewImage?: string | null;
+}
+
+export type UnifiedLayer = ShapesLayerMeta | ImageLayerEntry | FontLayerMeta | HeightMapLayerMeta;
 
 type LayerAction =
   | { type: 'ADD';    layer: UnifiedLayer }
@@ -85,22 +94,32 @@ type LayerAction =
   | { type: 'UPDATE'; layerId: string; prev: Partial<UnifiedLayer>; next: Partial<UnifiedLayer> }
   | { type: 'APPLY_FILTER'; layerId: string; prevPx: ImageData | null; prevUrl: string | null; nextPx: ImageData | null; nextUrl: string | null };
 
-function makeShapesLayer(name: string): ShapesLayerMeta {
-  return { kind: 'shapes', id: uid(), name, visible: true, collapsed: false, color: null, opacity: 1 };
+function makeShapesLayer(name: string, id?: string): ShapesLayerMeta {
+  // New layers start semi-transparent (0.7) via the user-adjustable --layer-opacity knob.
+  return { kind: 'shapes', id: id ?? uid(), name, visible: true, collapsed: false, color: null, opacity: 0.7, edgeColor: '0 0 0', edgeColorMode: 'default' };
 }
 
-function makeFontLayer(name: string): FontLayerMeta {
+function makeFontLayer(name: string, id?: string): FontLayerMeta {
   return {
-    kind: 'font', id: uid(), name, visible: true, collapsed: false,
+    kind: 'font', id: id ?? uid(), name, visible: true, collapsed: false,
     linkedInputLayerIds: [], baseFont: null, watermarks: {}, advanceWidths: {},
     globalParameters: makeDefaultTransformParams(), styleFallback: makeDefaultStyleFallback(), randomSeed: 1,
     pairRules: {}, glyphs: {}, selectedUnicode: null,
   };
 }
 
-function makeImageLayer(name: string): ImageLayerEntry {
+function makeHeightMapLayer(name: string, id?: string): HeightMapLayerMeta {
   return {
-    kind: 'image', id: uid(), name, type: 'rgb',
+    kind: 'height-map', id: id ?? uid(), name, visible: true, collapsed: false,
+    // Huge but finite: bounds double as the sampling extent (see SvgHeightMapLayers.tsx).
+    layers: [], bounds: { minX: -200000, minY: -200000, maxX: 200000, maxY: 200000 }, previewImage: null,
+    blendMode: 'override',
+  };
+}
+
+function makeImageLayer(name: string, id?: string): ImageLayerEntry {
+  return {
+    kind: 'image', id: id ?? uid(), name, type: 'rgb',
     pixels: null, dataUrl: null,
     svgX: -4500, svgY: -2500, svgW: 9000, svgH: 5000,
     opacity: 1, rotation: 0, skewX: 0, skewY: 0, visible: true, collapsed: false,
@@ -129,10 +148,9 @@ export function useUnifiedLayers() {
   const activeLayer = layers.find(l => l.id === activeId) ?? layers[0];
   const isImageMode = activeLayer?.kind === 'image';
   const isFontMode = activeLayer?.kind === 'font';
+  const isHeightMapMode = activeLayer?.kind === 'height-map';
 
-  // "Isolated" (all layers but the active one hidden) -- replaces the old plain hide-ALL toggle,
-  // which hid the active layer too and so was indistinguishable from just closing the tab; this
-  // is a genuinely useful "solo" state instead. See ROADMAP 1.10.
+  // "Isolated": all layers but the active one hidden (solo).
   const othersHidden = layers.length > 1 && layers.every(l => (l.id === activeId ? l.visible : !l.visible));
 
   // ── Undo / Redo ────────────────────────────────────────────────────────
@@ -188,9 +206,11 @@ export function useUnifiedLayers() {
     setLayers(ls => ls.map(l => l.id === id ? { ...l, visible: true } as UnifiedLayer : l));
   }, []);
 
-  const addShapesLayer = useCallback((): string => {
+  // `explicitId` lets project restore reuse the persisted layer id. A fresh id on reopen made the
+  // next save's stale-layer reconciliation soft-delete the original layer and its shapes.
+  const addShapesLayer = useCallback((explicitId?: string): string => {
     const n = layersRef.current.filter(l => l.kind === 'shapes').length;
-    const layer = makeShapesLayer(`Shapes Layer ${n + 1}`);
+    const layer = makeShapesLayer(`Shapes Layer ${n + 1}`, explicitId);
     // Insert at top (end of array = foreground)
     setLayers(ls => [...ls, layer]);
     setActiveId(layer.id);
@@ -198,9 +218,9 @@ export function useUnifiedLayers() {
     return layer.id;
   }, [pushAction]);
 
-  const addImageLayer = useCallback((): string => {
+  const addImageLayer = useCallback((explicitId?: string): string => {
     const n = layersRef.current.filter(l => l.kind === 'image').length;
-    const layer = makeImageLayer(`Image Layer ${n + 1}`);
+    const layer = makeImageLayer(`Image Layer ${n + 1}`, explicitId);
     // Insert just above the topmost existing image layer
     setLayers(ls => {
       const topImgIdx = ls.map((l, i) => ({ l, i })).filter(({ l }) => l.kind === 'image').map(({ i }) => i).pop();
@@ -214,9 +234,18 @@ export function useUnifiedLayers() {
     return layer.id;
   }, [pushAction]);
 
-  const addFontLayer = useCallback((): string => {
+  const addFontLayer = useCallback((explicitId?: string): string => {
     const n = layersRef.current.filter(l => l.kind === 'font').length;
-    const layer = makeFontLayer(`Font Layer ${n + 1}`);
+    const layer = makeFontLayer(`Font Layer ${n + 1}`, explicitId);
+    setLayers(ls => [...ls, layer]);
+    setActiveId(layer.id);
+    pushAction({ type: 'ADD', layer });
+    return layer.id;
+  }, [pushAction]);
+
+  const addHeightMapLayer = useCallback((explicitId?: string): string => {
+    const n = layersRef.current.filter(l => l.kind === 'height-map').length;
+    const layer = makeHeightMapLayer(`Height Map Layer ${n + 1}`, explicitId);
     setLayers(ls => [...ls, layer]);
     setActiveId(layer.id);
     pushAction({ type: 'ADD', layer });
@@ -224,17 +253,10 @@ export function useUnifiedLayers() {
   }, [pushAction]);
 
   const removeLayer = useCallback((id: string) => {
-    // idx/layer/next are DERIVED inside the `setLayers` functional updater, against the LIVE
-    // `ls` the updater receives, not `layersRef.current` -- that ref is only refreshed on
-    // re-render, so a caller that removes a layer in the same synchronous tick as an add/rename
-    // (e.g. openProjectFromBackend clearing the reset's placeholder layer right after adding the
-    // project's real ones, no render in between) would otherwise see a stale, pre-batch length/
-    // index and could wrongly hit the "keep at least one" branch, replacing the whole real layer
-    // list with a single fresh placeholder (confirmed live: a reopened 2-layer project collapsed
-    // to 1 layer named "Shapes Layer 1"). The derivation is written into `outcome` (outer-scoped,
-    // read right after) rather than calling pushAction/setActiveId from inside the updater itself
-    // -- React StrictMode double-invokes updater functions in dev, and those two are real side
-    // effects that must fire exactly once, not read-only derivation.
+    // Derive idx/layer/next from the live `ls` in the updater, not layersRef (refreshed only on
+    // render): a same-tick add-then-remove would see a stale length and hit "keep at least one",
+    // collapsing the layer list to a placeholder. Results go through `outcomeRef` because StrictMode
+    // double-invokes updaters and pushAction/setActiveId must fire exactly once.
     type Outcome = { layer: UnifiedLayer; index: number; replacedWithFresh?: UnifiedLayer; nextActiveId?: string };
     const outcomeRef: { current: Outcome | null } = { current: null };
     setLayers(ls => {
@@ -277,15 +299,9 @@ export function useUnifiedLayers() {
   }, [pushAction]);
 
   const updateLayerProps = useCallback((id: string, props: Partial<UnifiedLayer>) => {
-    // Reads layersRef.current only for the undo-action's "prev" snapshot -- that ref is a plain
-    // `layersRef.current = layers` mirror updated on RE-RENDER, so a caller that adds a layer and
-    // immediately updates its props in the same synchronous tick (e.g. openProjectFromBackend's
-    // uniAddShapesLayer() -> uniUpdateLayerProps() pair, with no render in between) sees a STALE
-    // ref that doesn't have the just-added layer yet. Previously this bailed out entirely
-    // (`if (!prev) return`), silently dropping the update -- confirmed live: a reopened project's
-    // layer kept its auto-generated "Shapes Layer N" name instead of the saved one. The actual
-    // state write below goes through the `setLayers` functional updater, which always sees the
-    // live `ls`, so only the undo-snapshot needs the fallback, not the update itself.
+    // layersRef is refreshed only on render, so a same-tick add-then-update has no `prev` yet. Don't
+    // bail on that (it dropped the saved layer name on reopen); the setLayers updater sees live state,
+    // so only the undo snapshot needs the fallback.
     const prev = layersRef.current.find(l => l.id === id);
     const prevSlice: Partial<UnifiedLayer> = {};
     if (prev) {
@@ -297,16 +313,9 @@ export function useUnifiedLayers() {
     pushAction({ type: 'UPDATE', layerId: id, prev: prevSlice, next: props });
   }, [pushAction]);
 
-  // ROADMAP: "dragging a bbox handle on the image creates many individual undo/redo actions --
-  // they should collapse to a single action for the whole drag." `updateLayerProps` above pushes
-  // one undo entry per CALL, which was fine for single-shot updates but wrong for a drag calling
-  // it on every mousemove tick (resize/rotate/skew/move in `SvgImageLayers.tsx`). Split into two:
-  // `updateLayerPropsLive` (state only, no undo entry -- call on every drag tick) and
-  // `commitLayerPropsChange` (pushes exactly ONE undo entry with an EXPLICIT prev/next pair, not
-  // auto-diffed from current state -- current state is already the drag's live-updated value by
-  // the time a caller commits, so diffing against it would produce a no-op prev==next entry).
-  // Callers: capture the true pre-drag props at drag START, call `updateLayerPropsLive` during the
-  // drag, then `commitLayerPropsChange(id, capturedStartProps, finalProps)` once at drag END.
+  // Drag pattern (SvgImageLayers.tsx): capture pre-drag props at start, call `updateLayerPropsLive`
+  // (no undo entry) per tick, then `commitLayerPropsChange(id, startProps, finalProps)` once at end.
+  // The commit takes an explicit prev/next because current state is already the live value.
   const updateLayerPropsLive = useCallback((id: string, props: Partial<UnifiedLayer>) => {
     setLayers(ls => ls.map(l => l.id === id ? { ...l, ...props } as UnifiedLayer : l));
   }, []);
@@ -327,9 +336,12 @@ export function useUnifiedLayers() {
     imgEl: HTMLImageElement,
     vbCenterX: number, vbCenterY: number, zoom: number,
     fileName?: string,
-    layoutOverride?: { svgX: number; svgY: number; svgW: number; svgH: number }
+    layoutOverride?: { svgX: number; svgY: number; svgW: number; svgH: number },
+    /** The image layer that receives the image (default: the active one). */
+    targetLayerId?: string,
   ) => {
-    const layer = layersRef.current.find(l => l.id === activeId);
+    const targetId = targetLayerId ?? activeId;
+    const layer = layersRef.current.find(l => l.id === targetId);
     if (!layer || layer.kind !== 'image') return;
     const c = document.createElement('canvas');
     c.width = imgEl.naturalWidth; c.height = imgEl.naturalHeight;
@@ -351,15 +363,15 @@ export function useUnifiedLayers() {
         new RegExp(`^${prevAutoBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\d+$`).test(currentName)
       );
       if (isDefaultName || isPrevAutoName) {
-        const otherNames = layersRef.current.filter(l => l.id !== activeId).map(l => l.name);
+        const otherNames = layersRef.current.filter(l => l.id !== targetId).map(l => l.name);
         namePatch = { name: lowestUnusedLabel(base, otherNames), autoNameBase: base };
       }
     }
 
-    setLayers(ls => ls.map(l => l.id === activeId
+    setLayers(ls => ls.map(l => l.id === targetId
       ? { ...l, pixels: nextPx, dataUrl: nextUrl, ...layout, visible: true, ...namePatch } as ImageLayerEntry
       : l));
-    pushAction({ type: 'APPLY_FILTER', layerId: activeId, prevPx, prevUrl, nextPx, nextUrl });
+    pushAction({ type: 'APPLY_FILTER', layerId: targetId, prevPx, prevUrl, nextPx, nextUrl });
   }, [activeId, pushAction]);
 
   const applyFilter = useCallback((filterFn: (px: ImageData) => ImageData) => {
@@ -382,9 +394,7 @@ export function useUnifiedLayers() {
     const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
     const name = `${(fileName || layer.name).replace(/\s+/g, '_')}.${format}`;
 
-    // ROADMAP 1.1 "Save As" -- prefer the File System Access API's native save dialog (lets the
-    // user actually pick a folder, not just always land in Downloads), falling back to a plain
-    // <a download> link on browsers that don't support it (Firefox/Safari as of this writing).
+    // Prefer the File System Access API save dialog; fall back to <a download> (Firefox/Safari).
     const picker = (window as unknown as {
       showSaveFilePicker?: (opts: unknown) => Promise<{ createWritable: () => Promise<{ write: (b: Blob) => Promise<void>; close: () => Promise<void> }> }>
     }).showSaveFilePicker;
@@ -411,11 +421,8 @@ export function useUnifiedLayers() {
     a.click();
   }, []);
 
-  // Roadmap 1.5: combine every visible image layer — in their current order (back to front,
-  // matching SvgImageLayers' render order) and opacity — into one exported image. The output
-  // canvas is sized to the envelope (union bounding box) of all included layers; regions no
-  // layer covers stay empty (transparent for PNG; JPEG has no alpha, so those areas come out
-  // white there — the one place format changes the result).
+  // Combines visible image layers (back to front, with opacity) onto a canvas sized to their union
+  // bounding box. Uncovered areas are transparent for PNG, white for JPEG.
   const exportCombinedLayers = useCallback(async (format: 'png' | 'jpg') => {
     const imageLayers = layersRef.current.filter(
       (l): l is ImageLayerEntry => l.kind === 'image' && l.visible && !!l.dataUrl
@@ -469,6 +476,7 @@ export function useUnifiedLayers() {
 
   const activeImageLayer = isImageMode ? (activeLayer as ImageLayerEntry) : null;
   const activeFontLayer = isFontMode ? (activeLayer as FontLayerMeta) : null;
+  const activeHeightMapLayer = isHeightMapMode ? (activeLayer as HeightMapLayerMeta) : null;
 
   return {
     layers,
@@ -477,7 +485,9 @@ export function useUnifiedLayers() {
     activeLayer,
     activeImageLayer,
     activeFontLayer,
+    activeHeightMapLayer,
     isImageMode,
+    isHeightMapMode,
     isFontMode,
     othersHidden,
     undoStack,
@@ -486,6 +496,7 @@ export function useUnifiedLayers() {
     addShapesLayer,
     addImageLayer,
     addFontLayer,
+    addHeightMapLayer,
     removeLayer,
     duplicateLayer,
     updateLayerProps,

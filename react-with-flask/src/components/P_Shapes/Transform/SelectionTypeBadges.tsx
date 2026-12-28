@@ -2,6 +2,7 @@ import React from 'react';
 import { TbGeometry } from 'react-icons/tb';
 import { FaPen, FaLink } from 'react-icons/fa';
 import type { ShapesDict, SelectedShapeEntry } from '../../../types';
+import { Tip } from '../../ui/Tooltip';
 
 interface BoundingBox { minX: number; maxX: number; minY: number; maxY: number; }
 
@@ -71,10 +72,10 @@ export default function SelectionTypeBadges({ shapes, selectedShapeIds, bbox, zo
     const shown = sorted.slice(0, maxSlots);
     const overflowCount = sorted.length - shown.length;
 
-    const slots: { icon: React.ReactNode; count: number; title: string }[] = shown.map(g => ({ icon: g.icon, count: g.count, title: g.label }));
+    const slots: { icon: React.ReactNode; count: number; title: string }[] = shown.map(g => ({ icon: g.icon, count: g.count, title: `${g.count} × ${g.label}` }));
     if (overflowCount > 0) {
         const overflowTotal = sorted.slice(maxSlots).reduce((sum, g) => sum + g.count, 0);
-        slots.push({ icon: <span style={{ fontWeight: 700 }}>…</span>, count: overflowTotal, title: `${overflowCount} more type${overflowCount === 1 ? '' : 's'}` });
+        slots.push({ icon: <span style={{ fontWeight: 700 }}>…</span>, count: overflowTotal, title: `${overflowTotal} more (${overflowCount} more type${overflowCount === 1 ? '' : 's'})` });
     }
 
     const totalWidth = slotWidth * slots.length;
@@ -86,25 +87,46 @@ export default function SelectionTypeBadges({ shapes, selectedShapeIds, bbox, zo
                 const cx = startX + slotWidth * (i + 0.5);
                 return (
                     <g key={i} transform={`translate(${cx}, ${y})`}>
-                        <title>{slot.title}</title>
-                        <circle r={`calc(180px / var(--zoom, 1))`} className="selection-type-badge-bg" />
+                        {/* BUG FIX (reported live: "<text> attribute x: Expected length, 'calc(150px
+                            / var(--zoom, 1)…'" -- a real, actively-firing console-spam error, not
+                            just a cosmetic one): SVG presentation attributes like `x`/`y`/`cx`/`cy`
+                            on `<text>`/`<circle>` do NOT accept a CSS `calc()` string the way a
+                            `style` property does -- only `r`/`width`/`height`/`font-size` happened
+                            to tolerate it here (still fragile/inconsistent). `zoom` is already a
+                            plain number prop on this component (see `stickLen`/`slotWidth` just
+                            above, already computed the plain-JS-division way) -- every one of these
+                            offsets now matches that same established convention instead. */}
+                        <circle r={180 / zoom} className="selection-type-badge-bg" />
                         <foreignObject
-                            x={`calc(-110px / var(--zoom, 1))`} y={`calc(-110px / var(--zoom, 1))`}
-                            width={`calc(220px / var(--zoom, 1))`} height={`calc(220px / var(--zoom, 1))`}
-                            style={{ overflow: 'visible' }}
+                            x={-110 / zoom} y={-110 / zoom}
+                            width={220 / zoom} height={220 / zoom}
+                            style={{ overflow: 'visible', pointerEvents: 'auto' }}
                         >
-                            <div style={{
-                                width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                fontSize: 'calc(220px / var(--zoom, 1))', color: 'var(--bs-body-color, #333)',
-                            }}>
-                                {slot.icon}
-                            </div>
+                            {/* ROADMAP (direct ask: "the shape counter should get a delayed tooltip
+                                where it informs on the selected shapes"): the shared `Tip` component
+                                (Radix, same 1.5s delay as the bbox handles) replaces the old bare
+                                SVG `<title>` -- richer content now (count + label, e.g. "3 × Circle"
+                                instead of just the label), and a consistent custom hover delay
+                                instead of the browser's own inconsistent native SVG title timing.
+                                Wrapped around this `foreignObject`'s own real HTML div (Radix needs
+                                a real DOM element to attach hover listeners to; the outer `<g>` is
+                                plain SVG) -- `pointerEvents: 'auto'` above overrides the whole
+                                cluster's own `pointerEvents: 'none'` (decorative, non-interactive by
+                                default) just for this one hoverable area. */}
+                            <Tip content={slot.title} delayDuration={1500}>
+                                <div style={{
+                                    width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    fontSize: 220 / zoom, color: 'var(--bs-body-color, #333)',
+                                }}>
+                                    {slot.icon}
+                                </div>
+                            </Tip>
                         </foreignObject>
-                        <circle cx={`calc(150px / var(--zoom, 1))`} cy={`calc(-150px / var(--zoom, 1))`}
-                            r={`calc(110px / var(--zoom, 1))`} className="selection-type-badge-count-bg" />
-                        <text x={`calc(150px / var(--zoom, 1))`} y={`calc(-150px / var(--zoom, 1))`}
+                        <circle cx={150 / zoom} cy={-150 / zoom}
+                            r={110 / zoom} className="selection-type-badge-count-bg" />
+                        <text x={150 / zoom} y={-150 / zoom}
                             textAnchor="middle" dominantBaseline="central"
-                            style={{ fontSize: 'calc(150px / var(--zoom, 1))', fontWeight: 700, userSelect: 'none' }}
+                            style={{ fontSize: 150 / zoom, fontWeight: 700, userSelect: 'none' }}
                             className="selection-type-badge-count-text">
                             {slot.count}
                         </text>

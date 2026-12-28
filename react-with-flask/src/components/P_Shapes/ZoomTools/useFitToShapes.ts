@@ -1,13 +1,21 @@
-import { useEditorStore } from '../../../stores/editorStore';
+import { useEditorStore, DEFAULT_ZOOM } from '../../../stores/editorStore';
 import { allExteriorPoints } from '../VectorShape/svg_shape';
 import { getCellWorldBounds } from '../../P_FontCreator/glyphGridLayout';
 import { DEFAULT_UNICODE_ORDER } from '../../P_FontCreator/glyphCharacterSet';
-import type { FontLayerMeta, UnifiedLayer } from '../LayerList/useUnifiedLayers';
+import type { FontLayerMeta, HeightMapLayerMeta, UnifiedLayer } from '../LayerList/useUnifiedLayers';
 import type { SelectedShapeEntry, ShapesDict } from '../../../types';
 
 export interface UseFitToShapesArgs {
     isFontMode: boolean;
     activeFontLayer: FontLayerMeta | null;
+    /** Direct ask ("the fit to shapes button shall then center the screen on the height layer
+     *  area"): takes priority over the ordinary shapes-bbox path below, same as the font-layer
+     *  branch above it -- a height-map layer's `bounds` (also what `HeightMapInactiveOverlay.tsx`
+     *  shades everything outside of, and what `SvgHeightMapLayers.tsx`'s own resolution math
+     *  already treats as this layer's sampled extent) IS its "shapes", there's nothing else to
+     *  fit to. */
+    isHeightMapMode: boolean;
+    activeHeightMapLayer: HeightMapLayerMeta | null;
     shapes: ShapesDict;
     selectedShapeIds: SelectedShapeEntry[];
     uniLayers: UnifiedLayer[];
@@ -21,10 +29,17 @@ export interface UseFitToShapesArgs {
  *  `P_Shapes.tsx` (ROADMAP's P_Shapes extraction item -- pick up opportunistically whenever a
  *  self-contained cluster is found). */
 export function useFitToShapes(args: UseFitToShapesArgs) {
-    const { isFontMode, activeFontLayer, shapes, selectedShapeIds, uniLayers } = args;
+    const { isFontMode, activeFontLayer, isHeightMapMode, activeHeightMapLayer, shapes, selectedShapeIds, uniLayers } = args;
 
     return (explicitIds?: string[]) => {
         const { setZoom, setViewBoxCenter } = useEditorStore.getState();
+        if (isHeightMapMode && activeHeightMapLayer) {
+            const { minX, minY, maxX, maxY } = activeHeightMapLayer.bounds;
+            const maxDim = Math.max(maxX - minX, maxY - minY, 1);
+            setZoom(Math.min(9000 / maxDim, 10));
+            setViewBoxCenter({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
+            return;
+        }
         // ROADMAP: "in font layer: 'fit to shapes' button shall consider the glyphs also when
         // they are not yet inserted (meaning the whole glyph grid shall be in view)" -- a font
         // layer's own glyphs live in a FIXED grid (glyphGridLayout.ts's CELL_SIZE-spaced cells,
@@ -41,7 +56,7 @@ export function useFitToShapes(args: UseFitToShapesArgs) {
                 minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
                 minY = Math.min(minY, b.minY); maxY = Math.max(maxY, b.maxY);
             }
-            if (minX === Infinity) { setZoom(4); setViewBoxCenter({ x: 0, y: 0 }); return; }
+            if (minX === Infinity) { setZoom(DEFAULT_ZOOM); setViewBoxCenter({ x: 0, y: 0 }); return; }
             const maxDim = Math.max(maxX - minX, maxY - minY, 1);
             setZoom(Math.min(9000 / maxDim, 10));
             setViewBoxCenter({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
@@ -52,7 +67,7 @@ export function useFitToShapes(args: UseFitToShapesArgs) {
         // be at. `zoom`/`viewBoxCenter`'s own store defaults (editorStore.ts) ARE the app's actual
         // start position, so resetting to them here is the real fix, not a magic constant.
         if (Object.keys(shapes).length === 0) {
-            setZoom(4);
+            setZoom(DEFAULT_ZOOM);
             setViewBoxCenter({ x: 0, y: 0 });
             return;
         }
@@ -77,7 +92,7 @@ export function useFitToShapes(args: UseFitToShapesArgs) {
             });
         });
         if (minX === Infinity) {
-            setZoom(4);
+            setZoom(DEFAULT_ZOOM);
             setViewBoxCenter({ x: 0, y: 0 });
             return;
         }

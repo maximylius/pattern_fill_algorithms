@@ -1,5 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import { Button, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { Form } from 'react-bootstrap';
+import { GlassButton } from '../GlassForm/GlassButton';
+// BUG FIX (direct catch: "the tooltips still partly render behind the floating panels"): see
+// CreatePatternPanel.tsx's identical fix for the full writeup -- react-bootstrap's own
+// `OverlayTrigger`/`Tooltip` sit at Bootstrap's default z-index, well below `.floating-panel`'s;
+// the shared `Tip` (Radix) is already fixed at z-index 12100, above every panel layer.
+import { Tip } from '../../ui/Tooltip';
 import { FaTrash } from 'react-icons/fa';
 import { uid, type ImageLayer, type DetailMapParamState } from './useImageLayers';
 import DetectPatternAdjustModal from './DetectPatternAdjustModal';
@@ -7,58 +13,12 @@ import DetailMapPanel from './DetailMapPanel';
 import { MinDefaultMaxSlider } from '../InputFields/MinDefaultMaxSlider';
 import ColorPicker from '../InputFields/ColorPicker';
 import type { FaceElementShapeEntry, FaceElementShapeData } from '../LatticePattern/LatticeElementForm';
+import { DetectCandidate, NEW_LAYER_SENTINEL, ShapesLayerOption, StencilPaletteCandidate, StencilResult } from './imageServicesTypes';
+export type { DetectCandidate, SeamQuality, ShapesLayerOption, StencilPaletteCandidate, StencilResult } from './imageServicesTypes';
+export { NEW_LAYER_SENTINEL } from './imageServicesTypes';
+import { areaFractionToPxLabel, buildDetailMapsPayload, buildDetailParamRangesPayload, distanceFractionToPxLabel } from './detailMapPayload';
 
 const CMAPS = ['binary', 'Reds', 'Blues', 'Greens', 'viridis', 'plasma', 'inferno', 'gray', 'hot', 'cool', 'RdYlGn'];
-
-/** Seam-quality heuristic for one repeat-vector direction -- see `seam_quality_for_vector()` in
- * `detect_pattern.py` for exactly how it's computed (block-wise normalized cross-correlation of
- * the image against itself shifted by the vector). `null` when not computed (candidate ranked
- * past the backend's seam-quality cutoff). */
-export type SeamQuality = { mean_corr: number; corr_uniformity: number | null; seam_quality: 'good' | 'uneven' | 'poor' | 'unknown' } | null;
-
-export type DetectCandidate = {
-  v1: [number, number]; v2: [number, number];
-  length_v1: number; length_v2: number; angle: number;
-  lattice_type: string; confidence_score: number;
-  seam_quality_v1?: SeamQuality; seam_quality_v2?: SeamQuality;
-  // Extra score-breakdown fields from the improved detect_pattern.py pipeline -- present on
-  // real detected candidates (not the synthetic "whole image is one tile" one), shown in the
-  // expanded modal view only, no compact-row change to keep the row itself uncluttered.
-  translation_score?: number; mean_translation_corr?: number; min_translation_corr?: number;
-  corr_v1?: number; corr_v2?: number; corr_v1_plus_v2?: number; corr_v1_minus_v2?: number;
-  cell_area?: number;
-  /** Denser confirmation-pass reconstruction error (samples_per_axis=12 vs the 25-sample grid
-   * every candidate gets during ranking) -- only present on the handful of top-ranked candidates
-   * `run_lattice_pipeline`'s `full_verify_top_n` actually re-checks. Lower is better (it's an
-   * error, not a score) -- unlike confidence_score, NOT normalized/relative. */
-  full_reconstruction_error?: number;
-};
-
-export type StencilResult = {
-  metadata: { canvas_width: number; canvas_height: number; mode_applied: string; total_layers: number };
-  layers: Array<{
-    layer_id: number; stack_order: number; hex_color: string;
-    polygons: Array<{ polygon_id: string; is_hole: boolean; parent_id: string | null; points: [number, number][] }>;
-  }>;
-};
-
-/** One scored palette option from /api/image/infer-stencil-palette-preview -- picking one and
- * passing its `candidate_id` back to /api/image/infer-stencil-layers as `selected_candidate_id`
- * skips the pipeline's own default (highest-scoring) choice. Backend: `summarize_palette_candidate()`
- * in infer_stencil_layers_new.py. */
-export type StencilPaletteCandidate = {
-  candidate_id: number; source: string; colors: string[];
-  scores: { total: number; color_fidelity: number; [key: string]: number };
-};
-
-/** Minimal shape of a shapes layer, for the target-layer picker -- just enough to label a
- * dropdown option, not the full `ShapesLayerMeta` from useUnifiedLayers.ts. */
-export type ShapesLayerOption = { id: string; name: string };
-
-/** Sentinel passed as `targetLayerId` to `onCreateShapesFromStencilLayers`/`onUseDetectedCandidate`
- * meaning "create a new shapes layer first, then target that" -- resolved by the caller (P_Shapes.tsx),
- * which is the only place that knows how to actually create one (`uniAddShapesLayer`). */
-export const NEW_LAYER_SENTINEL = '__new__';
 
 interface Props {
   selectedLayer: ImageLayer | null;
@@ -112,82 +72,6 @@ interface Props {
  *  the same "polygons under one id" mechanism, just driven from existing on-canvas shapes rather
  *  than freehand drawing. */
 type ConstraintGroup = { id: string; name: string; shapeIds: string[] };
-
-/** A 1x1 gray (128 = neutral) PNG data URL -- resizes to a uniformly-neutral map of any
- *  resolution server-side. Used as a fallback so `simplify`'s Default value can apply globally
- *  even when nothing's been painted (see `buildDetailMapsPayload`'s own doc comment for why this
- *  needs a real map, unlike blur/min-area). */
-const BLANK_NEUTRAL_MAP =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVQIHWNoAAAAggCB8KrjIgAAAABJRU5ErkJggg==';
-
-/** ROADMAP "multi-parameter detail maps": resolves each pipeline parameter's effective map --
- *  its own diverged map if it has one, else the overall/default map (matching DetailMapPanel.tsx's
- *  "synced" concept) -- into the `detail_maps` dict shape `PipelineConfig.detail_maps` expects
- *  server-side. `undefined` (not an empty object) when nothing at all has been painted, so the
- *  request body omits the field entirely rather than sending a dict of nulls.
- *
- *  ROADMAP: "simplify tolerance... default value shall apply globally [even unpainted] -- it's
- *  the user's fault/wish if they move the default to a larger value." Unlike blur/min-area (whose
- *  Default is a separate top-level field always sent regardless of any map), `simplify`'s entire
- *  pipeline stage is skipped server-side unless a `'simplify'` key is present in `detail_maps` at
- *  all (see `adaptive_simplify_contour`'s own doc comment for why -- unconditionally applying one
- *  tolerance to every contour is what caused the original verified regression this stage's opt-in
- *  design exists to avoid). So `simplify` gets a synthetic all-neutral placeholder map whenever no
- *  real one exists, purely so the Default value actually reaches the pipeline -- the user has
- *  explicitly accepted that setting Default away from 0 with nothing painted now behaves like the
- *  old disabled global-tolerance stage (uniform across every contour), same trade-off, opt-in by
- *  their own choice of value rather than by a map. */
-function buildDetailMapsPayload(layer: ImageLayer | null): Record<string, string> | undefined {
-  if (!layer) return undefined;
-  const overall = layer.detailMapOverall ?? undefined;
-  const resolve = (param: DetailMapParamState) => (param.synced ? overall : param.map ?? undefined);
-  const maps: Record<string, string> = {};
-  const blur = resolve(layer.detailMapBlur);
-  const minArea = resolve(layer.detailMapMinArea);
-  const simplify = resolve(layer.detailMapSimplify);
-  if (blur) maps.blur = blur;
-  if (minArea) maps.min_area = minArea;
-  maps.simplify = simplify ?? BLANK_NEUTRAL_MAP;
-  return Object.keys(maps).length > 0 ? maps : undefined;
-}
-
-/** ROADMAP: "some of its properties need to be pixel adjustable values as well" -- these
- *  fraction-based settings (min-area/tiny-region/repair/coverage are AREA fractions of the whole
- *  image; smoothing/simplify are DISTANCE fractions of the image diagonal, matching each field's
- *  own backend doc comment in infer_stencil_layers_new.py) are genuinely resolution-independent
- *  by design, so the field itself stays a fraction -- but a raw percentage means nothing without
- *  knowing the loaded image's actual size, so these compute the equivalent pixel count/length for
- *  display next to each field, given the current image's real dimensions. */
-function areaFractionToPxLabel(fraction: number, layer: ImageLayer | null): string | null {
-  if (!layer?.pixels) return null;
-  return `≈ ${Math.round(fraction * layer.pixels.width * layer.pixels.height).toLocaleString()} px²`;
-}
-function distanceFractionToPxLabel(fraction: number, layer: ImageLayer | null): string | null {
-  if (!layer?.pixels) return null;
-  const diagonal = Math.hypot(layer.pixels.width, layer.pixels.height);
-  return `≈ ${(fraction * diagonal).toFixed(1)} px`;
-}
-
-/** ROADMAP: "a slider for each parameter... default = neutral color, min = smooth color, max =
- *  detail color" -- sends each parameter's user-tunable range only when that parameter actually
- *  has a map in play (a range with no map to apply it to does nothing server-side), keyed to
- *  match `PipelineConfig.detail_param_ranges`'s own key names. */
-function buildDetailParamRangesPayload(
-  layer: ImageLayer | null, maps: Record<string, string> | undefined,
-): Record<string, Record<string, number>> | undefined {
-  if (!layer || !maps) return undefined;
-  const ranges: Record<string, Record<string, number>> = {};
-  if (maps.blur) ranges.blur = { detail: layer.detailMapRanges.blur.detail, smooth: layer.detailMapRanges.blur.smooth };
-  if (maps.min_area) {
-    const r = layer.detailMapRanges.minArea;
-    ranges.min_area = { detail: r.detail, neutral: r.neutral ?? 0.00002, smooth: r.smooth };
-  }
-  if (maps.simplify) {
-    const r = layer.detailMapRanges.simplify;
-    ranges.simplify = { detail: r.detail, neutral: r.neutral ?? 0, smooth: r.smooth };
-  }
-  return Object.keys(ranges).length > 0 ? ranges : undefined;
-}
 
 export default function ImageServicesPanel({
   selectedLayer, shapesLayers, onAddColorScoreLayer, onUpdateLayerProps,
@@ -588,23 +472,21 @@ export default function ImageServicesPanel({
           <div style={{ fontSize: '0.6rem', color: '#888', marginBottom: '4px' }}>
             "Use this candidate" lands its result as dumb shapes in the layer picked above.
           </div>
-          <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+          <GlassButton size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
             disabled={detecting || !selectedLayer?.dataUrl}
             onClick={runDetectPattern}>
             {detecting ? 'Detecting…' : 'Detect Pattern'}
-          </Button>
+          </GlassButton>
           {onUseDetectedCandidate && (
-            <OverlayTrigger placement="top" overlay={
-              <Tooltip>Skips detection entirely: treats the whole image as exactly one rectangular
+            <Tip content="Skips detection entirely: treats the whole image as exactly one rectangular
                 tile and opens the Lattice tab pre-filled to tile it edge-to-edge, for images that are
-                already a single crop of a repeating pattern.</Tooltip>
-            }>
-              <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+                already a single crop of a repeating pattern.">
+              <GlassButton size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
                 disabled={!selectedLayer?.pixels}
                 onClick={useWholeImageAsTile}>
                 Whole image is one tile
-              </Button>
-            </OverlayTrigger>
+              </GlassButton>
+            </Tip>
           )}
           {detectError && !detecting && (
             <div style={{ fontSize: '0.65rem', color: '#dc3545', marginBottom: '4px' }}>{detectError}</div>
@@ -619,16 +501,16 @@ export default function ImageServicesPanel({
                     Found {detectResults.length} candidate(s) — up to {detectResults.length * 2} raw
                     vectors to pick from.
                   </div>
-                  <Button size="sm" variant="outline-primary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+                  <GlassButton size="sm" variant="outline-primary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
                     onClick={() => setShowAdjustModal(true)}>
                     Adjust & Use…
-                  </Button>
+                  </GlassButton>
                   {onAddCroppedTileLayer && (
-                    <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.68rem' }}
+                    <GlassButton size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.68rem' }}
                       disabled={croppingTile}
                       onClick={() => runCropToTile(detectResults[0])}>
                       {croppingTile ? 'Cropping…' : 'Crop to tile (top candidate)'}
-                    </Button>
+                    </GlassButton>
                   )}
                 </>
               )}
@@ -748,13 +630,11 @@ export default function ImageServicesPanel({
             {advancedOpen && (
               <div className="mt-1">
                 <div className="d-flex align-items-center gap-1 mb-1">
-                  <OverlayTrigger placement="top" overlay={
-                    <Tooltip>Longer side, in pixels -- NOT width×height. The image is downscaled
+                  <Tip content="Longer side, in pixels -- NOT width×height. The image is downscaled
                       only if max(width, height) exceeds this; e.g. a 3000×2000 photo with this
-                      set to 1600 becomes 1600×1067, keeping its aspect ratio.</Tooltip>
-                  }>
+                      set to 1600 becomes 1600×1067, keeping its aspect ratio.">
                     <span style={{ fontSize: '0.62rem', color: '#666', width: '6rem', flexShrink: 0, borderBottom: '1px dotted #999', cursor: 'help' }}>Max side (px)</span>
-                  </OverlayTrigger>
+                  </Tip>
                   <Form.Control size="sm" type="number" min={100} step={100}
                     placeholder="1600 (default)"
                     value={maxDimension ?? ''}
@@ -803,16 +683,16 @@ export default function ImageServicesPanel({
                   <ColorPicker value={hex} size={22}
                     onChange={hex2 => setStencilTargetColors(cs => cs.map((c, ci) => ci === i ? hex2 : c))} />
                   <span style={{ fontSize: '0.62rem', color: '#888' }}>{hex}</span>
-                  <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0, marginLeft: 'auto' }}
+                  <GlassButton size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0, marginLeft: 'auto' }}
                     onClick={() => setStencilTargetColors(cs => cs.filter((_, ci) => ci !== i))}>
                     <FaTrash size={10} />
-                  </Button>
+                  </GlassButton>
                 </div>
               ))}
-              <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem' }}
+              <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem' }}
                 onClick={() => setStencilTargetColors(cs => [...cs, '#808080'])}>
                 + Layer color
-              </Button>
+              </GlassButton>
               <div style={{ fontSize: '0.6rem', color: '#888', marginTop: '2px' }}>
                 Used as K-means starting centers (still refined from the image, not a literal nearest-color
                 snap) — the number of colors above is overridden by this list's length while checked.
@@ -852,10 +732,10 @@ export default function ImageServicesPanel({
                         placeholder={`Group ${gi + 1}`}
                         onChange={e => setColorGroups(gs => gs.map(g => g.id === group.id ? { ...g, name: e.target.value } : g))}
                         style={{ fontSize: '0.65rem' }} />
-                      <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
+                      <GlassButton size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
                         onClick={() => setColorGroups(gs => gs.filter(g => g.id !== group.id))}>
                         <FaTrash size={10} />
-                      </Button>
+                      </GlassButton>
                     </div>
                     <div className="d-flex flex-wrap gap-1 mb-1">
                       {group.colors.map((hex, ci) => (
@@ -864,25 +744,25 @@ export default function ImageServicesPanel({
                             onChange={hex2 => setColorGroups(gs => gs.map(g => g.id !== group.id ? g : {
                               ...g, colors: g.colors.map((c, i) => i === ci ? hex2 : c),
                             }))} />
-                          <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545' }}
+                          <GlassButton size="sm" variant="link" style={{ padding: 0, color: '#dc3545' }}
                             onClick={() => setColorGroups(gs => gs.map(g => g.id !== group.id ? g : {
                               ...g, colors: g.colors.filter((_, i) => i !== ci),
                             }))}>
                             <FaTrash size={8} />
-                          </Button>
+                          </GlassButton>
                         </div>
                       ))}
                     </div>
-                    <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.62rem' }}
+                    <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.62rem' }}
                       onClick={() => setColorGroups(gs => gs.map(g => g.id !== group.id ? g : { ...g, colors: [...g.colors, '#808080'] }))}>
                       + Color
-                    </Button>
+                    </GlassButton>
                   </div>
                 ))}
-                <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem' }}
+                <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem' }}
                   onClick={() => setColorGroups(gs => [...gs, { id: uid(), name: '', colors: [] }])}>
                   + Add group
-                </Button>
+                </GlassButton>
                 {colorGroups.length > 0 && (
                   <div style={{ fontSize: '0.6rem', color: '#888', marginTop: '4px' }}>
                     Colors in the same group become one shared layer; colors in different groups
@@ -923,10 +803,10 @@ export default function ImageServicesPanel({
                             placeholder={`Group ${gi + 1}`}
                             onChange={e => setConstraintGroups(gs => gs.map(g => g.id === group.id ? { ...g, name: e.target.value } : g))}
                             style={{ fontSize: '0.65rem' }} />
-                          <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
+                          <GlassButton size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
                             onClick={() => setConstraintGroups(gs => gs.filter(g => g.id !== group.id))}>
                             <FaTrash size={10} />
-                          </Button>
+                          </GlassButton>
                         </div>
                         {/* Multi-select dropdown (ROADMAP: "shall allow to select the shapes via
                             dropdown menu not via click") instead of a checkbox list -- ctrl/cmd-
@@ -946,10 +826,10 @@ export default function ImageServicesPanel({
                         </Form.Select>
                       </div>
                     ))}
-                    <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem' }}
+                    <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem' }}
                       onClick={() => setConstraintGroups(gs => [...gs, { id: uid(), name: '', shapeIds: [] }])}>
                       + Add group
-                    </Button>
+                    </GlassButton>
                     <div style={{ fontSize: '0.6rem', color: '#888', marginTop: '4px' }}>
                       Shapes in the same group are forced onto one shared layer ("group together");
                       shapes in different groups never collapse onto the same layer ("keep separate").
@@ -960,11 +840,11 @@ export default function ImageServicesPanel({
             )}
           </div>
 
-          <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+          <GlassButton size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
             disabled={previewingPalettes || !selectedLayer?.dataUrl}
             onClick={runPreviewPalettes}>
             {previewingPalettes ? 'Scoring palettes…' : 'Preview Palettes'}
-          </Button>
+          </GlassButton>
           {paletteError && !previewingPalettes && (
             <div style={{ fontSize: '0.65rem', color: '#dc3545', marginBottom: '4px' }}>{paletteError}</div>
           )}
@@ -1011,11 +891,11 @@ export default function ImageServicesPanel({
               <option value="jigsaw">Jigsaw</option>
             </Form.Select>
           </div>
-          <Button size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
+          <GlassButton size="sm" variant="outline-secondary" className="w-100 mb-1" style={{ fontSize: '0.72rem' }}
             disabled={stenciling || !selectedLayer?.dataUrl}
             onClick={runInferStencilLayers}>
             {stenciling ? 'Extracting…' : pendingStencil ? 'Regenerate Preview' : 'Extract Stencil Layers'}
-          </Button>
+          </GlassButton>
           {stencilError && !stenciling && (
             <div style={{ fontSize: '0.65rem', color: '#dc3545', marginBottom: '4px' }}>{stencilError}</div>
           )}
@@ -1038,20 +918,20 @@ export default function ImageServicesPanel({
                 </Form.Select>
               </div>
               <div className="d-flex gap-1">
-                <Button size="sm" variant="primary" className="flex-grow-1" style={{ fontSize: '0.68rem' }}
+                <GlassButton size="sm" variant="primary" className="flex-grow-1" style={{ fontSize: '0.68rem' }}
                   onClick={() => {
                     onCreateShapesFromStencilLayers?.(pendingStencil.layer, pendingStencil.data, targetLayerId);
                     setPendingStencil(null);
                   }}>
                   Insert into Layer
-                </Button>
-                <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem' }}
+                </GlassButton>
+                <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem' }}
                   onClick={() => {
                     setPendingStencil(null);
                     if (selectedLayer) onPreviewStencilLayers?.(selectedLayer, null);
                   }}>
                   Discard
-                </Button>
+                </GlassButton>
               </div>
             </div>
           )}
@@ -1067,16 +947,16 @@ export default function ImageServicesPanel({
               <Form.Control size="sm" type="number" value={cw.weight} min={-2} max={2} step={0.1}
                 onChange={e => setColorWeights(ws => ws.map(w => w.id === cw.id ? { ...w, weight: parseFloat(e.target.value) } : w))}
                 style={{ fontSize: '0.72rem', width: '4rem' }} />
-              <Button size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
+              <GlassButton size="sm" variant="link" style={{ padding: 0, color: '#dc3545', flexShrink: 0 }}
                 onClick={() => setColorWeights(ws => ws.filter(w => w.id !== cw.id))}>
                 <FaTrash size={10} />
-              </Button>
+              </GlassButton>
             </div>
           ))}
-          <Button size="sm" variant="outline-secondary" className="mb-1" style={{ fontSize: '0.72rem' }}
+          <GlassButton size="sm" variant="outline-secondary" className="mb-1" style={{ fontSize: '0.72rem' }}
             onClick={() => setColorWeights(ws => [...ws, { id: uid(), color: '#00ff00', weight: 1.0 }])}>
             + Color
-          </Button>
+          </GlassButton>
           <div className="d-flex align-items-center gap-1 mb-1">
             <span style={{ fontSize: '0.72rem', color: '#555', flexShrink: 0, width: '1.5rem' }}>σ</span>
             <Form.Control size="sm" type="number" value={scoreSigma} min={1} max={100} step={1}
@@ -1087,12 +967,12 @@ export default function ImageServicesPanel({
               {CMAPS.map(cm => <option key={cm}>{cm}</option>)}
             </Form.Select>
           </div>
-          <Button size="sm" variant="primary" className="w-100"
+          <GlassButton size="sm" variant="primary" className="w-100"
             style={{ fontSize: '0.72rem' }}
             disabled={!hasPixels || colorWeights.length === 0 || scoreLoading}
             onClick={applyColorScore}>
             {scoreLoading ? 'Computing…' : 'Apply Color Score'}
-          </Button>
+          </GlassButton>
         </>
       )}
 

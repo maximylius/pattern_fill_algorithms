@@ -1,0 +1,184 @@
+/* Panel keys: the soft plastic buttons of the floating panels (toolbar, header and footer keep their glass).
+   Idle: a smooth, clear cap. On: it crystallises into an opaque, matte, milky cap with a fine facet texture; the text
+   colour changes and the frost spreads out from the point that was pressed (the `--panel-r` radius is animated).
+   Colour 150,210,250, frost density 25%, texture 6%: the values picked in the key-style preview. */
+@property --panel-r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+.panel-key {
+  --pk-top: #fcfdff;
+  --pk-bot: #edf0f9;
+  --pk-text: #3a4262;
+  --pk-edge: rgba(90, 104, 160, 0.22);
+  --pk-on-a: #d1e8fd;
+  --pk-on-b: #b2d5f7;
+  --pk-mid: #f6f8fd;
+  --pk-on-mid: #c3dffa;
+  /* The cap's height profile: it reaches its summit within the first 14% at each edge and stays flat between. */
+  --pk-face: linear-gradient(180deg, var(--pk-top) 0%, var(--pk-mid) 14%, var(--pk-mid) 84%, var(--pk-bot) 100%);
+  --pk-on-face: linear-gradient(180deg, var(--pk-on-a) 0%, var(--pk-on-mid) 14%, var(--pk-on-mid) 84%, var(--pk-on-b) 100%);
+  --pk-on-text: #29395b;
+  --pk-on-edge: rgba(84, 116, 173, 0.6);
+  --pk-focus: rgba(150, 210, 250, 0.9);
+  --pk-tex: 0.06;
+  --pk-rad: 9px;
+
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--pk-rad);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--pk-text);
+  background: var(--pk-face);
+  border: 1px solid var(--pk-edge);
+  box-shadow: 0 1px 2px rgba(50, 60, 110, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(90, 104, 160, 0.1);
+  transition: color 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, filter 0.12s ease;
+}
+/* The content (icon, text) always sits above the frost layer, whether it is a bare text node or an element. */
+.panel-key-content {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+  min-width: 0;
+  white-space: nowrap;
+}
+.panel-key-content > svg { flex-shrink: 0; }
+.panel-key:hover:not(:disabled) {
+  filter: brightness(1.03);
+  box-shadow: 0 2px 4px rgba(50, 60, 110, 0.2), inset 0 1px 0 #fff, inset 0 -1px 0 rgba(90, 104, 160, 0.1);
+}
+.panel-key:focus-visible { outline: 2px solid var(--pk-focus); outline-offset: 2px; }
+.panel-key:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Square, icon-only. */
+.panel-key.is-icon { width: 24px; padding: 0; font-size: 1rem; }
+.panel-key.is-small { height: 22px; min-width: 22px; padding: 0 5px; gap: 1px; font-size: 0.85rem; }
+/* The main action of a form: same cap, accent edge and the "on" text colour. */
+.panel-key.is-primary { border-color: var(--pk-on-edge); color: var(--pk-on-text); }
+
+/* The crystallised layer. */
+.panel-key-frost {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  --panel-r: 0px;
+  background: var(--pk-on-face);
+  -webkit-mask-image: radial-gradient(circle at var(--cx, 50%) var(--cy, 50%), #000 calc(var(--panel-r) - 12px), transparent var(--panel-r));
+          mask-image: radial-gradient(circle at var(--cx, 50%) var(--cy, 50%), #000 calc(var(--panel-r) - 12px), transparent var(--panel-r));
+  transition: --panel-r 0.17s ease-in;
+}
+.panel-key[aria-pressed="true"] {
+  color: var(--pk-on-text);
+  border-color: var(--pk-on-edge);
+  box-shadow: inset 0 1px 2px rgba(37, 48, 122, 0.3), inset 0 -1px 0 rgba(255, 255, 255, 0.55);
+}
+.panel-key[aria-pressed="true"] .panel-key-frost {
+  --panel-r: 400px;
+  transition-duration: 0.3s;
+  transition-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.panel-key[aria-pressed="true"]:hover:not(:disabled) { filter: brightness(1.02); }
+
+/* Texture: fine facets (a seamless tile, built once by `panelKeyTexture.ts`) and fine grain, on the lit cap only. */
+.panel-key-frost::before,
+.panel-key-frost::after { content: ""; position: absolute; inset: 0; }
+.panel-key-frost::before {
+  opacity: var(--pk-tex);
+  background-image: var(--panel-key-facets);
+  background-size: 40px 40px;
+  background-repeat: repeat;
+}
+.panel-key-frost::after {
+  opacity: calc(var(--pk-tex) * 0.9);
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='30' height='30'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='2.55' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+
+/* A joined group of keys, like the toolbar's groups. */
+.panel-key-group { display: inline-flex; }
+.panel-key-group > .panel-key { border-radius: 0; margin-left: -1px; min-width: 34px; }
+.panel-key-group > .panel-key:first-child { border-radius: var(--pk-rad) 0 0 var(--pk-rad); margin-left: 0; }
+.panel-key-group > .panel-key:last-child { border-radius: 0 var(--pk-rad) var(--pk-rad) 0; }
+.panel-key-group > .panel-key[aria-pressed="true"] { z-index: 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-key, .panel-key-frost { transition: none !important; }
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
+   Every other button inside a floating panel (glass, `ui` and bootstrap buttons) gets the same soft plastic look, so all
+   panels, the settings panel included, read alike. Nothing is added to the DOM and no sizes change, only the surface:
+   idle = the clear cap; "primary" or pressed/active = the crystallised cap (frost gradient plus the faint texture
+   layers as plain backgrounds). Danger and link buttons keep their own colours. */
+.floating-panel {
+  --pk-top: #fcfdff;
+  --pk-bot: #edf0f9;
+  --pk-text: #3a4262;
+  --pk-edge: rgba(90, 104, 160, 0.22);
+  --pk-on-a: #d1e8fd;
+  --pk-on-b: #b2d5f7;
+  --pk-mid: #f6f8fd;
+  --pk-on-mid: #c3dffa;
+  /* The cap's height profile: it reaches its summit within the first 14% at each edge and stays flat between. */
+  --pk-face: linear-gradient(180deg, var(--pk-top) 0%, var(--pk-mid) 14%, var(--pk-mid) 84%, var(--pk-bot) 100%);
+  --pk-on-face: linear-gradient(180deg, var(--pk-on-a) 0%, var(--pk-on-mid) 14%, var(--pk-on-mid) 84%, var(--pk-on-b) 100%);
+  --pk-on-text: #29395b;
+  --pk-on-edge: rgba(84, 116, 173, 0.6);
+  --pk-focus: rgba(150, 210, 250, 0.9);
+  --pk-rad: 9px;
+}
+.floating-panel :is(.glass-btn, .ui-btn, .btn):not(.panel-key):not(.btn-close):not([class*="danger"]):not([class*="-link"]) {
+  border-radius: var(--pk-rad);
+  font-weight: 600;
+  color: var(--pk-text);
+  background: var(--pk-face);
+  border: 1px solid var(--pk-edge);
+  box-shadow: 0 1px 2px rgba(50, 60, 110, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(90, 104, 160, 0.1);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: color 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, filter 0.12s ease;
+}
+.floating-panel :is(.glass-btn, .ui-btn, .btn):not(.panel-key):not(.btn-close):not([class*="danger"]):not([class*="-link"]):hover:not(:disabled) {
+  background: var(--pk-face);
+  filter: brightness(1.03);
+  box-shadow: 0 2px 4px rgba(50, 60, 110, 0.2), inset 0 1px 0 #fff, inset 0 -1px 0 rgba(90, 104, 160, 0.1);
+}
+.floating-panel :is(.glass-btn, .ui-btn, .btn):not(.panel-key):not(.btn-close):not([class*="danger"]):not([class*="-link"]):focus-visible {
+  outline: 2px solid var(--pk-focus);
+  outline-offset: 2px;
+}
+/* The crystallised cap: on, selected, or the main action. */
+.floating-panel :is(.glass-btn-primary, .ui-btn-primary, .btn-primary, .btn.active, .glass-btn.active, .ui-btn.active, .glass-btn[aria-pressed="true"], .ui-btn[aria-pressed="true"], .btn[aria-pressed="true"]):not(.panel-key):not(.btn-close):not([class*="danger"]):not([class*="-link"]):not(:disabled),
+.floating-panel :is(.glass-btn-primary, .ui-btn-primary, .btn-primary, .btn.active, .glass-btn.active, .ui-btn.active, .glass-btn[aria-pressed="true"], .ui-btn[aria-pressed="true"], .btn[aria-pressed="true"]):not(.panel-key):not(.btn-close):not([class*="danger"]):not([class*="-link"]):hover:not(:disabled) {
+  color: var(--pk-on-text);
+  border-color: var(--pk-on-edge);
+  background:
+    var(--panel-key-facets-faint) 0 0 / 40px 40px repeat,
+    var(--panel-key-grain-faint) 0 0 / 30px 30px repeat,
+    var(--pk-on-face);
+  box-shadow: inset 0 1px 2px rgba(37, 48, 122, 0.3), inset 0 -1px 0 rgba(255, 255, 255, 0.55);
+}
+.floating-panel :is(.glass-btn, .ui-btn, .btn):not(.panel-key):disabled { opacity: 0.45; }
+
+/* An either/or choice in a panel: the attribute name and one joined group on the same row (`PanelChoice.tsx`). */
+.panel-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.panel-choice-label { flex: 0 0 auto; font-size: 0.75rem; font-weight: 600; color: var(--glass-form-text, #333); line-height: 1.2; }
+.panel-choice-group { flex: 1 1 auto; display: flex; }

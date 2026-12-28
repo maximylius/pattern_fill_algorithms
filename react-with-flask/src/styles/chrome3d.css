@@ -1,0 +1,82 @@
+/* The 3D editor's chrome: the same layout as the 2D editor's glass frame (a header, a footer and a toolbar, mitered where they meet, with the floating panels on
+   top), but with NO glass effect: no refraction, no distortion map, no canvas picture behind it. Each surface is a tint with a plain `backdrop-filter: blur`, so the
+   3D view shows blurred through it. The sizes come from the 2D editor's variables (glass.css) so both stay the same size; the tint is its own pair of variables here
+   so the 3D editor can get a different one later. */
+.chrome3d {
+  --chrome3d-tint: 250, 252, 255;
+  --chrome3d-bar-opacity: 0.38;
+  --chrome3d-panel-opacity: 0.42;
+  --chrome3d-blur: 10px;
+  --chrome3d-border: rgba(255, 255, 255, 0.55);
+  --chrome3d-thickness: var(--glass-chrome-thickness, 2.75rem);
+  --chrome3d-miter: var(--chrome3d-thickness);
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* the 3D view fills the whole area; the bars lie over its edges and blur it */
+.chrome3d-view { position: absolute; inset: 0; }
+
+.chrome3d-bar {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  background: rgba(var(--chrome3d-tint), var(--chrome3d-bar-opacity));
+  -webkit-backdrop-filter: blur(var(--chrome3d-blur)) saturate(120%);
+  backdrop-filter: blur(var(--chrome3d-blur)) saturate(120%);
+  color: #1d2733;
+}
+/* the shadow sits on a wrapper (a filter on the bar itself would take its backdrop-filter away) */
+.chrome3d-shadow { position: absolute; z-index: 5; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.22)); pointer-events: none; }
+.chrome3d-shadow > * { pointer-events: auto; }
+
+.chrome3d-toolbar-shadow { left: 0; top: 0; bottom: 0; width: var(--chrome3d-thickness); }
+.chrome3d-header-shadow { left: 0; right: 0; top: 0; height: var(--chrome3d-thickness); }
+.chrome3d-footer-shadow { left: 0; right: 0; bottom: 0; height: var(--chrome3d-thickness); filter: none; }
+
+.chrome3d-toolbar {
+  inset: 0;
+  clip-path: polygon(0 0, calc(100% - var(--chrome3d-miter)) 0, 100% var(--chrome3d-miter), 100% calc(100% - var(--chrome3d-miter)), calc(100% - var(--chrome3d-miter)) 100%, 0 100%);
+}
+.chrome3d-header {
+  inset: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, var(--chrome3d-thickness) 100%, var(--chrome3d-thickness) var(--chrome3d-miter));
+}
+.chrome3d-footer {
+  inset: 0;
+  clip-path: polygon(0 100%, 100% 100%, 100% 0, var(--chrome3d-thickness) 0, var(--chrome3d-thickness) calc(100% - var(--chrome3d-miter)));
+}
+
+/* the contents clear the diagonal cuts, as in the 2D frame */
+.chrome3d-content { position: absolute; display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
+.chrome3d-content--toolbar { flex-direction: column; justify-content: flex-start; left: 0; right: 0; top: calc(var(--chrome3d-miter) * 0.8); bottom: calc(var(--chrome3d-miter) * 0.8); overflow-y: auto; overflow-x: hidden; scrollbar-width: none; padding: 0.15rem 0; }
+.chrome3d-content--toolbar::-webkit-scrollbar { display: none; }
+.chrome3d-content--header { left: var(--chrome3d-thickness); right: 0.5rem; top: 0; bottom: 0; padding-left: 0.5rem; }
+.chrome3d-content--footer { left: var(--chrome3d-thickness); right: 0.5rem; top: 0; bottom: 0; padding-left: 0.5rem; overflow-x: auto; scrollbar-width: none; }
+.chrome3d-content--footer::-webkit-scrollbar { display: none; }
+.chrome3d-spacer { flex: 1 1 auto; }
+.chrome3d-sep { align-self: stretch; width: 1px; margin: 0.45rem 0.15rem; background: rgba(0, 0, 0, 0.12); flex: 0 0 auto; }
+.chrome3d-content--toolbar .chrome3d-sep { width: auto; height: 1px; margin: 0.15rem 0.5rem; align-self: stretch; }
+
+.chrome3d-label { font-size: 0.68rem; font-weight: 600; color: rgba(0, 0, 0, 0.6); white-space: nowrap; }
+.chrome3d-select, .chrome3d-number {
+  font-size: 0.72rem; padding: 1px 4px; border: 1px solid rgba(0, 0, 0, 0.18); border-radius: 4px; background: rgba(255, 255, 255, 0.6); color: inherit;
+}
+.chrome3d-status { font-size: 0.7rem; color: rgba(0, 0, 0, 0.55); white-space: nowrap; }
+
+/* ---- the floating panels (FloatingPanel.tsx, shared with the 2D editor) without their glass: no canvas raster, no refraction, just a tint and a blur ---- */
+.chrome3d .floating-panel::before,
+.chrome3d .floating-panel::after,
+.chrome3d .floating-panel-titlebar::after { display: none !important; }
+.chrome3d .floating-panel {
+  background: rgba(var(--chrome3d-tint), var(--chrome3d-panel-opacity));
+  -webkit-backdrop-filter: blur(var(--chrome3d-blur)) saturate(120%);
+  backdrop-filter: blur(var(--chrome3d-blur)) saturate(120%);
+  border: 1px solid var(--chrome3d-border);
+  filter: none;
+}
+.chrome3d .floating-panel-titlebar::before { background: rgba(var(--chrome3d-tint), 0.35); filter: none; backdrop-filter: none; }
+.chrome3d .floating-panel-body { background: transparent; }

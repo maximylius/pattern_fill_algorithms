@@ -1,0 +1,191 @@
+/* ==========================================================================
+   SKEUOMORPHIC CRYSTAL GLASS BUTTON (CUSHION SHAPE WITH INDENTATION)
+   ========================================================================== */
+
+/* Globale Licht-Koordinaten (Zuweisung über das übergeordnete Chassis) */
+:root {
+    --global-mouse-x: 30%;
+    --global-mouse-y: 30%;
+}
+
+/* 1. SELEKTIONS- UND RECHTECK-VERNICHTER (FOCUS RESET)
+   Schaltet jegliche Standard-Browser-Outline-Rechtecke im gesamten Zustand aus. */
+.glass-indented-button,
+.glass-indented-button:focus,
+.glass-indented-button:active,
+.glass-indented-button:hover,
+.glass-indented-button:focus-visible,
+.glass-indented-button:focus-within {
+    outline: none !important;
+    outline-width: 0 !important;
+    outline-color: transparent !important;
+    outline-style: none !important;
+    box-shadow: none; /* Temporärer Reset für native Fokus-Schatten */
+    -webkit-tap-highlight-color: transparent !important;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* 2. DIE GEFRÄSTE RAHMEN-FASSUNG (SOCKET) */
+.glass-button-socket {
+    width: 60px;
+    height: 60px;
+    border-radius: 16px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    background: rgba(0, 0, 0, 0.4);
+    box-shadow: 
+        inset 3px 3px 6px rgba(0, 0, 0, 0.8),
+        inset -1.5px -1.5px 3px rgba(255, 255, 255, 0.15),
+        0px 1px 1px rgba(255, 255, 255, 0.05);
+}
+
+/* 3. DER GLAS-BUTTON IN KISSEN-FORM MIT FINGERMULDE */
+.glass-indented-button {
+    width: 54px;
+    height: 54px;
+    border-radius: 14px;
+    border: none;
+    cursor: pointer;
+    position: relative;
+
+    /* 3D-Volumen: Wölbung trifft Fingermulde und globales Mauslicht */
+    background: 
+        /* Globaler Maus-Glanzpunkt (Blickwinkel-Reflexion) */
+        radial-gradient(
+            circle at calc(20% + (var(--global-mouse-x) * 0.2)) calc(20% + (var(--global-mouse-y) * 0.2)), 
+            #ffffff 0%, 
+            rgba(255, 255, 255, 0.7) 6%, 
+            transparent 45%
+        ),
+        /* Innere rechte Lichtkante (Widerschein im Süd-Osten der Mulde) */
+        radial-gradient(circle at 68% 68%, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.05) 25%, transparent 55%),
+        /* Die sanfte Fingermulde (Konkave Abdunklung im Zentrum) */
+        radial-gradient(circle at 48% 48%, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0.08) 45%, transparent 70%),
+        /* Kissen-Kuppel-Outline (Weicher Studio-Glanz im Nord-Westen) */
+        radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.02) 60%, transparent 85%),
+        /* Dickes Kristallglas-Basis-Material */
+        linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(0, 0, 0, 0.15) 100%);
+
+    /* Extreme Materialstärke streut das Hintergrund-SVG intensiv */
+    backdrop-filter: blur(40px) saturate(130%) brightness(95%);
+    -webkit-backdrop-filter: blur(40px) saturate(130%) brightness(95%);
+    
+    /* Native 3D-Vektor-Lichtbrechung aus der React-Filterdatei */
+    filter: var(--glass-chrome-refraction, none);
+
+    /* Physische Lichtkanten auf der äußeren 45°-Fase und schwerer Schlagschatten */
+    box-shadow: 
+        inset 2px 2px 3px rgba(255, 255, 255, 0.65),
+        inset -1.5px -1.5px 2px rgba(255, 255, 255, 0.18),
+        0px 5px 12px rgba(0, 0, 0, 0.55);
+
+    /* Hebt den Button im ungedrückten Zustand an */
+    transform: translateY(-3px);
+    
+    transition: 
+        transform 0.2s cubic-bezier(0.25, 0.8, 0.25, 1),
+        box-shadow 0.2s cubic-bezier(0.25, 0.8, 0.25, 1),
+        background 0.2s ease;
+}
+
+/* 4. DIE EINGEKERBTE V-SCHNITT-GRAVUR (ICON / TEXT AUS) */
+.glass-indented-button .glass-icon-gravure {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: transparent;
+    background-color: rgba(0, 0, 0, 0.2);
+    -webkit-background-clip: text;
+    background-clip: text;
+
+    /* Physikalische Lichtkante links-oben, Gravur-Schatten rechts-unten */
+    filter: 
+        drop-shadow(1px 1px 0px rgba(255, 255, 255, 0.45)) 
+        drop-shadow(-1px -1px 1px rgba(0, 0, 0, 0.7));
+
+    transition: filter 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
+}
+
+/* 5. EINGERASTETER "AKTIV"-ZUSTAND (TOGGLE ON)
+   Zieht die Schatten an den Kanten sauber nach innen und korrigiert die Box-Schatten. */
+.glass-indented-button.is-active {
+    /* Bleibt bündig in der Fräsung stecken (-1px statt Durchbrechen nach ganz unten) */
+    transform: translateY(-1px);
+    
+    box-shadow: 
+        inset 2.5px 2.5px 5px rgba(0, 0, 0, 0.65),
+        inset -1px -1px 2px rgba(255, 255, 255, 0.1),
+        0px 1px 2px rgba(0, 0, 0, 0.3);
+
+    /* Die Wölbung flacht visuell ab, die Kaustik erlischt im Boden */
+    background: 
+        radial-gradient(
+            circle at calc(20% + (var(--global-mouse-x) * 0.2)) calc(20% + (var(--global-mouse-y) * 0.2)), 
+            rgba(255, 255, 255, 0.4) 0%, 
+            transparent 40%
+        ),
+        radial-gradient(circle at 48% 48%, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0.1) 60%, transparent 90%),
+        linear-gradient(135deg, rgba(255, 255, 255, 0.02) 0%, rgba(0, 0, 0, 0.22) 100%);
+}
+/* ==========================================================================
+   KORREKTUR FÜR DAS GRAVUR-RECHTECK (ICON REPAIR)
+   ========================================================================== */
+
+/* 4. DIE EINGEKERBTE V-SCHNITT-GRAVUR (ICON / TEXT AUS)
+   Absolut fehlerfrei ohne background-clip und Kastenbildung */
+.glass-indented-button {
+    /* filter: var(--glass-chrome-refraction, none); */
+}
+
+   .glass-indented-button .glass-icon-gravure {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    display: inline-block;
+    
+    /* FIX: Wir färben den Text direkt dunkel-transparent, statt den Hintergrund zu clippen */
+    color: rgba(0, 0, 0, 0.35); 
+    background: transparent !important; /* Erzwingt, dass niemals ein Kasten entsteht */
+
+    /* Physikalische Lichtkante links-oben, Gravur-Schatten rechts-unten */
+    filter: 
+        drop-shadow(1px 1px 0px rgba(255, 255, 255, 0.45)) 
+        drop-shadow(-1px -1px 0px rgba(0, 0, 0, 0.6));
+
+    transition: filter 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
+}
+
+/* 6. WEISS-BLÄULICHE KANTEN-EINKOPPLUNG (ICON ACTIVE)
+   Das Icon wechselt sauber zu Weiß und bringt das ungestörte Neon-Glühen */
+/* ==========================================================================
+   FINAL GRAVUR-REPAIR (GHOSTING ELIMINATION)
+   ========================================================================== */
+
+.glass-indented-button .glass-icon-gravure {
+    position: relative;
+    z-index: 2;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    display: inline-block;
+    
+    /* Transparentes Dunkelgrau für die Kerben-Tiefe */
+    color: rgba(0, 0, 0, 0.4);
+    background: transparent !important;
+    
+    /* FIX: Wir entfernen 'filter: drop-shadow' restlos! 
+       Das native 'text-shadow' erzeugt die perfekte Gravur ohne Klon-Fehler. */
+    filter: none !important;
+    
+    text-shadow: 
+        -1px -1px 0px rgba(0, 0, 0, 0.65),    /* Tiefer Gravur-Schatten oben-links */
+        1px 1px 0px rgba(255, 255, 255, 0.55); /* Gleißende Lichtkante unten-rechts */
+
+    transition: color 0.2s ease, text-shadow 0.2s ease;
+}

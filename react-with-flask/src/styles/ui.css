@@ -1,0 +1,250 @@
+/** Bootstrap removal (Phase 0): shared primitives' own styling, real classes, no utility-class
+ *  soup. Grown opportunistically as later migration phases reveal what's actually needed -- start
+ *  minimal, not a Bootstrap reimplementation. */
+
+:root {
+  --ui-border-color: #ced4da;
+  --ui-text-color: #212529;
+  --ui-radius: 4px;
+  --ui-focus-ring: 0 0 0 2px rgba(13, 110, 253, 0.35);
+}
+
+/* ---------------------------------------------------------------- Button ---------------------------------------------------------------- */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  font-family: inherit;
+  border-radius: var(--ui-radius);
+  border: 1px solid transparent;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.ui-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.ui-btn:focus-visible { outline: none; box-shadow: var(--ui-focus-ring); }
+.ui-btn-md { padding: 0.375rem 0.75rem; font-size: 1rem; }
+.ui-btn-sm { padding: 0.25rem 0.5rem; font-size: 0.82rem; }
+.ui-btn-lg { padding: 0.5rem 1rem; font-size: 1.15rem; }
+
+.ui-btn-primary { background: #0d6efd; border-color: #0d6efd; color: #fff; }
+.ui-btn-primary:hover:not(:disabled) { background: #0b5ed7; border-color: #0a58ca; }
+.ui-btn-secondary { background: #6c757d; border-color: #6c757d; color: #fff; }
+.ui-btn-secondary:hover:not(:disabled) { background: #5c636a; border-color: #565e64; }
+.ui-btn-danger { background: #dc3545; border-color: #dc3545; color: #fff; }
+.ui-btn-danger:hover:not(:disabled) { background: #bb2d3b; border-color: #b02a37; }
+.ui-btn-success { background: #198754; border-color: #198754; color: #fff; }
+.ui-btn-success:hover:not(:disabled) { background: #157347; border-color: #146c43; }
+.ui-btn-light { background: #f8f9fa; border-color: #f8f9fa; color: #212529; }
+.ui-btn-light:hover:not(:disabled) { background: #e2e6ea; border-color: #dae0e5; }
+.ui-btn-dark { background: #212529; border-color: #212529; color: #fff; }
+.ui-btn-dark:hover:not(:disabled) { background: #1c1f23; border-color: #1a1e21; }
+
+.ui-btn-outline-primary { background: transparent; border-color: #0d6efd; color: #0d6efd; }
+.ui-btn-outline-primary:hover:not(:disabled) { background: #0d6efd; color: #fff; }
+.ui-btn-outline-secondary { background: transparent; border-color: #6c757d; color: #6c757d; }
+.ui-btn-outline-secondary:hover:not(:disabled) { background: #6c757d; color: #fff; }
+.ui-btn-outline-danger { background: transparent; border-color: #dc3545; color: #dc3545; }
+.ui-btn-outline-danger:hover:not(:disabled) { background: #dc3545; color: #fff; }
+.ui-btn-outline-success { background: transparent; border-color: #198754; color: #198754; }
+.ui-btn-outline-success:hover:not(:disabled) { background: #198754; color: #fff; }
+.ui-btn-outline-light { background: transparent; border-color: #f8f9fa; color: #f8f9fa; }
+.ui-btn-outline-light:hover:not(:disabled) { background: #f8f9fa; color: #212529; }
+.ui-btn-outline-dark { background: transparent; border-color: #212529; color: #212529; }
+.ui-btn-outline-dark:hover:not(:disabled) { background: #212529; color: #fff; }
+.ui-btn-link { background: transparent; border-color: transparent; color: #0d6efd; text-decoration: none; }
+.ui-btn-link:hover:not(:disabled) { text-decoration: underline; }
+.ui-btn-secondary.ui-btn-active,
+.ui-btn[aria-pressed="true"] { filter: brightness(0.92); }
+
+/* ---------------------------------------------------------------- Badge ---------------------------------------------------------------- */
+.ui-badge {
+  display: inline-block;
+  padding: 0.25em 0.5em;
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  border-radius: var(--ui-radius);
+}
+.ui-badge-pill { border-radius: 10rem; }
+.ui-badge-secondary { background: #6c757d; }
+.ui-badge-primary { background: #0d6efd; }
+.ui-badge-danger { background: #dc3545; }
+
+/* ------------------------------------------------------------- Form controls ------------------------------------------------------------- */
+.ui-input, .ui-select {
+  display: block;
+  width: 100%;
+  font-family: inherit;
+  color: var(--ui-text-color);
+  background: #fff;
+  border: 1px solid var(--ui-border-color);
+  border-radius: var(--ui-radius);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.ui-input:focus, .ui-select:focus { outline: none; border-color: #86b7fe; box-shadow: var(--ui-focus-ring); }
+.ui-input-md, .ui-select-md { padding: 0.375rem 0.75rem; font-size: 1rem; }
+.ui-input-sm, .ui-select-sm { padding: 0.25rem 0.5rem; font-size: 0.82rem; }
+
+.ui-form-check { display: inline-flex; align-items: center; gap: 0.4em; cursor: pointer; }
+.ui-form-check-input { margin: 0; }
+.ui-form-check-label { font-size: 0.9rem; }
+
+/* ---------------------------------------------------------------- Tooltip --------------------------------------------------------------- */
+.ui-tooltip {
+  background: #212529;
+  color: #fff;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--ui-radius);
+  font-size: 0.78rem;
+  line-height: 1.3;
+  max-width: 220px;
+  /* BUG FIX (ROADMAP: "tooltips hide behind the floating panels"): tooltips render into a Radix
+     portal on `document.body` (`Tooltip.tsx`), same as floating panels (`FloatingPanel.tsx`), so
+     this is a pure z-index numeric collision, not a stacking-context nesting issue -- DOM order
+     can't win once both sides set an explicit z-index. `FloatingPanel.tsx`'s own `Z_BASE` is 2000,
+     and an active/dragged panel can reach `Z_BASE + 9999` (its own top layer) -- this was tied
+     with `Z_BASE` exactly, so ANY panel above the very first one already exceeded it. Set above the
+     highest panel layer with margin, not just nudged past it. */
+  z-index: 20600; /* above dialogs (20001) and dropdowns (20500) too */
+  animation: ui-fade-in 0.1s ease-out;
+  /* ROADMAP (direct ask: "add tooltip to pan to inform on the new gestures"): lets a tip's own
+     `\n` line breaks actually render instead of collapsing per normal HTML whitespace rules --
+     needed for the Pan tool's now-multi-line tip (ShapeToolbar.tsx), harmless for every other
+     single-line tip. */
+  white-space: pre-line;
+}
+.ui-tooltip-arrow { fill: #212529; }
+
+/* ---------------------------------------------------------------- Dialog ---------------------------------------------------------------- */
+.ui-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 20000; /* above the floating panels (Z_BASE 2000 + up to 9999), like .browse-shapes-modal-backdrop; dropdowns inside are 20500 */
+  animation: ui-fade-in 0.12s ease-out;
+}
+.ui-dialog-content {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  min-width: 320px;
+  max-width: 90vw;
+  max-height: 85vh;
+  overflow: auto;
+  z-index: 20001;
+  animation: ui-fade-in 0.12s ease-out;
+}
+.ui-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.9rem 1.1rem;
+  border-bottom: 1px solid #e9ecef;
+}
+.ui-dialog-title { font-size: 1.05rem; font-weight: 600; margin: 0; }
+.ui-dialog-close {
+  background: none;
+  border: none;
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+  color: #6c757d;
+  padding: 0.1rem 0.4rem;
+}
+.ui-dialog-close:hover { color: #212529; }
+.ui-dialog-body { padding: 1.1rem; }
+.ui-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.9rem 1.1rem;
+  border-top: 1px solid #e9ecef;
+}
+
+/* ------------------------------------------------------------- Dropdown menu ------------------------------------------------------------ */
+.ui-dropdown-content {
+  background: #fff;
+  border: 1px solid #e9ecef;
+  border-radius: var(--ui-radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: 0.3rem;
+  min-width: 180px;
+  /* BUG FIX (direct ask: "the z-index of the layers panel add new layer dropdown is too low - it
+     renders behind the panel"): floating panels sit at `Z_BASE(2000) + panel.zIndex` (up to
+     `+9999` while drag-repositioning a minimized bubble, `FloatingPanels/FloatingPanel.tsx`) --
+     1500 was already below the FLOOR of that range, so a dropdown opened from inside any panel
+     (e.g. Layers' own "+ Add" menu) rendered behind it. Pushed above that entire range, same
+     approach already used for `.browse-shapes-modal-backdrop`/`.browse-shapes-modal` (App.css). */
+  z-index: 20500;
+  animation: ui-fade-in 0.1s ease-out;
+}
+/* BUG FIX (direct catch: "the navbar dropdown for file renders behind everything else"): same root
+   cause as the `.ui-dropdown-content` fix above -- `FileMenu.tsx`'s "File" menu is a real
+   react-bootstrap `NavDropdown`, using Bootstrap's OWN `.dropdown-menu` class (not this app's
+   `.ui-dropdown-content`), which ships with Bootstrap's default z-index (1000) -- far below this
+   app's glass chrome/panels (`Z_BASE(2000) + panel.zIndex`, up to `+9999`). Bumped to the exact
+   same value as `.ui-dropdown-content` for consistency, rather than a separate guessed number. */
+.dropdown-menu {
+  z-index: 20500;
+}
+.ui-dropdown-item {
+  padding: 0.4rem 0.7rem;
+  font-size: 0.88rem;
+  border-radius: var(--ui-radius);
+  cursor: pointer;
+  outline: none;
+}
+.ui-dropdown-item:hover, .ui-dropdown-item[data-highlighted] { background: #f1f3f5; }
+.ui-dropdown-item[data-disabled] { opacity: 0.5; cursor: not-allowed; }
+.ui-dropdown-separator { height: 1px; background: #e9ecef; margin: 0.3rem 0; }
+
+/* ------------------------------------------------------------------------------------------------------------------------------------------ */
+@keyframes ui-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------------------------------------------------------- Layout primitives ----------------------------------------------------------- */
+.ui-flex { display: flex; }
+.ui-flex-col { display: flex; flex-direction: column; }
+.ui-items-center { align-items: center; }
+.ui-justify-between { justify-content: space-between; }
+
+/* ------------------------------------------------------------------ Nav ----------------------------------------------------------------- */
+.ui-navbar {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.5rem 1rem;
+  background: #212529;
+  color: #fff;
+}
+.ui-navbar-brand {
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  font-size: 1.1rem;
+}
+.ui-navbar-links { display: flex; align-items: center; gap: 1rem; }
+.ui-nav-link {
+  color: rgba(255, 255, 255, 0.75);
+  text-decoration: none;
+  font-size: 0.92rem;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.ui-nav-link:hover { color: #fff; }
+
+/* -------------------------------------------------------------------- Misc -------------------------------------------------------------- */
+/* Replaces Bootstrap's `.vr` -- a thin vertical divider between toolbar sections. */
+.ui-vr { align-self: stretch; width: 1px; background: rgba(0, 0, 0, 0.15); }
+.ui-nav-dropdown-trigger { font-family: inherit; }

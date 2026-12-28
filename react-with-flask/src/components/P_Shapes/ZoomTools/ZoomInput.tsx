@@ -1,8 +1,9 @@
 import { useEffect, useState, useRef, memo, useCallback } from 'react';
-import { OverlayTrigger, Tooltip, Button } from 'react-bootstrap';
+import { OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { FaExpand } from 'react-icons/fa';
 import { useEditorStore } from '../../../stores/editorStore';
 import { ZOOM_MIN, ZOOM_MAX, roundZoomSigFigs } from './zoomBounds';
+import { GlassKey } from '../Toolbar/GlassKey';
 // Doublings-per-second of zoom at full joystick deflection (+/-50). Exponential/multiplicative
 // scaling per frame keeps the perceived rate sensible across the whole 0.01x-100x log range.
 const JOYSTICK_MAX_DOUBLINGS_PER_SEC = 3;
@@ -189,12 +190,24 @@ export const ZoomInputUI = memo(function ZoomInputUI({ onFitToShapes }: { onFitT
 
     return (
         <>
-            <div className="vr" />
-
+            {/* ROADMAP (direct ask: "format the zoom out button and the zoom in button as the
+                start and end of that button group respectively"): both converted from plain
+                react-bootstrap `Button`s to real glass keys, bracketing the (unchanged, still
+                plain) joystick slider as one visual group. */}
+            <div style={{ display: 'flex', alignItems: 'center' }}>
+            {/* BUG FIX (direct catch: "the zoom + and - buttons dont get the same treatment as all
+                the other button icons strokes. it should. and the - minus should be disabled when
+                zoomed to global min zoom and the plus should be disabled when zoomed to global max
+                zoom"): (1) `.glass-indented-button svg, .glass-indented-button > *` (glass.css) only
+                matches real child ELEMENTS -- these glyphs were bare text with no wrapping element,
+                so neither selector ever matched and they never got the shared icon-grey color/
+                drop-shadow treatment every icon-based key gets. Wrapped in a `<span>` so they're a
+                real matched child now. (2) `disabled` wired to the actual zoom bound. */}
             <OverlayTrigger placement="top" overlay={<Tooltip>Zoom Out</Tooltip>}>
-                <Button variant="outline-secondary" size="sm" onClick={() => setZoom(roundZoomSigFigs(Math.max(ZOOM_MIN, zoom * 0.9)))}>−</Button>
+                <GlassKey size="1.8rem" group="first-h" disabled={zoom <= ZOOM_MIN}
+                    onClick={() => setZoom(roundZoomSigFigs(Math.max(ZOOM_MIN, zoom * 0.9)))}><span>−</span></GlassKey>
             </OverlayTrigger>
-            <div className="zoom-slider-container">
+            <div className="zoom-slider-container" style={{ width: 210, flex: "none" }}>
                 <input
                     type="range"
                     min={-JOYSTICK_RANGE}
@@ -218,8 +231,10 @@ export const ZoomInputUI = memo(function ZoomInputUI({ onFitToShapes }: { onFitT
                 }} />
             </div>
             <OverlayTrigger placement="top" overlay={<Tooltip>Zoom In</Tooltip>}>
-                <Button variant="outline-secondary" size="sm" onClick={() => setZoom(roundZoomSigFigs(Math.min(ZOOM_MAX, zoom * 1.1)))}>+</Button>
+                <GlassKey size="1.8rem" group="last-h" disabled={zoom >= ZOOM_MAX}
+                    onClick={() => setZoom(roundZoomSigFigs(Math.min(ZOOM_MAX, zoom * 1.1)))}><span>+</span></GlassKey>
             </OverlayTrigger>
+            </div>
             <div style={{ position: 'relative', width: '80px' }}>
                 <input
                     type="number"
@@ -228,7 +243,7 @@ export const ZoomInputUI = memo(function ZoomInputUI({ onFitToShapes }: { onFitT
                     onFocus={handleInputFocus}
                     onBlur={handleInputBlur}
                     onKeyDown={handleInputKeyDown}
-                    className="form-control form-control-sm zoom-value-input"
+                    className="zoom-value-input"
                     style={{ width: '80px', color: isZoomInputFocused ? undefined : 'transparent' }}
                     step="any"
                 />
@@ -251,7 +266,7 @@ export const ZoomInputUI = memo(function ZoomInputUI({ onFitToShapes }: { onFitT
                     Playwright probe (console: `TypeError: (explicitIds ?? ...).filter is not a
                     function`) -- wrapping in a plain arrow function that calls with no arguments
                     fixes it. */}
-                <Button variant="outline-secondary" size="sm" onClick={() => onFitToShapes()}><FaExpand /></Button>
+                <GlassKey size="1.8rem" onClick={() => onFitToShapes()}><FaExpand /></GlassKey>
             </OverlayTrigger>
         </>
     );

@@ -8,15 +8,14 @@ const LINESTYLE_DASHARRAY: Record<NonNullable<ShapeStyleOverride['linestyle']>, 
     dotted: '2 3',
 };
 
-/** Apply (or clear) a per-shape style override as inline style on the shape's rendered SVG
- *  element (ROADMAP 2.20). Inline style always beats a class-based CSS rule, so an explicitly-set
- *  field overrides the `--layer-color-*`/`--default-*` CSS-variable cascade in index.css; any
- *  field left out of `override` has its inline property removed so it falls back through to that
- *  default, unchanged from today's behavior. `cmap`, when set, wins over `color` (a shared
- *  `<linearGradient>` def per colormap, `svg_grid.tsx` -- see `colormaps.ts`) -- ROADMAP 45:
- *  "cmap is stored but not yet rendered". */
-function _applyStyleToNode(style: CSSStyleDeclaration, override: ShapeStyleOverride | undefined, preserveFill: boolean): void {
-    if (!preserveFill) {
+/** Apply (or clear) a per-shape style override as inline style, which beats the CSS-variable
+ *  cascade; fields missing from `override` have their inline property removed. `cmap` wins over `color`. */
+function _applyStyleToNode(style: CSSStyleDeclaration, override: ShapeStyleOverride | undefined, preserveFill: boolean, isLine: boolean): void {
+    if (isLine) {
+        // Open paths must never be filled; force it, since the no-override branch would erase the
+        // inline `fill:none` set at construction.
+        style.fill = 'none';
+    } else if (!preserveFill) {
         if (override?.cmap) style.fill = cmapUrl(override.cmap);
         else if (override?.color) style.fill = override.color; else style.removeProperty('fill');
     }
@@ -26,29 +25,14 @@ function _applyStyleToNode(style: CSSStyleDeclaration, override: ShapeStyleOverr
     if (override?.opacity != null) style.opacity = `${override.opacity}`; else style.removeProperty('opacity');
 }
 
-/** `preserveFill` (default false): a `SvgColorGroupedShape`'s per-path `fill` is authoritatively
- *  owned by the resolved `GroupColorRule` (see `useGroupColorRule.ts`'s `_buildPaths`, one flat
- *  hex per distinct-color bucket), NOT by the shape's own `styleOverride.color` -- calling this
- *  with the default (fill-clearing) behavior right after building those paths silently erased
- *  every group color back to the CSS-variable default the moment the shape had no OTHER style
- *  override set (the common case), since "no override" was treated identically to "explicitly
- *  clear the fill." Caught by an actual browser click-through of the group-color-rule UI (a plain
- *  HTTP call against the resolve endpoint alone never exercises this rendering step at all) --
- *  `useGroupColorRule.ts` passes `preserveFill: true` so only stroke/width/style/opacity
- *  overrides apply here, leaving each path's own group-resolved fill alone. */
-export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOverride | undefined, preserveFill = false): void {
-    _applyStyleToNode(node.style, override, preserveFill);
-    // For group shapes (SvgGroupShape/SvgNestedGroupShape's outer <g>), index.css's per-shape-
-    // class rules (e.g. "& > g.dumb-shape > path { fill: ... }") set fill/stroke/etc. directly on
-    // the descendant <path> elements, not just inherited from the <g> -- a directly-matched rule
-    // on an element always wins over an inherited value regardless of the ancestor's specificity,
-    // so a styleOverride applied only to the outer <g> silently had no visible effect on any
-    // grouped/multi-ring shape (e.g. Extract Stencil Layers' per-color-layer fill, ROADMAP
-    // "doesn't apply colors correctly to the shapes"). Apply the same inline style directly to
-    // every descendant <path> too -- an inline style on the element itself always beats a class
-    // selector rule, regardless of that rule's specificity.
+/** `preserveFill`: pass true for a `SvgColorGroupedShape`, whose per-path fill is owned by the
+ *  resolved `GroupColorRule` (useGroupColorRule.ts); otherwise "no override" clears those fills. */
+export function applyShapeStyleOverride(node: SVGElement, override: ShapeStyleOverride | undefined, preserveFill = false, isLine = false): void {
+    _applyStyleToNode(node.style, override, preserveFill, isLine);
+    // index.css rules set fill/stroke directly on descendant <path>s, which beat values inherited
+    // from the outer <g>; so apply the inline style to every descendant path too.
     if (node.tagName.toLowerCase() === 'g') {
-        node.querySelectorAll('path').forEach(p => _applyStyleToNode((p as unknown as SVGElement).style, override, preserveFill));
+        node.querySelectorAll('path').forEach(p => _applyStyleToNode((p as unknown as SVGElement).style, override, preserveFill, isLine));
     }
 }
 
@@ -92,6 +76,44 @@ export function getAllInstances(record: { shapeInstance: SvgShape }): SvgShape[]
 /** Every point in the shape (exterior + holes, all parts). */
 export function allShapePoints(rings: ShapeRings): Point[] {
     return rings.flatMap(({ exterior, holes }) => [...exterior, ...holes.flat()]);
+}
+
+// The functions below are the write-side counterpart to `allShapePoints`: a flat index into its
+// output is a ring/hole-aware point address (`SelectedShapeEntry.ptids`). They MUST enumerate
+// rings/holes in the same order (per ring: exterior, then its holes).
+
+/** Replaces every point in `rings` with the corresponding entry of `flatPts` (same length and
+ *  order as `allShapePoints(rings)` would produce) -- a 1:1 remap, e.g. for moving some subset of
+ *  selected vertices while leaving the rest untouched. */
+export function rebuildRingsFromFlatPoints(rings: ShapeRings, flatPts: Point[]): ShapeRings {
+    let cursor = 0;
+    return rings.map(({ exterior, holes }) => {
+        const newExterior = flatPts.slice(cursor, cursor + exterior.length);
+        cursor += exterior.length;
+        const newHoles = holes.map(h => {
+            const nh = flatPts.slice(cursor, cursor + h.length);
+            cursor += h.length;
+            return nh;
+        });
+        return { exterior: newExterior, holes: newHoles };
+    });
+}
+
+/** Rebuilds `rings` keeping only the points for which `keep(flatIndex)` returns true -- e.g. for
+ *  deleting a set of selected vertices (unlike `rebuildRingsFromFlatPoints`, this can change each
+ *  ring/hole's own point count, not just remap positions 1:1). */
+export function filterRingsByFlatIndex(rings: ShapeRings, keep: (flatIndex: number) => boolean): ShapeRings {
+    let cursor = 0;
+    return rings.map(({ exterior, holes }) => {
+        const newExterior = exterior.filter((_pt, i) => keep(cursor + i));
+        cursor += exterior.length;
+        const newHoles = holes.map(h => {
+            const nh = h.filter((_pt, i) => keep(cursor + i));
+            cursor += h.length;
+            return nh;
+        });
+        return { exterior: newExterior, holes: newHoles };
+    });
 }
 
 /** Apply a per-point transform to every ring in ShapeRings. */
@@ -256,19 +278,12 @@ export function createSvgShapeGroup(drawInst: Svg | any, rings: ShapeRings): Svg
 // Phase 5 (per-polygon color/optimization architecture) -- group-color rendering
 // ---------------------------------------------------------------------------
 
-/** One resolved-color bucket: every ring whose (projected) group key resolved to the same hex
- *  color, merged into a single subpath-bearing <path> -- "same-colored polygons merge into one
- *  path, differently-colored ones don't, DOM element count scales with color count not polygon
- *  count" (Phase 5 design). */
+/** Rings sharing one resolved color, merged into a single <path> (DOM count scales with colors). */
 export type ColorRingGroup = { color: string; rings: ShapeRings };
 
-/** Bucket a shape's rings (index-aligned with `groupKeys`, same alignment `grouping` already
- *  guarantees) by their resolved color, per `rule.groupBy` (a subset/order of the shape's own
- *  `groupBy`, projecting each ring's full group key down to just the axes the rule colors by --
- *  same projection convention `resolve_group_color_rule` uses backend-side) and `resolvedColors`
- *  (keyed by `JSON.stringify(projectedKey)`, the shape's own last-resolved snapshot). A ring whose
- *  projected key has no entry in `resolvedColors` (a dangling/never-resolved case) falls back to a
- *  flat gray, matching the backend's own `_FALLBACK_COLOR`. */
+/** Bucket rings (index-aligned with `groupKeys`) by resolved color. Each key is projected onto
+ *  `rule.groupBy` (as `resolve_group_color_rule` does) and looked up in `resolvedColors` by
+ *  `JSON.stringify(projectedKey)`; a missing entry falls back to gray (backend `_FALLBACK_COLOR`). */
 export function groupRingsByColor(
     rings: ShapeRings, groupKeys: number[][], groupBy: string[],
     rule: GroupColorRule, resolvedColors: Record<string, string>,
@@ -277,11 +292,7 @@ export function groupRingsByColor(
     const axisIdx = axes.map(a => groupBy.indexOf(a));
     const order: string[] = [];
     const buckets = new Map<string, ShapeRings>();
-    // A single group key total means this is the IMPLICIT single-group fallback (`types.ts`'s
-    // `IMPLICIT_SINGLE_GROUP` -- one slot covering the whole shape) or a genuinely one-part real
-    // grouping -- either way every ring belongs to that one key, not just whichever ring happens
-    // to sit at index 0. Only index-align `groupKeys[i]` <-> `rings[i]` when there's real
-    // per-ring structure (more than one key) to align against.
+    // A single key (e.g. `IMPLICIT_SINGLE_GROUP`) covers every ring; index-align only with >1 key.
     const singleKey = groupKeys.length === 1 ? groupKeys[0] : null;
     rings.forEach((ring, i) => {
         const gk = singleKey ?? groupKeys[i] ?? [];
@@ -294,16 +305,8 @@ export function groupRingsByColor(
     return order.map(color => ({ color, rings: buckets.get(color)! }));
 }
 
-/**
- * One <path fill-rule="evenodd"> per DISTINCT resolved color, all inside a <g> -- the rendering
- * counterpart to `groupRingsByColor` above. Structurally identical to `SvgGroupShape` (one shape,
- * multiple <path> children, whole <g> hover/click-addressable as a unit via the existing
- * `elementToShapeIdRef` convention -- no changes needed in Selection/useShapeHoverAndClick.ts,
- * which already resolves a click by walking UP from the event target to whichever ancestor is
- * registered) -- the only difference is paths are grouped by resolved color instead of 1:1 with
- * source rings, and each path's fill is set inline to its own color rather than inheriting the
- * shape's single styleOverride.color.
- */
+/** One <path fill-rule="evenodd"> per distinct resolved color inside a <g>; like `SvgGroupShape`
+ *  but each path's fill is set inline to its own color. */
 export class SvgColorGroupedShape {
     rings: ShapeRings;
     colorGroups: ColorRingGroup[];
@@ -344,10 +347,7 @@ export class SvgColorGroupedShape {
     }
 
     plot(rings: ShapeRings): void {
-        // Plain SvgShape interface conformance (e.g. a generic caller expecting `.plot(rings)`) --
-        // repaints every ring as a single flat gray bucket, losing the per-color grouping. Real
-        // updates should go through `plotColored` instead; this exists only so this class safely
-        // satisfies the `SvgShape` structural interface everywhere a plain shape is expected.
+        // SvgShape interface conformance only; loses per-color grouping. Use `plotColored`.
         this.plotColored([{ color: '#808080', rings }]);
     }
 
@@ -385,9 +385,8 @@ export function createSvgColorGroupedShape(drawInst: Svg | any, colorGroups: Col
     return new SvgColorGroupedShape(group, colorGroups);
 }
 
-// `origin`, when present, is the ready-to-use generation recipe for this specific cell (a clone
-// of its source face element's own ShapeOriginData with the actual per-cell seed folded in — see
-// ROADMAP 2.46) — set by the caller at pattern-insert time (P_Shapes.tsx), not derived here.
+// `origin`: this cell's generation recipe (source face's ShapeOriginData with the per-cell seed
+// folded in), set by the caller at pattern-insert time.
 export type PatternCell = { id: string; rings: ShapeRings; origin?: ShapeOriginData };
 
 /**
@@ -409,15 +408,8 @@ export class SvgNestedGroupShape {
         this._buildDOM(cells);
     }
 
-    /** While "locked" (the default — matches the same lock/unlock concept as any other
-     *  multi-part shape), a pattern with hundreds of cells renders as ONE merged multi-subpath
-     *  <path> instead of one <g>+<path> per cell — hundreds of separate DOM elements measurably
-     *  hurt paint/hit-test performance for no benefit while the whole pattern is meant to move as
-     *  a single unit anyway (same reasoning already applied to the lattice background preview in
-     *  `SvgGrid`/`handleInsertLatticeAsDumbShapes`). Only actually explodes into the real
-     *  per-cell <g> structure when explicitly unlocked — `Ungroup` (`ungroupShape` in
-     *  P_Shapes.tsx) already reads `.cells` directly rather than walking the DOM, so it works
-     *  unchanged regardless of which representation is currently rendered. */
+    /** Unless `exploded`, renders ONE merged multi-subpath <path> (hundreds of per-cell elements
+     *  hurt paint/hit-test). Ungroup reads `.cells`, not the DOM, so it works either way. */
     private _buildDOM(cells: PatternCell[], exploded: boolean = false): void {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (this._outerGroup as any).clear();
@@ -502,28 +494,24 @@ export function ringsFromExterior(pts: Point[]): ShapeRings {
     return [{ exterior: pts, holes: [] }];
 }
 
-/** Plain deep-equality check for two ShapeRings -- moved here from `P_Shapes.tsx` (used by
- *  `useTransformHandles.ts`, `useEraserTool.ts`, and `Transform/useBboxDragHandlers.ts`, so it
- *  needed a shared home rather than living in whichever consumer happened to declare it first). */
+/** Deep-equality check for two ShapeRings. */
 export function ringsAreEqual(a: ShapeRings, b: ShapeRings): boolean {
     return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Plain euclidean distance -- moved here from `P_Shapes.tsx` (a zero-closure pure helper,
- *  used only by `removeVerticesNearPoint` below). */
 function distancePoint(p1: Point, p2: Point): number {
     const [x1, y1] = p1;
     const [x2, y2] = p2;
     return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2);
 }
 
-/** Drops every vertex (exterior or hole) within `tolerance` of `point` -- the eraser tool's
- *  "remove vertices" primitive. Moved here from `P_Shapes.tsx` alongside `ringsAreEqual`/
- *  `distancePoint` (a zero-closure pure geometry helper). */
-export function removeVerticesNearPoint(rings: ShapeRings, point: Point, tolerance: number): ShapeRings {
+/** Drops every vertex (exterior or hole) within `tolerance` of `point`: inside the circle of that radius, or with
+ *  `square` inside the axis-aligned square of that half-size. */
+export function removeVerticesNearPoint(rings: ShapeRings, point: Point, tolerance: number, square = false): ShapeRings {
+    const far = (pt: Point) => (square ? Math.max(Math.abs(pt[0] - point[0]), Math.abs(pt[1] - point[1])) : distancePoint(pt, point)) > tolerance;
     return rings.map(ring => ({
-        exterior: ring.exterior.filter(pt => distancePoint(pt, point) > tolerance),
-        holes: ring.holes.map(hole => hole.filter(pt => distancePoint(pt, point) > tolerance))
+        exterior: ring.exterior.filter(far),
+        holes: ring.holes.map(hole => hole.filter(far))
     }));
 }
 

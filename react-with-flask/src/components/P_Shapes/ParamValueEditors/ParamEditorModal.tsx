@@ -1,5 +1,8 @@
 import { useState, useEffect, useContext } from 'react';
-import { Modal, Button, Form } from 'react-bootstrap';
+import type { CSSProperties } from 'react';
+import { Dialog } from '../../ui/Dialog';
+import { GlassButton } from '../GlassForm/GlassButton';
+import { GlassSelect } from '../GlassForm/GlassInput';
 import {
     type RandomizerValue,
     type RandomizersData,
@@ -239,21 +242,26 @@ export default function ParamEditorModal({
     const nestOffset = nestLevel * 28;
 
     return (
-        <Modal show={show} onHide={onHide} size="sm" centered
-            dialogClassName={nestLevel > 0 ? `nested-modal-lvl-${Math.min(nestLevel, 4)}` : undefined}
-            style={nestLevel > 0 ? { '--nest-offset': `${nestOffset}px` } as React.CSSProperties : undefined}
-            backdropClassName={nestLevel > 0 ? 'nested-modal-backdrop' : undefined}>
-            <Modal.Header closeButton style={{
-                padding: '8px 14px', borderBottom: '1px solid #dee2e6',
-                ...(nestLevel > 0 ? { background: '#fff7ed', borderLeft: '3px solid #f59e0b' } : {}),
-            }}>
-                <Modal.Title style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+        <Dialog open={show} onOpenChange={next => { if (!next) onHide(); }} variant="glass"
+            contentClassName={nestLevel > 0 ? `nested-modal-lvl-${Math.min(nestLevel, 4)}` : undefined}
+            contentStyle={nestLevel > 0 ? ({ '--nest-offset': `${nestOffset}px` } as CSSProperties) : undefined}
+            overlayClassName={nestLevel > 0 ? 'nested-modal-backdrop' : undefined}
+            title={
+                <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
                     {nestLevel > 0 && <span style={{ fontSize: '0.65rem', color: '#b45309', fontWeight: 700, marginRight: 6 }}>NESTED ({nestLevel})</span>}
                     {title ?? (paramName ? `Set: ${paramName}` : 'Set Parameter')}
-                </Modal.Title>
-            </Modal.Header>
-
-            <Modal.Body style={{ padding: '12px 14px' }}>
+                </span>
+            }
+            footer={
+                <>
+                    <GlassButton id="param-editor-cancel" data-testid="param-editor-cancel" size="sm" variant="outline-secondary" onClick={onHide}>Cancel</GlassButton>
+                    <GlassButton id="param-editor-commit" data-testid="param-editor-commit" size="sm" variant="primary" onClick={handleCommit} disabled={!canCommit}>
+                        {isLinkMode ? 'Set All' : 'Set'}
+                    </GlassButton>
+                </>
+            }
+        >
+            <div style={{ padding: 0 }}>
                 {/* Tab switcher (row 1) */}
                 <div className="d-flex gap-1 mb-3">
                     {tabDefs.map(t => {
@@ -262,6 +270,7 @@ export default function ParamEditorModal({
                         return (
                             <button
                                 key={t.key}
+                                id={`param-editor-tab-${t.key}`} data-testid={`param-editor-tab-${t.key}`}
                                 onClick={() => t.available && setTab(t.key)}
                                 disabled={!t.available}
                                 style={{
@@ -289,6 +298,7 @@ export default function ParamEditorModal({
                             return (
                                 <button
                                     key={mode}
+                                    id={`param-editor-mode-${mode}`} data-testid={`param-editor-mode-${mode}`}
                                     disabled={disabled}
                                     onClick={() => {
                                         setLinkCopyMode(mode);
@@ -310,8 +320,8 @@ export default function ParamEditorModal({
                         })}
 
                         {linkCopyMode !== 'none' && (
-                            <Form.Select
-                                size="sm"
+                            <GlassSelect
+                                size="sm" id="param-editor-config-select" data-testid="param-editor-config-select"
                                 value={selectedConfigId}
                                 onChange={e => {
                                     setSelectedConfigId(e.target.value);
@@ -322,7 +332,7 @@ export default function ParamEditorModal({
                                 {configStore.configs.filter(c => !isSeqItem(c.value)).map(c => (
                                     <option key={c.id} value={c.id}>{c.label}</option>
                                 ))}
-                            </Form.Select>
+                            </GlassSelect>
                         )}
                     </div>
                 </div>
@@ -336,6 +346,7 @@ export default function ParamEditorModal({
                         parentParamType={paramType}
                         parentDefaultValue={paramDefault}
                         parentParamName={paramName}
+                        parentElementOptions={paramInfo?.element_options}
                     />
                 )}
 
@@ -354,14 +365,7 @@ export default function ParamEditorModal({
                         moduleName={moduleName} imageLayers={resolvedImageLayers}
                         shapeLayers={resolvedShapeLayers} nestLevel={nestLevel} />
                 )}
-            </Modal.Body>
-
-            <Modal.Footer style={{ padding: '6px 14px', borderTop: '1px solid #dee2e6' }}>
-                <Button size="sm" variant="outline-secondary" onClick={onHide}>Cancel</Button>
-                <Button size="sm" variant="primary" onClick={handleCommit} disabled={!canCommit}>
-                    {isLinkMode ? 'Set All' : 'Set'}
-                </Button>
-            </Modal.Footer>
-        </Modal>
+            </div>
+        </Dialog>
     );
 }

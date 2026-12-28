@@ -1,4 +1,5 @@
-import { Button, Form } from 'react-bootstrap';
+import { Button } from '../ui/Button';
+import { FormSelect } from '../ui/FormControl';
 import { FaTimes } from 'react-icons/fa';
 import type { FontLayerMeta } from '../P_Shapes/LayerList/useUnifiedLayers';
 import type { ShapeLayerOption } from '../P_Shapes/LatticePattern/CreatePatternPanel';
@@ -24,13 +25,13 @@ export default function LinkedLayersPanel({ fontLayer, shapesLayerOptions, onLin
 
   return (
     <div style={{ padding: '0.5rem', borderBottom: '1px solid #e9ecef' }}>
-      <small className="text-muted fw-semibold d-block mb-1">
+      <small style={{ color: '#6c757d', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
         Linked input layers ({fontLayer.linkedInputLayerIds.length})
       </small>
       {fontLayer.linkedInputLayerIds.map(id => {
         const opt = shapesLayerOptions.find(o => o.id === id);
         return (
-          <div key={id} className="d-flex align-items-center gap-1 mb-1" style={{ fontSize: '0.72rem' }}>
+          <div key={id} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginBottom: '0.25rem', fontSize: '0.72rem' }}>
             <span style={{ width: 10, height: 10, borderRadius: '50%', background: opt?.color ? `rgb(${opt.color.replace(/ /g, ',')})` : '#ccc', flexShrink: 0 }} />
             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {opt?.name ?? id}
@@ -41,13 +42,13 @@ export default function LinkedLayersPanel({ fontLayer, shapesLayerOptions, onLin
           </div>
         );
       })}
-      <div className="d-flex gap-1">
-        <Form.Select size="sm" style={{ fontSize: '0.7rem' }} value=""
+      <div style={{ display: 'flex', gap: '0.25rem' }}>
+        <FormSelect size="sm" style={{ fontSize: '0.7rem' }} value=""
           onChange={e => { if (e.target.value) onLink(e.target.value); }}
           disabled={unlinkedOptions.length === 0}>
           <option value="">{unlinkedOptions.length === 0 ? 'no more layers' : 'Link existing layer…'}</option>
           {unlinkedOptions.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-        </Form.Select>
+        </FormSelect>
         <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.68rem', flexShrink: 0 }} onClick={onCreateAndLink}>
           + New
         </Button>

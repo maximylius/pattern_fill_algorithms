@@ -66,9 +66,6 @@ export default function BrushTipPreviewOverlay({ svgRef, show, center, linePenOp
         <polygon
             className="brush-tip-preview"
             points={pointsAttr}
-            fill="rgba(255, 255, 0, 0.5)"
-            stroke="#ffd700"
-            strokeWidth={1}
             style={{ pointerEvents: 'none' }}
         />,
         svgRef

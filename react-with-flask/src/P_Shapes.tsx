@@ -1,11 +1,13 @@
+﻿import { createPortal } from 'react-dom';
+import { useShapeInsertGestures, type GhostOverride, type SmartInsertApi } from './components/P_Shapes/SmartShape/useShapeInsertGestures';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { SVG } from '@svgdotjs/svg.js';
 import type { Svg } from '@svgdotjs/svg.js';
 import '@svgdotjs/svg.draw.js';
 import { Col, Form, Button } from 'react-bootstrap';
 import SmartShapeForm, { type SmartShapesData, type RandomizersData, type ShapeParams, type OffsetMarker, type CutMarker, type RingMarker, type AddMarker, withMarkerPositionOffset } from './components/P_Shapes/SmartShape/SmartShapeForm';
-import { useCloseOnOutsideClick } from './hooks/useCloseOnOutsideClick';
 import { useShapesDerivedData } from './hooks/useShapesDerivedData';
+import { useScopedPanelMemory } from './hooks/useScopedPanelMemory';
 import { useCanvasPointPick } from './hooks/useCanvasPointPick';
 import { useChainShapePicker } from './components/P_Shapes/ChainModule/useChainShapePicker';
 import { useLayerColorPriorityResolution } from './components/P_Shapes/LayerList/useLayerColorPriorityResolution';
@@ -13,44 +15,61 @@ import { useShapesScreenshotExport } from './hooks/useShapesScreenshotExport';
 import { useCursorPositionDisplay } from './hooks/useCursorPositionDisplay';
 import { prepareArgsForApi } from './parameterHelpers';
 import { findDependentModuleShapes, chainNodeToShapeModule } from './shapeModule';
+import { askConfirm } from './stores/confirmStore';
 import CombinationPanel from './components/P_Shapes/VectorShape/CombinationPanel';
 import ChainModulesPanel from './components/P_Shapes/ChainModule/ChainModulesPanel';
 import ShapePropsPanel from './components/P_Shapes/SidePanel/ShapePropsPanel';
-import LatticeElementPanel from './components/P_Shapes/LatticePattern/LatticeElementPanel';
 import type { CurvatureHandle } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CurvatureHandleOverlay from './components/P_Shapes/LatticePattern/CurvatureHandleOverlay';
 import BrushTipPreviewOverlay from './components/P_Shapes/VectorShape/BrushTipPreviewOverlay';
 import CreatePatternPanel from './components/P_Shapes/LatticePattern/CreatePatternPanel';
-import ShapeToolbar, { DUMB_SHAPE_KINDS } from './components/P_Shapes/Toolbar/ShapeToolbar';
+import ShapeToolbar from './components/P_Shapes/Toolbar/ShapeToolbar';
 import { useColorFillApply, type ColorFillConfig } from './components/P_Shapes/Toolbar/useColorFillApply';
 import TextToolPanel from './components/P_Shapes/VectorShape/TextToolPanel';
 import ShapeFooter from './components/P_Shapes/Toolbar/ShapeFooter';
 import ShapesList from './components/P_Shapes/VectorShape/ShapesList';
 import { useEditorStore } from './stores/editorStore';
+import { useCanvasKeyboardShortcuts } from './hooks/useCanvasKeyboardShortcuts';
+import { useCanvasDocContextMenu } from './hooks/useCanvasDocContextMenu';
+import { usePanelToolSelection } from './components/P_Shapes/FloatingPanels/usePanelToolSelection';
+import { useShapeEditPanelOrchestration } from './components/P_Shapes/FloatingPanels/useShapeEditPanelOrchestration';
 import { usePanZoom } from './components/P_Shapes/ZoomTools/usePanZoom';
 import { useShapesLayerGroups, LAYER_BG_SIZE } from './components/P_Shapes/LayerList/useShapesLayerGroups';
-import { useLayersSplitPane } from './components/P_Shapes/LayerList/useLayersSplitPane';
 import { useSelectionRendering } from './components/P_Shapes/Selection/useSelectionRendering';
+import { useHoverSelectOutlineOverlay } from './components/P_Shapes/Selection/useHoverSelectOutlineOverlay';
 import { useShapeHoverAndClick } from './components/P_Shapes/Selection/useShapeHoverAndClick';
 import { getOriginForPoints } from './components/P_Shapes/Transform/transformMath';
-import { useSimpleShapeDrawing } from './components/P_Shapes/VectorShape/useSimpleShapeDrawing';
 import { useLineBrushDrawing } from './components/P_Shapes/VectorShape/useLineBrushDrawing';
+import { useHeightBrushDrawing } from './components/P_Shapes/LayerList/useHeightBrushDrawing';
+import { useHeightMapPlacementClick } from './components/P_Shapes/LayerList/useHeightMapPlacementClick';
+import { useHeightMapAddLayerConsumer } from './components/P_Shapes/LayerList/useHeightMapAddLayerConsumer';
+import { makeStrokeLayerDraft } from './components/P_Shapes/FloatingPanels/HeightMapLabPanel';
 import { useEraserTool } from './components/P_Shapes/VectorShape/useEraserTool';
 import { useTransformHandles } from './components/P_Shapes/Transform/useTransformHandles';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import SvgGrid, { currentGridLevelIndex, gridLevelWidth } from './components/P_Shapes/CanvasGrid/svg_grid';
 import CanvasGridOverlay from './components/P_Shapes/CanvasGrid/CanvasGridOverlay';
-import ZoomClassBadge from './components/P_Shapes/ZoomTools/ZoomClassBadge';
 import CanvasHeaderTools from './components/P_Shapes/Toolbar/CanvasHeaderTools';
 import SelectionCentroidMarkers from './components/P_Shapes/Selection/SelectionCentroidMarkers';
-import SvgViewboxSync from './components/P_Shapes/ZoomTools/SvgViewboxSync';
+import CanvasViewSync from './components/P_Shapes/ZoomTools/CanvasViewSync';
 import SvgPoints from './components/P_Shapes/Selection/svg_points';
 import BoundingBoxOverlay from './components/P_Shapes/Transform/BoundingBoxOverlay';
+import PatternDrawOverlay from './components/P_Shapes/PatternDraw/PatternDrawOverlay';
+import PatternDrawPanel from './components/P_Shapes/PatternDraw/PatternDrawPanel';
+import { withoutPatternWrap } from './components/P_Shapes/PatternDraw/patternDrawWrap';
 import RingOverlay from './components/P_Shapes/SmartShape/RingOverlay';
 import OffsetPointsOverlay from './components/P_Shapes/SmartShape/OffsetPointsOverlay';
+import CellBoxOverlay from './components/P_Shapes/LatticePattern/CellBoxOverlay';
+import AreaHintOverlay from './components/P_Shapes/SmartShape/AreaHintOverlay';
+import SavedPatternForm, { SAVED_PATTERN_SHAPE } from './components/P_Shapes/LatticePattern/SavedPatternForm';
+import type { CellBox } from './components/P_Shapes/LatticePattern/LatticeElementForm';
 import CutOverlay from './components/P_Shapes/SmartShape/CutOverlay';
 import RingHandleOverlay from './components/P_Shapes/SmartShape/RingHandleOverlay';
 import SvgImageLayers from './components/P_Shapes/PixelImage/SvgImageLayers';
+import SvgHeightMapLayers from './components/P_Shapes/LayerList/SvgHeightMapLayers';
+import HeightMapInactiveOverlay from './components/P_Shapes/LayerList/HeightMapInactiveOverlay';
+import { useHeightMapAddLayerRequests } from './stores/heightMapAddLayerRequests';
+import HeightMapToolbar, { HeightBrushConfigPanel } from './components/P_Shapes/Toolbar/HeightMapToolbar';
 import ImageFiltersPanel from './components/P_Shapes/PixelImage/ImageFiltersPanel';
 import ImageLayerPanel from './components/P_Shapes/PixelImage/ImageLayerPanel';
 import ImageServicesPanel, { type DetectCandidate, type StencilResult, NEW_LAYER_SENTINEL } from './components/P_Shapes/PixelImage/ImageServicesPanel';
@@ -66,24 +85,44 @@ import { getCellWorldBounds, getCellOrigin, getGlyphBaselineTransform, transform
 import { makeRng, selectWeightedVariant, resolveRandomized } from './components/P_FontCreator/fontRandom';
 import { ringsToPathD as fontRingsToPathD } from './components/P_FontCreator/ringsToPathD';
 import ChannelsPanel from './components/P_Shapes/Channels/ChannelsPanel';
+import { ReactiveLayersContext } from './reactiveHelpers';
+import FloatingPanel from './components/P_Shapes/FloatingPanels/FloatingPanel';
+import { GlassBackdropSync } from './components/P_Shapes/FloatingPanels/GlassBackdropSync';
+import { GlassFrame } from './components/P_Shapes/FloatingPanels/GlassFrame';
+import { GLASS_EDGE_FALLOFF_EVENT } from './components/P_Shapes/FloatingPanels/glassZoom';
+import { GlassRefractionFilters } from './components/P_Shapes/FloatingPanels/GlassRefractionFilters';
+import { GlassButtonRefraction } from './components/P_Shapes/FloatingPanels/GlassButtonRefraction';
+import { GlassButtonBackgroundAnalysis } from './components/P_Shapes/FloatingPanels/GlassButtonBackgroundAnalysis';
+import TestPanelContent from './components/P_Shapes/FloatingPanels/TestPanelContent';
+import { getPanelChrome } from './components/P_Shapes/FloatingPanels/panelChrome';
+import HeightMapLabPanel, { AddHeightLayerPanel } from './components/P_Shapes/FloatingPanels/HeightMapLabPanel';
 import { useChannelDependencyHighlight } from './components/P_Shapes/Channels/useChannelDependencyHighlight';
 import { useGridBackgroundFill } from './components/P_Shapes/CanvasGrid/useGridBackgroundFill';
 import { useMouseOverDrawingArea } from './hooks/useMouseOverDrawingArea';
 import { useResolvedPivots } from './components/P_Shapes/Transform/useResolvedPivots';
 import { useLayerNamesRegistryPublish } from './components/P_Shapes/LayerList/useLayerNamesRegistryPublish';
+import { useImageLayerRegistryPublish } from './components/P_Shapes/PixelImage/useImageLayerRegistryPublish';
+import { useHeightLayerRegistryPublish } from './components/P_Shapes/LayerList/useHeightLayerRegistryPublish';
 import { usePrefetchAppData } from './hooks/usePrefetchAppData';
 import { usePerformHoleSubtraction } from './components/P_Shapes/VectorShape/usePerformHoleSubtraction';
 import { useCanvasContextMenu } from './components/P_Shapes/Toolbar/useCanvasContextMenu';
 import CanvasContextMenu from './components/P_Shapes/Toolbar/CanvasContextMenu';
 import { useAmbiguousRightClick } from './components/P_Shapes/Selection/useAmbiguousRightClick';
+import type { NearbyCanvasHandle } from './components/P_Shapes/Selection/canvasHandleRegistry';
 import AmbiguousClickMenu from './components/P_Shapes/Selection/AmbiguousClickMenu';
 import { useJoinPathTool } from './components/P_Shapes/VectorShape/useJoinPathTool';
 import JoinPathOverlay from './components/P_Shapes/VectorShape/JoinPathOverlay';
 import { useShapeSelection } from './components/P_Shapes/Selection/useShapeSelection';
 import { useSidePanelTabEffects } from './components/P_Shapes/SidePanel/useSidePanelTabEffects';
+import { useLibraryStore } from './stores/libraryStore';
+import { useChannelLiveUpdate } from './components/P_Shapes/Channels/useChannelLiveUpdate';
+import { useImageFollowRefresh } from './components/P_Shapes/SmartShape/useImageFollowRefresh';
+import { collectMotif, remapIds, type MotifShape } from './components/P_Shapes/Library/patternMotif';
+import './components/P_Shapes/Library/userShapes';
 import { useLatticePanelEffects } from './components/P_Shapes/LatticePattern/useLatticePanelEffects';
 import { useShapeBackendSync } from './hooks/useShapeBackendSync';
 import { useShapeHoverFadeGuards } from './components/P_Shapes/VectorShape/useShapeHoverFadeGuards';
+import { useSubtractEraseExemptStriping } from './components/P_Shapes/VectorShape/useSubtractEraseExemptStriping';
 import { useSelectionDependentResets } from './components/P_Shapes/Selection/useSelectionDependentResets';
 import { getFutureStyleDefaults, persistFutureStyleDefaults, type DefaultStyleByClass } from './components/P_Shapes/SidePanel/futureStyleDefaults';
 import { useDeleteShapes } from './components/P_Shapes/VectorShape/useDeleteShapes';
@@ -91,26 +130,30 @@ import { useFitToShapes } from './components/P_Shapes/ZoomTools/useFitToShapes';
 import { useShapeVisibilityToggles } from './components/P_Shapes/VectorShape/useShapeVisibilityToggles';
 import FontLayerHeaderPanel from './components/P_FontCreator/FontLayerHeaderPanel';
 import { useBboxDragHandlers } from './components/P_Shapes/Transform/useBboxDragHandlers';
-import TabStrip from './components/P_Shapes/SidePanel/TabStrip';
-import { useUnifiedLayers, type ImageLayerEntry } from './components/P_Shapes/LayerList/useUnifiedLayers';
+import { useUnifiedLayers, type ImageLayerEntry, type HeightMapLayerMeta } from './components/P_Shapes/LayerList/useUnifiedLayers';
 import { useImageLoading } from './components/P_Shapes/PixelImage/useImageLoading';
-import { createSvgShape, backendPolygonsToRings, allExteriorPoints, cloneRings, applyShapeStyleOverride, ringsAreEqual, removeVerticesNearPoint } from './components/P_Shapes/VectorShape/svg_shape';
+import ImageIntakeDialog, { imageFromClipboardEvent, NEW_IMAGE_LAYER } from './components/P_Shapes/PixelImage/ImageIntakeDialog';
+import { markImagePaste } from './components/P_Shapes/PixelImage/imagePasteGuard';
+import ImageToolbar from './components/P_Shapes/PixelImage/ImageToolbar';
+import { createSvgShape, backendPolygonsToRings, allExteriorPoints, allShapePoints, cloneRings, applyShapeStyleOverride, ringsAreEqual, removeVerticesNearPoint } from './components/P_Shapes/VectorShape/svg_shape';
 import { useUngroupShape } from './components/P_Shapes/VectorShape/useUngroupShape';
 import { useRerollSmartShape } from './components/P_Shapes/SmartShape/useRerollSmartShape';
 import { useGroupExplode } from './components/P_Shapes/SmartShape/useGroupExplode';
 import { useGroupColorRule } from './components/P_Shapes/SmartShape/useGroupColorRule';
 import { useCommitLineParams } from './components/P_Shapes/VectorShape/useCommitLineParams';
 import { usePerformPathSplit } from './components/P_Shapes/VectorShape/usePerformPathSplit';
-import { usePerformOpenAlongPath } from './components/P_Shapes/VectorShape/usePerformOpenAlongPath';
+import { usePerformLineSplit } from './components/P_Shapes/VectorShape/usePerformLineSplit';
 import { useCreateShapes } from './components/P_Shapes/VectorShape/useCreateShapes';
 import { useCreatePatternHandler } from './components/P_Shapes/LatticePattern/useCreatePatternHandler';
 import { useOutlineVectorPathDrawing } from './components/P_Shapes/VectorShape/useOutlineVectorPathDrawing';
 import { useShapeBooleanOps } from './components/P_Shapes/VectorShape/useShapeBooleanOps';
 import { useShapeConversion } from './components/P_Shapes/VectorShape/useShapeConversion';
+import { getShapePreset } from './components/P_Shapes/SmartShape/shapePresets';
 import { useShapeStyling } from './components/P_Shapes/VectorShape/useShapeStyling';
 import { useShapeOperationHandlers } from './components/P_Shapes/VectorShape/useShapeOperationHandlers';
 import { useShapeTransformApply } from './components/P_Shapes/VectorShape/useShapeTransformApply';
-import { useGhostPreviewOverlay } from './components/P_Shapes/VectorShape/useGhostPreviewOverlay';
+import GhostContentSync from './components/P_Shapes/VectorShape/useGhostPreviewOverlay';
+import type { GhostBounds } from './components/P_Shapes/VectorShape/useGhostPreviewOverlay';
 import { useLatticeInsertion } from './components/P_Shapes/LatticePattern/useLatticeInsertion';
 import { useSmartShapeInsertion } from './components/P_Shapes/SmartShape/useSmartShapeInsertion';
 import { useTextShapeInsertion } from './components/P_Shapes/VectorShape/useTextShapeInsertion';
@@ -123,7 +166,7 @@ import { polygonsToSvgPaths, generateLatticeElementPath } from './components/P_S
 import type { ShapeRings, SvgShape } from './types';
 import { drawStyledLine, DEFAULT_PEN_OPTIONS } from './components/P_Shapes/utils/line-polygon';
 import { getEffectiveGrouping } from './types';
-import { flattenHierarchicalRule, migrateFlatToHierarchical } from './components/P_Shapes/ParamValueEditors/GroupColorRuleSection';
+import { flattenHierarchicalRule, migrateFlatToHierarchical } from './components/P_Shapes/ParamValueEditors/groupColorRuleHelpers';
 import type { LinePenOptions } from './components/P_Shapes/utils/line-polygon';
 import { toDefaultLabel } from './utils/shapeLabels';
 import type {
@@ -136,7 +179,6 @@ import type {
     ShapeObjItem,
     OriginType,
     UndoableAction,
-    DumbShapeKind,
     SelectionMode,
     ShapeOriginData,
     ChainNodeData, ShapeModuleData,
@@ -144,24 +186,15 @@ import type {
     ShapeStyleOverride,
 } from './types';
 
-/** Stable fallback for `shapesPerLayer[uniActiveId] ?? {}` — a fresh `{}` literal there would get
- *  a new reference every render whenever the active layer has no shapes yet, making every
- *  `useEffect`/`useMemo`/`useCallback` depending on `shapes` re-run on every render (the
- *  `react-hooks/exhaustive-deps` "could make deps change every render" warning this triggered
- *  across ~15 hooks in this file), and in at least one case a real, reproducible "Maximum update
- *  depth exceeded" loop when resizing a just-inserted smart shape via the bbox handle. */
+/** Stable fallback for `shapesPerLayer[uniActiveId] ?? {}` — a fresh `{}` literal changes
+ *  reference every render and caused a "Maximum update depth exceeded" loop when resizing a
+ *  just-inserted smart shape via the bbox handle. */
 const EMPTY_SHAPES: ShapesDict = {};
 
-/** Compute the translation needed to center pre-scaled polygon coords at viewBoxCenter.
- *  Polygons arriving from the API are already scaled by SHAPE_SCALE — no further
- *  scaling is applied here; only a centering translation. */
 const SHAPE_SCALE = 1//000; // must match SHAPE_SCALE in api.py
 
-/** ROADMAP: "hovering the undo and redo buttons shall show in a tooltip the title of the action"
- *  -- `UndoableAction.label` (shapes) and `LayerAction.type` (image layers, `useUnifiedLayers.ts`)
- *  are both dev-facing codes (`'UNION_SHAPES'`, `'APPLY_FILTER'`, ...); this turns one into a
- *  human-readable title ("Union Shapes") for the tooltip. Returns undefined for an empty/undefined
- *  code so the footer can fall back to the plain "Undo"/"Redo" label. */
+/** Turns a dev-facing action code ('UNION_SHAPES') into a title ("Union Shapes"); undefined for
+ *  an empty code so the footer falls back to plain "Undo"/"Redo". */
 function formatActionLabel(code: string | undefined): string | undefined {
     if (!code) return undefined;
     return code.toLowerCase().split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
@@ -177,15 +210,27 @@ function toShapeClass(toolType: string): string {
 
 
 
+// Off rather than removed: see BrushTipPreviewOverlay's render site below.
+const BRUSH_TIP_CENTER_PREVIEW_ENABLED = false;
+
 //  TODO: make functions accept the creation and deletion of multiple shapes at once for better undo/redo performance
 function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
-    // All 3 top-level pages stay permanently mounted (App.tsx toggles them via CSS display), so
-    // global window-level listeners registered here are otherwise always live even while this
-    // page is hidden -- isPageActiveRef gates the keydown handler below on whichever page is
-    // actually visible, so e.g. Ctrl+Z on /repetition doesn't silently undo a shape on /shapes.
+    // Pages stay mounted (hidden via CSS), so window listeners stay live; this gates the keydown
+    // handler so e.g. Ctrl+Z on /repetition doesn't undo a shape here.
     const isPageActiveRef = useRef(isPageActive);
     useEffect(() => { isPageActiveRef.current = isPageActive; }, [isPageActive]);
     const selectedVerticesRef = useRef<SVGGElement | null>(null);
+    const windowManagerPanels = useEditorStore(s => s.panels);
+    const windowManagerOpenPanel = useEditorStore(s => s.openPanel);
+    // For simple click-to-open panels: reuses an existing instance instead of stacking a new one.
+    // 'shape-edit'/'tool-config' have their own checks (tied to activeTab/shapeType).
+    const windowManagerOpenOrFocusPanel = useEditorStore(s => s.openOrFocusPanel);
+    const windowManagerClosePanel = useEditorStore(s => s.closePanel);
+    const windowManagerSetPanelTitle = useEditorStore(s => s.setPanelTitle);
+    const windowManagerSetPanelMinimized = useEditorStore(s => s.setPanelMinimized);
+    const windowManagerEnsurePanelInView = useEditorStore(s => s.ensurePanelInView);
+    const windowManagerMinimizePanelAsBubble = useEditorStore(s => s.minimizePanelAsBubble);
+    const clearArmedPlacementOnPanelClose = useHeightMapAddLayerRequests(s => s.clearArmedPlacement);
     const selectedShapeIds = useEditorStore(s => s.selectedShapeIds);
     const setSelectedShapeIds = useEditorStore(s => s.setSelectedShapeIds);
     const hoveredShapeId = useEditorStore(s => s.hoveredShapeId);
@@ -194,22 +239,30 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const drawInstance = useRef<Svg | null>(null);
     const cursorPosRef = useRef<HTMLSpanElement | null>(null);
     const ghostGroupRef = useRef<SVGGElement | null>(null);
+    // Written by GhostContentSync's build effect, read by CanvasViewSync's positioning effect.
+    const ghostBboxRef = useRef<GhostBounds | null>(null);
+    const patternDraw = useEditorStore(s => s.patternDraw);
+    // Stable `<g>` that CanvasViewSync transforms identically to the ghost, so portaled ghost
+    // handles (via `transformTarget`) move in lockstep with it.
+    const ghostHandlesGroupRef = useRef<SVGGElement | null>(null);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const shapeLayerGroupsRef = useRef<Map<string, any>>(new Map());
     const [currentShape, setCurrentShape] = useState<SvgPolygon | null>(null);
     const shapesPerLayer = useEditorStore(s => s.shapesPerLayer);
+    const channels = useEditorStore(s => s.channels);
     const setShapesPerLayer = useEditorStore(s => s.setShapesPerLayer);
     const undoStack = useEditorStore(s => s.undoStack);
     const redoStack = useEditorStore(s => s.redoStack);
     const shapeType = useEditorStore(s => s.shapeType);
     const setShapeType = useEditorStore(s => s.setShapeType);
+    // activeTab is declared here (before its first use as a hook argument).
+    const [activeTab, setActiveTab] = useState('props'); // 'props', 'text', 'smart', 'module', 'lattice', 'pattern'
+    const { lastRealToolRef, unselectPanelTool } = usePanelToolSelection({
+        shapeType, setShapeType, activeTab, minimizePanelAsBubble: windowManagerMinimizePanelAsBubble,
+    });
 
-    // Channel-hover dependency highlight -- extracted into Channels/useChannelDependencyHighlight.ts
-    // (fully store-backed, no props needed).
     useChannelDependencyHighlight();
-    // Visible fetch-error surface for P_Shapes' own API calls (buffer/simplify/skeleton/union/
-    // difference/re-roll/create-pattern/...), mirroring SmartShapeForm.tsx's `error` state pattern
-    // instead of the previous console.error-and-silently-return behavior.
+    // Visible error surface for P_Shapes' own API calls.
     const apiError = useEditorStore(s => s.apiError);
     const [fontPresetLoading, setFontPresetLoading] = useState(false);
     const fontFileInputRef = useRef<HTMLInputElement>(null);
@@ -224,36 +277,33 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const brushTool = useEditorStore(s => s.brushTool);
     const vectorPathTool = useEditorStore(s => s.vectorPathTool);
     const setVectorPathTool = useEditorStore(s => s.setVectorPathTool);
-    const dumbShapeTool = useEditorStore(s => s.dumbShapeTool);
     const setDumbShapeTool = useEditorStore(s => s.setDumbShapeTool);
-    // Color Fill tool (ROADMAP: "a native way to color shapes distinctively... a Color
-    // Fill tool with which we can click shapes in the shapes list and on the canvas"). The
-    // currently-configured paint (fill + border color, either settable to 'transparent' = None)
-    // gets applied to whatever shape is clicked next, on canvas OR in the Shapes List, while
-    // shapeType === 'color-fill' -- reuses the same styleOverride/applyStyleToIds machinery the
-    // Style panel already has, just targeting an explicitly-clicked shape instead of the current
-    // selection. Defaults to a plain red fill with no border override (border stays default,
-    // matching how a freshly-drawn shape looks before any Style edits).
+    // Color Fill tool: paint applied to whichever shape is clicked next while shapeType === 'color-fill'.
     const colorFillConfig = useEditorStore(s => s.colorFillConfig);
     const setColorFillConfig = useEditorStore(s => s.setColorFillConfig);
-    // Global drag/click-mode toggle + selection-tool sync effect -- moved to
-    // editorStore.ts's ToolSlice + Toolbar/useGlobalDragModeSync.ts (ROADMAP: "continue
-    // refactoring P_Shapes... a lot of prop-drilling instead of relying on Zustand"). Called from
-    // ShapeToolbar.tsx now, not here -- it needs no props (everything it touches is store-backed).
     const [brushMenuOpen, setBrushMenuOpen] = useState(false);
     const brushMenuRef = useRef<HTMLDivElement>(null);
-    const dumbShapeType = useEditorStore(s => s.dumbShapeType);
-    const setDumbShapeType = useEditorStore(s => s.setDumbShapeType);
-    const nSegmentsDump = useEditorStore(s => s.nSegmentsDump);
-    const setnSegmentsDump = useEditorStore(s => s.setnSegmentsDump);
-    const rotationDumb = useEditorStore(s => s.rotationDumb);
-    const setRotationDumb = useEditorStore(s => s.setRotationDumb);
+    const smartFormHost = useEditorStore(s => s.smartFormHost);
+    const shapeInsertMode = useEditorStore(s => s.shapeInsertMode);
+    const shapeDrawLockProportions = useEditorStore(s => s.shapeDrawLockProportions);
+    const shapeDrawMirror = useEditorStore(s => s.shapeDrawMirror);
+    // Stamp/Draw plumbing: where the ghost is pinned by the gesture, where the next insert is centred, and the
+    // form's insert function (see useShapeInsertGestures.ts).
+    const ghostOverrideRef = useRef<GhostOverride | null>(null);
+    const ghostHiddenRef = useRef(false);
+    const insertCenterOverrideRef = useRef<{ x: number; y: number } | null>(null);
+    const smartInsertApiRef = useRef<SmartInsertApi | null>(null);
     const selectionMode = useEditorStore(s => s.selectionMode);
     const setSelectionMode = useEditorStore(s => s.setSelectionMode);
     const eraserMode = useEditorStore(s => s.eraserMode);
     const setEraserMode = useEditorStore(s => s.setEraserMode);
     const linePenOptions = useEditorStore(s => s.linePenOptions);
     const setLinePenOptions = useEditorStore(s => s.setLinePenOptions);
+    // Outline and Vector Path each own a LinePenOptions slot independent of Brush.
+    const outlineLinePenOptions = useEditorStore(s => s.outlineLinePenOptions);
+    const setOutlineLinePenOptions = useEditorStore(s => s.setOutlineLinePenOptions);
+    const vectorPathLinePenOptions = useEditorStore(s => s.vectorPathLinePenOptions);
+    const setVectorPathLinePenOptions = useEditorStore(s => s.setVectorPathLinePenOptions);
     const linePenOptionsRef = useRef<LinePenOptions>({ ...DEFAULT_PEN_OPTIONS });
     const isErasingRef = useRef(false);
     // ── Unified layers ────────────────────────────────────────────────────────
@@ -262,12 +312,15 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         activeId: uniActiveId,
         activeImageLayer,
         activeFontLayer,
+        activeHeightMapLayer,
         isImageMode,
         isFontMode,
+        isHeightMapMode,
         othersHidden: uniOthersHidden,
         undoStack: imgUndoStack, redoStack: imgRedoStack,
         setActive: uniSetActive,
         addShapesLayer: uniAddShapesLayer, addImageLayer: uniAddImageLayer, addFontLayer: uniAddFontLayer,
+        addHeightMapLayer: uniAddHeightMapLayer,
         removeLayer: uniRemoveLayer, duplicateLayer: uniDuplicateLayer,
         updateLayerProps: uniUpdateLayerProps,
         updateLayerPropsLive: uniUpdateLayerPropsLive,
@@ -280,43 +333,32 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         undo: imgUndo, redo: imgRedo, pushAction: imgPushAction,
     } = useUnifiedLayers();
 
-    // Switching to the image layer must deactivate whatever shape-layer drawing tool was active
-    // (e.g. Vector Path) -- image-layer interaction (move/resize/rotate the image) has its own
-    // separate mouse handlers in SvgImageLayers.tsx, and leaving a shape tool "hot" underneath is
-    // exactly the reported bug: clicking on the image canvas still tried to draw a shape.
+    // A shape drawing tool left active under an image layer would draw on image-canvas clicks
+    // (image interaction has its own handlers in SvgImageLayers.tsx).
     useEffect(() => {
         if (isImageMode) setShapeType('pan');
     }, [isImageMode, setShapeType]);
 
-    // Mirror uniActiveId into a ref so getActiveContainer() always reads the latest value
-    // without relying on useEffect timing
+    // The toolbar DOM node is swapped on isImageMode toggle (ShapeToolbar vs ImageToolbar), but
+    // GlassRefractionFilters' rebuild() only runs on mount/resize/this event, so the new toolbar
+    // stayed untinted until an unrelated rebuild.
+    useEffect(() => {
+        window.dispatchEvent(new CustomEvent(GLASS_EDGE_FALLOFF_EVENT));
+    }, [isImageMode]);
+
+    // Ref mirror so getActiveContainer() reads the latest value without effect timing.
     const uniActiveIdRef = useRef(uniActiveId);
     uniActiveIdRef.current = uniActiveId;
-    // Same reasoning, for uniLayers: buildProjectSnapshot (File menu save) is captured in a
-    // useCallback whose closure freezes at creation time, but it can be CALLED well after a
-    // resetCanvasForNewOrOpenProject() -- waiting a tick before calling it does NOT help, since
-    // the closure itself (and whatever `uniLayers` it captured) doesn't get refreshed just by
-    // waiting; only an actual re-render creates a new one. Reading uniLayersRef.current instead
-    // of the closed-over `uniLayers` decouples "when this was called" from "what render created
-    // the closure" -- confirmed live via Playwright: without this, a shape drawn in a brand new
-    // project got silently saved into the NEXT "New Project" click's row instead.
+    // buildProjectSnapshot's closure can be called after resetCanvasForNewOrOpenProject() with a
+    // stale `uniLayers`; reading the ref avoids saving a new project's shape into the next one.
     const uniLayersRef = useRef(uniLayers);
     uniLayersRef.current = uniLayers;
 
     // Per-layer shapes view — only the active layer's shapes are exposed as `shapes`
     const shapes: ShapesDict = shapesPerLayer[uniActiveId] ?? EMPTY_SHAPES;
-    // Optional `targetLayerId` param: writes into that layer's bucket instead of whichever layer
-    // happens to be active AT THE TIME this setter actually runs. Without this, any caller that
-    // asks createShapes to insert into an EXPLICITLY chosen layer other than the current one
-    // (Extract Stencil Layers' / Detect Pattern's "Insert into" picker, triggered from the Image
-    // Processing panel while an image layer is active) silently landed its shapes in
-    // `shapesPerLayer[<whatever's active>]` instead of the requested layer's own bucket — each
-    // ShapeRecord's own `layerId` field was set correctly, but that field is just metadata; the
-    // STORAGE BUCKET is what `shapesPerLayer`/ShapesList/click-selection actually read from, and
-    // that bucket ignored the field entirely. Root cause of shapes appearing correctly in the SVG
-    // DOM (built via the correct `getOrCreateShapeLayerGroup(targetLayerId)` container) but never
-    // showing up in the Shapes List or responding to clicks/delete -- found live via Playwright
-    // (Shapes badge stayed "0" immediately after a successful Extract Stencil Layers call).
+    // `targetLayerId` writes into that layer's bucket rather than the active one. The bucket (not
+    // ShapeRecord.layerId metadata) is what ShapesList/click-selection read, so omitting it lands
+    // shapes in the wrong layer for "Insert into" pickers.
     const setShapes = useCallback(
         (fn: ShapesDict | ((prev: ShapesDict) => ShapesDict), targetLayerId?: string) => {
             const id = targetLayerId ?? uniActiveIdRef.current;
@@ -332,13 +374,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const getActiveContainer = () =>
         shapeLayerGroupsRef.current.get(uniActiveIdRef.current) ?? drawInstance.current!;
 
-    /** Returns the svg.js G for a specific shapes layer, creating it on the spot if the
-     *  layer-group-sync effect (keyed on `uniLayers`) hasn't run yet for it -- needed when a
-     *  caller targets a layer that was just created synchronously in the same tick (e.g.
-     *  "+ New Layer" in a target-layer picker calling uniAddShapesLayer() then immediately
-     *  inserting into it), since that effect only creates the actual SVG group after React
-     *  commits the new `uniLayers` entry. Mirrors that effect's own group-creation code exactly
-     *  so the eventual effect pass is a no-op (group already exists, `groups.has()` is true). */
+    /** svg.js G for a shapes layer, created on the spot if the layer-group-sync effect hasn't run
+     *  yet (layer just added in the same tick). Must mirror that effect's group creation exactly,
+     *  since the effect skips layers already in `groups`. */
     const getOrCreateShapeLayerGroup = (layerId: string) => {
         const groups = shapeLayerGroupsRef.current;
         const existing = groups.get(layerId);
@@ -349,11 +387,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         g.attr('id', `shapes-layer-${layerId}`);
         g.node.classList.add('shapes-layer');
         g.node.style.setProperty('--layer-opacity', '1');
-        // ROADMAP 45: mirror useShapesLayerGroups.ts's own group-creation code exactly, including
-        // the layer-background rect it inserts as the first child -- this path exists so a
-        // just-created layer (same-tick, before that effect runs) still has a usable group, and a
-        // group missing the bg rect here would silently never get one even once the effect DOES
-        // run afterward (its group-creation branch is skipped once `groups.has(layerId)` is true).
+        // Layer-background rect as first child, as in useShapesLayerGroups.ts.
         const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
         bgRect.setAttribute('x', String(-LAYER_BG_SIZE / 2));
         bgRect.setAttribute('y', String(-LAYER_BG_SIZE / 2));
@@ -367,103 +401,74 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         return g;
     };
 
-    // ROADMAP ("continue refactoring P_Shapes... a lot of prop-drilling instead of relying on
-    // Zustand"): `vertexRemovalRadius`/`substractMode`/`splitPathMode`/`splitPathSnapToVertices`/
-    // `autoMergeOnDraw` (below) all moved to editorStore.ts's ToolSlice -- each is read by 2+
-    // sibling components/hooks, see that slice's own doc comments. Every consumer below is
-    // unchanged (still receives each as a plain value/prop, same as before) -- only where each is
-    // DECLARED moved.
+    // Split Path is Vector Path drawn while `substractMode` is on (see useOutlineVectorPathDrawing.ts).
     const vertexRemovalRadius = useEditorStore(s => s.vertexRemovalRadius);
+    const eraserShape = useEditorStore(s => s.eraserShape);
     const setVertexRemovalRadius = useEditorStore(s => s.setVertexRemovalRadius);
     const substractMode = useEditorStore(s => s.substractMode);
     const setSubstractMode = useEditorStore(s => s.setSubstractMode);
-    const splitPathMode = useEditorStore(s => s.splitPathMode);
-    const setSplitPathMode = useEditorStore(s => s.setSplitPathMode);
-    const splitPathSnapToVertices = useEditorStore(s => s.splitPathSnapToVertices);
-    const setSplitPathSnapToVertices = useEditorStore(s => s.setSplitPathSnapToVertices);
-    const splitPathSnapToVerticesRef = useRef(splitPathSnapToVertices);
-    splitPathSnapToVerticesRef.current = splitPathSnapToVertices;
-    // Split Path is now a genuinely dedicated tool (ROADMAP: "Split Path as its own
-    // dedicated tool ... not a variant of the Vector Path tool with other drawing deactivated"),
-    // not a sticky modifier that could stay on after switching to an unrelated tool. Whenever
-    // shapeType moves away from vector-path/draw-vector-path (by ANY path -- a different toolbar
-    // button, a keyboard shortcut, the global drag/click toggle switching tools, etc.), drop the
-    // flag so re-selecting Vector Path later starts in plain line-drawing mode, not a stale
-    // split-mode left on from a previous session. The global-drag-mode effect above swaps
-    // 'vector-path' <-> 'draw-vector-path' live while Split Path is active -- both are still
-    // vector-path-like, so this intentionally does NOT reset the flag in that case.
-    useEffect(() => {
-        if (shapeType !== 'vector-path' && shapeType !== 'draw-vector-path' && splitPathMode) {
-            setSplitPathMode(false);
-        }
-    }, [shapeType]); // eslint-disable-line react-hooks/exhaustive-deps -- splitPathMode intentionally omitted, this only ever needs to react to shapeType changing
     /** Toolbar toggle: newly drawn dumb shapes that intersect existing ones auto-merge via a
      *  backend union. Only ever consulted from the "add shapes" drawing-tool finish handlers
-     *  (createShapes' allowAutoMerge param) — never applies to substract/erase/paste/lattice-insert. */
+     *  (createShapes' allowAutoMerge param) — never applies to substract/erase/paste/lattice-insert.
+     *  Also gates Join-Path endpoint bridging/auto-close in Vector Path (see `joinPathActive`). */
     const autoMergeOnDraw = useEditorStore(s => s.autoMergeOnDraw);
     const setAutoMergeOnDraw = useEditorStore(s => s.setAutoMergeOnDraw);
     const autoMergeOnDrawRef = useRef(false);
     useEffect(() => { autoMergeOnDrawRef.current = autoMergeOnDraw; }, [autoMergeOnDraw]);
+    // Mutually exclusive with Split Path (Substract + Vector Path).
+    useEffect(() => {
+        if (substractMode && autoMergeOnDraw) setAutoMergeOnDraw(false);
+    }, [substractMode, autoMergeOnDraw, setAutoMergeOnDraw]);
     const [selectVertices, setSelectVertices] = useState<boolean>(true);
     const [shapesInteractable, setShapesInteractable] = useState<boolean>(true);
-    // FEATURE: replaced by CanvasGridOverlay.tsx (a Canvas 2D grid renderer -- see its own header
-    // comment for why: svg_grid.tsx's SVG <pattern>-fill approach hit a still-unexplained browser
-    // rendering bug that survived every fix attempted at the SVG level). svg_grid.tsx is kept in
-    // the codebase (forced inert via `showGrid={false}` at its own call site below) rather than
-    // deleted, in case the new approach needs revisiting. Was defaulted true -> false while
-    // CanvasGridOverlay was fresh/less battle-tested AND while it (along with `zoom`/
-    // `viewBoxCenter`) was still subscribed to reactively from P_Shapes.tsx's own body, forcing a
-    // full-tree re-render on every zoom/pan tick regardless of whether the grid was even visible --
-    // now that both are isolated into their own small self-subscribing leaf components (see
-    // CHANGELOG's zoom-performance writeup), there's no longer a performance reason to keep this
-    // off by default. Flipped back to true.
+    // Grid is drawn by CanvasGridOverlay.tsx; svg_grid.tsx is kept but inert (`showGrid={false}`).
     const [showGrid, setShowGrid] = useState<boolean>(true);
     const [showImageBackground, setShowImageBackground] = useState<boolean>(true);
-    // BUG FIX ("move that logic outside of P_Shapes" -- the zoom joystick's rAF loop calls
-    // setZoom 60x/sec while dragging; subscribing to `zoom` HERE meant this entire ~4,400-line
-    // component (every side panel, the whole canvas subtree, toolbars) fully re-rendered and
-    // committed on every single tick -- confirmed via a captured Chrome performance trace that
-    // the ~200-300ms-per-frame stalls were pure React render/commit cost, not the SVG viewbox
-    // update (measured at ~0.1ms) or canvas grid drawing (already independently ruled out).
-    // `zoom` is intentionally NOT subscribed at this top level anymore -- every remaining
-    // consumer below either (a) only needs the CURRENT value at the moment of an event/effect
-    // (read via `useEditorStore.getState().zoom`, non-reactive, no re-render triggered), or
-    // (b) genuinely needs live visual reactivity, in which case it's its own small component
-    // with its own store subscription (CanvasGridOverlay, the new ZoomClassBadge/
-    // SelectionCentroidMarkers) so only THAT leaf re-renders on a zoom tick, not this whole tree.
+    // PERF: `zoom` is deliberately NOT subscribed here -- the zoom joystick calls setZoom 60x/sec
+    // and subscribing re-rendered this whole tree per tick. Read `useEditorStore.getState().zoom`
+    // at event time, or subscribe in a small leaf component (CanvasGridOverlay, ZoomClassBadge).
     const setZoom = useEditorStore(s => s.setZoom);
-    // BUG FIX (same pitfall as `zoom` above, found in the same audit): `viewBoxCenter` changes on
-    // every single mousemove pixel while panning (middle-drag or the Pan tool) or scroll-wheel
-    // zooming, driven by `usePanZoom.ts`'s handlers -- subscribing to it reactively HERE would
-    // force this whole component to re-render on every one of those events, exactly like `zoom`
-    // did on every joystick tick. Checked every consumer below: none of them need live per-pixel
-    // pan reactivity except `CanvasGridOverlay` (which now subscribes to it internally instead of
-    // taking it as a prop, same treatment as `zoom`) -- every other use (insert-time "center new
-    // shape at the current view" helpers, the inert SvgGrid's pan-anchor calc, the
-    // brush-tip-preview's static center while its menu is open) only ever needed the CURRENT value
-    // at the moment of a render/action, not continuous reactivity. Non-reactive snapshot read
-    // (not a hook call) -- reflects whatever the store holds as of this component's last render
-    // for any OTHER reason, which is exactly what those consumers want.
+    // PERF: same for `viewBoxCenter` (changes on every pan mousemove). Non-reactive snapshot read;
+    // consumers only need the value as of the last render.
     const viewBoxCenter = useEditorStore.getState().viewBoxCenter;
     const setViewBoxCenter = useEditorStore(s => s.setViewBoxCenter);
-    // BUG FIX ("after zoom 10x no grid visible anymore" -- SvgGrid's background rect/axis lines
-    // now size themselves proportionally to the current zoom level for precision reasons, see
-    // svg_grid.tsx's `svg_units` comment, so they no longer comfortably cover any pan distance the
-    // way the old fixed giant size did). Quantize viewBoxCenter to a coarse grid (16x the current
-    // level's own tile spacing) before passing it down as `panAnchor` -- coarse enough that it only
-    // changes when the pan has actually moved far enough to risk leaving the rect's coverage, not
-    // on every pan-frame's tiny delta. A plain `useMemo` keyed on `[viewBoxCenter, zoom]` would
-    // still allocate a NEW object every time either changes even when the quantized result is
-    // numerically identical (zoom changes on every wheel tick) -- so this uses a ref instead,
-    // only replacing the object when the quantized x/y actually differ, keeping SvgGrid's own
-    // `memo()` from re-rendering its subtree on every pan-frame/wheel-tick the way a raw
-    // `viewBoxCenter` prop would (same reasoning as `currentLevelIndex` existing instead of a raw
-    // `zoom` prop).
+    // "Anchor follows current view": when off, smart-shape ghost/insert centering freezes at the
+    // viewBoxCenter captured at toggle time. Affects only smart-shape insertion targeting.
+    const [positionFollowsCamera, setPositionFollowsCameraRaw] = useState(true);
+    // Where the shape sits relative to the middle of the view while it follows the camera. Switching following on keeps the position the
+    // shape had (it does not snap back to the middle); a double click on the toggle resets it to the middle.
+    const [followOffset, setFollowOffset] = useState({ x: 0, y: 0 });
+    const frozenViewCenterRef = useRef<{ x: number; y: number } | null>(null);
+    const setPositionFollowsCamera = (follows: boolean) => {
+        const live = useEditorStore.getState().viewBoxCenter;
+        if (follows) {
+            const at = frozenViewCenterRef.current ?? live;
+            setFollowOffset({ x: at.x - live.x, y: at.y - live.y });
+        } else {
+            // Freeze where the shape actually is (the middle of the view plus its offset).
+            frozenViewCenterRef.current = { x: live.x + followOffset.x, y: live.y + followOffset.y };
+        }
+        setPositionFollowsCameraRaw(follows);
+    };
+    const resetPositionFollow = () => { setFollowOffset({ x: 0, y: 0 }); setPositionFollowsCameraRaw(true); };
+    if (!positionFollowsCamera) {
+        if (frozenViewCenterRef.current === null) frozenViewCenterRef.current = viewBoxCenter;
+    } else {
+        frozenViewCenterRef.current = null;
+    }
+    const effectiveViewBoxCenter = positionFollowsCamera ? { x: viewBoxCenter.x + followOffset.x, y: viewBoxCenter.y + followOffset.y } : frozenViewCenterRef.current!;
+    /** The canvas point the insert preview is centred on: the middle of the view plus where it was moved, or where it was frozen. */
+    const getInsertCenter = () => { const live = useEditorStore.getState().viewBoxCenter; return positionFollowsCamera ? { x: live.x + followOffset.x, y: live.y + followOffset.y } : (frozenViewCenterRef.current ?? live); };
+    // "Size follows camera": state lives here only to pass into SmartShapeForm as a controlled
+    // prop; the form itself mutates its own size args while it is on.
+    const [sizeFollowsCamera, setSizeFollowsCamera] = useState(true);
+    // Quantized viewBoxCenter (16x tile spacing) for SvgGrid's `panAnchor`. A ref keeps object
+    // identity stable until the quantized x/y change, so SvgGrid's `memo()` doesn't re-render
+    // on every pan frame/wheel tick.
     const panAnchorRef = useRef({ x: 0, y: 0 });
     {
-        // Non-reactive snapshot -- SvgGrid (the only consumer of panAnchor) is permanently
-        // rendered with `showGrid={false} showImageBackground={false}`, which makes it return
-        // null before this value is ever read, so it doesn't need to be live.
+        // Non-reactive snapshot; fine since SvgGrid is inert here and the lattice-element
+        // preview path doesn't read panAnchor.
         const cell = gridLevelWidth(currentGridLevelIndex(useEditorStore.getState().zoom)) * 16;
         const qx = Math.round(viewBoxCenter.x / cell) * cell;
         const qy = Math.round(viewBoxCenter.y / cell) * cell;
@@ -473,8 +478,20 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     }
     const panAnchor = panAnchorRef.current;
     const isPanning = useEditorStore(s => s.isPanning);
+    // True while Space is held but not yet dragging ("grab" cursor before "grabbing").
+    const isSpacePanArmed = useEditorStore(s => s.isSpacePanArmed);
     const isPaintingDetailMap = useEditorStore(s => s.isPaintingDetailMap);
     const [svgIsReady, setSvgIsReady] = useState<boolean>(false);
+    // Created eagerly (CanvasViewSync also lazily creates it) so the first marker render has a
+    // non-null `transformTarget` instead of portaling into raw `svgRef` for one frame.
+    useEffect(() => {
+        if (svgIsReady && drawInstance.current && !ghostHandlesGroupRef.current) {
+            const g = document.createElementNS('http://www.w3.org/2000/svg', 'g') as SVGGElement;
+            g.setAttribute('class', 'ghost-handles-layer');
+            drawInstance.current.node.appendChild(g);
+            ghostHandlesGroupRef.current = g;
+        }
+    }, [svgIsReady]);
     const [editTextShapeId, setEditTextShapeId] = useState<string | null>(null);
     const [createPatternRunning, setCreatePatternRunning] = useState<boolean>(false);
     const [createPatternError, setCreatePatternError] = useState<string | null>(null);
@@ -490,95 +507,142 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const preloadedLatticesData = useEditorStore(s => s.preloadedLatticesData);
     const setPreloadedLatticesData = useEditorStore(s => s.setPreloadedLatticesData);
     const [ghostPolygons, setGhostPolygons] = useState<number[][][][] | null>(null);
-    // Per-part fill colors (index-aligned with backendPolygonsToRings(ghostPolygons)) for the drag
-    // preview -- populated whenever SmartShapeForm's pending/committed GroupColorRule resolves
-    // against the live preview, so the on-canvas ghost shows the actually-configured colors BEFORE
-    // Insert/Update, not just a flat placeholder fill. null when no color rule is active/resolved.
+    const ghostPolygonsRef = useRef(ghostPolygons);
+    ghostPolygonsRef.current = ghostPolygons;
+    // Whether CanvasViewSync recenters `ghostPolygons` to viewBoxCenter (insert preview) or renders
+    // them at absolute coordinates (buffer-drag preview of an already-placed shape).
+    const [ghostRecenter, setGhostRecenter] = useState(true);
+    // How far the Insert Shape anchor marker was dragged: the preview keeps that offset from the camera centre.
+    const ghostAnchorOffsetRef = useRef({ x: 0, y: 0 });
+    // Per-part fill colors, index-aligned with backendPolygonsToRings(ghostPolygons); null when no
+    // color rule is active.
     const [ghostColors, setGhostColors] = useState<(string | undefined)[] | null>(null);
+    // The Background Lattice panel's preview is the same ghost: these tell the overlay it is one (identity of the polygon array) and which cell is the centre.
+    const latticeGhostRef = useRef<number[][][][] | null>(null);
+    // The ghost set by the Create Pattern panel's own preview (drawn as thin outlines, see `.pattern-ghost`).
+    const patternGhostRef = useRef<number[][][][] | null>(null);
+    const latticeGhostCenterRef = useRef<number | null>(null);
+    // The lattice ghost is at its real canvas position (a pinned lattice), not to be moved to the camera centre like an unplaced preview.
+    const latticeGhostPlacedRef = useRef(false);
+    const latticeCenterHover = useEditorStore(s => s.latticeCenterHover);
+    // `ghostExtraScale` is store-backed, not state here: it changes every zoom tick and local
+    // state re-rendered this whole tree.
     const [ghostTextPathD, setGhostTextPathD] = useState<string | null>(null);
-    // LOWER AREA split between ShapesList and UnifiedLayersPanel -- percentage of the lower
-    // area's height given to the Layers panel (ShapesList gets the rest). Previously a static
-    // 50/50-ish split via maxHeight+overflow:hidden on the lower area container, which just
-    // silently CLIPPED whatever didn't fit instead of letting either section scroll (the lower
-    // area had no definite height of its own for its `flex: 1` children to distribute, so it
-    // grew to fit content then got hard-clipped at the 50vh cap) -- confirmed as the cause of
-    // "bottom layers can't be seen when scrolling, overflowing below the visible part of the
-    // screen". Now a real percentage of a height-bounded container, adjustable via drag, with a
-    // click-to-toggle expand/collapse on the same handle.
-    const { layersSplitPct, lowerAreaRef, handleLayersSplitDragStart } = useLayersSplitPane();
+    // Pre-insert position offset from TextToolPanel, so the ghost centers where the insert lands.
+    const [ghostTextPositionOffset, setGhostTextPositionOffset] = useState<{ x: number; y: number } | null>(null);
     const [hiddenShapeIds, setHiddenShapeIds] = useState<Set<ShapeId>>(new Set());
     const hiddenShapeIdsRef = useRef<Set<ShapeId>>(new Set());
     useEffect(() => { hiddenShapeIdsRef.current = hiddenShapeIds; }, [hiddenShapeIds]);
-    // Row/col/sub metadata per lattice-insert ShapeRecord id, order-aligned with that shape's own
-    // shapeInstance.rings (index i here describes rings[i]). Kept as a side-map rather than a new
-    // ShapeRecord field so lattice-specific data doesn't have to thread through createShapes'
-    // generic shape-creation pipeline (PreparedShape / setShapes / undo redo all copy ShapeRecord
-    // fields individually — adding one there means updating every one of those spots for a
-    // feature only lattice inserts use).
+    // Row/col/sub per ring (index i describes rings[i]). A side-map, not a ShapeRecord field,
+    // because PreparedShape/setShapes/undo/redo copy ShapeRecord fields individually.
     const latticeCellPositionsByShapeIdRef = useRef<Record<ShapeId, [number, number, number][]>>({});
-    // Underlying symmetry-lattice class per lattice-insert ShapeRecord id (see
-    // apiLatticeNameToSymmetryType above) -- lets CreatePatternPanel's Repetition Pattern
-    // dropdown offer only the wallpaper groups that make sense for the picked lattice's shape.
+    // Symmetry-lattice class per lattice-insert shape; limits CreatePatternPanel's wallpaper groups.
     const latticeSymmetryByShapeIdRef = useRef<Record<ShapeId, 'rectangular' | 'square' | 'hexagonal' | 'other'>>({});
-    // cellParentLatticeIdRef/latticeCellShapeCacheRef moved INTO useLatticeInsertion.ts itself --
-    // confirmed by grep nothing outside that hook ever read them (ROADMAP.md's "continue the
-    // P_Shapes refactor" ask).
     const bboxDragRef = useRef<{ corner: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'; startX: number; startY: number; startBbox: {minX: number, maxX: number, minY: number, maxY: number} } | null>(null);
     const bboxOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
-    // BUG FIX ("more such performance pitfalls... refactor them as well" -- same audit that found
-    // the zoom/viewBoxCenter issue): `setBboxDragPreview` used to be called on every mousemove
-    // pixel during a bbox corner/edge resize drag (`useTransformHandles.ts`'s `processBboxDrag`,
-    // called from a hook invoked inline in THIS component's body) -- since `bboxDragPreview` is
-    // local state OWNED by this component, that forced the exact same whole-tree re-render on
-    // every drag pixel that `zoom` did on every joystick tick. `processBboxDrag` now writes the
-    // live preview into `bboxDragPreviewRef` (no re-render) and pushes it straight into the SVG
-    // DOM via `updateBboxOverlayDom` -- the exact same zero-React-render technique this file's
-    // rotate/skew handles already used (see that function's own header comment: a React-state
-    // version of THEIR live preview was tried first and "made the whole (huge) P_Shapes tree
-    // re-render on every mousemove during the drag, slow enough that the browser stopped
-    // responding"). `setBboxDragPreview`/`bboxDragPreview` state stays in place ONLY for the
-    // buffer-handle drag's own preview, which is backend-round-trip-throttled to ~5x/sec (see
-    // `maybeFetchBufferPreview`) -- two orders of magnitude below a raw mousemove/rAF rate, so a
-    // real re-render there isn't the same problem.
+    // PERF: bbox-resize preview goes into this ref + `updateBboxOverlayDom` (no re-render per
+    // mousemove). The `bboxDragPreview` state is only for the buffer-handle drag, which is
+    // throttled to ~5x/sec (`maybeFetchBufferPreview`).
     const bboxDragPreviewRef = useRef<{minX: number, maxX: number, minY: number, maxY: number} | null>(null);
     const [bboxDragPreview, setBboxDragPreview] = useState<{minX: number, maxX: number, minY: number, maxY: number} | null>(null);
-    // Rotate/skew/buffer handles (top-edge, see BoundingBoxOverlay) — separate drag state from
-    // the corner-resize one above, since these apply a per-shape transform (angle/skew/distance)
-    // rather than a bbox-relative scale.
+    // Rotate/skew/buffer handle drag state (per-shape transform, vs the bbox-relative scale above).
     const transformDragRef = useRef<{ kind: 'rotate' | 'skew' | 'buffer'; startX: number; startY: number; centerX: number; centerY: number } | null>(null);
     const transformOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
-    // pivotRafIdRef/pivotLastMouseEventRef/bboxRafIdRef/bboxLastMouseEventRef/transformRafIdRef/
-    // transformLastMouseEventRef moved INTO useTransformHandles.ts itself (ROADMAP.md's
-    // "continue the P_Shapes refactor" ask) -- they were only ever read by that hook's own rAF-
-    // throttled drag-move handlers, never by anything else in this file, so threading them through
-    // as external args was pure boilerplate with no actual sharing behind it.
     const [activeTransformHandle, setActiveTransformHandle] = useState<'rotate' | 'skew' | 'buffer' | null>(null);
-    // handleBufferSelected is defined later (useCallback, depends on selectedShapeIds/shapes) —
-    // the bbox-drag effect below is registered once and doesn't re-run on every selection
-    // change, so it must call through a ref kept in sync with the latest version rather than
-    // closing over a possibly-stale one directly.
+    // Called through refs because the long-lived bbox-drag effect below is registered once and
+    // would otherwise close over stale versions (defined later as useCallbacks).
     const handleBufferSelectedRef = useRef<((distance: number) => void) | null>(null);
-    // Same reasoning as handleBufferSelectedRef, for rebuildModuleShapeWithOp (defined later,
-    // depends on shapesDataForPattern) — called from the same long-lived bbox/rotate/skew-drag
-    // finalize effect.
     const rebuildModuleShapeWithOpRef = useRef<((id: ShapeId, operation: 'rotate' | 'scale' | 'skew', params: Record<string, unknown>) => void) | null>(null);
-    // ROADMAP ("dont auto open tha lattice panel"): defaulted to 'lattice' as a dev convenience --
-    // now starts on 'props' like a fresh session with nothing special selected should.
-    const [activeTab, setActiveTab] = useState('props'); // 'props', 'text', 'smart', 'module', 'lattice', 'pattern'
-    // Image-layer editor's own tab strip, mirroring the shapes editor's activeTab above --
-    // ROADMAP image-layer reorganization (task-bar-left/tabbed-panels-right, same as shapes).
-    const [activeImageTab, setActiveImageTab] = useState<'image' | 'filters' | 'services'>('image');
-    const [latticePanelCollapsed, setLatticePanelCollapsed] = useState<boolean>(false);
-    const [latticeElementType, setLatticeElementType] = useState<'Square' | 'Hexagon' | 'Triangle' | 'Cairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | ''>('Square');
+    const selectedCountTracker = activeTab === 'edit-shapes' ? selectedShapeIds.length : -1
+
+    // Selection alone does not open the 'props' panel; only right-click -> "Edit" does. Once open
+    // it follows selection changes (useSidePanelTabEffects.ts) and closes when selection clears.
+    const [shapeEditPanelOpen, setShapeEditPanelOpen] = useState(false);
+    // With nothing selected, select the right-clicked shape first so "Edit" edits that shape.
+    // A given id (the Shapes list's edit action) is selected first unless it already is.
+    const openShapeEditPanel = (id?: ShapeId) => {
+        if (id !== undefined) {
+            if (!selectedShapeIds.some(([sid]) => sid === id)) selectShapes(new MouseEvent('contextmenu'), [[id, [], []]]);
+        } else if (selectedShapeIds.length === 0 && contextMenuTargetShapeId !== null) {
+            selectShapes(new MouseEvent('contextmenu'), [[contextMenuTargetShapeId, [], []]]);
+        }
+        setShapeEditPanelOpen(true);
+        setActiveTab('props');
+    };
+    useEffect(() => {
+        if (selectedShapeIds.length === 0) setShapeEditPanelOpen(false);
+    }, [selectedShapeIds]);
+    // The 'props' tab edits shapes of ONE layer, so leaving a layer closes it and remembers the
+    // selection; re-entering restores it, dropping deleted shapes. Scoped to 'props' only
+    // ('smart'/'module' aren't shape-specific). onLeave always clears selection.
+    useScopedPanelMemory<string, SelectedShapeEntry[]>(
+        uniActiveId,
+        () => {
+            setSelectedShapeIds([]);
+            if (activeTab === 'props' && shapeEditPanelOpen && selectedShapeIds.length > 0) {
+                setShapeEditPanelOpen(false);
+                return selectedShapeIds;
+            }
+            return undefined;
+        },
+        (enteredLayerId, remembered) => {
+            const layerShapes = shapesPerLayer[enteredLayerId] ?? EMPTY_SHAPES;
+            const stillPresent = remembered.filter(entry => layerShapes[entry[0]]);
+            if (stillPresent.length > 0) {
+                setSelectedShapeIds(stillPresent);
+                setActiveTab('props');
+                setShapeEditPanelOpen(true);
+            }
+        },
+    );
+    // Same as above for Height Map tool panels: leaving ANY height-map layer closes them and
+    // remembers which kinds were open. `onEnter` must pass titles like HeightMapToolbar.tsx does
+    // (a titleless reopen shows the raw kind string).
+    const nowHeightLayerId = isHeightMapMode ? uniActiveId : null;
+    useScopedPanelMemory<string, string[]>(
+        nowHeightLayerId,
+        (leftHeightLayerId) => {
+            const openKinds = Object.values(windowManagerPanels)
+                .filter(p => p.kind === `height-map-add-layer:${leftHeightLayerId}`
+                    || p.kind === `height-map-layer-editor:${leftHeightLayerId}`
+                    || p.kind === 'height-brush-config')
+                .map(p => p.kind);
+            if (openKinds.length === 0) return undefined;
+            Object.values(windowManagerPanels).forEach(p => {
+                if (openKinds.includes(p.kind)) windowManagerClosePanel(p.id);
+            });
+            return openKinds;
+        },
+        (enteredHeightLayerId, remembered) => {
+            const layerName = activeHeightMapLayer?.name ?? 'Height Map Layer';
+            remembered.forEach(kind => windowManagerOpenOrFocusPanel(kind, {
+                title: kind === `height-map-layer-editor:${enteredHeightLayerId}` ? `${layerName} -- Settings`
+                    : kind === `height-map-add-layer:${enteredHeightLayerId}` ? `${layerName} -- Add Shape`
+                    : kind === 'height-brush-config' ? 'Height Brush'
+                    : undefined,
+                minimizedVariant: 'bubble',
+            }));
+        },
+    );
+    const { onShapeEditBeforeClose, onShapeEditBeforeMinimize, onShapeEditRestoreFromBubbleOrFocus } = useShapeEditPanelOrchestration({
+        activeTab, setActiveTab, shapeEditPanelOpen, setShapeEditPanelOpen, editTextShapeId,
+        selectedShapeIds, selectedCountTracker, windowManagerPanels, windowManagerOpenPanel,
+        windowManagerClosePanel, windowManagerSetPanelMinimized, windowManagerEnsurePanelInView,
+        windowManagerSetPanelTitle, setShapeType, lastRealToolRef, unselectPanelTool,
+    });
+    // Preset the Smart Shape tab opens pre-selected on; consumed once on SmartShapeForm's mount
+    // and left stale (harmless).
+    const [pendingSmartShapePresetId, setPendingSmartShapePresetId] = useState<string | undefined>(undefined);
+    // Same one-shot pattern for a generator; mutually exclusive with the preset (set together).
+    const [pendingSmartShapeGeneratorName, setPendingSmartShapeGeneratorName] = useState<string | undefined>(undefined);
+    const [pendingSavedPatternId, setPendingSavedPatternId] = useState<string | undefined>(undefined);
+    // Constant: no UI changes it, so the background-lattice preview is fixed at 'Square'.
+    const latticeElementType: 'Square' | 'Hexagon' | 'Triangle' | 'Cairo Pentagon' | 'Octa-Square: Octagon' | 'Octa-Square: Square' | '' = 'Square';
     const [latticeElementParams, setLatticeElementParams] = useState<Record<string, any>>({});
-    // One-shot request to pre-select a lattice type (+ args) in LatticeElementForm, e.g. from
-    // Detect Pattern's "Use this candidate" action -- see handleUseDetectedCandidate below.
+    // One-shot lattice type (+ args) pre-selection in LatticeElementForm (see handleUseDetectedCandidate).
     const [pendingLatticeSelection, setPendingLatticeSelection] = useState<{ name: string; args?: Record<string, unknown> } | null>(null);
-    // Target shapes layer for the next lattice insert triggered by "Use this candidate" (Detect
-    // Pattern), set from ImageFiltersPanel's target-layer picker. A ref (not state) since it's
-    // read from inside handleInsertCenterElementCb/handleInsertLatticeCb, which intentionally
-    // stay stable (empty deps) -- consumed and cleared the moment an insert actually happens, so
-    // it never leaks into an unrelated, later lattice insert done through the normal panel UI.
+    // Target layer for the next "Use this candidate" lattice insert. A ref because the insert
+    // callbacks have empty deps; cleared on insert so it can't leak into a later insert.
     const candidateInsertTargetLayerIdRef = useRef<string | undefined>(undefined);
     const [preGeneratedLattices, setPreGeneratedLattices] = useState<Record<string, { polygons: number[][][][]; centered_index: number }>>({});
     /** Grouped dumb shapes whose parts should all move together on body-drag */
@@ -591,7 +655,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     /** Pre-body-drag snapshot of shape rings, taken once at drag start — used so undo restores
      *  the true pre-drag geometry instead of aliasing the same live-mutated shapeInstance. */
     const bodyDragOriginalRingsRef = useRef<Record<ShapeId, ShapeRings>>({});
-    const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
     /** Tracks selectVertices without stale closure issues in event handlers */
     const selectVerticesRef = useRef(selectVertices);
     /** Pre-vertex-drag snapshot of shape points for state finalization */
@@ -600,28 +663,14 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const elementToShapeIdRef = useRef<WeakMap<object, ShapeId>>(new WeakMap());
     /** Refs to current shapes/selection so drawing handlers can read them without re-registering.
      *
-     *  eslint-disable-next-line exhaustive-deps audit note (applies to every such comment in this
-     *  file below): most of P_Shapes.tsx's drawing-tool useEffects intentionally omit helper
-     *  functions like createShapes/performHoleSubtraction/deleteShapes/updateShapes/
-     *  handleCopySelected from their dependency arrays — including them would tear down and
-     *  re-attach the effect's mouse-event listeners on every render (these functions are
-     *  redefined every render), which for a long-lived drag/click listener risks dropping an
-     *  in-progress interaction. This is safe ONLY because every one of those functions reads
-     *  mutable state via a ref (shapesRef.current, not `shapes`) or a functional setState updater
-     *  (setShapes(prev => ...), never the outer `shapes` by value) — so a stale closure over an
-     *  old render's version of the function still behaves identically to a fresh one. Verified
-     *  this holds for each function actually used this way; deleteShapes was the one exception
-     *  found (read `shapes[id]` directly) and was fixed to use shapesRef instead. If you add a new
-     *  helper to this list, it must follow the same ref/functional-setState-only rule or it will
-     *  reintroduce real stale-closure bugs. */
+     *  Invariant behind the exhaustive-deps disables in this file: drawing-tool effects omit
+     *  helpers (createShapes, performHoleSubtraction, deleteShapes, updateShapes,
+     *  handleCopySelected) from deps because re-registering would drop in-progress drags. That is
+     *  safe ONLY if each helper reads state via a ref (shapesRef.current) or a functional
+     *  setState updater, never the outer `shapes`. New helpers added to such effects must follow
+     *  the same rule. */
     const shapesRef = useRef<ShapesDict>({});
 
-    // rotCenterMode/customRotCenter/skewPivot moved into editorStore.ts (TransformSlice) --
-    // ROADMAP.md's "continue the P_Shapes refactor" ask, "Step 5" of the ongoing Zustand
-    // migration (see that file's own header comment). Deletes 3 refs + 1 mirror effect that
-    // existed purely so useTransformHandles.ts's long-lived drag effect could read the latest
-    // value without itself re-registering -- exactly the stale-closure problem `getState()`
-    // already solves for every other migrated piece of state.
     const rotCenterMode = useEditorStore(s => s.rotCenterMode);
     const setRotCenterMode = useEditorStore(s => s.setRotCenterMode);
     const customRotCenter = useEditorStore(s => s.customRotCenter);
@@ -634,23 +683,26 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     // which drives the rotate/skew angle itself.
     const pivotDragRef = useRef<{ kind: 'rotate' | 'skew' } | null>(null);
     const pivotDragLastPosRef = useRef<[number, number] | null>(null);
-    // ROADMAP: "continue refactoring P_Shapes into smaller components" -- extracted verbatim into
-    // hooks/useCanvasPointPick.ts (both click-to-pick-a-canvas-point effects shared the identical
-    // CTM-inverse mechanism, just for different consumers).
+    // See useBboxDragHandlers.ts on `setIsPivotDragging` (pivot jumped while dragging).
+    const [isPivotDragging, setIsPivotDragging] = useState(false);
     const { pickingRotCenter, onStartPickCenter, onStartAnchorPick, onCancelAnchorPick } =
         useCanvasPointPick(drawInstance, drawingAreaRef, setCustomRotCenter);
     // Draggable anchor/vanishing_point/concentric_offset markers for the currently-open
     // SmartShapeForm (insert or update mode) — reported up via onOffsetMarkersChange, rendered
     // by OffsetPointsOverlay. null when the form is closed or the shape has none of the triples.
     const [offsetMarkers, setOffsetMarkers] = useState<OffsetMarker[] | null>(null);
-    // Draggable cut-line handles for the currently-open SmartShapeForm in 'update' mode (ROADMAP
-    // 0.3) — reported up via onCutMarkersChange, rendered by CutOverlay. null when the form is
-    // closed, editing an insert (not an already-placed shape), or the shape has < 2 cut boundaries.
+    const offsetMarkersRef = useRef(offsetMarkers);
+    offsetMarkersRef.current = offsetMarkers;
+    // The lattice position marker the Create Pattern panel put into `offsetMarkers` (shared with a smart shape's own handles): only that one is its to remove.
+    const latticeMarkerRef = useRef<OffsetMarker | null>(null);
+    const [cellBox, setCellBox] = useState<CellBox | null>(null);
+    // The smart shape preview's own box (patterns sized by scale / aspect ratio), same handles as the lattice cell's.
+    const [shapeBox, setShapeBox] = useState<CellBox | null>(null);
+    // Cut-line handles for SmartShapeForm in 'update' mode (onCutMarkersChange -> CutOverlay); null
+    // when closed, inserting, or the shape has < 2 cut boundaries.
     const [cutMarkers, setCutMarkers] = useState<CutMarker[] | null>(null);
-    // Draggable ring-radius handles + "+" add-cut/add-ring buttons for the currently-open
-    // SmartShapeForm in 'update' mode (ROADMAP 0.3, "improved handles" remaining pieces) —
-    // reported up via onRingMarkersChange/onAddMarkersChange, rendered by RingHandleOverlay. null
-    // under the same conditions as cutMarkers above (form closed, insert mode, or arg not present).
+    // Ring-radius handles + "+" add buttons (onRingMarkersChange/onAddMarkersChange ->
+    // RingHandleOverlay); null under the same conditions as cutMarkers.
     const [ringMarkers, setRingMarkers] = useState<RingMarker[] | null>(null);
     const [addMarkers, setAddMarkers] = useState<AddMarker[] | null>(null);
     // Draggable curvature handle for the currently-open LatticeElementForm — reported up via
@@ -661,25 +713,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         lastOpts: "",
         prepared: { tipPoints: [] as Point[], lut: [] as any[] }
     });
-    // sendSvgToBackend/deleteSvgsFromBackend/discardCreatedShapes -- extracted into
-    // hooks/useShapeBackendSync.ts (already treated as injectable deps by every consumer below).
     const { sendSvgToBackend, deleteSvgsFromBackend, discardCreatedShapes } = useShapeBackendSync();
 
-    // Selection hit-testing + commit -- extracted into Selection/useShapeSelection.ts.
     const { selectShapes, selectShapesLocally } = useShapeSelection({
         shapesRef, selectVerticesRef, setSelectedShapeIds,
     });
 
-    // Three small, related tab/tool effects (auto-pan while an insert tab is open + restore on
-    // leaving it, clear ghost preview on tab change, auto-open Props on a single module/line/
-    // smart-shape selection) -- extracted into SidePanel/useSidePanelTabEffects.ts.
     useSidePanelTabEffects({
-        activeTab, setActiveTab, shapeType, setShapeType, selectedShapeIds, shapes,
-        setGhostPolygons, setGhostColors, setGhostTextPathD,
+        activeTab, setActiveTab, selectedShapeIds, shapes,
+        setGhostPolygons, setGhostColors, setGhostTextPathD, shapeEditPanelOpen,
     });
 
-    // Prefetch smart shape data on mount so panels open instantly -- extracted into
-    // hooks/usePrefetchAppData.ts.
+    // Prefetch smart shape data on mount so panels open instantly.
     usePrefetchAppData(
         setPreloadedShapesData, setPreloadedRandomizersData, setPreloadedWiggleDefaults,
         setPreloadedLatticesData, setPreGeneratedLattices, setApiError,
@@ -691,46 +736,27 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     useEffect(() => { unlockedGroupIdsRef.current = unlockedGroupIds; }, [unlockedGroupIds]);
     useEffect(() => { selectVerticesRef.current = selectVertices; }, [selectVertices]);
 
-    // Two small lattice-panel effects (load pre-generated lattice data on type change,
-    // auto-collapse the panel when a multi-selection opens another panel) -- extracted into
-    // LatticePattern/useLatticePanelEffects.ts.
+    // The global library (saved shapes and patterns): loaded once; its shapes show up as presets in Browse Shapes.
+    useEffect(() => { void useLibraryStore.getState().load(); }, []);
+
     useLatticePanelEffects({
         latticeElementType, preGeneratedLattices, setLatticeElementParams,
-        selectedShapeIds, setLatticePanelCollapsed,
     });
 
-    // Default rotation center on selection change + clear selection on layer switch --
-    // extracted into Selection/useSelectionDependentResets.ts.
-    useSelectionDependentResets({
-        selectedShapeIds, setRotCenterMode, uniActiveId, setSelectedShapeIds,
-    });
+    useSelectionDependentResets({ selectedShapeIds, setRotCenterMode });
 
-    // Both now real store actions (editorStore.ts) -- these were plain closures that only ever
-    // touched undoStack/redoStack, so they moved wholesale instead of staying as pass-through
-    // wrappers. Bound to local consts so the ~30 existing call sites below didn't need touching.
     const pushUndoableAction = useEditorStore(s => s.pushUndoableAction);
     const cleanRedoStack = useEditorStore(s => s.cleanRedoStack);
 
-    // Color Fill tool state mirrored into refs -- the delegated canvas click handler below is
-    // registered in a `useEffect` that only runs once (`[svgIsReady]`), so it needs fresh reads
-    // of anything that changes over time via a ref rather than closing over the render-time
-    // value directly (same reasoning as `uniActiveIdRef`/`deleteShapesRef` elsewhere in this
-    // file). `applyStyleToIdsRef` is assigned right where `applyStyleToIds` itself is defined,
-    // much later in this component (needs `shapes` in scope) -- safe because, like
-    // `deleteShapesRef`, it's only ever invoked from a later user click, well after that
-    // assignment has run at least once.
+    // Ref mirrors: the delegated canvas click handler registers once (`[svgIsReady]`), so it must
+    // read these via refs. Each is assigned where the real function is defined (needs `shapes`),
+    // safe because it is only invoked by a later user click.
     const applyStyleToIdsRef = useRef<(ids: ShapeId[], patch: Partial<ShapeStyleOverride>) => void>(() => {});
-    // Color Fill's click-to-paint, bound below (once applyColorFill/colorFillConfig are both in
-    // scope) to a closure taking just the clicked shape id -- see useColorFillApply.ts.
+    // Color Fill click-to-paint (see useColorFillApply.ts).
     const applyColorFillRef = useRef<(id: ShapeId) => void>(() => {});
-    // Double-click-to-focus (canvas click effect below only re-registers on `svgIsReady`, so it
-    // can't close over `fitToShapes` directly without going stale) -- same ref-sync convention as
-    // `applyStyleToIdsRef` above.
+    // Double-click-to-focus; same ref-sync reason as above.
     const fitToShapesRef = useRef<(explicitIds?: string[]) => void>(() => {});
 
-    // addHoverListeners/fadeOutAndRemove/isShapeExemptFromSubtractErase -- extracted into
-    // VectorShape/useShapeHoverFadeGuards.ts (none of the three actually needed their old
-    // scattered textual positions, despite sitting next to performHoleSubtraction, which does).
     const { addHoverListeners, fadeOutAndRemove, isShapeExemptFromSubtractErase } = useShapeHoverFadeGuards({
         elementToShapeIdRef, hiddenShapeIdsRef,
     });
@@ -740,21 +766,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         setShapes, addHoverListeners,
     });
 
-    // deleteShapes itself is defined ~1300 lines below (it needs several pieces of state/
-    // handlers not introduced yet at this point in the component body) — this ref lets
-    // createShapes' own undo closure call the real, current deleteShapes without needing to
-    // relocate either definition. Kept fresh by a plain assignment right where deleteShapes is
-    // itself defined (`deleteShapesRef.current = deleteShapes`), safe because it's only ever
-    // actually invoked later, from a user-triggered undo, well after the component's first
-    // render has finished and every top-level const in this function body is bound.
+    // deleteShapes is defined much later; createShapes' undo closure calls it through this ref
+    // (assigned at its definition, only invoked after first render).
     const deleteShapesRef = useRef<(ids: ShapeId[], originType?: OriginType) => void>(() => {});
 
-    // ROADMAP 45: "apply to future dumb/smart/module shapes" persistent-default-store, set via the
-    // Style panel's "apply to future" checkboxes -- ROADMAP follow-up ("persisting the
-    // future-default across app restarts"): now localStorage-backed (SidePanel/futureStyleDefaults.ts),
-    // same convention as the smart/simple-shape favorites modules, instead of resetting every
-    // reload. Ref-mirrored for the same reason every other non-Zustand piece of state createShapes
-    // reads is mirrored: createShapes is a stable closure that must read the CURRENT value at call time.
+    // "Apply to future" style defaults, localStorage-backed (SidePanel/futureStyleDefaults.ts).
+    // Ref-mirrored because createShapes is a stable closure that must read the current value.
     const [defaultStyleByClass, setDefaultStyleByClassState] = useState<DefaultStyleByClass>(() => getFutureStyleDefaults());
     const defaultStyleByClassRef = useRef(defaultStyleByClass);
     defaultStyleByClassRef.current = defaultStyleByClass;
@@ -795,7 +812,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         }
     };
 
-    // Initialisierung & Enter-Key Listener
     useEffect(() => {
         if (drawingAreaRef.current && !drawInstance.current) {
             drawInstance.current = SVG().addTo(drawingAreaRef.current).size('100%', '100%').viewbox(-5000, -5000, 10000, 10000);
@@ -803,123 +819,154 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         }
     }, []);
 
-    // Track cursor position in SVG coordinates -- extracted to hooks/useCursorPositionDisplay.ts
-    // (ROADMAP: "continue refactoring P_Shapes into smaller components").
+    // Disable text selection app-wide during any canvas drag (a class on `documentElement`),
+    // since the accidental selection hits panel text. `mouseup` is on `window` because a drag
+    // can end anywhere.
+    useEffect(() => {
+        const el = drawingAreaRef.current;
+        if (!el) return;
+        const onMouseDown = () => document.documentElement.classList.add('canvas-drag-no-select');
+        const onMouseUp = () => document.documentElement.classList.remove('canvas-drag-no-select');
+        el.addEventListener('mousedown', onMouseDown);
+        window.addEventListener('mouseup', onMouseUp);
+        return () => {
+            el.removeEventListener('mousedown', onMouseDown);
+            window.removeEventListener('mouseup', onMouseUp);
+            document.documentElement.classList.remove('canvas-drag-no-select');
+        };
+    }, []);
+
     useCursorPositionDisplay(drawingAreaRef, drawInstance, cursorPosRef);
 
-    // Shapes-layer SVG group lifecycle (create/remove, color/opacity sync, visibility, active
-    // marking) -- extracted to useShapesLayerGroups (components/P_Shapes/LayerList/).
     useShapesLayerGroups(shapeLayerGroupsRef, drawInstance, svgIsReady, uniLayers, uniActiveId);
 
-    // ROADMAP 45 "which color wins?" resolution -- extracted to
-    // LayerList/useLayerColorPriorityResolution.ts (ROADMAP: "continue refactoring P_Shapes into
-    // smaller components"), living alongside useShapesLayerGroups.ts (the other half of this same
-    // "shapes layer" concern).
-    useLayerColorPriorityResolution(uniLayers, shapes);
+    // Every layer's shapes, not just the active layer's: a layer's edge/fill colours apply to all of its shapes.
+    const shapesOfAllLayers = useMemo(() => Object.assign({}, ...Object.values(shapesPerLayer)) as ShapesDict, [shapesPerLayer]);
+    useLayerColorPriorityResolution(uniLayers, shapesOfAllLayers);
 
-    // Delegated hover/click — ONE listener set on the SVG root instead of 3 per shape.
-    // Extracted to useShapeHoverAndClick (components/P_Shapes/Selection/).
+    // Delegated hover/click: one listener set on the SVG root instead of 3 per shape.
     useShapeHoverAndClick(
         drawInstance, svgIsReady, elementToShapeIdRef, shapesRef, setHoveredShapeId,
         selectShapes, applyColorFillRef, fitToShapesRef,
     );
 
-    // Register keydown listener ONCE — delegates to ref so handler is never stale
+    // Mouse-over-canvas tracking (enables arrow-key movement).
+    const { ref: mouseOverDrawingArea, isOver: mouseOverDrawingAreaReactive } = useMouseOverDrawingArea(drawingAreaRef);
+    // True while a pointer is held down on a control inside a floating panel (a slider being dragged, say): the brush tip
+    // preview stays visible then, so you see the tip change as you resize it.
+    const [panelControlDragging, setPanelControlDragging] = useState(false);
     useEffect(() => {
-        const handler = (e: KeyboardEvent) => {
-            if (!isPageActiveRef.current) return;
-            keyHandlerRef.current(e);
+        const down = (e: PointerEvent) => { if ((e.target as Element | null)?.closest?.('.floating-panel')) setPanelControlDragging(true); };
+        const up = () => setPanelControlDragging(false);
+        window.addEventListener('pointerdown', down, true);
+        window.addEventListener('pointerup', up, true);
+        window.addEventListener('pointercancel', up, true);
+        return () => {
+            window.removeEventListener('pointerdown', down, true);
+            window.removeEventListener('pointerup', up, true);
+            window.removeEventListener('pointercancel', up, true);
         };
-        window.addEventListener('keydown', handler);
-        return () => window.removeEventListener('keydown', handler);
     }, []);
 
-    // Track mouse-over the drawing area (enables arrow-key movement) -- extracted to
-    // hooks/useMouseOverDrawingArea.ts.
-    const { ref: mouseOverDrawingArea, isOver: mouseOverDrawingAreaReactive } = useMouseOverDrawingArea(drawingAreaRef);
-
-    // Grid background fill toggle -- extracted to CanvasGrid/useGridBackgroundFill.ts.
     useGridBackgroundFill(drawInstance, showGrid);
 
-
-    // Export shapes SVG screenshot to localStorage -- extracted to
-    // hooks/useShapesScreenshotExport.ts (ROADMAP: "continue refactoring P_Shapes into smaller
-    // components").
     useShapesScreenshotExport(drawInstance, svgIsReady, shapes);
 
-    // Add an analysis-tool result image as a new image layer. `matchSourceLayout`: color-score
-    // output is pixel-for-pixel the same size as its source, so it reuses the source layer's
-    // current svgW/svgH/position outright; a crop-to-tile result is intentionally SMALLER than
-    // its source, so that reuse would stretch it to the wrong size/aspect -- it always gets a
-    // fresh layout computed from its own natural dimensions instead.
-    // Image-layer loading/creation -- extracted to useImageLoading.ts (ROADMAP.md's "continue
-    // the P_Shapes refactor" ask). zoom/viewBoxCenter/shapesPerLayer read internally from
-    // useEditorStore there rather than threaded in as args, since they're already Zustand-backed.
+    // `matchSourceLayout` reuses the source layer's size/position (color-score output is
+    // pixel-identical); crop-to-tile results are smaller and would stretch, so they get a fresh layout.
     const {
         addAnalysisImageLayer, addColorScoreLayer, addCroppedTileLayer, addEdgeExtendedLayer,
         imgLoadFromUrl, handleLoadImageFromEl, handleFitToLayer,
     } = useImageLoading({ activeImageLayer, uniLayers, setUniLayers, uniSetActive, imgPushAction, uniLoadFromImageEl });
 
-    // Hover highlight / selection-glow / hidden-visibility / z-order-promotion effects --
-    // extracted to useSelectionRendering (components/P_Shapes/Selection/).
+    // A pasted image (bitmap or copied file) or a file chosen in File > Open asks which image layer gets it (ImageIntakeDialog).
+    useEffect(() => {
+        const onPaste = (e: ClipboardEvent) => {
+            if (!isPageActiveRef.current) return;
+            const image = imageFromClipboardEvent(e);
+            if (!image) return;
+            // No focus needed anywhere: an image paste works wherever the focus is. Only a paste into a text field that carries text as well (copied
+            // from a page, say) stays with the field.
+            const t = e.target as HTMLElement | null;
+            const inTextField = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+            if (inTextField && Array.from(e.clipboardData?.types ?? []).includes('text/plain')) return;
+            e.preventDefault();
+            markImagePaste();
+            useEditorStore.getState().setPendingImage(image);
+        };
+        window.addEventListener('paste', onPaste);
+        return () => window.removeEventListener('paste', onPaste);
+    }, []);
+    const suppressInsertPanelRef = useRef(false);
+    const insertIntakeImage = useCallback((img: HTMLImageElement, fileName: string | undefined, target: string, newLayerName?: string) => {
+        if (target === NEW_IMAGE_LAYER) {
+            suppressInsertPanelRef.current = true; // the new layer is filled right away: no empty-layer "open image" panel
+            const id = uniAddImageLayer();
+            setTimeout(() => { handleLoadImageFromEl(img, fileName, id); suppressInsertPanelRef.current = false; }, 60);
+            // The name the user typed wins over the one the layer takes from the file (which is set when the image has loaded).
+            if (newLayerName) setTimeout(() => uniUpdateLayerProps(id, { name: newLayerName }), 200);
+        } else {
+            uniSetActive(target);
+            handleLoadImageFromEl(img, fileName, target);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the callees read live state through refs
+    }, [uniAddImageLayer, uniSetActive, handleLoadImageFromEl]);
+
+    // Switching from an image layer to another kind of layer really closes the image panels (they only make sense on an image layer);
+    // switching to an image layer that has no image yet opens the "Insert Image" panel.
+    const previousActiveLayerRef = useRef<{ id: string; image: boolean } | null>(null);
+    useEffect(() => {
+        const layer = uniLayersRef.current.find(l => l.id === uniActiveId);
+        const prev = previousActiveLayerRef.current;
+        previousActiveLayerRef.current = layer ? { id: layer.id, image: layer.kind === 'image' } : null;
+        if (!layer || prev?.id === layer.id) return;
+        if (layer.kind !== 'image') {
+            if (!prev?.image) return;
+            for (const p of Object.values(useEditorStore.getState().panels)) if (p.kind.startsWith('image-')) windowManagerClosePanel(p.id);
+        } else if (!(layer as ImageLayerEntry).dataUrl && !suppressInsertPanelRef.current) {
+            windowManagerOpenOrFocusPanel('image-insert', {
+                title: 'Insert Image', defaultBounds: { x: 140, y: 100, width: 300, height: 220 }, minimizedVariant: 'bubble', neverRestoreMinimized: true,
+            });
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to the active layer changing only
+    }, [uniActiveId]);
+
     const promoteSelectedShapes = useSelectionRendering(shapes, hoveredShapeId, selectedShapeIds, hiddenShapeIds, shapesRef, drawInstance, shapeType, shapesInteractable, svgIsReady);
 
-    // ShapesList's per-shape/all-shapes visibility + group-lock toggles -- extracted into
-    // VectorShape/useShapeVisibilityToggles.ts.
+    useHoverSelectOutlineOverlay(shapesRef, hoveredShapeId, selectedShapeIds, drawInstance, svgIsReady);
+
     const { toggleGroupUnlock, toggleAllVisibility, toggleAllGroupLock, toggleShapeVisibility } = useShapeVisibilityToggles({
         shapes, hiddenShapeIds, setHiddenShapeIds, unlockedGroupIds, setUnlockedGroupIds,
     });
 
-    // `.selected` class sync + pointer-events interactivity toggle -- extracted into
-    // Selection/useSelectionRendering.ts alongside the hover/flash/visibility/z-order effects it
-    // already owned.
-
-    // Setup listeners to draw polygon by outline -- extracted to useOutlineVectorPathDrawing.
-    // performPathSplit/performOpenAlongPath/performHoleSubtraction are all defined further below
-    // in this component (each needs state/handlers not introduced yet at this point), so this
-    // hook takes them ref-indirected — see useCreateShapes.ts's deleteShapesRef for the
-    // established precedent/full reasoning. fadeOutAndRemove/isShapeExemptFromSubtractErase are
-    // ALSO still ref-indirected here for consistency with the other three, even though (per
-    // VectorShape/useShapeHoverFadeGuards.ts's own comment) neither actually needs to wait for
-    // anything defined later. Each ref is kept fresh via a plain assignment right where the real
-    // function is itself defined (or, for the hover/fade pair, right where the shared hook is
-    // called).
+    // performPathSplit/performHoleSubtraction are defined further below, so the hook takes them
+    // ref-indirected (see useCreateShapes.ts's deleteShapesRef). Each ref is assigned where the
+    // real function is defined (the hover/fade pair: where their hook is called).
     const performPathSplitRef = useRef<(shapeIds: ShapeId[], pathPoints: Point[]) => void | Promise<void>>(() => {});
-    const performOpenAlongPathRef = useRef<(shapeIds: ShapeId[], pathPoints: Point[]) => void | Promise<void>>(() => {});
+    const performLineSplitRef = useRef<(shapeIds: ShapeId[], cutPathPoints: Point[]) => void>(() => {});
     const performHoleSubtractionRef = useRef<(shapeIds: ShapeId[], holePath: Point[]) => void | Promise<void>>(() => {});
     const fadeOutAndRemoveRef = useRef<(node: Element) => void>(() => {});
     const isShapeExemptFromSubtractEraseRef = useRef<(shapeId: ShapeId, shapeRecord: ShapeRecord) => boolean>(() => false);
     useOutlineVectorPathDrawing({
-        drawingAreaRef, drawInstance, shapeType, substractMode, splitPathMode, shapesInteractable,
+        drawingAreaRef, drawInstance, shapeType, substractMode, shapesInteractable,
         isPanning, draggingBodyRef, draggingPoints, bboxDragRef, shapesRef,
         elementToShapeIdRef, selectShapes, stopDrawing, createShapes,
-        performPathSplitRef, performOpenAlongPathRef, performHoleSubtractionRef, fadeOutAndRemoveRef,
+        performPathSplitRef, performLineSplitRef, performHoleSubtractionRef, fadeOutAndRemoveRef,
         isShapeExemptFromSubtractEraseRef,
     });
 
-    // Join Path tool (ROADMAP: "close gaps in vector paths... close the shape to create a polygon
-    // again") -- extracted into VectorShape/useJoinPathTool.ts.
+    // Join Path runs while Vector Path is active, `autoMergeOnDraw` is on and Subtract is off.
+    const isVectorPathToolActive = shapeType === 'vector-path' || shapeType === 'draw-vector-path';
+    const joinPathActive = isVectorPathToolActive && autoMergeOnDraw && !substractMode;
     const { firstPick: joinPathFirstPick, hoverPick: joinPathHoverPick } = useJoinPathTool({
-        shapeType, isPanning, drawingAreaRef, drawInstance, getActiveContainer, shapesRef,
+        active: joinPathActive, isPanning, drawingAreaRef, drawInstance, getActiveContainer, shapesRef,
         elementToShapeIdRef, setShapes, addHoverListeners,
     });
 
-
-    // Setup listeners to draw lines -- extracted to useLineBrushDrawing
-
-    const updateShapes = (shapeUpdateArr: ShapeObjItem[], originType: OriginType = 'action') => {
-        // ROADMAP ("Warning widgets... the 'modify' half"): `updateShapes` really is the single
-        // choke point behind transform-handle commits, skeleton/simplify/densify ops, and style
-        // apply (per its own comment on `updatedAt` below) -- so the "no single choke-point
-        // function for modify exists" premise from that item's earlier scoping note doesn't hold;
-        // only GEOMETRY changes matter here (a pure style/color edit doesn't affect a dependent
-        // chain shape's rebuild), so this only fires when a shape's own rings actually differ from
-        // what they were, using the same `findDependentModuleShapes` check delete already uses.
-        // First draft, deliberately using the exact same `window.confirm` UX as the existing
-        // delete-time warning (consistent, not a new pattern) -- known, accepted trade-off: unlike
-        // delete (a rare, one-shot action), this can now fire on every geometry-changing commit
-        // (each drag release) of a heavily-referenced shape, which may prove too naggy in practice
-        // -- say the word if you want it throttled/downgraded to a dismissible toast instead.
+    const updateShapes = (shapeUpdateArr: ShapeObjItem[], originType: OriginType = 'action', confirmed = false): void => {
+        // Warn only on geometry changes (style edits don't affect dependent chain shapes), using
+        // the same `findDependentModuleShapes` + window.confirm as delete. Fires on every
+        // geometry-changing commit, so may be naggy for heavily-referenced shapes.
         if (originType === 'action') {
             const changedIds = shapeUpdateArr
                 .filter(u => {
@@ -929,13 +976,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 .map(u => u.id);
             if (changedIds.length > 0) {
                 const dependents = findDependentModuleShapes(shapesRef.current, changedIds);
-                if (dependents.length > 0) {
+                if (dependents.length > 0 && !confirmed) {
                     const names = dependents.map(d => d.label || d.id).join(', ');
-                    const proceed = window.confirm(
+                    void askConfirm({ title: 'Other shapes depend on this', confirmLabel: 'Edit anyway', message:
                         `Editing this will affect ${dependents.length} shape${dependents.length > 1 ? 's' : ''} that depend${dependents.length > 1 ? '' : 's'} on it: ${names}.\n\n` +
-                        `They won't change now, but the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project) they may no longer match this shape's new geometry. Continue?`
-                    );
-                    if (!proceed) return;
+                        `They won't change now, but the next time they're rebuilt (reroll, a transform-handle drag, or reloading the project) they may no longer match this shape's new geometry.`,
+                    }).then(ok => { if (ok) updateShapes(shapeUpdateArr, originType, true); });
+                    return;
                 }
             }
         }
@@ -948,10 +995,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     if (id in oldShapes) {
                         oldShapeArr.push(oldShapes[id]);
                     }
-                    // Preserve every field this update didn't explicitly touch (label, origin,
-                    // layerId, ...) instead of reconstructing from scratch — the old version here
-                    // silently dropped them, which is why a shape could lose its name after an
-                    // update/undo even though only its geometry was meant to change.
+                    // Preserve untouched fields (label, origin, layerId, ...); dropping them lost
+                    // shape names after update/undo.
                     newShapes[id] = {
                         ...newShapes[id],
                         id,
@@ -961,17 +1006,11 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         ...(origin !== undefined ? { origin } : {}),
                         ...(skeleton !== undefined ? { skeleton } : {}),
                         ...(styleOverride !== undefined ? { styleOverride } : {}),
-                        // ROADMAP: shape last-modified tracking -- `updateShapes` is the shared
-                        // choke point behind transform-handle commits (rotate/scale/skew/buffer),
-                        // skeleton/simplify/densify operations, and style apply/undo/redo, so
-                        // touching it here covers all of those in one place rather than
-                        // instrumenting each handler separately.
+                        // updateShapes is the single choke point for all modifications.
                         updatedAt: new Date().toISOString(),
                     };
-                    // Re-sync the inline CSS onto the (possibly swapped) SVG node -- geometry
-                    // updates create a new node whose inline style starts blank, so the override
-                    // has to be re-applied here rather than relying on it "sticking" from before.
-                    applyShapeStyleOverride(newShapes[id].shapeInstance.node as SVGElement, newShapes[id].styleOverride);
+                    // Geometry updates create a new node with blank inline style; re-apply the override.
+                    applyShapeStyleOverride(newShapes[id].shapeInstance.node as SVGElement, newShapes[id].styleOverride, false, newShapes[id].shapeInstance.isLine);
                 }
             });
             sendSvgToBackend(shapeUpdateArr.map(({ id }) => newShapes[id]));
@@ -986,7 +1025,6 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         }
     };
 
-    // handle drag
     useTransformHandles({
         selectedShapeIds, shapesInteractable, drawingAreaRef, drawInstance, shapes, shapesRef,
         elementToShapeIdRef, draggingPoints, draggingBodyRef, lastBodyCoordsRef,
@@ -995,94 +1033,102 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         bboxDragPreviewRef, bboxOriginalRingsRef,
         transformOriginalRingsRef,
         resolvedRotatePivotRef, resolvedSkewPivotRef, rebuildModuleShapeWithOpRef,
-        handleBufferSelectedRef, setGhostPolygons,
+        handleBufferSelectedRef, setGhostPolygons, setGhostRecenter,
         setBboxDragPreview, setActiveTransformHandle, setShapes,
-        updateShapes, sendSvgToBackend, ringsAreEqual,
+        updateShapes, sendSvgToBackend, ringsAreEqual, setIsPivotDragging,
     });
 
-    // Pan and zoom -- extracted to usePanZoom (components/P_Shapes/ZoomTools/usePanZoom.ts)
     usePanZoom(drawingAreaRef, drawInstance);
 
-    // fadeOutAndRemove itself now lives in useShapeHoverFadeGuards.ts (called above);
-    // this ref just needs to stay fresh for useOutlineVectorPathDrawing's own ref-indirected call.
+    // Kept fresh for useOutlineVectorPathDrawing's ref-indirected call.
     fadeOutAndRemoveRef.current = fadeOutAndRemove;
 
-    // Hole subtraction via backend -- extracted to VectorShape/usePerformHoleSubtraction.ts
-    // (same sibling pattern as usePerformPathSplit/usePerformOpenAlongPath, just missed in that
-    // earlier extraction pass).
     const performHoleSubtraction = usePerformHoleSubtraction({ shapesRef, setShapes });
     performHoleSubtractionRef.current = performHoleSubtraction;
 
-    // Roadmap "Vector Path as a subtract shape actually splits a polygon" -- unlike
-    // performHoleSubtraction (a polygon-vs-polygon boolean difference, cutting a hole), this
-    // cuts each affected shape's polygon along the drawn line via /api/split-path (shapely.ops.
-    // split server-side) and replaces the original shape with one new shape per resulting
-    // piece. Called from the vector-path finalize branches below when substractMode (not
-    // splitPathMode) is active -- an AREA split into closed polygon pieces.
+    // Split Path: cuts closed dumb/smart polygons along the drawn line via /api/split-path (one
+    // new shape per piece), when substractMode is on. LINE-shape targets go through
+    // `performLineSplitRef` instead (see `dispatchVectorPathSubstract` in useOutlineVectorPathDrawing.ts).
     const performPathSplit = usePerformPathSplit({
         drawInstance, getActiveContainer, shapesRef, elementToShapeIdRef, setShapes,
         addHoverListeners,
     });
     performPathSplitRef.current = performPathSplit;
 
-    // The actual "Split Path" tool deliverable: "opens" a closed polygon into one or more open
-    // Vector Paths at the points a finalized Vector Path crosses its boundary, via
-    // /api/open-along-path -- distinct from performPathSplit above (which does an area split,
-    // and was what splitPathMode incorrectly shared before this was added). Called from the
-    // vector-path finalize branches below when splitPathMode is active.
-    const performOpenAlongPath = usePerformOpenAlongPath({
-        drawInstance, getActiveContainer, shapesRef, elementToShapeIdRef, setShapes,
-        addHoverListeners, snapToVerticesRef: splitPathSnapToVerticesRef,
+    // Substract cutting a LINE-shape target (distinct from the closed-polygon split above).
+    const performLineSplit = usePerformLineSplit({
+        getActiveContainer, shapesRef, elementToShapeIdRef, setShapes, addHoverListeners,
     });
-    performOpenAlongPathRef.current = performOpenAlongPath;
+    performLineSplitRef.current = performLineSplit;
 
-    // Eraser tool for shapes and vertices modes -- extracted to useEraserTool
-
-    // isShapeExemptFromSubtractErase itself now lives in useShapeHoverFadeGuards.ts (called
-    // earlier); this ref just needs to stay fresh for useOutlineVectorPathDrawing's ref-indirected call.
     isShapeExemptFromSubtractEraseRef.current = isShapeExemptFromSubtractErase;
 
-    // Setup listeners to draw simple shapes -- extracted to useSimpleShapeDrawing
-    useSimpleShapeDrawing({
-        shapeType, drawingAreaRef, drawInstance, substractMode, nSegmentsDump, rotationDumb,
-        dumbShapeTool, isPanning, draggingBodyRef, draggingPoints, shapesInteractable, shapesRef,
-        isShapeExemptFromSubtractErase, performHoleSubtraction, createShapes, fadeOutAndRemove,
-        toShapeClass, toDefaultLabel,
+    useSubtractEraseExemptStriping({
+        shapeType, substractMode, eraserMode, isShapeExemptFromSubtractErase,
     });
 
-    // Setup listeners to draw lines -- extracted to useLineBrushDrawing
     useLineBrushDrawing({
         shapeType, isPanning, substractMode, linePenOptions, shapesInteractable, drawingAreaRef,
         drawInstance, linePenOptionsRef, tipCacheRef, shapesRef, isShapeExemptFromSubtractErase,
         performHoleSubtraction, getActiveContainer, createShapes, setSelectedShapeIds,
     });
 
-    // Eraser tool for shapes and vertices modes -- extracted to useEraserTool
-    useEraserTool({
-        shapeType, eraserMode, vertexRemovalRadius, drawingAreaRef, drawInstance, shapesRef,
-        isShapeExemptFromSubtractErase, removeVerticesNearPoint, ringsAreEqual, isErasingRef,
-        setShapes,
+    // Not built on useLineBrushDrawing (see useHeightBrushDrawing.ts). Tip config is read via a
+    // ref so a mid-drag change doesn't re-trigger the hook's effect.
+    const heightBrushLinePenOptionsForPreview = useEditorStore(s => s.heightBrushLinePenOptions);
+    const heightBrushLinePenOptionsRef = useRef(heightBrushLinePenOptionsForPreview);
+    useEffect(() => {
+        heightBrushLinePenOptionsRef.current = heightBrushLinePenOptionsForPreview;
+    }, [heightBrushLinePenOptionsForPreview]);
+    useHeightBrushDrawing({
+        shapeType, isPanning, drawingAreaRef, drawInstance, linePenOptionsRef: heightBrushLinePenOptionsRef,
+        onCommitStroke: points => {
+            if (!activeHeightMapLayer) return;
+            const { heightBrushLinePenOptions, heightBrushPeak, heightBrushProfile, heightBrushExpr, heightBrushCurvePoints } = useEditorStore.getState();
+            const stroke = makeStrokeLayerDraft(points, {
+                radius: heightBrushLinePenOptions.penScaleX, peak: heightBrushPeak,
+                profile: heightBrushProfile, expr: heightBrushExpr, curvePoints: heightBrushCurvePoints,
+                tipHeightPercent: heightBrushLinePenOptions.penScaleYPercent,
+                tipAngle: heightBrushLinePenOptions.tipAngle,
+            });
+            uniUpdateLayerProps(activeHeightMapLayer.id, { layers: [...activeHeightMapLayer.layers, stroke] });
+        },
     });
 
-    // Close-on-outside-click for the Brush menu -- the only toolbar dropdown still needing state
-    // up here (its open/closed state also drives the brush-tip-preview overlay elsewhere in this
-    // component). The other dropdowns (dumb-shape/selection/lattice-element) moved their own
-    // open/closed state (and this same close-on-outside-click call) down into ShapeToolbar.tsx
-    // itself (ROADMAP: "continue refactoring P_Shapes" -- nothing outside that one component ever
-    // read them, so keeping them here just forced this ~3,300-line component to re-render on every
-    // menu toggle for zero benefit).
-    useCloseOnOutsideClick(brushMenuOpen, brushMenuRef, () => setBrushMenuOpen(false));
+    useHeightMapPlacementClick(drawingAreaRef, drawInstance);
+    // Must stay mounted unconditionally: gated on a panel being open, click-to-place shapes
+    // never reached the layer when Settings was closed.
+    useHeightMapAddLayerConsumer(uniLayers, uniUpdateLayerProps);
 
-    // Fits to `explicitIds` if given (e.g. double-click-to-focus on one shape), else the current
-    // selection if anything's selected, else falls back to every shape (postponed-roadmap ask,
-    // picked up: previously always fit all shapes regardless of selection).
-    // fitToShapes -- extracted into ZoomTools/useFitToShapes.ts.
-    const fitToShapes = useFitToShapes({ isFontMode, activeFontLayer, shapes, selectedShapeIds, uniLayers });
+    useEraserTool({
+        shapeType, eraserMode, vertexRemovalRadius, eraserShape, drawingAreaRef, drawInstance, shapesRef,
+        isShapeExemptFromSubtractErase, removeVerticesNearPoint, ringsAreEqual, isErasingRef,
+        setShapes, getActiveContainer, addHoverListeners,
+    });
+
+    // Do not add an outside-click close for `brushMenuOpen`: `brushMenuRef` wraps only the toolbar
+    // button, so it fired on every click inside the Brush FloatingPanel and blanked its content.
+    // `brushMenuOpen` is driven by the `configToolActive === 'brush'` effect in ShapeToolbar.tsx.
+
+    // Fits to `explicitIds` if given, else the selection, else every shape.
+    const fitToShapes = useFitToShapes({ isFontMode, activeFontLayer, isHeightMapMode, activeHeightMapLayer, shapes, selectedShapeIds, uniLayers });
     fitToShapesRef.current = fitToShapes;
+    // Double click in the Shapes list (or its zoom action): the view fits the shape's bounding box with a 20% margin around it.
+    const zoomToShape = (id: string) => {
+        const rec = allShapesDict[id] ?? shapes[id];
+        if (!rec) return;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const [x, y] of allExteriorPoints(rec.shapeInstance.rings)) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+        if (minX === Infinity) return;
+        const maxDim = Math.max(maxX - minX, maxY - minY, 1);
+        const { setZoom, setViewBoxCenter } = useEditorStore.getState();
+        setZoom(Math.min(10000 / (maxDim * 1.2), 1e6));
+        setViewBoxCenter({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
+    };
 
     const {
         handleInsertLatticeAsDumbShapes, materializeLatticeCell, getLatticeCellForShapeId,
-        handleLatticeUpdate, handleInsertCenterElementCb, handleInsertLatticeCb,
+        handleInsertCenterElementCb,
     } = useLatticeInsertion({
         drawInstance, getActiveContainer, getOrCreateShapeLayerGroup, shapesRef,
         latticeCellPositionsByShapeIdRef, latticeSymmetryByShapeIdRef,
@@ -1090,29 +1136,18 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         candidateInsertTargetLayerIdRef, setLatticeElementParams,
     });
 
-    // ROADMAP: "continue refactoring P_Shapes into smaller components" -- extracted verbatim into
-    // ChainModule/useChainShapePicker.ts (its only consumer is ChainModulesPanel's ShapeSelector).
-    // Called here (after materializeLatticeCell exists) rather than up near the other picking
-    // hooks, since it's a plain function argument now, not a closure capturing a later-declared
-    // const like the original inline effect could get away with.
+    // Must be called after materializeLatticeCell (passed as a plain argument).
     const { onStartChainPicking, onChainHoverShape } = useChainShapePicker(
         drawInstance, drawingAreaRef, elementToShapeIdRef, latticeCellPositionsByShapeIdRef,
         shapesRef, materializeLatticeCell, setHoveredShapeId,
     );
 
-    // deleteShapes/deleteVertices/clearAll -- extracted into VectorShape/useDeleteShapes.ts.
     const { deleteShapes, deleteVertices, clearAll } = useDeleteShapes({
         shapesRef, shapes, hoveredShapeId, setHoveredShapeId, setShapes, setSelectedShapeIds,
         setCurrentShape, sendSvgToBackend, updateShapes,
     });
-    // Keep createShapes' undo closure calling the real, current deleteShapes — see
-    // deleteShapesRef's own comment near createShapes' definition for why this indirection
-    // exists instead of just referencing deleteShapes directly.
+    // See deleteShapesRef near createShapes.
     deleteShapesRef.current = deleteShapes;
-
-    // merge_shapes moved into useShapeBooleanOps.ts (VectorShape/) alongside substract_shapes/
-    // union_shapes -- same Combination Tools feature area, ROADMAP.md's "continue the P_Shapes
-    // refactor" ask.
 
     const ungroupShape = useUngroupShape({
         shapes, drawInstance, getActiveContainer, elementToShapeIdRef, setShapes,
@@ -1141,32 +1176,33 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         );
     }, [selectedShapeIds, shapes]);
 
-    // Resolved rotate/skew pivots -- extracted into Transform/useResolvedPivots.ts.
     const { resolvedRotatePivot, resolvedSkewPivot } = useResolvedPivots(
         shapes, selectedShapeIds, resolvedRotatePivotRef, resolvedSkewPivotRef,
     );
 
-    // BoundingBoxOverlay's drag-finalize handlers -- extracted into Transform/useBboxDragHandlers.ts.
     const bboxDragHandlers = useBboxDragHandlers({
         selectedShapeIds, shapes, setShapes, sendSvgToBackend, bboxDragRef, bboxOriginalRingsRef,
         setBboxDragPreview, transformOriginalRingsRef, transformDragRef, setActiveTransformHandle,
-        pivotDragRef, pivotDragLastPosRef, resolvedRotatePivot, resolvedSkewPivot,
+        pivotDragRef, pivotDragLastPosRef, resolvedRotatePivot, resolvedSkewPivot, setIsPivotDragging,
     });
 
-    // ROADMAP: ongoing "P_Shapes can shrink again" -- these 7 derived-data selectors moved to
-    // useShapesDerivedData.ts (shared hooks/, since they're consumed by three different category
-    // folders: LatticePattern's CreatePatternPanel, ChainModule's ChainModulesPanel, and
-    // LayerList's UnifiedLayersPanel).
+    // Used by CreatePatternPanel, ChainModulesPanel and UnifiedLayersPanel.
     const {
         allShapesAcrossLayers, shapeCountByLayerId, shapeEntries, shapesLayerOptions,
         imageLayerOptions, shapesDataForPattern, loadedShapeEntries,
     } = useShapesDerivedData(shapesPerLayer, uniLayers);
 
-    // Layer-names-registry publish -- extracted into LayerList/useLayerNamesRegistryPublish.ts.
     useLayerNamesRegistryPublish(shapesLayerOptions, uniLayers);
+    // One-way bridge so the 3D editor can project live image layers.
+    useImageLayerRegistryPublish(imageLayerOptions);
+    const imageLayerOptionsRef = useRef(imageLayerOptions);
+    imageLayerOptionsRef.current = imageLayerOptions;
+    // Same, so the 3D editor can import live height maps as meshes.
+    useHeightLayerRegistryPublish(uniLayers.filter(l => l.kind === 'height-map') as HeightMapLayerMeta[], shapesDataForPattern);
 
     // shapes is already scoped to the active layer — no filter needed
     const activeLayerShapes = shapes;
+    const allShapesDict = shapesOfAllLayers;
 
     const {
         selectAndZoomToGlyph,
@@ -1197,25 +1233,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         elementToShapeIdRef, setZoom, setViewBoxCenter, selectedShapeIds, setPendingBaseFont,
     });
 
-    // handleCombination/handleCombinationHoverShape moved into useShapeBooleanOps.ts (VectorShape/)
-    // -- co-located with the merge/union/subtract ops they dispatch to / drive hover for.
-
-    // handleLatticeUpdate/handleInsertCenterElementCb/handleInsertLatticeCb moved into
-    // useLatticeInsertion.ts (LatticePattern/) -- thin wrappers over that hook's own
-    // handleInsertLatticeAsDumbShapes + the candidateInsertTargetLayerIdRef it now shares with
-    // useStencilDetection.ts, so they belong with the rest of that hook's lattice-insertion logic.
-
-    // undoLast/redoLast moved into editorStore.ts as real store actions -- they only ever touched
-    // undoStack/redoStack, same reasoning as pushUndoableAction/cleanRedoStack before them.
     const storeUndoLast = useEditorStore(s => s.undoLast);
     const storeRedoLast = useEditorStore(s => s.redoLast);
     const undoLast = (_e: KeyboardEvent | React.MouseEvent) => storeUndoLast();
     const redoLast = (_e: KeyboardEvent | React.MouseEvent) => storeRedoLast();
 
-    // Render ghost polygons/path imperatively inside the main SVG (always on top by DOM order).
-    // `zoom` is unused inside the hook itself (see its own header comment) -- a getState()
-    // snapshot is passed only because the prop still exists on its args type.
-    useGhostPreviewOverlay({ drawInstance, ghostGroupRef, ghostPolygons, ghostColors, ghostTextPathD, viewBoxCenter, zoom: useEditorStore.getState().zoom });
+    // Ghost rendering lives in <GhostContentSync>/<CanvasViewSync> (components, not hooks) so
+    // their zoom/viewBoxCenter subscriptions don't re-render this tree.
 
     const renameShape = (id: string, newLabel: string) => {
         setShapes(prev => ({ ...prev, [id]: { ...prev[id], label: newLabel, updatedAt: new Date().toISOString() } }));
@@ -1224,26 +1248,31 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     const { insertSmartShape, updateSmartShape } = useSmartShapeInsertion({
         shapes, selectedShapeIds, drawInstance, getActiveContainer, shapeLayerGroupsRef,
         shapesRef, uniActiveIdRef, elementToShapeIdRef, setShapes, setGhostPolygons,
-        addHoverListeners, createShapes, viewBoxCenter,
+        addHoverListeners, createShapes, viewBoxCenter: effectiveViewBoxCenter,
+        centerOverrideRef: insertCenterOverrideRef,
+        anchorOffsetRef: ghostAnchorOffsetRef,
+    });
+    useShapeInsertGestures({
+        active: activeTab === 'smart' && shapeType === 'smart',
+        method: shapeInsertMode, lockProportions: shapeDrawLockProportions,
+        drawInstance, drawingAreaRef, ghostGroupRef, ghostHandlesGroupRef, bboxRef: ghostBboxRef,
+        ghostOverrideRef, ghostHiddenRef, centerOverrideRef: insertCenterOverrideRef, insertApiRef: smartInsertApiRef,
+        isSpacePanArmed, mirror: shapeDrawMirror,
     });
 
-    // Phase 4 (per-polygon color/optimization architecture) -- "Explode" a grouped (meld:false)
-    // smart shape into one leaf per value of its first grouping axis. See useGroupExplode.ts.
+    // "Explode" a grouped (meld:false) smart shape into one leaf per first-axis value.
     const { explodeShape } = useGroupExplode({
         shapes, drawInstance, getActiveContainer, elementToShapeIdRef, setShapes, addHoverListeners,
     });
 
-    // Phase 5 (per-polygon color/optimization architecture) -- apply/update a per-group-key color
-    // rule on a grouped shape. See useGroupColorRule.ts.
     const { applyGroupColorRule } = useGroupColorRule({
         shapes, getActiveContainer, elementToShapeIdRef, setShapes, addHoverListeners,
+        getImageLayers: () => imageLayerOptionsRef.current,
     });
 
-    // Shape-conversion family (copy/convert smart<->dumb, path<->polygon, polygon->smart-ngon) --
-    // extracted to useShapeConversion.ts (ROADMAP.md's "continue the P_Shapes refactor" ask).
-    // Called here (not earlier) since it needs `updateSmartShape` from the hook right above.
+    // Needs `updateSmartShape` from the hook above.
     const {
-        copyAsDumb, convertToDumb, convertPathPolygonEligible, convertPathPolygon,
+        convertPathPolygonEligible, convertPathPolygon,
         convertToSmartNgonEligible, convertToSmartNgon,
     } = useShapeConversion({
         shapes, selectedShapeIds, drawInstance, getActiveContainer, elementToShapeIdRef,
@@ -1251,37 +1280,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         updateSmartShape,
     });
 
-    /** Turns the JSON from /api/image/infer-stencil-layers into real shapes: one merged shape
-     *  per color layer, filled with that layer's hex_color, positioned/scaled to match the source
-     *  image layer's current svgX/svgY/svgW/svgH placement on the canvas.
-     *  Holes: the pipeline now emits `parent_id` on every `is_hole` polygon (the polygon_id of its
-     *  direct-parent contour, from OpenCV's RETR_TREE hierarchy) -- exteriors are turned into rings
-     *  first, then each hole polygon is nested under the ring whose polygon_id it references. A
-     *  hole whose parent_id doesn't match any exterior in this layer (e.g. the parent contour got
-     *  filtered out by the pipeline's min-area safeguard) is dropped rather than guessed at. */
     const { insertStencilLayers, handleUseDetectedCandidate } = useStencilDetection({
         drawInstance, getActiveContainer, getOrCreateShapeLayerGroup, shapesRef, uniActiveIdRef,
-        createShapes, candidateInsertTargetLayerIdRef, setPendingLatticeSelection, setActiveTab,
+        createShapes, candidateInsertTargetLayerIdRef, setPendingLatticeSelection,
+        openPatternPanel: () => { setShapeType('pattern'); windowManagerOpenOrFocusPanel('pattern', { title: 'Create Pattern', defaultBounds: { x: 140, y: 140, width: 400, height: 560 }, minimizedVariant: 'bubble', neverRestoreMinimized: true }); },
         uniSetActive,
     });
 
-    // ROADMAP: preview-before-insert for Extract Stencil Layers, generalized to every generation
-    // (not just when a Detail Map was used) -- holds the pending result between "Extract Stencil
-    // Layers" and the explicit "Insert into Layer" click, rendered on canvas via
-    // StencilPreviewOverlay. Cleared on insert, on discard, or when a fresh generation replaces it.
+    // Pending Extract Stencil Layers result, shown via StencilPreviewOverlay until inserted,
+    // discarded, or replaced.
     const [stencilPreview, setStencilPreview] = useState<{ layer: ImageLayerEntry; data: StencilResult } | null>(null);
 
-    /** Per-cell seed reuse (ROADMAP 2.46): clone a face element's own origin recipe for one
-     *  generated cell, folding in the actual seed the backend used for that cell so the geometry
-     *  is reproducible if the ungrouped shape is later re-edited/rebuilt. 'smart' shapes carry
-     *  their seed as an ordinary generator arg (`args.seed`, consumed by each smart_shapes
-     *  function's own `np.random.seed(seed)` call — see func_interface's auto-generated 'seed'
-     *  param); 'module' chains have no such field on ShapeModuleData/ChainNodeData today, so it's
-     *  folded into the chain node's new root-only `seed` field instead (mirrors ShapeModule's own
-     *  `seed` constructor param — see `_chain_node_to_module_data`/`_shape_module_data_to_py` in
-     *  api.py). Returns undefined when there's no source origin to clone from (e.g. the original
-     *  face-element shape was since deleted) or nothing to reproduce (seed is null/undefined —
-     *  a static/non-random face element). */
     const { insertPatternGrouped } = usePatternInsertion({
         drawInstance, getActiveContainer, shapeLayerGroupsRef, shapesRef, uniActiveIdRef,
         createShapes, setGhostPolygons,
@@ -1295,20 +1304,37 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         insertPatternGrouped, uniUpdateLayerProps,
     });
 
+    /** Loading a saved pattern: puts its motif shapes (geometry + recipe, as saved) into the drawing under fresh ids; recipes that refer to
+     *  other motif shapes (a module chain leaf) are pointed at the new copies. Returns {saved id: new id}. */
+    const insertMotifShapes = (items: MotifShape[]): Record<string, string> => {
+        const stamp = Date.now();
+        const idMap: Record<string, string> = {};
+        items.forEach((m, k) => { idMap[m.id] = `${stamp}_m${k}`; });
+        const objs: ShapeObjItem[] = items.map(m => ({
+            shapeInstance: createSvgShape(getActiveContainer(), cloneRings(m.rings), m.shapeClass === 'line-shape'),
+            shapeClass: m.shapeClass,
+            id: idMap[m.id],
+            labelBase: m.label,
+            origin: m.origin ? remapIds(m.origin, idMap) : undefined,
+            styleOverride: m.styleOverride,
+            isBackground: m.isBackground,
+        }));
+        createShapes(new MouseEvent('click'), objs, 'action');
+        return idMap;
+    };
+
     /** Insert a text shape converted from opentype.js path data. */
     const { insertTextShape } = useTextShapeInsertion({
         shapes, drawInstance, getActiveContainer, shapesRef, viewBoxCenter, setShapes,
         setGhostTextPathD, createShapes,
     });
 
-    /** Apply-to-selection primitives (applyTransformToSelected/applyRingsMapToShapes) plus the
-     *  clipboard-copy handler — extracted into useShapeTransformApply.ts (VectorShape category). */
     const { applyTransformToSelected, applyRingsMapToShapes, handleCopySelected } = useShapeTransformApply({
         shapes, selectedShapeIds, setShapes, sendSvgToBackend, updateShapes,
     });
 
     const {
-        handleCutSelected, handleRotateSelected, handleScaleSelected, handleSkewSelected,
+        handleCutSelected, handleRotateSelected, handleScaleSelected, handleSkewSelected, handleMirrorSelected, handleAlignSelected,
         handleBufferSelected, handleSimplifySelected, handleAddSkeletonToSelected,
         handleRemoveCollinear, handleDensifyPolygon, handleDensifySmart,
     } = useShapeOperationHandlers({
@@ -1319,27 +1345,23 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     });
     useEffect(() => { handleBufferSelectedRef.current = handleBufferSelected; }, [handleBufferSelected]);
 
+    // Inserted smart shapes follow the channels they are bound to (a manual slider moves -> they regenerate).
+    useChannelLiveUpdate({ shapesRef, setShapes, sendSvgToBackend, imageLayers: imageLayerOptions });
+    // A shape that follows an image layer is read again when it (or the image under it) is moved.
+    useImageFollowRefresh({ shapes, shapesRef, setShapes, sendSvgToBackend, imageLayers: imageLayerOptions });
+
     const rerollSmartShape = useRerollSmartShape({
         shapes, drawInstance, getActiveContainer, elementToShapeIdRef,
         setShapes, addHoverListeners,
         backendPolygonsToRings,
     });
 
-    /**
-     * Batch re-roll smart-shape inputs for a shape module.
-     * Unlike rerollSmartShape (which creates a new ID), this updates shapes in-place
-     * so the module chain's shape references remain valid and the preview auto-regenerates
-     * when shapesFullData changes.
-     */
-    /** Baseline snapshot captured at the start of an Edit Line drag session -- lets a whole
-     *  mousedown-to-mouseup slider drag collapse into a single undo entry (matching how bbox-handle
-     *  resize/rotate already batches undo elsewhere), instead of one entry per tick. Set on the
-     *  first preview call after a commit, cleared once that commit lands. */
+    /** Baseline at the start of an Edit Line drag, so a whole slider drag is one undo entry.
+     *  Set on the first preview after a commit, cleared when that commit lands. */
     const lineDragBaselineRef = useRef<{ id: ShapeId; rings: ShapeRings; origin: ShapeOriginData } | null>(null);
 
-    /** Cheap live-preview while dragging an Edit Line slider — just replots the shape from its
-     *  stored skeleton with the in-progress params, no undo entry, no backend round-trip. Call
-     *  handleCommitLineParams on drag end (pointer up) to actually persist the change. */
+    /** Live preview while dragging an Edit Line slider: replots from the stored skeleton, no undo
+     *  entry or backend call. Persist with handleCommitLineParams on pointer up. */
     const handlePreviewLineParams = useCallback((newParams: LinePenOptions) => {
         if (selectedShapeIds.length !== 1) return;
         const id = selectedShapeIds[0][0];
@@ -1353,14 +1375,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         shape.shapeInstance.plot(newRings);
     }, [selectedShapeIds]);
 
-    /** Re-render the selected draw-brush shape's polygon from its stored skeleton (raw drag path +
-     *  timestamps) using new pen params — an in-place geometry update, not a new shape/id, since
-     *  the underlying stroke topology is unchanged. Applies the same buffer(0)/unary_union/smooth
-     *  cleanup the original draw-a-line flow (finishDrawing) applies, via the same
-     *  /api/line/post-process round-trip, since regenerating from the stored skeleton deserves the
-     *  same treatment. Undo-tracked as a single entry against the drag-session baseline captured by
-     *  handlePreviewLineParams above (or the current state if called without a preceding preview,
-     *  e.g. a plain click on a non-slider control). */
+    /** Re-renders the selected brush shape in place from its stored skeleton with new pen params,
+     *  with the same /api/line/post-process cleanup as finishDrawing. One undo entry against the
+     *  baseline from handlePreviewLineParams (or current state if no preview preceded). */
     const handleCommitLineParams = useCommitLineParams({
         selectedShapeIds, shapesRef, lineDragBaselineRef, tipCacheRef, setShapes,
         sendSvgToBackend,
@@ -1372,18 +1389,12 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
     });
     useEffect(() => { rebuildModuleShapeWithOpRef.current = rebuildModuleShapeWithOp; }, [rebuildModuleShapeWithOp]);
 
-    // Style-override application + "Background Element" toggle -- extracted to
-    // useShapeStyling.ts (ROADMAP.md's "continue the P_Shapes refactor" ask). applyStyleToIdsRef
-    // (assigned right below) stays in P_Shapes.tsx since the Color Fill tool's click handler,
-    // defined EARLIER in this file, reads it via that ref-indirection -- only the function
-    // bodies moved out, not that forward-reference mirror.
     const { applyStyleToIds, handleApplyStyle, handleToggleBackground } = useShapeStyling({
         shapes, selectedShapeIds, setShapes, updateShapes,
     });
     applyStyleToIdsRef.current = applyStyleToIds;
 
-    // Color Fill tool: Simple/Dynamic resolution -- see useColorFillApply.ts for the full
-    // design writeup (ungrouped-vs-grouped Dynamic Fill, why Border never touches groupColorRule).
+    // See useColorFillApply.ts for Simple/Dynamic resolution.
     const { applyColorFill } = useColorFillApply({ shapes, applyStyleToIds, applyGroupColorRule });
     applyColorFillRef.current = (id) => { void applyColorFill(id, colorFillConfig); };
 
@@ -1392,162 +1403,56 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
         restoreShapesIntoLayer, openProjectFromBackend,
     } = useProjectPersistence({
         uniLayersRef, setShapesPerLayer, setUniLayers, uniSetActive,
-        uniAddImageLayer, uniAddFontLayer, uniAddShapesLayer, uniRemoveLayer, uniUpdateLayerProps,
+        uniAddImageLayer, uniAddFontLayer, uniAddHeightMapLayer, uniAddShapesLayer, uniRemoveLayer, uniUpdateLayerProps,
         setSelectedShapeIds, getOrCreateShapeLayerGroup, createShapes, handleInsertLatticeAsDumbShapes,
-        fitToShapesRef,
+        fitToShapesRef, hiddenShapeIdsRef, unlockedGroupIdsRef, setHiddenShapeIds, setUnlockedGroupIds, uniActiveIdRef,
     });
 
-    // Drag-to-resize the ShapesList/Layers split inside the LOWER AREA (see layersSplitPct's own
-    // comment). A plain click (no real mouse movement between down/up) toggles between the
-    // default 50/50 split and an "expanded" 85% for the Layers panel, satisfying "expand by
-    // clicking on it or dragging it" with a single handle rather than two separate controls.
-    // handleLayersSplitDragStart moved into useLayersSplitPane.ts (LayerList/) along with
-    // layersSplitPct/lowerAreaRef -- fully self-contained UI splitter state.
-
-    // Register the actual handlers into the store so App.tsx's File menu (which has no direct
-    // access to this component's state) can trigger them.
-    useEffect(() => {
-        useEditorStore.getState().setFileMenuHandlers({
-            onNew: (name, props) => {
-                resetCanvasForNewOrOpenProject();
-                const newId = crypto.randomUUID();
-                useEditorStore.getState().setCurrentProject(newId, name);
-                // resetCanvasForNewOrOpenProject's setUniLayers/setShapesPerLayer calls are plain
-                // React state updates (uniLayers in particular has no Zustand getState() escape
-                // hatch -- it's local useState in useUnifiedLayers()), so they aren't visible yet
-                // in this same synchronous handler. Calling saveProjectToBackend() immediately
-                // here would read buildProjectSnapshot's STALE pre-reset closure and silently
-                // save the PREVIOUS project's layers/shapes under the new project id (confirmed
-                // live via Playwright: a shape drawn in project A ended up saved into project B
-                // this way). Deferring one tick lets the reset's re-render land first.
-                if (props) void (async () => {
-                    await new Promise(r => setTimeout(r, 0));
-                    await saveProjectToBackend(name, newId, props);
-                })();
-            },
-            onOpen: (projectId) => { void openProjectFromBackend(projectId); },
-            onSave: () => {
-                const { currentProjectId, currentProjectName } = useEditorStore.getState();
-                void saveProjectToBackend(currentProjectName, currentProjectId ?? undefined);
-            },
-            onSaveAs: (name) => { void saveProjectToBackend(name, crypto.randomUUID()); },
-        });
-        return () => useEditorStore.getState().setFileMenuHandlers(null);
-    }, [resetCanvasForNewOrOpenProject, openProjectFromBackend, saveProjectToBackend]);
-
-    // Right-click context menu + Copy/Cut/Paste -- extracted into
-    // Toolbar/useCanvasContextMenu.ts (shared by the Ctrl+C/X/V keyboard shortcuts below AND the
-    // right-click context menu, so both entry points stay behind one implementation).
-    const { contextMenu, setContextMenu, contextMenuRef, copySelectedShapes, cutSelectedShapes, pasteClipboardShapes } = useCanvasContextMenu({
+    // Shared by the Ctrl+C/X/V shortcuts below and the right-click context menu.
+    const { contextMenu, setContextMenu, contextMenuRef, copySelectedShapes, cutSelectedShapes, pasteClipboardShapes, pasteClipboardShapesPlain } = useCanvasContextMenu({
         selectedShapeIds, shapes, setSelectedShapeIds, deleteShapes, createShapes, getActiveContainer, drawInstance,
     });
 
-    // Right-click ambiguous-click disambiguation menu -- extracted into
-    // Selection/useAmbiguousRightClick.ts. Checked FIRST in the SVG's own onContextMenu handler;
-    // when it finds 2+ overlapping shape candidates near the click, it takes over (shows its own
-    // dropdown) and the normal copy/cut/paste context menu opens afterward, at the same position,
-    // only once a candidate is actually picked (see onResolved below).
+    // Checked FIRST on right-click: with 2+ overlapping candidates it shows its own dropdown, and
+    // the normal context menu opens only after one is picked (onResolved).
     const { ambiguousMenu, ambiguousMenuRef, handlePossibleAmbiguousRightClick, previewCandidate, clearHighlight, pickCandidate } = useAmbiguousRightClick({
-        elementToShapeIdRef, shapes, selectShapes,
+        elementToShapeIdRef, shapes, selectShapes, setHoveredShapeId,
         onResolved: (x, y) => setContextMenu({ x, y }),
     });
 
-    // Update key handler ref each render — no stale closures, no dependency issues
-    keyHandlerRef.current = (e: KeyboardEvent) => {
-        // Ignore events fired inside input/textarea elements
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    const { nearbyHandles, contextMenuTargetShapeId } = useCanvasDocContextMenu({
+        drawingAreaRef, drawInstance, elementToShapeIdRef, handlePossibleAmbiguousRightClick, setContextMenu,
+    });
 
-        if (e.key === 'Enter' && currentShape) {
-            createShapes(e, [{ shapeInstance: currentShape, shapeClass: "dumb-shape", id: '', labelBase: 'Click' }], 'action', undefined, true);
-            const nextPoly = drawInstance.current!.polygon() as unknown as SvgPolygon;
-            nextPoly.node.classList.add('click-poly');
-            setCurrentShape(nextPoly);
-        } else if (e.key === 'Delete' && e.shiftKey && selectVertices) {
-            const hasSelectedVertices = selectedShapeIds.some(([,, indices]) => indices.length > 0);
-            if (hasSelectedVertices) {
-                deleteVertices(selectedShapeIds, 'action');
-            }
-        } else if (e.key === 'Delete') {
-            // ROADMAP: "pressing Delete should remove the selected image" -- an image layer has
-            // no separate shape-selection concept (isImageMode is exclusive with a shapes layer
-            // being active), so Delete on an active image layer means the same thing the Layers
-            // panel's own "Remove" button already does for it -- remove the whole layer.
-            if (isImageMode && activeImageLayer) {
-                uniRemoveLayer(activeImageLayer.id);
-                setShapesPerLayer(prev => { const next = { ...prev }; delete next[activeImageLayer.id]; return next; });
-                return;
-            }
-            const hasSelectedVertices = selectVertices && selectedShapeIds.some(([,, indices]) => indices.length > 0);
-            if (hasSelectedVertices) {
-                deleteVertices(selectedShapeIds, 'action');
-            } else {
-                deleteShapes(selectedShapeIds.map(([id]) => id), 'action');
-            }
-        } else if (e.key === 'Escape') {
-            stopDrawing(currentShape);
-            setSelectedShapeIds([]);
-        } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA') {
-            e.preventDefault();
-            setSelectedShapeIds(Object.entries(shapes)
-                .filter(([, rec]) => !(rec.shapeInstance.node as Element).classList.contains('lattice-shape'))
-                .map(([id]) => [id, [], []] as SelectedShapeEntry));
-        } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
-            e.preventDefault();
-            undoLast(e);
-        } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
-            e.preventDefault();
-            redoLast(e);
-        } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC') {
-            copySelectedShapes();
-        } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyX') {
-            cutSelectedShapes();
-        } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') {
-            pasteClipboardShapes();
-        } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-            if (selectedShapeIds.length > 0 && mouseOverDrawingArea.current) {
-                e.preventDefault();
-                // Step size: 1% of the current visible area, scaled by modifiers
-                const vbSize = 10000 / useEditorStore.getState().zoom;
-                const baseStep = vbSize / 100;
-                const step = (e.metaKey || e.ctrlKey) ? baseStep * 10
-                           : e.shiftKey              ? baseStep * 0.1
-                           : baseStep;
-                const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
-                const dy = e.key === 'ArrowUp'   ? -step : e.key === 'ArrowDown'  ? step : 0;
-                applyTransformToSelected(pts => pts.map(([x, y]) => [x + dx, y + dy]));
-            } else if (mouseOverDrawingArea.current) {
-                // ROADMAP: "if the svg is focus[ed] the arrow keys shall pan around" -- only
-                // when nothing's selected (arrow keys already nudge the selection above; panning
-                // would conflict with that, same key, different meaning). Same modifier
-                // convention as the nudge case (Ctrl/Cmd = 10x faster, Shift = 10x slower) --
-                // panning moves the VIEW, so the shape under the cursor moves the opposite
-                // direction from an arrow-key nudge, matching how dragging the canvas itself pans.
-                e.preventDefault();
-                const vbSize = 10000 / useEditorStore.getState().zoom;
-                const baseStep = vbSize / 20;
-                const step = (e.metaKey || e.ctrlKey) ? baseStep * 10
-                           : e.shiftKey              ? baseStep * 0.1
-                           : baseStep;
-                const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
-                const dy = e.key === 'ArrowUp'   ? -step : e.key === 'ArrowDown'  ? step : 0;
-                const current = useEditorStore.getState().viewBoxCenter;
-                setViewBoxCenter({ x: current.x + dx, y: current.y + dy });
-            }
-        }
+    useCanvasKeyboardShortcuts({
+        isPageActiveRef, mouseOverDrawingArea, currentShape, setCurrentShape, drawInstance, createShapes,
+        stopDrawing, selectVertices, selectedShapeIds, setSelectedShapeIds, shapes, deleteVertices,
+        deleteShapes, isImageMode, activeImageLayer, uniRemoveLayer, setShapesPerLayer, undoLast,
+        redoLast, copySelectedShapes, cutSelectedShapes, pasteClipboardShapes, pasteClipboardShapesPlain,
+        applyTransformToSelected, setViewBoxCenter,
+    });
+
+    const panelChromeDeps = {
+        activeTab, onShapeEditBeforeClose, onShapeEditBeforeMinimize, onShapeEditRestoreFromBubbleOrFocus,
+        unselectPanelTool, clearArmedPlacementOnPanelClose, setShapeType,
     };
 
     return (
         <>
-            {/* LEFT PANEL — narrow undo/redo bar (image mode) or drawing-tool icon toolbar
-                (shapes mode) -- image mode's actual editing controls now live in the RIGHT
-                PANEL's Image/Filters/Services tabs below, mirroring the shapes layout. */}
+            <GlassBackdropSync />
+            <ImageIntakeDialog
+                imageLayers={uniLayers.filter((l): l is ImageLayerEntry => l.kind === 'image').map(l => ({ id: l.id, name: l.name, hasImage: !!l.dataUrl }))}
+                allLayerNames={uniLayers.map(l => l.name)}
+                nextImageLayerNumber={uniLayers.filter(l => l.kind === 'image').length + 1}
+                onInsert={insertIntakeImage} />
+            <GlassRefractionFilters />
+            <GlassButtonRefraction />
+            <GlassButtonBackgroundAnalysis />
+            {/* LEFT PANEL — shape toolbar, image toolbar, or height-map toolbar by mode. */}
             {isImageMode ? (
-                <div className="d-flex flex-column align-items-center bg-light border-end shadow-sm py-1" style={{ width: '2.75rem', flexShrink: 0 }}>
-                    <button className="btn btn-sm btn-outline-secondary mb-1" onClick={imgUndo} disabled={imgUndoStack.length === 0}
-                        title={imgUndoStack.length ? `Undo: ${formatActionLabel(imgUndoStack[imgUndoStack.length - 1]?.type)} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}>↩</button>
-                    <button className="btn btn-sm btn-outline-secondary" onClick={imgRedo} disabled={imgRedoStack.length === 0}
-                        title={imgRedoStack.length ? `Redo: ${formatActionLabel(imgRedoStack[0]?.type)} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}>↪</button>
-                </div>
+                <ImageToolbar />
+            ) : isHeightMapMode && activeHeightMapLayer ? (
+                <HeightMapToolbar activeLayerId={activeHeightMapLayer.id} activeLayerName={activeHeightMapLayer.name} />
             ) : (
             <ShapeToolbar
                 shapeType={shapeType} setShapeType={setShapeType}
@@ -1557,46 +1462,107 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                 vectorPathTool={vectorPathTool}
                 brushMenuOpen={brushMenuOpen} setBrushMenuOpen={setBrushMenuOpen}
                 brushMenuRef={brushMenuRef}
-                dumbShapeType={dumbShapeType} setDumbShapeType={setDumbShapeType}
-                nSegmentsDump={nSegmentsDump} setnSegmentsDump={setnSegmentsDump}
-                rotationDumb={rotationDumb} setRotationDumb={setRotationDumb}
                 selectionMode={selectionMode} setSelectionMode={setSelectionMode}
                 activeTab={activeTab} setActiveTab={setActiveTab}
-                onOpenTextTool={() => { setEditTextShapeId(null); setActiveTab('text'); }}
-                latticeElementType={latticeElementType} setLatticeElementType={setLatticeElementType}
+                onOpenTextTool={() => { setEditTextShapeId(null); setActiveTab('text'); setShapeType('text-tool'); }}
                 setSelectedShapeIds={setSelectedShapeIds}
                 onEndClickPolygon={endClickPolygon}
-                splitPathMode={splitPathMode} setSplitPathMode={setSplitPathMode}
                 linePenOptions={linePenOptions} setLinePenOptions={setLinePenOptions}
+                outlineLinePenOptions={outlineLinePenOptions} setOutlineLinePenOptions={setOutlineLinePenOptions}
+                vectorPathLinePenOptions={vectorPathLinePenOptions} setVectorPathLinePenOptions={setVectorPathLinePenOptions}
                 shapes={shapes}
+                eraserMode={eraserMode} setEraserMode={setEraserMode}
+                vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
+                onSelectSmartShapePreset={presetId => {
+                    setPendingSavedPatternId(undefined);
+                    setPendingSmartShapeGeneratorName(undefined);
+                    setPendingSmartShapePresetId(presetId);
+                    setActiveTab('smart'); setShapeType('smart'); setSelectedShapeIds([]);
+                }}
+                onSelectSavedPattern={patternItemId => {
+                    setPendingSmartShapePresetId(undefined);
+                    setPendingSmartShapeGeneratorName(undefined);
+                    setPendingSavedPatternId(patternItemId);
+                    setActiveTab('smart'); setShapeType('smart'); setSelectedShapeIds([]);
+                }}
+                onSelectSmartShapeGenerator={generatorName => {
+                    setPendingSavedPatternId(undefined);
+                    setPendingSmartShapePresetId(undefined);
+                    setPendingSmartShapeGeneratorName(generatorName);
+                    setActiveTab('smart'); setShapeType('smart'); setSelectedShapeIds([]);
+                }}
             />
             )}
 
+            {/* The smart-shape form lives INSIDE the Insert Shape panel (ShapeToolbar.tsx), in a host slot it
+                registers; portaled in here because the form needs this component's state. */}
+            {activeTab === 'smart' && smartFormHost && pendingSavedPatternId && createPortal(
+                    <SavedPatternForm
+                        key={`saved-pattern-${pendingSavedPatternId}`}
+                        patternItemId={pendingSavedPatternId}
+                        onPreviewUpdate={polys => { setGhostPolygons(polys); setGhostColors(null); }}
+                        onCommit={(polygons, label, args) =>
+                            insertSmartShape(polygons, label, false, SAVED_PATTERN_SHAPE, args, undefined, undefined, true, false, false, undefined, undefined, undefined, undefined)}
+                        imageLayers={imageLayerOptions}
+                        sizeFollowsCamera={shapeInsertMode === 'draw' ? false : sizeFollowsCamera}
+                        insertApiRef={smartInsertApiRef}
+                    />,
+                smartFormHost,
+            )}
+            {activeTab === 'smart' && smartFormHost && !pendingSavedPatternId && createPortal(
+                    <SmartShapeForm
+                        // Key forces a remount: initialPresetId/initialShapeName are only read
+                        // on mount, so picking another catalog entry while the tab is open
+                        // would otherwise keep showing the first selection's form.
+                        key={`smart-${pendingSmartShapePresetId ?? ''}-${pendingSmartShapeGeneratorName ?? ''}`}
+                        onPreviewUpdate={(polys, colors) => { setGhostPolygons(polys); setGhostColors(colors ?? null); }}
+                        getInsertCenter={getInsertCenter}
+                        onInsert={(polygons, label, dumb, shapeName, args, keepPartsSeparate, grouping, groupColorRule, resolvedColors, presetId) =>
+                            insertSmartShape(polygons, label, dumb, shapeName, args, undefined, undefined, true, keepPartsSeparate, false, grouping, groupColorRule, resolvedColors, presetId)}
+                        positionFollowsCamera={positionFollowsCamera}
+                        onPositionFollowsCameraChange={setPositionFollowsCamera}
+                        onPositionFollowsCameraReset={resetPositionFollow}
+                        insertMethod={shapeInsertMode}
+                        insertApiRef={smartInsertApiRef}
+                        sizeFollowsCamera={shapeInsertMode === 'draw' ? false : sizeFollowsCamera}
+                        onSizeFollowsCameraChange={setSizeFollowsCamera}
+                        initialPresetId={pendingSmartShapePresetId}
+                        hideShapeSelector
+                        initialShapeName={pendingSmartShapeGeneratorName}
+                        existingLabels={Object.values(shapes).map(s => s.label ?? '')}
+                        preloadedShapesData={preloadedShapesData}
+                        preloadedRandomizersData={preloadedRandomizersData}
+                        preloadedWiggleDefaults={preloadedWiggleDefaults}
+                        onStartAnchorPick={onStartAnchorPick}
+                                    onCancelAnchorPick={onCancelAnchorPick}
+                        imageLayers={imageLayerOptions}
+                        shapeLayers={shapesLayerOptions}
+                        onOffsetMarkersChange={setOffsetMarkers}
+                        onShapeBoxChange={setShapeBox}
+                        onCutMarkersChange={setCutMarkers}
+                        onRingMarkersChange={setRingMarkers}
+                        onAddMarkersChange={setAddMarkers}
+                        ghostAnchorOffsetRef={ghostAnchorOffsetRef}
+                    />,
+                smartFormHost,
+            )}
+
             {/* CANVAS */}
-            <Col className="bg-white d-flex flex-column" style={{ height: '100%', minHeight: 0 }}>
-                {/* Header -- also hosts the Add/Substract/Erase/Auto-merge/Drag-Click-mode/
-                    Color-Fill tools now (ROADMAP: "move ... from toolbar to header, in horizontal
-                    layout"), moved out of the vertical ShapeToolbar column into CanvasHeaderTools. */}
-                {/* ROADMAP: "remove the 'Drawing Area' text in the header and make it that the
-                    tools are not centered but leftbound" -- with the label gone, `justify-
-                    content-between`'s 2 remaining children (CanvasHeaderTools, ZoomClassBadge)
-                    naturally land at the far left and far right respectively, no extra layout
-                    change needed. */}
-                <div className="d-flex align-items-center justify-content-between px-2 border-bottom bg-light" style={{ flexShrink: 0, height: '2rem' }}>
+            {/* `p-0` removes Bootstrap's Col gutter so the canvas sits flush against the toolbar. */}
+            <Col className="d-flex flex-column p-0" style={{ height: '100%', minHeight: 0 }}>
+                <GlassFrame edge="header">
+                    {/* Height-map mode reuses isImageMode's "hide shape-drawing controls" gate; the
+                        undo/redo stack choice stays keyed on the real `isImageMode` (height-map
+                        layers use the shapes undo stack). */}
                     <CanvasHeaderTools
                         shapeType={shapeType} setShapeType={setShapeType}
-                        splitPathMode={splitPathMode} setSplitPathMode={setSplitPathMode}
-                        splitPathSnapToVertices={splitPathSnapToVertices} setSplitPathSnapToVertices={setSplitPathSnapToVertices}
-                        vectorPathTool={vectorPathTool}
                         substractMode={substractMode} setSubstractMode={setSubstractMode}
-                        eraserMode={eraserMode} setEraserMode={setEraserMode}
-                        vertexRemovalRadius={vertexRemovalRadius} setVertexRemovalRadius={setVertexRemovalRadius}
                         autoMergeOnDraw={autoMergeOnDraw} setAutoMergeOnDraw={setAutoMergeOnDraw}
                         colorFillConfig={colorFillConfig} setColorFillConfig={setColorFillConfig}
                         preloadedRandomizersData={preloadedRandomizersData}
                         imageLayerOptions={imageLayerOptions}
                         shapesLayerOptions={shapesLayerOptions}
-                        isImageMode={isImageMode}
+                        isImageMode={isImageMode || isHeightMapMode}
                         canUndo={isImageMode ? imgUndoStack.length > 0 : undoStack.length > 0}
                         canRedo={isImageMode ? imgRedoStack.length > 0 : redoStack.length > 0}
                         onUndo={isImageMode ? () => imgUndo() : undoLast}
@@ -1604,9 +1570,441 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         undoLabel={formatActionLabel(isImageMode ? imgUndoStack[imgUndoStack.length - 1]?.type : undoStack[undoStack.length - 1]?.label)}
                         redoLabel={formatActionLabel(isImageMode ? imgRedoStack[0]?.type : redoStack[0]?.label)}
                         onStartAnchorPick={onStartAnchorPick}
+                        selectedShapeIds={selectedShapeIds}
+                        shapes={shapes}
+                        onCombination={handleCombination}
+                        onOpenCombinationPanel={() => windowManagerOpenOrFocusPanel('combination', {
+                            title: 'Combination Tools',
+                            defaultBounds: { x: 160, y: 120, width: 320, height: 300 },
+                        })}
+                        onUngroup={ungroupShape}
                     />
-                    <ZoomClassBadge />
-                </div>
+                </GlassFrame>
+                {/* 'tool-config' and 'color-fill-config' are excluded: ShapeToolbar.tsx and
+                    CanvasHeaderTools.tsx render them (they need local state). Rendering them here
+                    too produced duplicate FloatingPanels on the same panel id. */}
+                {Object.values(windowManagerPanels).filter(p => p.kind !== 'tool-config' && p.kind !== 'color-fill-config' && !p.kind.startsWith('3d:')).map((panel) => (
+                    <FloatingPanel key={panel.id} panelId={panel.id}
+                        {...getPanelChrome(panel.kind, panelChromeDeps)}
+                    >
+                        {panel.kind === 'test-panel' && <TestPanelContent />}
+                        {panel.kind.startsWith('height-map-layer-editor:') && (() => {
+                            const layerId = panel.kind.slice('height-map-layer-editor:'.length);
+                            const layer = uniLayers.find(l => l.id === layerId) as HeightMapLayerMeta | undefined;
+                            if (!layer) return null;
+                            return (
+                                <HeightMapLabPanel
+                                    compositeId={layerId}
+                                    initialLayers={layer.layers}
+                                    initialBounds={layer.bounds}
+                                    initialBlendMode={layer.blendMode}
+                                    onChange={(layers, bounds, previewImage, blendMode) => uniUpdateLayerProps(layerId,
+                                        previewImage !== undefined ? { layers, bounds, previewImage, blendMode } : { layers, bounds, blendMode })}
+                                    shapeEntries={loadedShapeEntries}
+                                    shapesFullData={shapesDataForPattern}
+                                    onStartPicking={onStartChainPicking}
+                                    hidePreviewImage
+                                />
+                            );
+                        })()}
+                        {/* Stateless; hands new-layer requests to the editor panel above (see
+                            AddHeightLayerPanel). */}
+                        {panel.kind.startsWith('height-map-add-layer:') && (
+                            <AddHeightLayerPanel compositeId={panel.kind.slice('height-map-add-layer:'.length)} />
+                        )}
+                        {panel.kind === 'height-map-lab' && <HeightMapLabPanel />}
+                        {panel.kind === 'height-brush-config' && <HeightBrushConfigPanel />}
+                        {panel.kind === 'layers' && (
+                            <UnifiedLayersPanel
+                                layers={uniLayers}
+                                shapeCountByLayerId={shapeCountByLayerId}
+                                activeId={uniActiveId}
+                                othersHidden={uniOthersHidden}
+                                onSetActive={uniSetActive}
+                                onAddShapesLayer={uniAddShapesLayer}
+                                onAddImageLayer={uniAddImageLayer}
+                                onAddFontLayer={uniAddFontLayer}
+                                onAddHeightMapLayer={uniAddHeightMapLayer}
+                                onEditHeightMapLayer={id => {
+                                    const layer = uniLayers.find(l => l.id === id);
+                                    windowManagerOpenOrFocusPanel(`height-map-layer-editor:${id}`, {
+                                        title: layer?.name ?? 'Height Map Layer',
+                                        defaultBounds: { x: 200, y: 100, width: 480, height: 620 },
+                                    });
+                                }}
+                                onRemoveLayer={id => {
+                                    uniRemoveLayer(id);
+                                    setShapesPerLayer(prev => { const next = { ...prev }; delete next[id]; return next; });
+                                }}
+                                onDuplicateLayer={uniDuplicateLayer}
+                                onToggleAllVisibility={uniToggleAllVisibility}
+                                onUpdateLayerProps={uniUpdateLayerProps}
+                                onExportLayer={uniExportLayer}
+                                onExportCombinedLayers={uniExportCombinedLayers}
+                                maximized={panel.maximized}
+                                onMoveLayer={(id, dir) => {
+                                    setUniLayers(ls => {
+                                        const idx = ls.findIndex(l => l.id === id);
+                                        if (idx < 0) return ls;
+                                        const newIdx = dir === 'up' ? idx + 1 : idx - 1;
+                                        if (newIdx < 0 || newIdx >= ls.length) return ls;
+                                        const next = [...ls];
+                                        [next[idx], next[newIdx]] = [next[newIdx], next[idx]];
+                                        return next;
+                                    });
+                                }}
+                            />
+                        )}
+                        {panel.kind === 'shapes-list' && (
+                            <ShapesList
+                                shapes={activeLayerShapes}
+                                selectedShapeIds={selectedShapeIds}
+                                hoveredShapeId={hoveredShapeId}
+                                setHoveredShapeId={setHoveredShapeId}
+                                onSelectShape={(id, e) => {
+                                    // Color Fill: a list row click paints, like a canvas click.
+                                    if (shapeType === 'color-fill') { void applyColorFill(id, colorFillConfig); return; }
+                                    selectShapes(e.nativeEvent, [[id, [], []]]);
+                                }}
+                                onDelete={(id) => deleteShapes([id])}
+                                onRename={renameShape}
+                                onUngroup={ungroupShape}
+                                onEditShape={(id) => openShapeEditPanel(id)}
+                                hiddenShapeIds={hiddenShapeIds}
+                                onToggleVisibility={toggleShapeVisibility}
+                                onToggleAllVisibility={toggleAllVisibility}
+                                unlockedGroupIds={unlockedGroupIds}
+                                onToggleGroupUnlock={toggleGroupUnlock}
+                                onToggleAllGroupLock={toggleAllGroupLock}
+                                onClearAll={() => clearAll('action')}
+                                onZoomToShape={zoomToShape}
+                                maximized={panel.maximized}
+                                allShapes={allShapesDict}
+                                activeLayerId={uniActiveId}
+                                onActivateLayer={uniSetActive}
+                                layerColors={Object.fromEntries(uniLayers.flatMap(l => l.kind === 'shapes' ? [[l.id, { fill: l.color, edge: l.edgeColor, fillMode: l.fillColorMode, edgeMode: l.edgeColorMode }]] : []))}
+                                onStyleShape={(id, patch) => applyStyleToIds([id], patch)}
+                                layerNames={Object.fromEntries(shapesLayerOptions.map(l => [l.id, l.name]))}
+                            />
+                        )}
+                        {panel.kind === 'pattern-draw' && (
+                            <PatternDrawPanel
+                                selectedShapeIds={selectedShapeIds}
+                                shapes={shapes}
+                                onInsertCellShape={rings => {
+                                    const inst = createSvgShape(getActiveContainer(), rings);
+                                    (inst.node as SVGElement).classList.add('dumb-shape');
+                                    withoutPatternWrap(() => createShapes(new MouseEvent('click'), [{ shapeInstance: inst, shapeClass: 'dumb-shape', id: '', labelBase: 'Pattern cell' }]));
+                                }}
+                            />
+                        )}
+                        {panel.kind === 'channels' && (
+                            // Without this Context, ChannelsPanel's ReactivePicker sees the empty
+                            // default and shows "no layers".
+                            <ReactiveLayersContext.Provider value={{ imageLayers: imageLayerOptions, shapeLayers: shapesLayerOptions }}>
+                                <ChannelsPanel maximized={panel.maximized} />
+                            </ReactiveLayersContext.Provider>
+                        )}
+                        {panel.kind === 'combination' && (
+                            <CombinationPanel
+                                selectedShapeIds={selectedShapeIds}
+                                shapes={shapes}
+                                onApply={handleCombination}
+                                onHoverShape={handleCombinationHoverShape}
+                                onClearSelection={() => setSelectedShapeIds([])}
+                                onUngroup={ungroupShape}
+                                onAlign={handleAlignSelected}
+                            />
+                        )}
+                        {/* Insert/Position/Export are ImageLayerPanel renders via `section`; the 3
+                            Services toolbar buttons share one panel (see ImageToolbar.tsx). */}
+                        {panel.kind === 'image-insert' && (
+                            <ImageLayerPanel
+                                section="insert"
+                                selectedLayer={activeImageLayer}
+                                selectedId={uniActiveId}
+                                onLoadFromImageEl={handleLoadImageFromEl}
+                                onLoadFromUrl={imgLoadFromUrl}
+                                onUpdateLayerProps={uniUpdateLayerProps}
+                            />
+                        )}
+                        {panel.kind === 'image-position' && (
+                            <ImageLayerPanel
+                                section="position"
+                                selectedLayer={activeImageLayer}
+                                selectedId={uniActiveId}
+                                onLoadFromImageEl={handleLoadImageFromEl}
+                                onLoadFromUrl={imgLoadFromUrl}
+                                onUpdateLayerProps={uniUpdateLayerProps}
+                                onFitToLayer={handleFitToLayer}
+                                onEdgeExtend={addEdgeExtendedLayer}
+                                onApplyFilter={uniApplyFilter}
+                            />
+                        )}
+                        {panel.kind === 'image-export' && (
+                            <ImageLayerPanel
+                                section="export"
+                                selectedLayer={activeImageLayer}
+                                selectedId={uniActiveId}
+                                onLoadFromImageEl={handleLoadImageFromEl}
+                                onLoadFromUrl={imgLoadFromUrl}
+                                onUpdateLayerProps={uniUpdateLayerProps}
+                                onExportLayer={(layer, format, fileName) =>
+                                    uniExportLayer({ ...layer, kind: 'image' }, format, fileName)}
+                            />
+                        )}
+                        {panel.kind === 'image-filters' && (
+                            <ImageFiltersPanel
+                                selectedLayer={activeImageLayer}
+                                onApplyFilter={uniApplyFilter}
+                            />
+                        )}
+                        {panel.kind === 'image-services' && (
+                            <ImageServicesPanel
+                                selectedLayer={activeImageLayer}
+                                shapesLayers={shapesLayerOptions}
+                                onUpdateLayerProps={uniUpdateLayerProps}
+                                onPreviewStencilLayers={(layer, data) => setStencilPreview(data ? { layer: layer as ImageLayerEntry, data } : null)}
+                                onCreateShapesFromStencilLayers={(layer, data, targetLayerId) => {
+                                    insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId);
+                                    setStencilPreview(null);
+                                }}
+                                onUseDetectedCandidate={(candidate, targetLayerId) =>
+                                    handleUseDetectedCandidate(candidate, activeImageLayer as ImageLayerEntry, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
+                                onAddColorScoreLayer={addColorScoreLayer}
+                                onAddCroppedTileLayer={addCroppedTileLayer}
+                                shapeEntries={loadedShapeEntries}
+                                shapesFullData={shapesDataForPattern}
+                            />
+                        )}
+                        {panel.kind === 'pattern' && (
+                            <CreatePatternPanel
+                                panelActive={!panel.minimized}
+                                toolActive={shapeType === 'pattern'}
+                                shapeEntries={shapeEntries}
+                                shapesData={shapesDataForPattern}
+                                preloadedLatticesData={preloadedLatticesData}
+                                onInsertCenterElement={handleInsertCenterElementCb}
+                                getMotifShapes={ids => collectMotif(ids, shapesRef.current)}
+                                onInsertMotifShapes={insertMotifShapes}
+                                onCurvatureHandleChange={setCurvatureHandle}
+                                onAnchorMarkerChange={m => {
+                                    if (m) { latticeMarkerRef.current = m; setOffsetMarkers([m]); return; }
+                                    // Clearing removes the pattern panel's OWN marker only: a minimized panel clears it too, and that must not take the handles of
+                                    // a smart shape made meanwhile (its anchor / centre handle) with it.
+                                    const own = latticeMarkerRef.current;
+                                    latticeMarkerRef.current = null;
+                                    if (own && offsetMarkersRef.current?.[0] === own) setOffsetMarkers(null);
+                                }}
+                                onCellBoxChange={setCellBox}
+                                getDrawingArea={() => drawingAreaRef.current}
+                                clientToWorld={(clientX, clientY) => {
+                                    const svgEl = drawInstance.current?.node as SVGSVGElement | undefined;
+                                    const ctm = svgEl?.getScreenCTM();
+                                    if (!svgEl || !ctm) return null;
+                                    const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+                                    return { x: pt.x, y: pt.y };
+                                }}
+                                onStartAnchorPick={onStartAnchorPick}
+                                onCancelAnchorPick={onCancelAnchorPick}
+                                externalSelection={pendingLatticeSelection}
+                                onExternalSelectionApplied={() => setPendingLatticeSelection(null)}
+                                onGhostUpdate={(polys, centerIndex, placed) => {
+                                    // Clearing only clears the pattern panel's OWN preview: a minimized panel clears its lattice preview, and that must not wipe the
+                                    // preview of a smart shape made meanwhile (it would stay gone until a parameter changed and it was fetched again).
+                                    const own = latticeGhostRef.current;
+                                    latticeGhostRef.current = polys; latticeGhostCenterRef.current = centerIndex; latticeGhostPlacedRef.current = !!placed;
+                                    const shown = ghostPolygonsRef.current;
+                                    if (polys !== null || shown === own || shown === patternGhostRef.current) { setGhostColors(null); setGhostPolygons(polys); }
+                                }}
+                                positionFollowsCamera={positionFollowsCamera}
+                                onPositionFollowsCameraChange={setPositionFollowsCamera}
+                                onPositionFollowsCameraReset={resetPositionFollow}
+                                sizeFollowsCamera={sizeFollowsCamera}
+                                onSizeFollowsCameraChange={setSizeFollowsCamera}
+                                getInsertCenter={getInsertCenter}
+                                ghostAnchorOffsetRef={ghostAnchorOffsetRef}
+                                defaultModuleLabel={lastModuleId}
+                                shapeLayers={shapesLayerOptions}
+                                activeLayerId={uniActiveId}
+                                imageLayers={imageLayerOptions}
+                                onAddShapesLayer={uniAddShapesLayer}
+                                onRun={handleCreatePattern}
+                                onStampHover={at => {
+                                    // Stamp: the pattern preview (reactive inputs at their defaults) follows the pointer, centred on it; away from the canvas it returns to where it was.
+                                    const g = ghostGroupRef.current, bb = ghostBboxRef.current, h = ghostHandlesGroupRef.current;
+                                    if (!g) return;
+                                    if (!at || !bb) { g.removeAttribute('transform'); h?.removeAttribute('transform'); return; }
+                                    const t = `translate(${at.x},${at.y}) translate(${-(bb.minX + bb.maxX) / 2},${-(bb.minY + bb.maxY) / 2})`;
+                                    g.setAttribute('transform', t); h?.setAttribute('transform', t);
+                                }}
+                                onPreviewUpdate={polys => {
+                                    const own = patternGhostRef.current;
+                                    patternGhostRef.current = polys;
+                                    if (polys !== null || ghostPolygonsRef.current === own || ghostPolygonsRef.current === latticeGhostRef.current) setGhostPolygons(polys);
+                                }}
+                                isRunning={createPatternRunning}
+                                error={createPatternError}
+                            />
+                        )}
+                        {/* Shape-edit panel (props/text/smart/module by `activeTab`). Always restores
+                            its remembered position, never anchors to the right-click. */}
+                        {panel.kind === 'shape-edit' && (
+                            <>
+                            {activeTab === 'props' && shapeEditPanelOpen && (
+                                <div className="animate-fade-in">
+                                    {selectedShapeIds.length > 0 ? (
+                                        <>
+                                            <ShapePropsPanel
+                                                selectedCount={selectedShapeIds.length}
+                                                onCopy={handleCopySelected}
+                                                onCut={handleCutSelected}
+                                                onRotate={handleRotateSelected}
+                                                onScale={handleScaleSelected}
+                                                onSkew={handleSkewSelected}
+                                                onMirror={handleMirrorSelected}
+                                                onBuffer={handleBufferSelected}
+                                                onSimplify={handleSimplifySelected}
+                                                onSkeleton={handleAddSkeletonToSelected}
+                                                rotCenterMode={rotCenterMode}
+                                                setRotCenterMode={setRotCenterMode}
+                                                customRotCenter={customRotCenter}
+                                                setCustomRotCenter={setCustomRotCenter}
+                                                pickingRotCenter={pickingRotCenter}
+                                                onStartPickCenter={onStartPickCenter}
+                                                onDeselect={() => setSelectedShapeIds([])}
+                                                onRemoveCollinear={handleRemoveCollinear}
+                                                onDensifyPolygon={handleDensifyPolygon}
+                                                onDensifySmart={handleDensifySmart}
+                                                hasSmartInSelection={selectedShapeIds.some(([id]) => shapes[id]?.shapeClass === 'smart-shape')}
+                                                canConvertPathPolygon={selectedShapeIds.some(([id]) => convertPathPolygonEligible(shapes[id]))}
+                                                convertPathPolygonToLine={selectedShapeIds.length > 0 && !shapes[selectedShapeIds[0][0]]?.shapeInstance.isLine}
+                                                onConvertPathPolygon={convertPathPolygon}
+                                                canConvertToSmartNgon={selectedShapeIds.length === 1 && convertToSmartNgonEligible(shapes[selectedShapeIds[0][0]])}
+                                                onConvertToSmartNgon={convertToSmartNgon}
+                                                selectedSmartOrigin={(() => {
+                                                    const o = selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin : undefined;
+                                                    return o?.type === 'smart' ? o : undefined;
+                                                })()}
+                                                onReroll={rerollSmartShape}
+                                                canExplode={selectedShapeIds.length === 1 && !!shapes[selectedShapeIds[0][0]]?.grouping}
+                                                onExplode={() => explodeShape(selectedShapeIds[0][0])}
+                                                selectedGrouping={selectedShapeIds.length === 1 ? getEffectiveGrouping(shapes[selectedShapeIds[0][0]]?.grouping) : undefined}
+                                                selectedGroupColorRule={selectedShapeIds.length === 1
+                                                    ? (shapes[selectedShapeIds[0][0]]?.groupColorRuleLevels
+                                                        ?? migrateFlatToHierarchical(shapes[selectedShapeIds[0][0]]?.groupColorRule))
+                                                    : undefined}
+                                                onApplyGroupColorRule={selectedShapeIds.length === 1 ? (rule) => {
+                                                    const id = selectedShapeIds[0][0];
+                                                    const grouping = getEffectiveGrouping(shapes[id]?.grouping);
+                                                    applyGroupColorRule(id, flattenHierarchicalRule(rule, grouping.groupBy, grouping.groupKeys), rule);
+                                                } : undefined}
+                                                groupColorImageLayers={imageLayerOptions}
+                                                groupColorShapeLayers={shapesLayerOptions}
+                                                onUpdateSmartShape={updateSmartShape}
+                                                onPreviewSmartUpdate={(polys, colors) => {
+                                                    // Edit Shape: the ghost of what the shape would become, positioned over the shape (its centre stays).
+                                                    const selId = useEditorStore.getState().selectedShapeIds[0]?.[0];
+                                                    const sel = selId ? shapesRef.current[selId] : undefined;
+                                                    if (!sel || polys.length === 0) { setGhostRecenter(true); setGhostPolygons(null); setGhostColors(null); return; }
+                                                    const pts = (rings: { exterior: [number, number][] }[]) => rings.flatMap(r => r.exterior);
+                                                    const bb = (p: [number, number][]) => { const xs = p.map(q => q[0]), ys = p.map(q => q[1]); return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; };
+                                                    const oldC = bb(allShapePoints(sel.shapeInstance.rings) as [number, number][]);
+                                                    const newC = bb(polys.flatMap(poly => poly.flatMap(ring => ring)) as [number, number][]);
+                                                    void pts;
+                                                    const dx = oldC.x - newC.x, dy = oldC.y - newC.y;
+                                                    setGhostRecenter(false);
+                                                    setGhostPolygons(polys.map(poly => poly.map(ring => ring.map(([x, y]) => [x + dx, y + dy]))));
+                                                    setGhostColors(colors ?? null);
+                                                }}
+                                                preloadedShapesData={preloadedShapesData}
+                                                preloadedRandomizersData={preloadedRandomizersData}
+                                                preloadedWiggleDefaults={preloadedWiggleDefaults}
+                                                onStartAnchorPick={onStartAnchorPick}
+                                                onCancelAnchorPick={onCancelAnchorPick}
+                                                positionOffset={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.positionOffset : undefined}
+                                                {...withMarkerPositionOffset(
+                                                    { onOffsetMarkersChange: setOffsetMarkers, onCutMarkersChange: setCutMarkers, onRingMarkersChange: setRingMarkers, onAddMarkersChange: setAddMarkers },
+                                                    selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.positionOffset : undefined,
+                                                )}
+                                                selectedLineOrigin={(() => {
+                                                    if (selectedShapeIds.length !== 1) return undefined;
+                                                    const rec = shapes[selectedShapeIds[0][0]];
+                                                    return rec?.origin?.type === 'line' ? { lineParams: rec.origin.lineParams, skeleton: rec.skeleton } : undefined;
+                                                })()}
+                                                onPreviewLineParams={handlePreviewLineParams}
+                                                onCommitLineParams={handleCommitLineParams}
+                                                isTextShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'text'}
+                                                onEditText={() => {
+                                                    if (selectedShapeIds.length !== 1) return;
+                                                    setEditTextShapeId(selectedShapeIds[0][0]);
+                                                    setActiveTab('text');
+                                                }}
+                                                isModuleShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'module'}
+                                                onEditModule={() => setActiveTab('module')}
+                                                onApplyStyle={handleApplyStyle}
+                                                onSetFutureStyleDefault={setFutureStyleDefault}
+                                                selectedStyleOverride={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.styleOverride : undefined}
+                                                selectedCreatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.createdAt : undefined}
+                                                selectedUpdatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.updatedAt : undefined}
+                                                isBackgroundChecked={selectedShapeIds.length > 0 && selectedShapeIds.every(([id]) => !!shapes[id]?.isBackground)}
+                                                onToggleBackground={handleToggleBackground}
+                                            />
+                                        </>
+                                    ) : (
+                                        <div className="text-center py-5 text-muted shadow-sm rounded bg-white">
+                                            <i className="bi bi-cursor d-block mb-2" style={{ fontSize: '1.5rem opacity 0.3' }}></i>
+                                            <p className="small mb-0">Select dump shapes,<br/>to inspect & modify</p>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {activeTab === 'text' && (editTextShapeId === null || shapeEditPanelOpen) && (
+                                <TextToolPanel
+                                    onClose={() => setActiveTab('props')}
+                                    onPreviewUpdate={(d, positionOffset) => { setGhostTextPathD(d); setGhostTextPositionOffset(positionOffset ?? null); }}
+                                    onInsert={(params, pathD) => insertTextShape(params, pathD, editTextShapeId ?? undefined)}
+                                    initialParams={(() => {
+                                        const origin = editTextShapeId ? shapes[editTextShapeId]?.origin : undefined;
+                                        return origin?.type === 'text' ? origin.textParams : undefined;
+                                    })()}
+                                    fontLayerOptions={fontLayerOptionsForTextTool}
+                                    resolveFontLayerPathD={layoutFontLayerText}
+                                    onStartAnchorPick={onStartAnchorPick}
+                                    onCancelAnchorPick={onCancelAnchorPick}
+                                />
+                            )}
+
+                            {activeTab === 'module' && (
+                                <ChainModulesPanel
+                                    shapeEntries={loadedShapeEntries}
+                                    shapesFullData={shapesDataForPattern}
+                                    onInsert={insertModuleResult}
+                                    selectedShapeIds={selectedShapeIds.map(([id]) => id)}
+                                    defaultBindCellId={lastLatticeCenterId}
+                                    onStartPicking={onStartChainPicking}
+                                    onHoverShape={onChainHoverShape}
+                                    selectedModuleOrigin={(() => {
+                                        if (selectedShapeIds.length !== 1) return undefined;
+                                        const origin = shapes[selectedShapeIds[0][0]]?.origin;
+                                        return origin?.type === 'module' ? origin.chainNode : undefined;
+                                    })()}
+                                    onUpdateModule={updateModuleShape}
+                                    onPreviewUpdate={setGhostPolygons}
+                                    onRerollShapes={handleModuleReroll}
+                                    imageLayers={imageLayerOptions}
+                                    shapeLayers={shapesLayerOptions}
+                                    getLatticeCellPositions={(id: string) => latticeCellPositionsByShapeIdRef.current[id]}
+                                    materializeLatticeCell={materializeLatticeCell}
+                                    getLatticeCellForShapeId={getLatticeCellForShapeId}
+                                    onHoverCells={setGhostPolygons}
+                                />
+                            )}
+                            </>
+                        )}
+                    </FloatingPanel>
+                ))}
                 {apiError && (
                     <div className="alert alert-danger alert-dismissible py-1 px-2 mb-0" role="alert" style={{ fontSize: '0.8rem', whiteSpace: 'pre-wrap', maxHeight: '8rem', overflowY: 'auto', flexShrink: 0 }}>
                         {apiError}
@@ -1614,36 +2012,44 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     </div>
                 )}
                 {/* Canvas */}
-                {/* ROADMAP: "i want on canvas that the right click does prevent the default pop
-                    menu" -- blanket preventDefault at the container level so the browser's own
-                    context menu never appears anywhere on the canvas. Several tool-specific
-                    handlers already call preventDefault() themselves for their own right-click
-                    behavior (drawing-mode cancel, toolbar alt-menus) -- this doesn't change or
-                    interfere with those, it only catches every OTHER spot that had no handler at
-                    all and was silently falling through to the OS menu. */}
                 <div ref={drawingAreaRef} id="drawing-area" data-testid="shapes-canvas"
-                    onContextMenu={e => {
-                        e.preventDefault();
-                        if (handlePossibleAmbiguousRightClick(e.nativeEvent)) return;
-                        setContextMenu({ x: e.clientX, y: e.clientY });
-                    }}
-                    style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', cursor: isPanning ? 'grabbing' : (shapeType === 'pan' ? 'grab' : undefined) } as React.CSSProperties}>
-                    {/* BUG FIX/SIMPLIFICATION ("move that logic outside of P_Shapes"): this div used
-                        to carry its own `className={get_discrete_zoom_class(zoom)}` and a local
-                        `'--zoom': zoom` inline style override -- confirmed via grep that no CSS
-                        anywhere selects on the zoom-* classnames (display-text-only, now handled by
-                        the extracted ZoomClassBadge), and the `--zoom` custom property is already
-                        kept live on `documentElement` by ZoomInputUI's own independent, already-
-                        isolated effect -- every one of the dozen overlay components reading
-                        `var(--zoom)` inherits that ancestor value just fine via normal CSS custom-
-                        property cascading. The local override here was pure redundancy; keeping it
-                        would have required this whole component to stay subscribed to `zoom`. */}
-                    <SvgViewboxSync drawInstance={drawInstance} />
-                    {/* ROADMAP ("when snap to grid is active the snap grid shall be shown"):
-                        always mounted now (not gated on `showGrid` alone) -- CanvasGridOverlay
-                        self-gates internally on `showGrid || snapToGrid` (its own store
-                        subscriptions), so the snap grid still renders even with the decorative
-                        grid off. */}
+                    // Scopes the `.hovered`-shape cursor rule (index.css) to these two tools;
+                    // `color-fill-tool-active` also gets the bucket cursor.
+                    className={
+                        shapeType === 'click-only-selection' ? 'click-select-active'
+                        : shapeType === 'color-fill' ? 'color-fill-tool-active'
+                        : undefined
+                    }
+                    // onContextMenu is a document-level listener above (portaled handles sit outside this div).
+                    style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', cursor: isPanning ? 'grabbing' : (shapeType === 'pan' || isSpacePanArmed ? 'grab' : undefined) } as React.CSSProperties}>
+                    {/* `--zoom` is set on documentElement by ZoomInputUI; do not override it here
+                        (that would force a `zoom` subscription on this component). */}
+                    {/* MUST be declared before CanvasViewSync: sibling layout effects fire in
+                        declaration order, and CanvasViewSync reads the bbox/group written here. */}
+                    <GhostContentSync
+                        drawInstance={drawInstance} ghostGroupRef={ghostGroupRef} bboxRef={ghostBboxRef}
+                        ghostPolygons={ghostPolygons} ghostColors={ghostColors} ghostTextPathD={ghostTextPathD}
+                        latticeCenterIndex={ghostPolygons !== null && ghostPolygons === latticeGhostRef.current ? latticeGhostCenterRef.current : null}
+                        latticeCenterHighlight
+                        patternPreview={ghostPolygons !== null && ghostPolygons === patternGhostRef.current}
+                    />
+                    {/* Updates the main viewbox and the ghost transform in one call so they never desync. */}
+                    <CanvasViewSync
+                        drawInstance={drawInstance} ghostGroupRef={ghostGroupRef} bboxRef={ghostBboxRef}
+                        ghostHandlesGroupRef={ghostHandlesGroupRef}
+                        ghostPolygons={ghostPolygons} ghostColors={ghostColors}
+                        ghostTextPathD={ghostTextPathD} ghostTextPositionOffset={ghostTextPositionOffset}
+                        // The Create Pattern preview is drawn where the pattern really is (its lattice position: pinned, or at the origin): that is where it is inserted and where the
+                        // image-reactive inputs read, so moving it to the view centre (as for a shape not yet placed) made the insert land elsewhere.
+                        ghostRecenter={ghostRecenter && activeTab !== 'module' && !(ghostPolygons !== null && (ghostPolygons === patternGhostRef.current || (ghostPolygons === latticeGhostRef.current && latticeGhostPlacedRef.current)))}
+                        ghostAnchorOffsetRef={ghostAnchorOffsetRef}
+                        positionFollowsCamera={positionFollowsCamera}
+                        frozenViewCenter={frozenViewCenterRef.current}
+                        followOffset={followOffset}
+                        ghostOverrideRef={ghostOverrideRef}
+                        ghostHiddenRef={ghostHiddenRef}
+                    />
+                    {/* Always mounted: self-gates on `showGrid || snapToGrid`. */}
                     <CanvasGridOverlay
                         containerRef={drawingAreaRef}
                         showGrid={showGrid}
@@ -1656,14 +2062,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             currentLevelIndex={currentGridLevelIndex(useEditorStore.getState().zoom)}
                             panAnchor={panAnchor}
                             size={200}
-                            // ROADMAP fix: this used to ignore isImageMode entirely -- `activeTab`
-                            // stays whatever it last was (e.g. 'lattice') even after switching to
-                            // an image layer, where the Lattice/Smart/Vector tabs (and their own
-                            // panels) aren't even rendered, per the `!isImageMode` gate below --
-                            // but this on-canvas preview overlay was a SEPARATE render path that
-                            // never checked isImageMode, so it kept showing a stale lattice
-                            // preview on top of the image with no owning panel in view.
-                            showLatticeElement={activeTab==='lattice' && !isImageMode}
+                            // Needs `!isImageMode`: the overlay is a separate render path from the
+                            // panels, and would show a stale lattice preview over an image layer.
+                            showLatticeElement={false}
                             latticeElementType={latticeElementType}
                             latticeElementParams={latticeElementParams}
                             polygonsToSvgPaths={polygonsToSvgPaths}
@@ -1685,6 +2086,25 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             onRotateLayerCommit={(id, prevRotation, nextRotation) => uniCommitLayerPropsChange(id, { rotation: prevRotation }, { rotation: nextRotation })}
                             onSkewLayerCommit={(id, prevSkewX, nextSkewX) => uniCommitLayerPropsChange(id, { skewX: prevSkewX }, { skewX: nextSkewX })}
                         />
+                        <SvgHeightMapLayers
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            layers={uniLayers.filter(l => l.kind === 'height-map') as HeightMapLayerMeta[]}
+                            shapesFullData={shapesDataForPattern}
+                            onSelectSubLayer={(heightMapLayerId) => {
+                                const layer = uniLayers.find(l => l.id === heightMapLayerId);
+                                windowManagerOpenOrFocusPanel(`height-map-layer-editor:${heightMapLayerId}`, {
+                                    title: layer?.name ?? 'Height Map Layer',
+                                    defaultBounds: { x: 200, y: 100, width: 480, height: 620 },
+                                });
+                            }}
+                        />
+                        {/* Only for the ACTIVE height-map layer; others stay unshaded. */}
+                        {isHeightMapMode && activeHeightMapLayer && (
+                            <HeightMapInactiveOverlay
+                                svgRef={drawInstance.current.node as SVGSVGElement}
+                                bounds={activeHeightMapLayer.bounds}
+                            />
+                        )}
                         {isFontMode && activeFontLayer && (
                             <FontGrid
                                 svgRef={drawInstance.current.node as SVGSVGElement}
@@ -1723,11 +2143,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         )}
                         </>
                     )}
-                    {/* Ghost overlay is rendered imperatively inside the main SVG via ghostGroupRef */}
-                    {/* Centroid markers overlay -- extracted to SelectionCentroidMarkers (own
-                        zoom/viewBoxCenter/selectedShapeIds/rotCenterMode/customRotCenter store
-                        subscriptions) so it stays live-reactive without this component needing
-                        its own `zoom` subscription -- see that file's header comment. */}
+                    {/* Own zoom/viewBoxCenter subscriptions, so this component needn't subscribe. */}
                     <SelectionCentroidMarkers svgIsReady={svgIsReady} shapes={shapes} />
                     {/* Bounding box overlay — resize handles, single shape or multi-select */}
                     {svgIsReady && drawInstance.current && selectedShapeIds.length >= 1 && (
@@ -1740,12 +2156,19 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             dragPreview={bboxDragPreview}
                             activeHandle={activeTransformHandle}
                             onHandleDragStart={bboxDragHandlers.onHandleDragStart}
+                            onMirror={() => handleMirrorSelected(90, 'group')}
+                            onMirrorHorizontal={() => handleMirrorSelected(0, 'group')}
                             rotatePivot={resolvedRotatePivot}
                             skewPivot={resolvedSkewPivot}
                             onPivotDragStart={bboxDragHandlers.onPivotDragStart}
+                            isPivotDragging={isPivotDragging}
                             vertexPriority={selectVertices && selectedShapeIds.some(([, , ptids]) => ptids.length > 0)}
                             onPromoteShapes={promoteSelectedShapes}
                         />
+                    )}
+                    {/* Pattern Draw: the rest of the canvas is greyed out around the cell */}
+                    {svgIsReady && drawInstance.current && patternDraw.active && patternDraw.cell && (
+                        <PatternDrawOverlay svgRef={drawInstance.current.node as SVGSVGElement} cell={patternDraw.cell} />
                     )}
                     {/* Draggable curvature handle for the currently-open LatticeElementForm */}
                     {svgIsReady && drawInstance.current && curvatureHandle && (
@@ -1754,20 +2177,17 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             handle={curvatureHandle}
                         />
                     )}
-                    {/* Brush tip preview — visible at canvas center while the brush config menu is
-                        open AND the mouse isn't hovering the canvas (ROADMAP: "that preview shall
-                        only be shown we the mouse is not hovering over the canvas anyway" -- the
-                        real cursor-follow preview already covers that case). */}
+                    {/* Canvas-center brush tip preview while the config menu is open and the mouse is
+                        off-canvas. Gated off by BRUSH_TIP_CENTER_PREVIEW_ENABLED (panel is transparent). */}
                     {svgIsReady && drawInstance.current && (
                         <BrushTipPreviewOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
-                            show={brushMenuOpen && !mouseOverDrawingAreaReactive}
+                            show={brushMenuOpen && (panelControlDragging || (BRUSH_TIP_CENTER_PREVIEW_ENABLED && !mouseOverDrawingAreaReactive))}
                             center={viewBoxCenter}
                             linePenOptions={linePenOptions}
                         />
                     )}
-                    {/* Extract Stencil Layers preview-before-insert (ROADMAP) — real-colored
-                        preview of the pending result, shown on canvas until explicitly inserted */}
+                    {/* Pending Extract Stencil Layers result, shown until explicitly inserted */}
                     {svgIsReady && drawInstance.current && (
                         <StencilPreviewOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
@@ -1775,8 +2195,7 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             stencilData={stencilPreview?.data ?? null}
                         />
                     )}
-                    {/* Detail Map painted directly on the main canvas, over the real image
-                        (ROADMAP correction — not a small side preview) */}
+                    {/* Detail Map painted on the main canvas, over the real image */}
                     {svgIsReady && drawInstance.current && (
                         <DetailMapCanvasOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
@@ -1784,15 +2203,9 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             onUpdateLayerProps={uniUpdateLayerProps}
                         />
                     )}
-                    {/* Ring-radius visualization for selected smart shapes with a `rings` arg —
-                        first part of the interactive ring/cut editing feature (read-only for now).
-                        ROADMAP fix: all four smart-shape overlays below now also require
-                        `!isImageMode` -- their own gating conditions (selectedShapeIds/cutMarkers/
-                        ringMarkers-or-addMarkers/offsetMarkers) don't necessarily get cleared just
-                        because SmartShapeForm itself unmounts on switching to an image layer, so
-                        without this they could keep rendering a stale smart-shape preview/handles
-                        on top of the image with no owning panel in view -- same bug class as the
-                        lattice preview fix just above. */}
+                    {/* Ring-radius visualization (read-only). The four smart-shape overlays here
+                        need `!isImageMode`: their marker state isn't cleared when SmartShapeForm
+                        unmounts, so they'd render stale handles over an image layer. */}
                     {svgIsReady && drawInstance.current && selectedShapeIds.length >= 1 && !isImageMode && (
                         <RingOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
@@ -1800,40 +2213,53 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                             shapes={shapes}
                         />
                     )}
-                    {/* Interactive cut-line handles (ROADMAP 0.3) — rendered last among the canvas
-                        overlays (after BoundingBoxOverlay/RingOverlay) so its handles portal in
-                        after theirs and sit in the foreground relative to the bbox handles. */}
+                    {/* Cut-line handles: after BoundingBoxOverlay/RingOverlay so they portal in on top. */}
                     {svgIsReady && drawInstance.current && cutMarkers && !isImageMode && (
                         <CutOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             markers={cutMarkers}
+                            // Markers come from the insert-mode form (camera-lockable ghost) or the
+                            // update-mode one in ShapePropsPanel; `activeTab === 'smart'` tells them apart.
+                            transformTarget={activeTab === 'smart' ? ghostHandlesGroupRef.current : null}
                         />
                     )}
-                    {/* Draggable ring-radius handles + "+" add-cut/add-ring buttons (ROADMAP 0.3,
-                        remaining "improved handles" pieces) — rendered last, same foreground
-                        reasoning as CutOverlay above. */}
+                    {/* Ring-radius handles and add-cut/add-ring buttons; foreground order as CutOverlay. */}
                     {svgIsReady && drawInstance.current && (ringMarkers || addMarkers) && !isImageMode && (
                         <RingHandleOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             ringMarkers={ringMarkers}
                             addMarkers={addMarkers}
+                            transformTarget={activeTab === 'smart' ? ghostHandlesGroupRef.current : null}
                         />
                     )}
-                    {/* Draggable anchor/vanishing_point/concentric_offset markers for the
-                        currently-open SmartShapeForm (insert or update mode) — rendered LAST
-                        among these overlays (ROADMAP: "the concentric-offset-point drag handle
-                        needs priority over the 1.0-ring-centroid drag handle") so its own
-                        re-append-to-end-of-parent effect (below, same convention as
-                        BoundingBoxOverlay/CutOverlay/RingHandleOverlay) fires after theirs, putting
-                        it on top for hit-testing whenever a ring/cut handle coincides with it. */}
+                    {/* Anchor/vanishing_point/concentric_offset markers. Must stay LAST: its
+                        re-append effect then fires after the others', so it wins hit-testing when
+                        a ring/cut handle coincides with it. */}
+                    {svgIsReady && drawInstance.current && !isImageMode && (
+                        <AreaHintOverlay svgRef={drawInstance.current.node as SVGSVGElement} />
+                    )}
+                    {svgIsReady && drawInstance.current && shapeBox && shapeType === 'smart' && !isImageMode && (
+                        <CellBoxOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            box={shapeBox}
+                            transformTarget={ghostHandlesGroupRef.current}
+                        />
+                    )}
+                    {svgIsReady && drawInstance.current && cellBox && shapeType === 'pattern' && !isImageMode && (
+                        <CellBoxOverlay
+                            svgRef={drawInstance.current.node as SVGSVGElement}
+                            box={cellBox}
+                            transformTarget={ghostHandlesGroupRef.current}
+                        />
+                    )}
                     {svgIsReady && drawInstance.current && offsetMarkers && !isImageMode && (
                         <OffsetPointsOverlay
                             svgRef={drawInstance.current.node as SVGSVGElement}
                             markers={offsetMarkers}
+                            transformTarget={activeTab === 'smart' || shapeType === 'pattern' ? ghostHandlesGroupRef.current : null}
                         />
                     )}
                 </div>
-                {/* Right-click context menu -- extracted into Toolbar/CanvasContextMenu.tsx. */}
                 {contextMenu && (
                     <CanvasContextMenu
                         contextMenu={contextMenu}
@@ -1843,10 +2269,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         copySelectedShapes={copySelectedShapes}
                         cutSelectedShapes={cutSelectedShapes}
                         pasteClipboardShapes={pasteClipboardShapes}
+                        pasteClipboardShapesPlain={pasteClipboardShapesPlain}
+                        onEdit={() => openShapeEditPanel()}
+                        nearbyHandles={nearbyHandles}
+                        rightClickedShapeId={contextMenuTargetShapeId}
+                        onEditHoverChange={hovering => setHoveredShapeId(hovering && contextMenuTargetShapeId !== null ? contextMenuTargetShapeId : -1)}
                     />
                 )}
-                {/* Right-click ambiguous-click disambiguation menu -- extracted into
-                    Selection/useAmbiguousRightClick.ts + AmbiguousClickMenu.tsx. */}
                 {ambiguousMenu && (
                     <AmbiguousClickMenu
                         menu={ambiguousMenu}
@@ -1856,9 +2285,8 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         onPickCandidate={pickCandidate}
                     />
                 )}
-                {/* Join Path tool's pick/hover endpoint markers -- extracted into
-                    VectorShape/JoinPathOverlay.tsx. */}
-                {svgIsReady && drawInstance.current && shapeType === 'join-path' && (
+                {/* Join Path markers: live with Vector Path tool + auto-merge toggle. */}
+                {svgIsReady && drawInstance.current && joinPathActive && (
                     <JoinPathOverlay
                         svgRef={drawInstance.current.node as SVGSVGElement}
                         firstPick={joinPathFirstPick}
@@ -1872,95 +2300,59 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                     shapesInteractable={shapesInteractable} toggleShapesInteractable={toggleShapesInteractable}
                     onFitToShapes={fitToShapes}
                     showImageBackground={isImageMode ? undefined : showImageBackground}
+                    hasImageLayerImage={uniLayers.some(l => l.kind === 'image' && !!(l as ImageLayerEntry).dataUrl)}
                     setShowImageBackground={isImageMode ? undefined : setShowImageBackground}
                     cursorPosRef={cursorPosRef}
                     fontGoTo={isFontMode && activeFontLayer ? {
                         focusedUnicode: activeFontLayer.selectedUnicode,
                         onGoTo: selectAndZoomToGlyph,
                     } : undefined}
+                    onOpenLayers={() => windowManagerOpenOrFocusPanel('layers', {
+                        neverRestoreMinimized: true,
+                        title: 'Layers',
+                        minimizedVariant: 'bubble',
+                        // `height` is a rough guess (panel is autoHeight); `anchorBottomMargin` corrects
+                        // using the real height. First-open default only (floatingPanelStorage.ts
+                        // remembers afterward).
+                        defaultBounds: {
+                            x: Math.max(20, window.innerWidth - 720),
+                            y: Math.max(20, window.innerHeight - 460),
+                            width: 360,
+                            height: 400,
+                        },
+                        anchorBottomMargin: 20,
+                    })}
+                    layerCount={uniLayers.length}
+                    onOpenShapesList={isImageMode ? undefined : () => windowManagerOpenOrFocusPanel('shapes-list', {
+                        neverRestoreMinimized: true,
+                        minimizedVariant: 'bubble',
+                        title: 'Shapes List',
+                        defaultBounds: {
+                            x: Math.max(20, window.innerWidth - 380),
+                            y: Math.max(20, window.innerHeight - 460),
+                            width: 340,
+                            height: 400,
+                        },
+                    })}
+                    shapeCount={Object.keys(activeLayerShapes).length}
+                    onOpenChannels={() => windowManagerOpenOrFocusPanel('channels', {
+                        neverRestoreMinimized: true,
+                        // Minimizes to a bubble like the other panels (the default variant is a strip that stays on the header).
+                        minimizedVariant: 'bubble',
+                        title: 'Channels',
+                        defaultBounds: { x: Math.max(20, window.innerWidth - 380), y: 40, width: 360, height: 420 },
+                    })}
+                    channelsActive={Object.values(windowManagerPanels).some(p => p.kind === 'channels' && !p.minimized)}
+                    channelCount={Object.keys(channels).length}
                 />
             </Col>
 
-       {/* RIGHT PANEL */}
+       {/* RIGHT PANEL -- font mode only; elsewhere the canvas column fills the full width. */}
+            {isFontMode && (
             <Col md={4} lg={3} className="position-relative bg-light border-start shadow-sm d-flex flex-column p-0" style={{ minWidth: '280px', height: '100vh' }}>
-            
-                {/* TAB NAVIGATION -- extracted into SidePanel/TabStrip.tsx (shared shape between
-                    this and the image-mode strip below, previously two near-identical inline
-                    `nav nav-tabs` blocks). */}
-                {!isImageMode && !isFontMode && (
-                    <TabStrip
-                        activeTab={activeTab}
-                        onSelectTab={setActiveTab}
-                        tabs={[
-                            { id: 'props', label: 'PROPS', icon: 'bi-sliders', breadcrumb: <span>BASIS: dump shapes</span> },
-                            { id: 'text', label: 'TEXT', icon: 'bi-type', breadcrumb: <span>BASIS: text shapes</span> },
-                            { id: 'smart', label: 'SMART', icon: 'bi-magic', breadcrumb: <span>BASIS: smart shapes</span> },
-                            { id: 'module', label: 'MODULE', icon: 'bi-box-seam', breadcrumb: <span><i className="bi bi-arrow-right"></i>Module combining shapes</span> },
-                            { id: 'lattice', label: 'LATTICE', icon: 'bi-box-seam', breadcrumb: <span><i className="bi bi-arrow-right"></i> Lattice to repeat pattern along</span> },
-                            { id: 'pattern', label: 'PATTERN', icon: 'bi-grid-3x3', breadcrumb: <span><i className="bi bi-arrow-right"></i> Final: Module + Gitter (Lattice)</span> },
-                            { id: 'channels', label: 'CHANNELS', icon: 'bi-share', breadcrumb: <span>Shared value sources any shape's params can bind to</span> },
-                        ]}
-                    />
-                )}
-
-                {/* TAB NAVIGATION — image mode, mirroring the shapes tab strip above (ROADMAP
-                    image-layer reorganization: task-bar-left/tabbed-panels-right, same layout). */}
-                {isImageMode && (
-                    <TabStrip
-                        activeTab={activeImageTab}
-                        onSelectTab={id => setActiveImageTab(id as 'image' | 'filters' | 'services')}
-                        tabs={[
-                            { id: 'image', label: 'IMAGE', icon: 'bi-image', breadcrumb: <span>Load, rotate, and size the image layer</span> },
-                            { id: 'filters', label: 'FILTERS', icon: 'bi-sliders', breadcrumb: <span>Pixel-transform operations</span> },
-                            { id: 'services', label: 'SERVICES', icon: 'bi-magic', breadcrumb: <span>Detect Pattern, Extract Stencil Layers, Pixel Color Score</span> },
-                        ]}
-                    />
-                )}
 
                 {/* TOP SECTION — Scrollable Content Area */}
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px' }}>
-
-                    {isImageMode && (
-                        <div className="tab-content">
-                            {activeImageTab === 'image' && (
-                                <ImageLayerPanel
-                                    selectedLayer={activeImageLayer}
-                                    selectedId={uniActiveId}
-                                    onLoadFromImageEl={handleLoadImageFromEl}
-                                    onLoadFromUrl={imgLoadFromUrl}
-                                    onUpdateLayerProps={uniUpdateLayerProps}
-                                    onFitToLayer={handleFitToLayer}
-                                    onExportLayer={(layer, format, fileName) =>
-                                        uniExportLayer({ ...layer, kind: 'image' }, format, fileName)}
-                                    onEdgeExtend={addEdgeExtendedLayer}
-                                />
-                            )}
-                            {activeImageTab === 'filters' && (
-                                <ImageFiltersPanel
-                                    selectedLayer={activeImageLayer}
-                                    onApplyFilter={uniApplyFilter}
-                                />
-                            )}
-                            {activeImageTab === 'services' && (
-                                <ImageServicesPanel
-                                    selectedLayer={activeImageLayer}
-                                    shapesLayers={shapesLayerOptions}
-                                    onUpdateLayerProps={uniUpdateLayerProps}
-                                    onPreviewStencilLayers={(layer, data) => setStencilPreview(data ? { layer: layer as ImageLayerEntry, data } : null)}
-                                    onCreateShapesFromStencilLayers={(layer, data, targetLayerId) => {
-                                        insertStencilLayers(layer as ImageLayerEntry, data, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId);
-                                        setStencilPreview(null);
-                                    }}
-                                    onUseDetectedCandidate={(candidate, targetLayerId) =>
-                                        handleUseDetectedCandidate(candidate, activeImageLayer as ImageLayerEntry, targetLayerId === NEW_LAYER_SENTINEL ? uniAddShapesLayer() : targetLayerId)}
-                                    onAddColorScoreLayer={addColorScoreLayer}
-                                    onAddCroppedTileLayer={addCroppedTileLayer}
-                                    shapeEntries={loadedShapeEntries}
-                                    shapesFullData={shapesDataForPattern}
-                                />
-                            )}
-                        </div>
-                    )}
 
                     {isFontMode && activeFontLayer && (
                         <div className="tab-content">
@@ -2014,339 +2406,13 @@ function P_Shapes({ isPageActive = true }: { isPageActive?: boolean } = {}) {
                         </div>
                     )}
 
-                    {!isImageMode && !isFontMode && (
-                        <div className="tab-content">
-                            {/* 1. PROPS TAB (Inkl. CombinationPanel) */}
-                            {activeTab === 'props' && (
-                                <div className="animate-fade-in">
-                                    {selectedShapeIds.length > 0 ? (
-                                        <>
-                                            <ShapePropsPanel
-                                                selectedCount={selectedShapeIds.length}
-                                                onCopy={handleCopySelected}
-                                                onCut={handleCutSelected}
-                                                onRotate={handleRotateSelected}
-                                                onScale={handleScaleSelected}
-                                                onSkew={handleSkewSelected}
-                                                onBuffer={handleBufferSelected}
-                                                onSimplify={handleSimplifySelected}
-                                                onSkeleton={handleAddSkeletonToSelected}
-                                                rotCenterMode={rotCenterMode}
-                                                setRotCenterMode={setRotCenterMode}
-                                                customRotCenter={customRotCenter}
-                                                setCustomRotCenter={setCustomRotCenter}
-                                                pickingRotCenter={pickingRotCenter}
-                                                onStartPickCenter={onStartPickCenter}
-                                                onDeselect={() => setSelectedShapeIds([])}
-                                                onRemoveCollinear={handleRemoveCollinear}
-                                                onDensifyPolygon={handleDensifyPolygon}
-                                                onDensifySmart={handleDensifySmart}
-                                                hasSmartInSelection={selectedShapeIds.some(([id]) => shapes[id]?.shapeClass === 'smart-shape')}
-                                                onConvertToDumb={convertToDumb}
-                                                onCopyAsDumb={copyAsDumb}
-                                                canConvertPathPolygon={selectedShapeIds.some(([id]) => convertPathPolygonEligible(shapes[id]))}
-                                                convertPathPolygonToLine={selectedShapeIds.length > 0 && !shapes[selectedShapeIds[0][0]]?.shapeInstance.isLine}
-                                                onConvertPathPolygon={convertPathPolygon}
-                                                canConvertToSmartNgon={selectedShapeIds.length === 1 && convertToSmartNgonEligible(shapes[selectedShapeIds[0][0]])}
-                                                onConvertToSmartNgon={convertToSmartNgon}
-                                                selectedSmartOrigin={(() => {
-                                                    const o = selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.origin : undefined;
-                                                    return o?.type === 'smart' ? o : undefined;
-                                                })()}
-                                                onReroll={rerollSmartShape}
-                                                canExplode={selectedShapeIds.length === 1 && !!shapes[selectedShapeIds[0][0]]?.grouping}
-                                                onExplode={() => explodeShape(selectedShapeIds[0][0])}
-                                                selectedGrouping={selectedShapeIds.length === 1 ? getEffectiveGrouping(shapes[selectedShapeIds[0][0]]?.grouping) : undefined}
-                                                selectedGroupColorRule={selectedShapeIds.length === 1
-                                                    ? (shapes[selectedShapeIds[0][0]]?.groupColorRuleLevels
-                                                        ?? migrateFlatToHierarchical(shapes[selectedShapeIds[0][0]]?.groupColorRule))
-                                                    : undefined}
-                                                onApplyGroupColorRule={selectedShapeIds.length === 1 ? (rule) => {
-                                                    const id = selectedShapeIds[0][0];
-                                                    const grouping = getEffectiveGrouping(shapes[id]?.grouping);
-                                                    applyGroupColorRule(id, flattenHierarchicalRule(rule, grouping.groupBy, grouping.groupKeys), rule);
-                                                } : undefined}
-                                                groupColorImageLayers={imageLayerOptions}
-                                                groupColorShapeLayers={shapesLayerOptions}
-                                                onUpdateSmartShape={updateSmartShape}
-                                                onPreviewSmartUpdate={(polys, colors) => { setGhostPolygons(polys); setGhostColors(colors ?? null); }}
-                                                preloadedShapesData={preloadedShapesData}
-                                                preloadedRandomizersData={preloadedRandomizersData}
-                                                preloadedWiggleDefaults={preloadedWiggleDefaults}
-                                                onStartAnchorPick={onStartAnchorPick}
-                                                onCancelAnchorPick={onCancelAnchorPick}
-                                                positionOffset={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.positionOffset : undefined}
-                                                {...withMarkerPositionOffset(
-                                                    { onOffsetMarkersChange: setOffsetMarkers, onCutMarkersChange: setCutMarkers, onRingMarkersChange: setRingMarkers, onAddMarkersChange: setAddMarkers },
-                                                    selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.positionOffset : undefined,
-                                                )}
-                                                selectedLineOrigin={(() => {
-                                                    if (selectedShapeIds.length !== 1) return undefined;
-                                                    const rec = shapes[selectedShapeIds[0][0]];
-                                                    return rec?.origin?.type === 'line' ? { lineParams: rec.origin.lineParams, skeleton: rec.skeleton } : undefined;
-                                                })()}
-                                                onPreviewLineParams={handlePreviewLineParams}
-                                                onCommitLineParams={handleCommitLineParams}
-                                                isTextShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'text'}
-                                                onEditText={() => {
-                                                    if (selectedShapeIds.length !== 1) return;
-                                                    setEditTextShapeId(selectedShapeIds[0][0]);
-                                                    setActiveTab('text');
-                                                }}
-                                                isModuleShape={selectedShapeIds.length === 1 && shapes[selectedShapeIds[0][0]]?.origin?.type === 'module'}
-                                                onEditModule={() => setActiveTab('module')}
-                                                onApplyStyle={handleApplyStyle}
-                                                onSetFutureStyleDefault={setFutureStyleDefault}
-                                                selectedStyleOverride={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.styleOverride : undefined}
-                                                selectedCreatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.createdAt : undefined}
-                                                selectedUpdatedAt={selectedShapeIds.length === 1 ? shapes[selectedShapeIds[0][0]]?.updatedAt : undefined}
-                                                isBackgroundChecked={selectedShapeIds.length > 0 && selectedShapeIds.every(([id]) => !!shapes[id]?.isBackground)}
-                                                onToggleBackground={handleToggleBackground}
-                                            />
-                                            
-                                            {selectedShapeIds.length >= 2 && (
-                                                <div className="mt-4 border-top pt-3">
-                                                    <div className="d-flex align-items-center mb-2 text-primary">
-                                                        <i className="bi bi-intersect me-2"></i>
-                                                        <span className="fw-bold small">Combination Tools</span>
-                                                    </div>
-                                                    <CombinationPanel
-                                                        selectedShapeIds={selectedShapeIds}
-                                                        shapes={shapes}
-                                                        onApply={handleCombination}
-                                                        onHoverShape={handleCombinationHoverShape}
-                                                        onClearSelection={() => setSelectedShapeIds([])}
-                                                    />
-                                                </div>
-                                            )}
-                                        </>
-                                    ) : (
-                                        <div className="text-center py-5 text-muted shadow-sm rounded bg-white">
-                                            <i className="bi bi-cursor d-block mb-2" style={{ fontSize: '1.5rem opacity 0.3' }}></i>
-                                            <p className="small mb-0">Select dump shapes,<br/>to inspect & modify</p>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
+                    {/* Props/Text/Smart/Module tabs migrated to the 'shape-edit' FloatingPanel
+                        (floating-panel migration step 1) -- rendered in the panel map above,
+                        no longer gated on activeTab in this fixed side-panel column. */}
 
-                            {/* 2. TEXT TOOL TAB */}
-                            {activeTab === 'text' && (
-                                <TextToolPanel
-                                    onClose={() => setActiveTab('props')}
-                                    onPreviewUpdate={d => setGhostTextPathD(d)}
-                                    onInsert={(params, pathD) => insertTextShape(params, pathD, editTextShapeId ?? undefined)}
-                                    initialParams={(() => {
-                                        const origin = editTextShapeId ? shapes[editTextShapeId]?.origin : undefined;
-                                        return origin?.type === 'text' ? origin.textParams : undefined;
-                                    })()}
-                                    fontLayerOptions={fontLayerOptionsForTextTool}
-                                    resolveFontLayerPathD={layoutFontLayerText}
-                                />
-                            )}
-
-                            {/* 3. SMART SHAPE TAB */}
-                            {activeTab === 'smart' && (
-                                <SmartShapeForm
-                                    onClose={() => setActiveTab('props')}
-                                    onPreviewUpdate={(polys, colors) => { setGhostPolygons(polys); setGhostColors(colors ?? null); }}
-                                    onInsert={(polygons, label, dumb, shapeName, args, keepPartsSeparate, grouping, groupColorRule, resolvedColors) =>
-                                        insertSmartShape(polygons, label, dumb, shapeName, args, undefined, undefined, true, keepPartsSeparate, false, grouping, groupColorRule, resolvedColors)}
-                                    existingLabels={Object.values(shapes).map(s => s.label ?? '')}
-                                    preloadedShapesData={preloadedShapesData}
-                                    preloadedRandomizersData={preloadedRandomizersData}
-                                    preloadedWiggleDefaults={preloadedWiggleDefaults}
-                                    onStartAnchorPick={onStartAnchorPick}
-                                                onCancelAnchorPick={onCancelAnchorPick}
-                                    imageLayers={imageLayerOptions}
-                                    shapeLayers={shapesLayerOptions}
-                                    onOffsetMarkersChange={setOffsetMarkers}
-                                    onCutMarkersChange={setCutMarkers}
-                                    onRingMarkersChange={setRingMarkers}
-                                    onAddMarkersChange={setAddMarkers}
-                                />
-                            )}
-
-                            {/* 4. MODULE TAB */}
-                            {activeTab === 'module' && (
-                                <ChainModulesPanel
-                                    onClose={() => setActiveTab('props')}
-                                    shapeEntries={loadedShapeEntries}
-                                    shapesFullData={shapesDataForPattern}
-                                    onInsert={insertModuleResult}
-                                    selectedShapeIds={selectedShapeIds.map(([id]) => id)}
-                                    defaultBindCellId={lastLatticeCenterId}
-                                    onStartPicking={onStartChainPicking}
-                                    onHoverShape={onChainHoverShape}
-                                    selectedModuleOrigin={(() => {
-                                        if (selectedShapeIds.length !== 1) return undefined;
-                                        const origin = shapes[selectedShapeIds[0][0]]?.origin;
-                                        return origin?.type === 'module' ? origin.chainNode : undefined;
-                                    })()}
-                                    onUpdateModule={updateModuleShape}
-                                    onPreviewUpdate={setGhostPolygons}
-                                    onRerollShapes={handleModuleReroll}
-                                    imageLayers={imageLayerOptions}
-                                    shapeLayers={shapesLayerOptions}
-                                    getLatticeCellPositions={(id: string) => latticeCellPositionsByShapeIdRef.current[id]}
-                                    materializeLatticeCell={materializeLatticeCell}
-                                    getLatticeCellForShapeId={getLatticeCellForShapeId}
-                                    onHoverCells={setGhostPolygons}
-                                />
-                            )}
-
-                            {/* 5. LATTICE TAB */}
-                            {activeTab === 'lattice' &&  (
-                                <LatticeElementPanel
-                                        onClose={() => setActiveTab('props')}
-                                        collapsed={latticePanelCollapsed}
-                                        setCollapsed={setLatticePanelCollapsed}
-                                        preloadedLatticesData={preloadedLatticesData}
-                                        onUpdate={handleLatticeUpdate}
-                                        onInsertCenterElement={handleInsertCenterElementCb}
-                                        onInsertLattice={handleInsertLatticeCb}
-                                        onCurvatureHandleChange={setCurvatureHandle}
-                                        onStartAnchorPick={onStartAnchorPick}
-                                                onCancelAnchorPick={onCancelAnchorPick}
-                                        externalSelection={pendingLatticeSelection}
-                                        onExternalSelectionApplied={() => setPendingLatticeSelection(null)}
-                                    />
-                            )}
-
-                            {/* 6. PATTERN TAB */}
-                            {activeTab === 'pattern' && (
-                                <CreatePatternPanel
-                                    shapeEntries={shapeEntries}
-                                    shapesData={shapesDataForPattern}
-                                    getLatticeCellPositions={(id: string) => latticeCellPositionsByShapeIdRef.current[id]}
-                                    getLatticeSymmetryType={(id: string) => latticeSymmetryByShapeIdRef.current[id]}
-                                    defaultLattice={lastLatticeId}
-                                    defaultModuleLabel={lastModuleId}
-                                    shapeLayers={shapesLayerOptions}
-                                    activeLayerId={uniActiveId}
-                                    imageLayers={imageLayerOptions}
-                                    onAddShapesLayer={uniAddShapesLayer}
-                                    onClose={() => setActiveTab('props')}
-                                    onRun={handleCreatePattern}
-                                    onPreviewUpdate={setGhostPolygons}
-                                    isRunning={createPatternRunning}
-                                    error={createPatternError}
-                                />
-                            )}
-
-                            {/* 7. CHANNELS TAB */}
-                            {activeTab === 'channels' && <ChannelsPanel />}
-
-                        </div>
-                    )}
-
-                </div>
-                        
-                {/* LOWER AREA — ShapesList + UnifiedLayersPanel split a FIXED (not max-) height.
-                    Previously `maxHeight: '50%'` + `overflow: hidden` with no definite height of
-                    its own to distribute to its `flex: 1` children -- the area just grew to fit
-                    however much content the two sections had, then got hard-clipped at the 50vh
-                    cap with no scrollbar at all (each child's own `overflowY: auto` never got a
-                    bounded height to actually scroll within). `flex: '0 0 45%'` gives it a real,
-                    non-growing size the two children's numeric flex-grow (the drag-adjustable
-                    layersSplitPct) can actually divide up. */}
-                <div ref={lowerAreaRef} style={{ flex: '0 0 45%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                    {/* ShapesList — scrollable, takes its share of the split */}
-                    <div className="bg-white" style={{
-                        flexGrow: 100 - layersSplitPct,
-                        flexBasis: 0,
-                        minHeight: '40px',
-                        overflowY: 'auto'
-                    }}>
-                        {!isImageMode && (
-                            <ShapesList
-                                shapes={activeLayerShapes}
-                                selectedShapeIds={selectedShapeIds}
-                                hoveredShapeId={hoveredShapeId}
-                                setHoveredShapeId={setHoveredShapeId}
-                                onSelectShape={(id, e) => {
-                                    // Color Fill tool: clicking a Shapes List row paints it too,
-                                    // same as clicking it on canvas (ROADMAP: "click
-                                    // shapes in the shapes list and on the canvas").
-                                    if (shapeType === 'color-fill') { void applyColorFill(id, colorFillConfig); return; }
-                                    selectShapes(e.nativeEvent, [[id, [], []]]);
-                                }}
-                                onDelete={(id) => deleteShapes([id])}
-                                onRename={renameShape}
-                                onUngroup={ungroupShape}
-                                hiddenShapeIds={hiddenShapeIds}
-                                onToggleVisibility={toggleShapeVisibility}
-                                onToggleAllVisibility={toggleAllVisibility}
-                                unlockedGroupIds={unlockedGroupIds}
-                                onToggleGroupUnlock={toggleGroupUnlock}
-                                onToggleAllGroupLock={toggleAllGroupLock}
-                                onClearAll={() => clearAll('action')}
-                            />
-                        )}
-                    </div>
-
-                    {/* Drag handle -- resizes the split by dragging, toggles 50/85% on a plain
-                        click (see handleLayersSplitDragStart's own comment). */}
-                    <div
-                        onMouseDown={handleLayersSplitDragStart}
-                        title="Drag to resize, click to expand/collapse the Layers panel"
-                        style={{
-                            flexShrink: 0, height: '7px', cursor: 'ns-resize',
-                            background: '#dee2e6', borderTop: '1px solid #ced4da', borderBottom: '1px solid #ced4da',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        }}>
-                        <div style={{ width: '32px', height: '3px', borderRadius: '2px', background: '#adb5bd' }} />
-                    </div>
-
-                    {/* UnifiedLayersPanel — takes its (drag-adjustable) share of the split. NOT
-                        overflowY:'auto' here -- UnifiedLayersPanel already manages its own
-                        internal scrolling (fixed header + scrollable list, via its own `height:
-                        100%` root), so this wrapper only needs to hand it a bounded height to
-                        fill; a second overflow:auto here on top of that was a real, confirmed-live
-                        bug (mouse wheel stopped scrolling the list entirely) -- this wrapper had
-                        nothing of its own to overflow (its content exactly filled it), but still
-                        being a `overflow: auto` element made it a candidate scroll target that
-                        could swallow wheel events before they reached the actual scrollable list
-                        one level deeper. */}
-                    <div style={{
-                        flexGrow: layersSplitPct,
-                        flexBasis: 0,
-                        minHeight: '60px',
-                        overflow: 'hidden',
-                        background: '#f8f9fa',
-                    }}>
-                        <UnifiedLayersPanel
-                            layers={uniLayers}
-                            shapeCountByLayerId={shapeCountByLayerId}
-                            activeId={uniActiveId}
-                            othersHidden={uniOthersHidden}
-                            onSetActive={uniSetActive}
-                            onAddShapesLayer={uniAddShapesLayer}
-                            onAddImageLayer={uniAddImageLayer}
-                            onAddFontLayer={uniAddFontLayer}
-                            onRemoveLayer={id => {
-                                uniRemoveLayer(id);
-                                setShapesPerLayer(prev => { const next = { ...prev }; delete next[id]; return next; });
-                            }}
-                            onDuplicateLayer={uniDuplicateLayer}
-                            onToggleAllVisibility={uniToggleAllVisibility}
-                            onUpdateLayerProps={uniUpdateLayerProps}
-                            onExportLayer={uniExportLayer}
-                            onExportCombinedLayers={uniExportCombinedLayers}
-                            onMoveLayer={(id, dir) => {
-                                setUniLayers(ls => {
-                                    const idx = ls.findIndex(l => l.id === id);
-                                    if (idx < 0) return ls;
-                                    const newIdx = dir === 'up' ? idx + 1 : idx - 1;
-                                    if (newIdx < 0 || newIdx >= ls.length) return ls;
-                                    const next = [...ls];
-                                    [next[idx], next[newIdx]] = [next[newIdx], next[idx]];
-                                    return next;
-                                });
-                            }}
-                        />
-                    </div>
                 </div>
             </Col>
+            )}
         </>
     );
 }

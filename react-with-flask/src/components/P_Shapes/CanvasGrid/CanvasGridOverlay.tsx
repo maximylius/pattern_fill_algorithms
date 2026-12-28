@@ -42,8 +42,11 @@ const GRID_COLOR_SCHEMES: [[number, number, number], [number, number, number]][]
     [[140, 220, 140], [40, 130, 40]],   // greens
 ];
 
-// How generously drawing overshoots the current viewport ("+60% on each side" per the request).
-const MARGIN_HALF_MULTIPLIER = 1.6;
+// How generously drawing overshoots the current viewport (ROADMAP: "the zoom-grid overlay needs
+// to be 30% wider... it can be fixed by setting MARGIN_HALF_MULTIPLIER = 2.4" -- width detection
+// was underestimating vs. height; raised per that direct fix rather than re-deriving the root
+// cause of the width/height asymmetry).
+const MARGIN_HALF_MULTIPLIER = 2.4;
 
 function clamp01(x: number): number {
     return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -162,6 +165,7 @@ function drawRole(
     zoom: number, viewBoxCenter: { x: number; y: number }, scale: number,
     cx: number, cy: number, vbSize: number, fineMaxZoom: number, globalRamp: number,
     colorPair: [[number, number, number], [number, number, number]],
+    origin: { x: number; y: number },
 ) {
     const w = gridLevelWidth(levelIndex);
     const [ownColor, otherColor] = role === 'fine' ? colorPair : [colorPair[1], colorPair[0]];
@@ -169,20 +173,25 @@ function drawRole(
     if (visuals.dotSize <= 0 && visuals.plusArmLen <= 0) return;
 
     const halfWorld = (vbSize / 2) * MARGIN_HALF_MULTIPLIER;
-    const iMin = Math.floor((viewBoxCenter.x - halfWorld) / w);
-    const iMax = Math.ceil((viewBoxCenter.x + halfWorld) / w);
-    const jMin = Math.floor((viewBoxCenter.y - halfWorld) / w);
-    const jMax = Math.ceil((viewBoxCenter.y + halfWorld) / w);
+    // ROADMAP ("decorative zoom grid automatically match the snap-grid's own origin once one is
+    // set... but once its gone revert back to the original"): `origin` is `snapToGridOrigin` while
+    // `snapToGrid` is on and a fresh `{x:0,y:0}` the instant it's off (computed by the caller every
+    // redraw from the live store value, never frozen) -- same origin-relative range/position math
+    // `drawSnapGrid` above already uses, just applied to the decorative dot/plus grid too.
+    const iMin = Math.floor((viewBoxCenter.x - halfWorld - origin.x) / w);
+    const iMax = Math.ceil((viewBoxCenter.x + halfWorld - origin.x) / w);
+    const jMin = Math.floor((viewBoxCenter.y - halfWorld - origin.y) / w);
+    const jMax = Math.ceil((viewBoxCenter.y + halfWorld - origin.y) / w);
 
     ctx.fillStyle = visuals.dotColor;
     const armLen = visuals.plusArmLen * scale;
     const dashW = visuals.plusDashWidth * scale;
     const radius = (visuals.dotSize / 2) * scale;
     for (let i = iMin; i <= iMax; i++) {
-        const worldX = i * w;
+        const worldX = origin.x + i * w;
         const screenX = (worldX - viewBoxCenter.x) * scale + cx;
         for (let j = jMin; j <= jMax; j++) {
-            const worldY = j * w;
+            const worldY = origin.y + j * w;
             const screenY = (worldY - viewBoxCenter.y) * scale + cy;
             if (armLen > 0.05 && dashW > 0.05) {
                 ctx.fillRect(screenX - armLen, screenY - dashW / 2, armLen * 2, dashW);
@@ -266,13 +275,20 @@ export default function CanvasGridOverlay({ containerRef, showGrid, colorScheme 
                 (Math.log(zoom) - Math.log(ZOOM_MIN)) / (Math.log(ZOOM_MAX) - Math.log(ZOOM_MIN)),
             );
             const colorPair = GRID_COLOR_SCHEMES[((colorScheme % GRID_COLOR_SCHEMES.length) + GRID_COLOR_SCHEMES.length) % GRID_COLOR_SCHEMES.length];
+            // ROADMAP (answered "Yes, but revert once snap-to-grid is off again"): the decorative
+            // grid's own origin follows snapToGridOrigin only while snapToGrid is actually on --
+            // recomputed fresh every redraw (this callback's own dependency array already includes
+            // `snapToGrid`/`snapToGridOrigin.x`/`.y`), so turning snap-to-grid off makes this fall
+            // straight back to its true default {x:0,y:0} on the very next redraw, not a frozen
+            // last-known value.
+            const decorativeOrigin = snapToGrid ? snapToGridOrigin : { x: 0, y: 0 };
 
             // Major role painted first, fine role second/on top -- "larger grid rendered in front
             // of smaller grid" (matches svg_grid.tsx's own documented rationale).
             if (majorLevelIndex !== currentLevelIndex) {
-                drawRole(ctx, majorLevelIndex, 'major', zoom, viewBoxCenter, scale, cx, cy, vbSize, fineMaxZoom, globalRamp, colorPair);
+                drawRole(ctx, majorLevelIndex, 'major', zoom, viewBoxCenter, scale, cx, cy, vbSize, fineMaxZoom, globalRamp, colorPair, decorativeOrigin);
             }
-            drawRole(ctx, currentLevelIndex, 'fine', zoom, viewBoxCenter, scale, cx, cy, vbSize, fineMaxZoom, globalRamp, colorPair);
+            drawRole(ctx, currentLevelIndex, 'fine', zoom, viewBoxCenter, scale, cx, cy, vbSize, fineMaxZoom, globalRamp, colorPair, decorativeOrigin);
         }
 
         // ROADMAP ("when snap to grid is active the snap grid shall be shown"): independent of

@@ -32,6 +32,8 @@ export default function ViewportToolbar() {
   const toggleWireframe = useScene3DStore(s => s.toggleWireframe);
   const shadowQuality = useScene3DStore(s => s.shadowQuality);
   const setShadowQuality = useScene3DStore(s => s.setShadowQuality);
+  const shadowIntensity = useScene3DStore(s => s.shadowIntensity);
+  const setShadowIntensity = useScene3DStore(s => s.setShadowIntensity);
   const environmentPreset = useScene3DStore(s => s.environmentPreset);
   const setEnvironmentPreset = useScene3DStore(s => s.setEnvironmentPreset);
   const requestExportGltf = useScene3DStore(s => s.requestExportGltf);
@@ -76,13 +78,30 @@ export default function ViewportToolbar() {
       )}
 
       <Dropdown>
-        <Dropdown.Toggle size="sm" variant="outline-secondary">Shadows: {SHADOW_OPTIONS.find(o => o.value === shadowQuality)?.label}</Dropdown.Toggle>
+        <Dropdown.Toggle size="sm" variant="outline-secondary" title="Shadow map resolution -- higher is crisper, same idea as a texture/antialiasing quality setting">
+          Shadows: {SHADOW_OPTIONS.find(o => o.value === shadowQuality)?.label}
+        </Dropdown.Toggle>
         <Dropdown.Menu>
           {SHADOW_OPTIONS.map(o => (
             <Dropdown.Item key={o.value} active={o.value === shadowQuality} onClick={() => setShadowQuality(o.value)}>{o.label}</Dropdown.Item>
           ))}
         </Dropdown.Menu>
       </Dropdown>
+
+      {shadowQuality !== 'off' && (
+        <div className="d-flex align-items-center gap-1" title="Shadow darkness -- independent of resolution above">
+          <span className="small text-muted text-nowrap">Darkness</span>
+          <Form.Range
+            id="shadow-intensity-slider"
+            style={{ width: 70 }}
+            min={0}
+            max={1}
+            step={0.05}
+            value={shadowIntensity}
+            onChange={e => setShadowIntensity(Number(e.target.value))}
+          />
+        </div>
+      )}
 
       <Dropdown>
         <Dropdown.Toggle size="sm" variant="outline-secondary">

@@ -62,7 +62,8 @@ export interface UseStencilDetectionArgs {
     createShapes: (e: MouseEvent | KeyboardEvent, shapeObjArr: ShapeObjItem[], originType?: OriginType, layerId?: string, allowAutoMerge?: boolean) => void;
     candidateInsertTargetLayerIdRef: RefObject<string | undefined>;
     setPendingLatticeSelection: (sel: { name: string; args?: Record<string, unknown> } | null) => void;
-    setActiveTab: (tab: string) => void;
+    /** Opens the Create Pattern panel (its lattice accordion takes the pre-filled lattice). */
+    openPatternPanel: () => void;
     /** Switches the active unified layer (image or shapes). Called after a successful stencil
      *  extraction to jump the user to the target shapes layer -- see insertStencilLayers' own
      *  comment for why this is needed (without it, the result renders correctly on canvas but
@@ -77,7 +78,7 @@ export interface UseStencilDetectionArgs {
 export function useStencilDetection(args: UseStencilDetectionArgs) {
     const {
         drawInstance, getActiveContainer, getOrCreateShapeLayerGroup, shapesRef, uniActiveIdRef,
-        createShapes, candidateInsertTargetLayerIdRef, setPendingLatticeSelection, setActiveTab,
+        createShapes, candidateInsertTargetLayerIdRef, setPendingLatticeSelection, openPatternPanel,
         uniSetActive,
     } = args;
 
@@ -201,7 +202,7 @@ export function useStencilDetection(args: UseStencilDetectionArgs) {
                     rotation,
                 },
             });
-        setActiveTab('lattice');
+        openPatternPanel();
     };
 
     return { insertStencilLayers, handleUseDetectedCandidate };

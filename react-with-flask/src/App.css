@@ -8,7 +8,12 @@
 
 #drawing-area {
   width: 100%;
-  border: 2px solid #6c757d;
+  /* BUG FIX (reported live: "this style is a problem" -- a flat, unrounded 2px grey rectangle
+     drawn around the WHOLE drawing area, sitting exactly at the boundary the glass frame's own
+     rounded edges (`.glass-chrome-toolbar`/`-header`/`-footer` in index.css) now occupy -- the two
+     visually competed, making the new rounding look swallowed/canceled by this straight line.
+     Removed outright: it's redundant now anyway, the glass frame supplies its own edge
+     (`border: 1px solid rgba(255,255,255,0.65)`) on the sides that actually border the canvas. */
   background-color: transparent;
   position: relative;
   overflow: hidden;
@@ -55,3 +60,135 @@
   color: #888;
 }
 
+/* ROADMAP (direct ask: "the browse shapes modal shall close when clicked outside. and its
+   background thing shall also cover the floating panels"): floating panels sit at
+   `Z_BASE(2000) + panel.zIndex` (up to `+9999` while drag-repositioning a minimized bubble,
+   `FloatingPanels/FloatingPanel.tsx`), well above Bootstrap's own default modal/backdrop z-index
+   (~1040-1050) -- pushed above that entire range so the modal's darkened backdrop visually covers
+   panels too, instead of every panel appearing to float on top of it. `BrowseSimpleShapesModal.tsx`
+   is the first consumer; any other react-bootstrap `Modal` that should read as "above everything,
+   including floating panels" can reuse these same two classes. */
+.browse-shapes-modal-backdrop {
+  z-index: 20000 !important;
+}
+.browse-shapes-modal {
+  z-index: 20001 !important;
+}
+/* Wide enough for four shape cards per row. */
+.browse-shapes-dialog {
+  max-width: 760px;
+}
+
+/* Base Layout for Navbar */
+.ui-navbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 38px;
+  padding: 0 12px;
+  background: rgba(30, 30, 35, 0.65);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+  transition: height 0.25s cubic-bezier(0.4, 0, 0.2, 1), background 0.25s ease;
+  overflow: hidden;
+}
+
+/* Drastic space-saver when collapsed: a thin strip (half of what it was), expanded by a click anywhere on it, its arrow in the middle. */
+.ui-navbar.ui-navbar-collapsed {
+  height: 6px;
+  box-sizing: border-box;
+  padding-top: 0;
+  padding-bottom: 0;
+  background: rgba(30, 30, 35, 0.2);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+}
+.ui-navbar-collapsed:hover { background: rgba(30, 30, 35, 0.45); }
+.ui-navbar-collapsed .ui-navbar-toggle-btn { left: 50%; right: auto; transform: translate(-50%, -50%); padding: 0; }
+.ui-navbar-collapsed .ui-toggle-arrow { width: 16px; height: 6px; }
+
+/* Content layout wrapper to assist animation opacity */
+.ui-navbar-content-wrapper {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  transition: opacity 0.15s ease;
+}
+
+/* Action items cluster on the right */
+.ui-navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  margin-right: 28px; /* Leave breathing room for the toggle button */
+}
+
+/* Icon Buttons base style */
+.ui-nav-icon-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 4px;
+  text-decoration: none;
+}
+
+.ui-nav-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* Standardized Vector Icons matching your toolbars */
+.ui-navbar-icon {
+  width: 15px;
+  height: 15px;
+  color: rgba(255, 255, 255, 0.65);
+  transition: all 0.2s ease;
+}
+
+.ui-nav-icon-btn:hover .ui-navbar-icon {
+  color: #ffffff;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.5));
+}
+
+/* Custom gear rotater on hover */
+.ui-nav-icon-btn:hover .ui-settings-gear {
+  transform: rotate(30deg);
+}
+
+/* Precise Placement of Toggle Button Arrow */
+.ui-navbar-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-toggle-arrow {
+  width: 14px;
+  height: 14px;
+  color: rgba(255, 255, 255, 0.4);
+  transition: transform 0.25s ease, color 0.2s ease;
+}
+
+.ui-navbar-toggle-btn:hover .ui-toggle-arrow {
+  color: #ffffff;
+}
+
+/* Flip the arrow completely when collapsed down */
+.ui-toggle-arrow-rotated {
+  transform: rotate(180deg);
+}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Form } from 'react-bootstrap';
+import { Form } from 'react-bootstrap';
+import { GlassButton } from '../GlassForm/GlassButton';
 import { useEditorStore } from '../../../stores/editorStore';
 import ColorSwatchPicker from '../../ColorSwatchPicker';
 
@@ -13,6 +14,14 @@ interface ColorPickerProps {
   style?: React.CSSProperties;
   title?: string;
   disabled?: boolean;
+  /** ROADMAP (direct ask: "when the face color or edge color is set to clear... it shall display
+   *  this grey white checkerboard pattern that stands for transparent"): passthrough to
+   *  `ColorSwatchPicker` -- see its own doc comment. */
+  transparent?: boolean;
+  /** Passthrough to `ColorSwatchPicker` -- see its own doc comment. */
+  openOnContextMenu?: boolean;
+  onSwatchClick?: () => void;
+  swatchContent?: React.ReactNode;
 }
 
 /** Shared color-picking control (ROADMAP: project-level color palette, Phase 1 of the color/
@@ -33,7 +42,7 @@ interface ColorPickerProps {
  *  plain color at that moment -- renaming or recoloring the palette entry later does NOT
  *  retroactively change anything that already picked it. This is a convenience shortcut, not a
  *  binding/dependency (unlike e.g. the Channels registry). */
-export default function ColorPicker({ value, onChange, size = 24, style, title, disabled }: ColorPickerProps) {
+export default function ColorPicker({ value, onChange, size = 24, style, title, disabled, transparent, openOnContextMenu, onSwatchClick, swatchContent }: ColorPickerProps) {
   const paletteColors = useEditorStore(s => s.paletteColors);
   const setPaletteColors = useEditorStore(s => s.setPaletteColors);
   const [manageOpen, setManageOpen] = useState(false);
@@ -65,10 +74,14 @@ export default function ColorPicker({ value, onChange, size = 24, style, title, 
       style={style}
       title={title}
       disabled={disabled}
+      transparent={transparent}
+      openOnContextMenu={openOnContextMenu}
+      onSwatchClick={onSwatchClick}
+      swatchContent={swatchContent}
       topRowExtra={() => (
-        <Button size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem', padding: '2px 6px' }} onClick={addCurrentToPalette}>
+        <GlassButton size="sm" variant="outline-secondary" style={{ fontSize: '0.65rem', padding: '2px 6px' }} onClick={addCurrentToPalette}>
           + Palette
-        </Button>
+        </GlassButton>
       )}
     >
       {({ close }) => (
@@ -120,18 +133,18 @@ export default function ColorPicker({ value, onChange, size = 24, style, title, 
                       onChange={e => renameColor(c.id, e.target.value)}
                       style={{ fontSize: '0.68rem', padding: '1px 4px', height: '1.4rem' }}
                     />
-                    <Button size="sm" variant="link" disabled={i === 0} onClick={() => moveColor(i, -1)}
+                    <GlassButton size="sm" variant="link" disabled={i === 0} onClick={() => moveColor(i, -1)}
                       style={{ padding: '0 3px', lineHeight: 1 }}>
                       &#8593;
-                    </Button>
-                    <Button size="sm" variant="link" disabled={i === paletteColors.length - 1} onClick={() => moveColor(i, 1)}
+                    </GlassButton>
+                    <GlassButton size="sm" variant="link" disabled={i === paletteColors.length - 1} onClick={() => moveColor(i, 1)}
                       style={{ padding: '0 3px', lineHeight: 1 }}>
                       &#8595;
-                    </Button>
-                    <Button size="sm" variant="link" onClick={() => removeColor(c.id)}
+                    </GlassButton>
+                    <GlassButton size="sm" variant="link" onClick={() => removeColor(c.id)}
                       style={{ padding: '0 3px', lineHeight: 1, color: '#dc3545' }}>
                       &times;
-                    </Button>
+                    </GlassButton>
                   </div>
                 ))}
               </div>

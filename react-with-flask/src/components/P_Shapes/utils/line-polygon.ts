@@ -15,35 +15,19 @@ export type LineStyleOptions = {
 
 export type LinePenOptions = {
     penScaleX: number;
-    // Y scale relative to X (100 = same as width), NOT an absolute value — so changing the
-    // width alone never silently changes the tip's proportions; only touching this does.
+    // Y scale relative to X (100 = same as width), not absolute, so changing width keeps the tip's proportions.
     penScaleYPercent: number;
     tipShape: 'circle' | 'square' | 'star' | 'custom';
-    // ROADMAP: "rotation vs angle" naming -- renamed from tipRotation. "Rotation" is reserved
-    // for whole-shape/whole-layer transforms elsewhere in this app (bbox rotate handle,
-    // ImageLayer.rotation, SmartShapeForm's rotation param); "Angle" is the term other drawing
-    // tools (Photoshop, etc.) use for a brush tip's own orientation, and disambiguates this from
-    // those whole-object transforms. See normalizeLinePenOptions below for the backward-compat
-    // read of the old key name from already-saved shape origins/projects.
+    // Renamed from tipRotation ("rotation" is reserved for whole-shape transforms); see normalizeLinePenOptions.
     tipAngle: number;
     pressureDynamics: number;
-    // Recalibrates what counts as "fast" for the speed-driven pressure dynamics above, so someone
-    // who naturally draws slowly/carefully can still get the full dynamic width range at THEIR
-    // own comfortable pace, rather than needing to draw fast to ever reach the thin end of it (or
-    // conversely, someone who draws fast everywhere can raise it so their normal pace reads as
-    // "medium" instead of always maxed-out thin). Divides the raw measured speed before it feeds
-    // the existing speed->width curve: lower than 1 makes a given real speed read as FASTER
-    // (more dynamic effect at a slower actual pace); higher than 1 makes it read as slower.
-    // Default 1 reproduces the exact original, unscaled calibration.
+    // Divides the measured speed before the speed->width curve: <1 reads as faster, >1 as slower.
+    // Default 1 is the unscaled calibration.
     referenceSpeed: number;
     taperStart: number;
     taperEnd: number;
-    // The SHAPE half of `simplifyStrokeForFidelity`'s point-count reduction (line-polygon.ts) --
-    // a captured point survives if the direction change across it exceeds this many degrees (the
-    // WIDTH half is a separate, unrelated check on its own fixed tolerance, unaffected by this).
-    // Lower = keeps more points = truer to the raw captured curve but less reduction; higher =
-    // more aggressive simplification, more likely to visibly flatten a genuine curve into facets.
-    // Exposed as a real slider specifically to let curve smoothness be tuned/debugged directly.
+    // Shape half of `simplifyStrokeForFidelity`: a point survives if the direction change across it
+    // exceeds this many degrees (the width half has its own fixed tolerance). Lower keeps more points.
     shapeAngleToleranceDeg: number;
     tipShapePoints?: Point[];   
     tipShapeLabel?: string;     
@@ -51,21 +35,12 @@ export type LinePenOptions = {
     // Neue Linienstil-Optionen
     lineStyle: LineStyleOptions;
 
-    // Live jitter filter (time-based low-pass, applied to raw mouse samples AS they're captured,
-    // not a post-process) -- the time constant tau in ms of an exponential moving average:
-    // `filtered += (raw - filtered) * (1 - exp(-dt/tau))`. Time-based rather than a fixed
-    // per-sample blend ratio so the filter's effective smoothing strength stays consistent
-    // regardless of how densely points get sampled (a fast/laggy stretch and a slow/dense one get
-    // the same PHYSICAL smoothing, not one dominated by however many raw samples happened to land
-    // there). 0 disables filtering entirely (raw points used as-is). Separate from the
-    // post-processing smooth/simplify pass below -- this runs live during the stroke and only
-    // reduces positional noise; the closing/simplify round-trip still runs afterward for larger
-    // real kinks/self-crossings a jitter filter alone wouldn't resolve.
+    // Live jitter filter: EMA time constant tau in ms, `filtered += (raw - filtered) * (1 - exp(-dt/tau))`.
+    // Time-based so smoothing is independent of sample density. 0 disables it. Separate from the
+    // post-process smooth pass below, which still runs for larger kinks.
     jitterFilterMs: number;
 
-    // Post-processing -- ROADMAP: "every shape shall be smooth" -- always runs now, no opt-out
-    // toggle (removed `smoothOnCreate`). `smoothBufferDistance: 0` is the equivalent of the old
-    // "off" state for anyone who genuinely wants raw, unsmoothed geometry (see the Pencil preset).
+    // Post-processing always runs; `smoothBufferDistance: 0` gives raw geometry (see the Pencil preset).
     smoothSimplifyTolerance: number;
     smoothBufferDistance: number;
 };
@@ -79,14 +54,8 @@ export const DEFAULT_PEN_OPTIONS: LinePenOptions = {
     referenceSpeed: 1,
     taperStart: 0.5,
     taperEnd: 0.5,
-    // ROADMAP ("decrease default simplify to 1°..." then "make default simplify 0 instead"):
-    // final value is 0 (off) -- this is Vector Path's own "Simplify" default directly
-    // (degree-based); Outline's own "Simplify" is the differently-unitted
-    // `smoothSimplifyTolerance` (%) below, set to match. Both `reduceCollinearPoints`
-    // (utils/line-polygon.ts, Vector Path) and the backend's `smooth_geom`/`open_geom`
-    // (api/py_patterns/geom_helpers/smooth.py) already no-op the simplify step entirely at 0 --
-    // verified, not just assumed -- so 0 genuinely means "skip the work", not "simplify with a
-    // tiny tolerance".
+    // 0 = off: reduceCollinearPoints and the backend smooth_geom/open_geom both skip the simplify
+    // step entirely at 0. (Outline's own Simplify is `smoothSimplifyTolerance`, in %.)
     shapeAngleToleranceDeg: 0,
     jitterFilterMs: 30,
     smoothSimplifyTolerance: 0,
@@ -98,13 +67,8 @@ export const DEFAULT_PEN_OPTIONS: LinePenOptions = {
     },
 };
 
-/** ROADMAP "rotation vs angle" naming fix: `tipRotation` -> `tipAngle`. A line shape's pen
- *  options get persisted verbatim as `ShapeOriginData.lineParams` (project files, undo/redo
- *  history) -- a saved shape from before this rename would still carry the old key name, so
- *  reading `lineParams` back into a real `LinePenOptions` needs to accept either, same
- *  backward-compat pattern used for the earlier frequency -> wavelength rename. Apply this at
- *  every point a stored/serialized record gets read back as `LinePenOptions` (currently just
- *  ShapePropsPanel.tsx's line-shape reload). */
+/** Reads persisted `lineParams` back as `LinePenOptions`, accepting the legacy `tipRotation` key.
+ *  Apply wherever a stored record is read back (currently ShapePropsPanel.tsx's line-shape reload). */
 export function normalizeLinePenOptions(raw: Record<string, unknown>): LinePenOptions {
     const legacy = raw as { tipRotation?: number };
     return {
@@ -114,12 +78,8 @@ export function normalizeLinePenOptions(raw: Record<string, unknown>): LinePenOp
     } as LinePenOptions;
 }
 
-/** ROADMAP ("the draw outline tool and vector path tool shall also inherit the applicable config
- *  options from the brush tool... like jitter filter"): shared live low-pass filter state/logic,
- *  extracted verbatim out of `useLineBrushDrawing.ts`'s own inline `handleMouseMove` so Outline's
- *  freehand drag and Vector Path's draw-drag variant can apply the EXACT SAME smoothing (reading
- *  the same shared `linePenOptions.jitterFilterMs` Brush's own config menu already writes to,
- *  literally the "inherit ... config" the ask asked for, not a parallel/duplicated setting). */
+/** Live low-pass filter state shared by Brush, Outline and Vector Path. Each tool reads its own
+ *  store slot (`linePenOptions`/`outlineLinePenOptions`/`vectorPathLinePenOptions`); only the mechanism is shared. */
 export interface JitterFilterState {
     filteredPt: Point | null;
     lastFilterTime: number;
@@ -142,17 +102,8 @@ export function applyJitterFilter(rawPt: Point, state: JitterFilterState, jitter
     return state.filteredPt;
 }
 
-/** BUG FIX ("the jitter filter automatically removes the last x seconds from that line"): the
- *  filter above lags behind the true cursor position BY DESIGN (that's what smoothing means) --
- *  without this, releasing the mouse mid-motion ends the stroke short of where the cursor actually
- *  stopped, reading as the tail of the line getting silently cut off. `useLineBrushDrawing.ts` was
- *  already snapping to the true (unfiltered) release position as the final point; Outline/Vector
- *  Path's own drag capture (`useOutlineVectorPathDrawing.ts`) inherited the jitter filter itself
- *  but NOT this endpoint fix when it was first wired in -- extracted here so both call sites share
- *  the identical fix instead of drifting. Mutates `points` in place (matches the two call sites'
- *  own array-mutation convention) only when the raw release point is meaningfully far from the
- *  last (filtered) point already pushed.
- */
+/** The jitter filter lags the cursor, so a stroke ends short of the release point. Mutates `points`
+ *  in place, appending the raw end only when it is meaningfully far from the last point. */
 const JITTER_ENDPOINT_SNAP_MIN_DIST = 1e-3;
 export function snapJitteredEndpoint(points: Point[], rawEnd: Point): void {
     if (points.length === 0) { points.push(rawEnd); return; }
@@ -161,16 +112,10 @@ export function snapJitteredEndpoint(points: Point[], rawEnd: Point): void {
     if (dist > JITTER_ENDPOINT_SNAP_MIN_DIST) points.push(rawEnd);
 }
 
-/** ROADMAP (same item as `applyJitterFilter` above) -- Vector Path's own "Simplify": a plain,
- *  width-fidelity-free angle-collinearity point reducer (unlike Brush's `simplifyStrokeForFidelity`
- *  below, which is tightly coupled to preserving pressure/taper width data that a thin, non-tapered
- *  Vector/Outline line has none of -- reusing that function here would need faking a whole
- *  finalScales curve for no real benefit). A captured point survives if removing it would bend the
- *  line by more than `angleToleranceDeg` at that point; the two endpoints are always kept. Safe to
- *  run on an OPEN path (unlike the backend `smooth_geom` morphological-closing pipeline Outline's
- *  own "Simplify"+"Morph Filter" use below, which assumes/produces a closed ring) -- this is why
- *  Vector Path gets this lighter, path-preserving reducer instead of the backend pipeline Outline
- *  uses, per the explicit "outline draw should get the morph filter" scoping (Vector Path doesn't). */
+/** Vector Path's "Simplify": angle-collinearity reducer with no width data (unlike
+ *  `simplifyStrokeForFidelity`). A point survives if removing it bends the line by more than
+ *  `angleToleranceDeg`; endpoints are kept. Safe on open paths, unlike the backend `smooth_geom`
+ *  closing pipeline, which assumes a closed ring. */
 export function reduceCollinearPoints(points: Point[], angleToleranceDeg: number): Point[] {
     if (angleToleranceDeg <= 0 || points.length < 3) return points;
     const result: Point[] = [points[0]];
@@ -200,13 +145,6 @@ export function normalizeShapePoints(pts: Point[]): Point[] {
     const maxR = Math.max(...centered.map(([x, y]) => Math.sqrt(x * x + y * y)), 1);
     return centered.map(([x, y]) => [x / maxR, y / maxR]);
 }
-
-/**
- * Compute the polygon outline of a brush stroke.
- * Returns polygon exterior points.
- * TODO this is now down within useEffect in P_Shapes remove duplications
- */ 
-
 
 export const getScaledAndRotatedTip = (opts: any): Point[] => {
     const { tipShape, penScaleX, penScaleYPercent, tipAngle } = opts;
@@ -240,22 +178,10 @@ export const getScaledAndRotatedTip = (opts: any): Point[] => {
 };
 
 
-/** Convex hull of a small 2D point set (Andrew's monotone chain), returned as INDICES into
- *  `points`, in CCW rotational order. BUG FIX ("star tip produces indents mimicking the shape
- *  instead of a smooth swept outline, worst noticeably during curves"): a support-mapping search
- *  (max/min dot product against a direction, as `getPreparedTip`'s own `lut` already does below)
- *  only ever returns points ON this hull -- a star tip's concave inner points can never win that
- *  search at any direction -- but `getArc`'s WALK between two consecutive winning indices used to
- *  step through the tip's raw point array in index order, which for a star interleaves each pair
- *  of outer spike tips with exactly one concave inner point sitting physically between them. That
- *  meant every time a curve's direction change was enough to hand the "contact point" from one
- *  spike to the next, the join arc walked straight through the concave dip on the way there,
- *  biting a visible notch into what should be a smooth swept outline (a perfect circular stroke
- *  drawn with a star tip should sweep out a perfect circular RING, exactly like a round tip would
- *  -- a moving tip's envelope is its convex hull in the direction of travel, full stop; the
- *  concave detail only belongs on a single stationary stamp, i.e. the start/end caps, which don't
- *  go through this hull-order walk). For an already-convex tip (circle, square) the hull IS every
- *  point, in the same order, so this is a no-op there. */
+/** Convex hull (Andrew's monotone chain) as CCW INDICES into `points`. `getArc` walks hull order,
+ *  not raw index order: for a star tip the raw walk passes through concave inner points and bites
+ *  notches into curved strokes (a moving tip's envelope is its hull; only the stationary start/end
+ *  caps keep concave detail). No-op for convex tips. */
 function convexHullIndices(points: Point[]): number[] {
     const n = points.length;
     if (n < 3) return points.map((_, i) => i);
@@ -386,8 +312,6 @@ function getDashSegments(path: Point[], ts: number[], style: LineStyleOptions): 
     if (style.type === 'dashed') {
         elements = [{ length: 100, round_start: 0, round_end: 0, space_after: 50 }];
     } else if (style.type === 'dotted') {
-        // Same round-capped short element "dashed-dotted"'s dot half uses, repeated alone
-        // (no long dash in between) -- a plain dotted line.
         elements = [{ length: 20, round_start: 1, round_end: 1, space_after: 40 }];
     } else if (style.type === 'dashed-dotted') {
         elements = [
@@ -440,16 +364,9 @@ function getDashSegments(path: Point[], ts: number[], style: LineStyleOptions): 
     return segments;
 }
 
-// Rapid mousemove/click events (the "overwhelming the system with too many clicks" report) can
-// hand us consecutive path points that are identical or a fraction of a pixel apart (duplicate
-// coordinates from stacked/coalesced events, or two clicks landing on the same pixel). A
-// zero-length segment makes Math.atan2(0, 0) return 0 -- NOT NaN/undefined, but a perfectly valid
-// yet totally arbitrary "pointing right" direction that has nothing to do with the stroke's real
-// heading. That bogus angle gets looked up in `lut`, injecting a random leftIdx/rightIdx pair into
-// the middle of an otherwise-smooth index walk, which corrupts `lastIdx` for the next real segment
-// and for the end cap -- producing spiky/self-intersecting geometry right where the round tip
-// should be, i.e. exactly the "missing rounded tip under rapid clicks" symptom. Filtering
-// near-duplicate points out before any angle math runs removes the bad input at the source.
+// Duplicate points (coalesced events, same-pixel clicks) give a zero-length segment, where
+// atan2(0, 0) = 0 is a bogus "pointing right" angle. It corrupts the `lut` index walk and `lastIdx`,
+// causing spiky geometry and missing round tips. Filter them before any angle math.
 const MIN_SEGMENT_DIST = 1e-6;
 function dedupePath(path: Point[], ts: number[]): { path: Point[], ts: number[] } {
     if (path.length < 2) return { path, ts };
@@ -467,8 +384,7 @@ function dedupePath(path: Point[], ts: number[]): { path: Point[], ts: number[] 
 }
 
 /** Turning angle at `b`, in degrees (0 = straight through, up to 180 = doubling back), from the
- *  triplet a->b->c. Used by `splitPathByAngle` below -- always computed against the FULL,
- *  pre-segmentation point sequence, never re-derived inside an already-cut segment. */
+ *  triplet a->b->c. Always computed against the full pre-segmentation sequence. */
 export function turningAngleDeg(a: Point, b: Point, c: Point): number {
     const v1x = b[0] - a[0], v1y = b[1] - a[1];
     const v2x = c[0] - b[0], v2y = c[1] - b[1];
@@ -478,26 +394,11 @@ export function turningAngleDeg(a: Point, b: Point, c: Point): number {
     return Math.acos(cos) * 180 / Math.PI;
 }
 
-/** Splits a point sequence into segments wherever the path's own turning angle at a vertex
- *  exceeds `thresholdDeg` -- used to segment the brush's morphological-filter smoothing step
- *  (see useLineBrushDrawing.ts's finishDrawing) so a genuinely sharp corner the user drew becomes
- *  a hard segment boundary (never smoothed across by the filter's buffer) while noise/wobble
- *  WITHIN an otherwise-straight run still gets cleaned up. The split vertex is SHARED by both
- *  neighboring segments (the last point of one, the first point of the next) rather than
- *  excluded from either -- each segment still needs a well-formed line through its own points,
- *  and sharing the corner is what lets the two independently-filtered segments meet exactly at
- *  that point with no gap once unioned back together server-side. Returns inclusive [start, end]
- *  index pairs covering the whole array; a run shorter than 2 points gets absorbed into the
- *  previous segment rather than emitted as its own degenerate sliver.
- *  BUG FIX ("not the difference between adjacent vertices, the CUMULATIVE turn across all of a
- *  segment's own lines" -- a spiral has no sharp single-vertex turn anywhere, ~29deg/vertex at
- *  most, yet two of its loops pass close together in space): splits once the RUNNING SUM of every
- *  vertex's own turning angle since the last split exceeds `thresholdDeg`, not once any single
- *  vertex's own turn does. This also incidentally fixes an earlier, narrower bug ("too few
- *  segments" for a hand-drawn sharp corner that point-simplification had spread across 2-3
- *  surviving points, each individually under threshold) for free -- summing consecutive small
- *  turns naturally recovers the true total rotation across a smeared corner without needing a
- *  separate look-ahead/look-behind window. */
+/** Splits a point sequence where the RUNNING SUM of turning angles since the last split exceeds
+ *  `thresholdDeg` (cumulative, so spirals and corners smeared over several vertices still split).
+ *  Used to segment the brush's morph-filter smoothing so sharp corners aren't smoothed across.
+ *  The split vertex is shared by both neighbours so the segments meet with no gap when unioned.
+ *  Returns inclusive [start, end] index pairs; a run under 2 points merges into the previous one. */
 export function splitPathByAngle(pts: Point[], thresholdDeg: number): [number, number][] {
     if (pts.length < 3) return [[0, pts.length - 1]];
     const segments: [number, number][] = [];
@@ -523,11 +424,9 @@ export function splitPathByAngle(pts: Point[], thresholdDeg: number): [number, n
     return merged;
 }
 
-/** The speed-driven width curve (`computeLinePolygon`'s own "1. Vorberechnung"/"2. Tapering"
- *  steps, extracted verbatim so it can be computed ONCE against the FULL raw point stream before
- *  any position simplification runs -- see `simplifyStrokeForFidelity`'s own doc comment for why
- *  that ordering matters). Pass the result back into `computeLinePolygon` via
- *  `opts.__precomputedFinalScales` to skip recomputing it there. */
+/** Speed-driven width curve plus start/end taper. Compute it once against the full raw stream,
+ *  before simplification (see `simplifyStrokeForFidelity`), and pass it to `computeLinePolygon`
+ *  via `opts.__precomputedFinalScales`. */
 export function computeFinalScales(path: Point[], ts: number[], opts: any): number[] {
     const dynamics = opts.pressureDynamics ?? 0.5;
     const WIDTH_SMOOTHING_TAU_MS = 60;
@@ -544,83 +443,34 @@ export function computeFinalScales(path: Point[], ts: number[], opts: any): numb
         return runningScale;
     });
 
-    // BUG FIX ("taper reaches into the middle of the stroke, not just the ends" / "parts drawn
-    // seconds ago keep changing width"): taper used to be a FRACTION of the stroke's own POINT
-    // COUNT (`taperStart * (path.length-1)`), matching neither its own UI label (`unit="s"` in
-    // ShapeToolbar.tsx -- always said "seconds", never actually meant it) nor a stable notion of
-    // "the start/end of the stroke": with the 0.5/0.5 defaults, each fade window ate up to HALF
-    // the entire stroke, so there was rarely any full-width plateau left in the middle at all, and
-    // during live preview `path.length` itself kept growing, retroactively re-sizing both windows
-    // and re-thinning/un-thinning already-drawn segments (see the two BUG FIX notes this replaces).
-    // Now genuinely time-based, in real seconds, matching the label that was already there:
-    // - START taper is anchored to `ts[0]` (a fixed reference the instant drawing began) -- its
-    //   window size never depends on the stroke's eventual total length, so it's fully STABLE to
-    //   compute live, no skip-during-preview flag needed at all for this side.
-    // - END taper is anchored to `ts[path.length-1]` (the CURRENT last timestamp) -- unavoidably a
-    //   moving target during live preview, since the true end isn't known until the mouse
-    //   releases, but the window is now a small FIXED absolute duration (e.g. 0.5s) rather than a
-    //   fraction of the whole stroke -- so showing it live only ever "guesses and corrects" a
-    //   small trailing window near the current tip (a reasonable, expected live preview of "what
-    //   this would look like if you stopped right now"), never a growing fraction of the entire
-    //   drawn history the way the old fraction-based version did.
+    // Taper is time-based (seconds, matching the UI unit), not a fraction of point count, which
+    // would resize already-drawn segments during live preview.
+    // - START is anchored to `ts[0]`, so it is stable live.
+    // - END is anchored to the current last timestamp; a fixed small window only re-guesses the
+    //   trailing tip during preview.
     const taperStartMs = Math.max(0, (opts.taperStart ?? 0.5) * 1000);
     const taperEndMs = Math.max(0, (opts.taperEnd ?? 0.5) * 1000);
     return rawScales.map((s, i) => {
         const elapsedFromStart = ts[i] - ts[0];
         const remainingToEnd = ts[path.length - 1] - ts[i];
         let taper = 1.0;
-        // A stroke shorter than the sum of both windows never reaches a full-width plateau at all
-        // -- each fade is still measured from its own fixed end (start/end), so combining the two
-        // independent mins naturally bounds taper correctly without needing the total duration
-        // explicitly: a point near the start of a SHORT stroke is also close to the end, so the
-        // end-window's own check already pulls its taper down too.
+        // Combining the two independent mins also handles strokes shorter than both windows.
         if (taperStartMs > 0) taper = Math.min(taper, Math.min(1, elapsedFromStart / taperStartMs));
         if (taperEndMs > 0) taper = Math.min(taper, Math.min(1, remainingToEnd / taperEndMs));
-        // BUG FIX ("taper stays at the same minimum width for a while instead of naturally
-        // narrowing all the way in"): `taper` itself used to be floored at 0.1 here, so for
-        // roughly the first/last 10% of a fade window's duration -- where the raw taper value is
-        // naturally between 0 and 0.1 -- it got clamped FLAT to 0.1 instead of continuing to
-        // shrink, producing a visible plateau at that pinned minimum before the real narrowing
-        // (mirrored at the end too). Using `taper` unclamped here lets it reach all the way to 0
-        // at the true start/end, giving a smooth, continuous narrowing with no flat spot; the
-        // "never truly vanish" concern that floor existed for is now handled once, properly, by
-        // flooring the FINAL returned scale below (0.05) instead of the intermediate multiplier.
+        // Leave `taper` unclamped: a floor here makes a flat plateau at the stroke ends. The final
+        // scale is floored below instead.
         const dynamicS = s * taper;
-        // BUG FIX ("the stroke looks like ===x) at the end -- crosses/twists right at the tip"):
-        // this blend was never clamped against going NEGATIVE. With `pressureDynamics` above
-        // roughly 1, `1*(1-dynamics)` is already a sizeable negative number, and near the very tip
-        // (where taper legitimately drives `dynamicS` down toward its floor) the `+ dynamicS *
-        // dynamics` term isn't big enough to bring the sum back above zero. A NEGATIVE scale
-        // multiplies the tip's own offset vectors by a negative number, mirroring it through the
-        // center point -- the left/right edges swap sides exactly where the scale crosses zero,
-        // which is visually a self-crossing pinch (an "x") right before the (now-mirrored) cap.
-        // Floor it at a small positive value so the tip can shrink arbitrarily close to a point
-        // but never flip through it.
+        // Floor the blend above zero: with pressureDynamics > ~1 it can go negative near the tip,
+        // mirroring the tip through its center and pinching an "x" before the cap.
         return Math.max(0.05, 1.0 * (1 - dynamics) + dynamicS * dynamics);
     });
 }
 
-/** Reduces a captured stroke's point count WITHOUT losing width fidelity, by deciding "keep or
- *  drop" independently for two entirely different reasons rather than coupling them into one
- *  speed-tolerance gate (the earlier approach here, which lost real dynamics information whenever
- *  removal happened to chain across several individually-small-enough speed steps, and coupled
- *  point-count reduction to width preservation in a way that made the two fight each other).
- *
- *  1. **Shape**: plain angle-only collinearity (no speed condition at all) -- a point survives if
- *     removing it would visibly change the LINE'S OWN geometry beyond `angleToleranceDeg`.
- *  2. **Width fidelity**: the speed/pressure/taper curve (`computeFinalScales`) is computed ONCE
- *     against the FULL, unthinned raw point stream FIRST -- this is the permanent source of
- *     truth, so simplifying positions afterward can never silently erase a real width event the
- *     way coupling removal to a live pairwise speed check used to. For every point NOT already
- *     kept for shape reasons, compare its true recorded width (from that full-resolution curve)
- *     to a straight TIME-based interpolation between its two surviving neighbors' widths -- if
- *     the gap exceeds `widthTolerance`, keep it anyway, purely to preserve that width detail.
- *
- *  This also answers "sudden vs. gradual" for free, with no separate rule needed: a genuinely
- *  sudden real speed change has NOTHING between the two raw samples that recorded it (nothing to
- *  even run the width check against), so it renders as the sharp step it actually was; a gradual
- *  change has real in-between samples whose widths deviate from a straight blend, so enough of
- *  them survive to render the ramp faithfully. */
+/** Reduces point count without losing width fidelity; keep/drop is decided independently for two reasons.
+ *  1. Shape: angle-only collinearity; a point survives if removing it changes the geometry beyond `angleToleranceDeg`.
+ *  2. Width: `computeFinalScales` runs first on the full raw stream (source of truth). A point not
+ *     kept for shape is still kept if its true width deviates from a time-based interpolation of its
+ *     surviving neighbours by more than `widthTolerance`. */
 const FIDELITY_ANGLE_TOLERANCE_DEG = 2;
 const FIDELITY_WIDTH_TOLERANCE = 0.05;
 export function simplifyStrokeForFidelity(
@@ -630,8 +480,7 @@ export function simplifyStrokeForFidelity(
     const fullScales = computeFinalScales(points, timestamps, opts);
     if (points.length < 3) return { points, timestamps, finalScales: fullScales };
 
-    // --- Pass 1: shape (position-only, no speed condition) -- track ORIGINAL indices through the
-    // removal so pass 2 can still look up each surviving point's true width from `fullScales`.
+    // Pass 1: shape. Track original indices so pass 2 can look up widths in `fullScales`.
     const entries = points.map((p, i) => ({ i, p }));
     let k = 1;
     while (k < entries.length - 1) {
@@ -651,9 +500,7 @@ export function simplifyStrokeForFidelity(
         }
     }
 
-    // --- Pass 2: width fidelity -- for each gap between two surviving (shape-kept) points, check
-    // every ORIGINAL raw point that fell inside it against a time-based straight-line blend of the
-    // two endpoints' true widths; re-admit any that deviate too much.
+    // Pass 2: width. Re-admit raw points inside each gap that deviate from the endpoint blend.
     const keptIndices = new Set(entries.map(e => e.i));
     for (let e = 0; e < entries.length - 1; e++) {
         const aIdx = entries[e].i, bIdx = entries[e + 1].i;
@@ -676,12 +523,8 @@ export function simplifyStrokeForFidelity(
     };
 }
 
-/** Walks from tip index `start` to tip index `end`, pushing every point in between. `hull`, when
- *  given, makes the walk step through HULL POSITIONS instead of raw array indices (see
- *  `convexHullIndices`' own doc comment) -- used for the mid-stroke JOIN arcs (main loop below),
- *  where a swept tip's envelope should only ever trace its convex hull. Omitted for the start/end
- *  CAPS (`getCap`'s own callers pass no `hull`), which show the tip's true, single-stamp
- *  silhouette including any concave detail -- unaffected by this fix, exactly as before. */
+/** Walks tip index `start` to `end`. With `hull`, steps through hull positions (mid-stroke join
+ *  arcs); omitted for caps, which keep the tip's concave detail. */
 const getArc = (center: Point, tip: Point[], start: number, end: number, cw: boolean, n: number, hull?: { order: number[]; rawToPos: Map<number, number> }): Point[] => {
     const seg: Point[] = [];
     if (hull) {
@@ -731,18 +574,11 @@ const getCap = (p: Point, tip: Point[], startIdx: number, endIdx: number, roundF
 };
     
 export function computeLinePolygon(path: Point[], ts: number[], opts: any, tipCacheRef: any): Point[] {
-    // See MIN_SEGMENT_DIST / dedupePath comment above -- strip zero/near-zero-length segments
-    // (duplicate consecutive points from rapid mousemove/click events) before any angle math runs.
+    // Strip duplicate points before any angle math (see dedupePath).
     ({ path, ts } = dedupePath(path, ts));
     if (path.length === 0) return [];
     if (path.length === 1) {
-        // A mousedown+mouseup with no movement in between (draw-brush) used to just drop the
-        // stroke entirely -- a leftover from when draw-brush needed to distinguish itself from a
-        // plain "click" gesture. Click-brush is now its own separate tool mode, so that
-        // distinction no longer needs draw-brush to silently no-op on a zero-movement press;
-        // stamp the tip's own shape at that single point instead (no sweep direction exists for a
-        // single point, so there's nothing to compute a hull-walked envelope over -- the tip's
-        // full silhouette, concave detail included, is exactly right here, same as a start/end cap).
+        // Zero-movement press: stamp the full tip silhouette (no sweep direction exists).
         const { tipPoints } = getPreparedTip(opts, tipCacheRef);
         return tipPoints.map(([tx, ty]) => [path[0][0] + tx, path[0][1] + ty] as Point);
     }
@@ -751,14 +587,8 @@ export function computeLinePolygon(path: Point[], ts: number[], opts: any, tipCa
     const n = baseTip.length;
     const hull = { order: hullOrder, rawToPos: rawToHullPos };
 
-    // The width/taper curve (speed dynamics + start/end fade) -- `computeFinalScales`'s own doc
-    // comment. `simplifyStrokeForFidelity` (finishDrawing's caller) computes this ONCE against the
-    // FULL raw point stream, before any position simplification, and threads it through here via
-    // `opts.__precomputedFinalScales` so a since-thinned `path` never has to (and can't accurately)
-    // recompute it from sparse survivors alone -- taper especially depends on the TRUE total point
-    // count, which a reduced `path.length` no longer reflects. Falls back to computing it fresh
-    // against whatever `path` was actually given (the live-preview call site, and the dashed-line
-    // per-segment path, neither of which go through that pre-simplification step).
+    // Prefer the curve precomputed on the full raw stream (`opts.__precomputedFinalScales`); a
+    // thinned `path` can't recompute it accurately. Live preview and dashed segments compute fresh.
     const finalScales: number[] = Array.isArray(opts.__precomputedFinalScales) && opts.__precomputedFinalScales.length === path.length
         ? opts.__precomputedFinalScales
         : computeFinalScales(path, ts, opts);
@@ -784,9 +614,7 @@ export function computeLinePolygon(path: Point[], ts: number[], opts: any, tipCa
 
         if (lastIdx) {
             // Übergabe von n als letztes Argument
-            // hull-order walk (see getArc/convexHullIndices docs) -- a swept tip's envelope
-            // between two direction-change contact points must only trace the tip's convex hull,
-            // never step through a concave point sitting between them in the raw point array.
+            // Hull-order walk: the swept envelope must not step through concave tip points.
             rightSide.push(...getArc(pA, tipA, lastIdx.rightIdx, curIdx.rightIdx, true, n, hull));
             leftSide.push(...getArc(pA, tipA, lastIdx.leftIdx, curIdx.leftIdx, false, n, hull));
         }
@@ -799,37 +627,18 @@ export function computeLinePolygon(path: Point[], ts: number[], opts: any, tipCa
     // --- Caps ---
     const startTip = getTransformedTip(path[0], finalScales[0]);
     const endTip = getTransformedTip(path[path.length-1], finalScales[path.length-1]);
-    // Must use the SAME raw path[0]->path[1] direction rightSide[0]/leftSide[0] were placed with
-    // (the main loop's own i=0 `curIdx`, computed from that identical single segment) -- anything
-    // else (e.g. a smoothed/chord-based direction) would make the start cap's own left/right tip
-    // indices disagree with the indices the adjacent side edges already used, opening a visible
-    // seam gap right at the cap-to-side join instead of a flush connection. (A genuinely noisy
-    // first/last segment is a real, separate concern -- see the raw-point jitter-filter discussion
-    // in CHANGELOG/ROADMAP, which would smooth the INPUT once for every downstream consumer,
-    // sides and caps alike, rather than patching the cap's direction alone here.)
+    // Must use the same path[0]->path[1] direction as rightSide[0]/leftSide[0], else the cap and
+    // side edges disagree on tip indices and leave a seam gap.
     const startAngle = Math.atan2(path[1][1]-path[0][1], path[1][0]-path[0][0]);
     const startExt = lut[(Math.round(startAngle * 180 / Math.PI) + 360) % 360];
 
-    // Solid strokes (the default lineStyle) never go through getDashSegments -- drawStyledLine's
-    // solid branch calls computeLinePolygon directly, so opts.roundStart/roundEnd are simply never
-    // set for them (only per-dash-segment options set these, for dashed/dashed-dotted/custom line
-    // styles). That left every solid-line brush stroke with a hard-flat cap regardless of tipShape,
-    // which reads as "the round tip randomly doesn't show up" since it's actually never showing up
-    // for the (default) solid case at all -- default to a fully round cap (1) instead of flat (0)
-    // so a round tipShape actually renders round-capped, matching what a "brush" tip implies.
+    // Solid strokes never set roundStart/roundEnd (only dash segments do); default to round (1) so
+    // the tip shape shows.
     const rStart = opts.roundStart ?? 1;
     const rEnd = opts.roundEnd ?? 1;
 
-    // BUG FIX: this used to pass an extra `true`/`false` argument that getCap's real 6-param
-    // signature (p, tip, startIdx, endIdx, roundFactor, n) has no slot for -- it silently bound to
-    // `n` (corrupting getArc's modulo index-walk and loop bound, since `n=true`/`false` coerces to
-    // 1/0) while the REAL `n` argument after it was simply dropped (JS ignores extra args). That
-    // degenerated every rounded cap's arc into a flat 2-point chord instead of walking around the
-    // tip outline -- invisible when the required arc span was already tiny (dense, smooth
-    // sampling), but a visibly flat/missing tip whenever the true start/end direction jump was
-    // larger (sparse points from a fast or laggy draw). `endCap` keeps using `lastIdx` (the SAME
-    // index the main loop's own final iteration placed rightSide/leftSide's last points with) for
-    // the identical flush-seam reason `startExt` above must match rightSide[0]/leftSide[0].
+    // `endCap` uses `lastIdx`, the index the final loop iteration placed the side points with
+    // (same flush-seam reason as `startExt`).
     const startCap = getCap(path[0], startTip, startExt.leftIdx, startExt.rightIdx, rStart, n);
     const endCap = getCap(path[path.length-1], endTip, lastIdx.rightIdx, lastIdx.leftIdx, rEnd, n);
 
@@ -890,6 +699,117 @@ function clipPolygonToHalfPlane(
         }
     }
     return output;
+}
+
+/** Point equality within float noise; detects a line-shape that is a closed ring drawn as an open path. */
+const POINT_EQ_TOLERANCE = 1e-9;
+export function pointsEqual(a: Point, b: Point): boolean {
+    return Math.abs(a[0] - b[0]) < POINT_EQ_TOLERANCE && Math.abs(a[1] - b[1]) < POINT_EQ_TOLERANCE;
+}
+
+function nearestPointOnSegment(p: Point, a: Point, b: Point): { point: Point; dist: number } {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    const point: Point = [a[0] + t * dx, a[1] + t * dy];
+    return { point, dist: Math.hypot(p[0] - point[0], p[1] - point[1]) };
+}
+
+/** Chebyshev distance (a square's "radius") from `p` to the segment a-b: the distance function is convex along the
+ *  segment, so a ternary search finds its minimum. */
+function chebyshevDistanceToSegment(p: Point, a: Point, b: Point): number {
+    const at = (t: number) => Math.max(Math.abs(a[0] + t * (b[0] - a[0]) - p[0]), Math.abs(a[1] + t * (b[1] - a[1]) - p[1]));
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 28; i++) {
+        const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+        if (at(m1) < at(m2)) hi = m2; else lo = m1;
+    }
+    return at((lo + hi) / 2);
+}
+
+/** Nearest edge (`pts[i]` to `pts[i+1]`) to `point` within `tolerance`, for the Eraser's `edges`
+ *  mode. Returns its segment index, or `null`. With `square` the distance is measured as a square's half-size
+ *  (an edge is hit when it enters the axis-aligned square around `point`). */
+export function findNearestEdge(pts: Point[], point: Point, tolerance: number, square = false): { segIdx: number; dist: number } | null {
+    let best: { segIdx: number; dist: number } | null = null;
+    for (let i = 0; i < pts.length - 1; i++) {
+        const dist = square ? chebyshevDistanceToSegment(point, pts[i], pts[i + 1]) : nearestPointOnSegment(point, pts[i], pts[i + 1]).dist;
+        if (dist <= tolerance && (!best || dist < best.dist)) best = { segIdx: i, dist };
+    }
+    return best;
+}
+
+/** Removes edge `segIdx` from a line (used by the Eraser's `edges` mode and `usePerformLineSplit.ts`).
+ *  - A closed loop (`pts[0] === pts[last]`) opens into ONE piece starting after the removed edge.
+ *  - An open path splits into TWO pieces.
+ *  Pieces under 2 points are the caller's job to drop. */
+export function removeEdgeFromLine(pts: Point[], segIdx: number): Point[][] {
+    const n = pts.length;
+    const closed = n >= 2 && pointsEqual(pts[0], pts[n - 1]);
+    if (closed) {
+        // pts[n-1] === pts[0] is the duplicated seam point, so resume from pts[1].
+        return [[...pts.slice(segIdx + 1), ...pts.slice(1, segIdx + 1)]];
+    }
+    return [pts.slice(0, segIdx + 1), pts.slice(segIdx + 1)];
+}
+
+/** Segment-segment intersection point plus `t` along a->b, or null if out of bounds or
+ *  parallel/collinear (no clean crossing, matching the backend's `_open_ring`). */
+function segmentIntersection(a: Point, b: Point, c: Point, d: Point): { point: Point; t: number } | null {
+    const r0x = b[0] - a[0], r0y = b[1] - a[1];
+    const r1x = d[0] - c[0], r1y = d[1] - c[1];
+    const denom = r0x * r1y - r0y * r1x;
+    if (Math.abs(denom) < 1e-12) return null; // parallel/collinear
+    const t = ((c[0] - a[0]) * r1y - (c[1] - a[1]) * r1x) / denom;
+    const u = ((c[0] - a[0]) * r0y - (c[1] - a[1]) * r0x) / denom;
+    const EPS = 1e-9;
+    if (t < -EPS || t > 1 + EPS || u < -EPS || u > 1 + EPS) return null;
+    const tc = Math.max(0, Math.min(1, t));
+    return { point: [a[0] + tc * r0x, a[1] + tc * r0y], t: tc };
+}
+
+/** Breaks line `targetPts` at every crossing with `cutPts`, returning N+1 pieces (the original
+ *  when there are none). Client-side, no Shapely round-trip; closed polygons use `usePerformPathSplit.ts`. */
+export function splitLineAtCrossings(targetPts: Point[], cutPts: Point[]): Point[][] {
+    if (targetPts.length < 2 || cutPts.length < 2) return [targetPts];
+
+    type Crossing = { segIdx: number; t: number; point: Point };
+    const crossings: Crossing[] = [];
+    for (let i = 0; i < targetPts.length - 1; i++) {
+        const a = targetPts[i], b = targetPts[i + 1];
+        for (let j = 0; j < cutPts.length - 1; j++) {
+            const hit = segmentIntersection(a, b, cutPts[j], cutPts[j + 1]);
+            if (hit) crossings.push({ segIdx: i, t: hit.t, point: hit.point });
+        }
+    }
+    if (crossings.length === 0) return [targetPts];
+
+    // Dedupe crossings landing on (almost) the same segment position -- a multi-segment cutting
+    // path can graze the same spot on the target more than once.
+    crossings.sort((x, y) => x.segIdx - y.segIdx || x.t - y.t);
+    const deduped: Crossing[] = [];
+    for (const c of crossings) {
+        const prev = deduped[deduped.length - 1];
+        if (prev && prev.segIdx === c.segIdx && Math.abs(prev.t - c.t) < 1e-6) continue;
+        deduped.push(c);
+    }
+
+    const pieces: Point[][] = [];
+    let current: Point[] = [targetPts[0]];
+    let ci = 0;
+    for (let i = 0; i < targetPts.length - 1; i++) {
+        const segCrossings: Crossing[] = [];
+        while (ci < deduped.length && deduped[ci].segIdx === i) segCrossings.push(deduped[ci++]);
+        for (const cr of segCrossings) {
+            current.push(cr.point);
+            pieces.push(current);
+            current = [cr.point];
+        }
+        current.push(targetPts[i + 1]);
+    }
+    pieces.push(current);
+    return pieces;
 }
 
 /**

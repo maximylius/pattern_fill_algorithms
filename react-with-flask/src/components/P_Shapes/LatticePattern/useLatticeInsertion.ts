@@ -157,13 +157,6 @@ export function useLatticeInsertion(args: UseLatticeInsertionArgs) {
         return { latticeId, row: pos[0], col: pos[1] };
     }, [cellParentLatticeIdRef, latticeCellPositionsByShapeIdRef]);
 
-    /** CreatePatternPanel's onUpdate callback -- just mirrors its edited args back into the local
-     *  latticeElementParams state that seeds the panel's own form on next open. */
-    const handleLatticeUpdate = useCallback((latticeData: { name: string; args: Record<string, unknown>; row_index: number; col_index: number }) => {
-        setLatticeElementParams((prev: Record<string, unknown>) => ({ ...prev, ...latticeData }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
     const handleInsertCenterElementCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => {
         const targetLayerId = candidateInsertTargetLayerIdRef.current;
         candidateInsertTargetLayerIdRef.current = undefined;
@@ -171,15 +164,8 @@ export function useLatticeInsertion(args: UseLatticeInsertionArgs) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const handleInsertLatticeCb = useCallback((polygons: number[][][][], latticeName: string, cellPositions?: [number, number, number][], args?: Record<string, unknown>) => {
-        const targetLayerId = candidateInsertTargetLayerIdRef.current;
-        candidateInsertTargetLayerIdRef.current = undefined;
-        handleInsertLatticeAsDumbShapes(polygons, latticeName, false, cellPositions, targetLayerId, args);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
     return {
         handleInsertLatticeAsDumbShapes, materializeLatticeCell, getLatticeCellForShapeId,
-        handleLatticeUpdate, handleInsertCenterElementCb, handleInsertLatticeCb,
+        handleInsertCenterElementCb,
     };
 }

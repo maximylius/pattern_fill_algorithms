@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { Tip } from '../../ui/Tooltip';
+import { GlassSelect, GlassInput } from '../GlassForm/GlassInput';
+import { GlassParamRow } from '../GlassForm/GlassParamRow';
 
 type ParamInfo = { default: number | null; type: string };
 type FuncDefaults = Record<string, ParamInfo>;
@@ -122,7 +124,7 @@ export default function EasingPicker({ onChange }: Props) {
   );
 
   const selectEl = (
-    <Form.Select
+    <GlassSelect
       size="sm"
       value={state.func_name}
       onChange={e => handleFuncChange(e.target.value)}
@@ -131,30 +133,32 @@ export default function EasingPicker({ onChange }: Props) {
       {funcNames.map(name => (
         <option key={name} value={name} title={descriptions[name] || undefined}>{name}</option>
       ))}
-    </Form.Select>
+    </GlassSelect>
   );
 
   return (
     <div>
       {descriptions[state.func_name] ? (
-        <OverlayTrigger placement="top" overlay={<Tooltip style={{ whiteSpace: 'pre-line' }}>{descriptions[state.func_name]}</Tooltip>}>
+        <Tip content={<span style={{ whiteSpace: 'pre-line' }}>{descriptions[state.func_name]}</span>}>
           {selectEl}
-        </OverlayTrigger>
+        </Tip>
       ) : selectEl}
 
       {inputParams.map(([key, info]) => (
-        <Form.Group key={key} className="mb-1 d-flex align-items-center gap-2">
-          <Form.Label className="mb-0 text-nowrap" style={{ minWidth: 90, fontSize: '0.8em' }}>
+        <GlassParamRow key={key}>
+          <span className="glass-param-row-label text-nowrap" style={{ minWidth: 90, fontSize: '0.8em' }}>
             {key}
-          </Form.Label>
-          <Form.Control
-            size="sm"
-            type="number"
-            step="any"
-            value={String(state.args[key] ?? (info.default ?? ''))}
-            onChange={e => handleArgChange(key, e.target.value)}
-          />
-        </Form.Group>
+          </span>
+          <div className="glass-param-row-control">
+            <GlassInput
+              size="sm"
+              type="number"
+              step="any"
+              value={String(state.args[key] ?? (info.default ?? ''))}
+              onChange={e => handleArgChange(key, e.target.value)}
+            />
+          </div>
+        </GlassParamRow>
       ))}
 
       <div className="mt-2">{plotSvg}</div>

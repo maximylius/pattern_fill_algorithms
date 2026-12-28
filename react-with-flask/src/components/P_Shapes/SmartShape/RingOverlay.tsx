@@ -26,7 +26,7 @@ type RingGeom = {
      *  `apply_geom_transforms`'s whole-shape scale_x/scale_y/skew_x/skew_y/rotation (smart_shape_
      *  helpers.py) actually distort the ring into an ellipse/parallelogram-ish shape, no single
      *  radius represents it. When the shape's own `origin.args` has a plain `radius` (only
-     *  circle_sectors/circle_rays/circle_segments -- the shapes `apply_geom_transforms`'s own
+     *  circle_sectors/circle_rays -- the shapes `apply_geom_transforms`'s own
      *  scale_x/scale_y never collide with an unrelated same-named param on, unlike ngon's own
      *  per-vertex `scale_x`/`scale_y`), each ring can be drawn EXACTLY instead of approximated:
      *  a plain circle of radius `fraction * radius` in the shape's own local space, transformed by
@@ -41,7 +41,7 @@ type RingGeom = {
 };
 
 /** Best-effort ring geometry for a single smart shape: works for any shape whose `rings` arg is
- *  a fraction-of-radius value (circle_rays, circle_sectors, circle_segments, ngon, ...) by
+ *  a fraction-of-radius value (circle_rays, circle_sectors, ngon, ...) by
  *  approximating center/outer-radius from the shape's own rendered bounding box rather than
  *  reimplementing each shape function's exact math — good enough for a visual reference overlay,
  *  not meant to be pixel-exact for organically-distorted (wiggle) shapes. */
@@ -67,7 +67,7 @@ function computeRingGeom(shapeId: string, shape: ShapesDict[string]): RingGeom |
     const rOuter = Math.max(maxX - minX, maxY - minY) / 2;
     if (!(rOuter > 0)) return null;
 
-    // See RingGeom.transform's own doc: only circle_sectors/circle_rays/circle_segments have a
+    // See RingGeom.transform's own doc: only circle_sectors/circle_rays have a
     // plain `radius` arg meaning `apply_geom_transforms`'s own whole-shape scale/skew/rotation --
     // for anything else (ngon's own differently-meaning scale_x/scale_y included) this stays
     // undefined and the caller falls back to the old bbox-approximated single circle.

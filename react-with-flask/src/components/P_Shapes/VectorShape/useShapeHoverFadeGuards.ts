@@ -51,10 +51,22 @@ export function useShapeHoverFadeGuards({ elementToShapeIdRef, hiddenShapeIdsRef
     //  - Lattice background/center elements — decorative and typically much larger than the
     //    shapes a user actually means to hit — unless explicitly selected via the Shapes List
     //    first (a hidden lattice shape is still skipped even then; hidden always wins).
+    // NOTE (ROADMAP, Vector Path/Split Path/Join Path/Eraser cluster): this predicate used to also
+    // blanket-exempt every 1D LineString (line-shape) here -- true back when nothing in this app
+    // could actually DO anything useful with a line-shape target (no area to subtract/hole-cut,
+    // no area to Split-Path-area-split, no vertex/edge-aware erase modes yet). That's no longer
+    // true: Vector Path + Substract now cuts a line-shape target into multiple pieces
+    // (`usePerformLineSplit.ts`), and the Eraser's `vertices`/`edges` modes both operate on line-
+    // shapes directly. Blanket-exempting them here would silently exclude them from ALL of that
+    // new handling too, not just the old AREA-based operations that genuinely don't apply to an
+    // open path. The AREA-based operations that still don't make sense for a line-shape (hole
+    // subtraction, and the Eraser's whole-shape `shapes`/`polygons` point-in-shape hit test) now
+    // guard against `isLine` locally, right where they actually do that area-shaped work
+    // (`usePerformHoleSubtraction.ts`'s own shapeIds filter; `useEraserTool.ts`'s
+    // `handleRemoveShapes`) -- narrower and co-located with the reason, rather than a blanket rule
+    // here that would also block the NEW line-shape-aware paths.
     const isShapeExemptFromSubtractErase = (shapeId: ShapeId, shapeRecord: ShapeRecord): boolean => {
         if (hiddenShapeIdsRef.current.has(shapeId)) return true;
-        // 1D LineString shapes are open paths, not areas — never a valid subtract/erase target.
-        if (shapeRecord.shapeInstance.isLine) return true;
         if (!(shapeRecord.shapeInstance.node as Element).classList.contains('lattice-shape')) return false;
         return !useEditorStore.getState().selectedShapeIds.some(([id]) => id === shapeId);
     };

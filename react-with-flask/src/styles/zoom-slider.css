@@ -1,139 +1,22 @@
-/* Zoom Slider Container */
-.zoom-slider-container {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 180px;
-  height: 32px;
-  padding: 0 4px;
-}
-
-/* Base slider styling */
-.zoom-slider {
-  position: relative;
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: transparent;
-  outline: none;
-  -webkit-appearance: none;
-  appearance: none;
-  z-index: 5;
-  cursor: pointer;
-  margin: 0;
-  padding: 0;
-}
-
-/* Webkit browsers (Chrome, Safari, Edge) */
-.zoom-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
-  border: 2px solid white;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
-  cursor: grab;
-  transition: all 0.15s ease-out;
-}
-
-.zoom-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
-  box-shadow: 0 4px 10px rgba(74, 144, 226, 0.4);
-  background: linear-gradient(135deg, #5a9ef2 0%, #4a90e2 100%);
-}
-
-.zoom-slider::-webkit-slider-thumb:active {
-  cursor: grabbing;
-  transform: scale(1.2);
-}
-
-/* Firefox */
-.zoom-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
-  border: 2px solid white;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
-  cursor: grab;
-  transition: all 0.15s ease-out;
-}
-
-.zoom-slider::-moz-range-thumb:hover {
-  transform: scale(1.15);
-  box-shadow: 0 4px 10px rgba(74, 144, 226, 0.4);
-  background: linear-gradient(135deg, #5a9ef2 0%, #4a90e2 100%);
-}
-
-.zoom-slider::-moz-range-thumb:active {
-  cursor: grabbing;
-  transform: scale(1.2);
-}
-
-/* Firefox track styling */
-.zoom-slider::-moz-range-track {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-
-/* Hidden track background that shows progress */
-.zoom-slider-track {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  transform: translateY(-50%);
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* Focus state for accessibility */
-.zoom-slider:focus {
-  outline: 2px solid #4a90e2;
-  outline-offset: 2px;
-}
-
-/* Container states */
-.zoom-slider-container:hover .zoom-slider::-webkit-slider-thumb {
-  box-shadow: 0 3px 8px rgba(74, 144, 226, 0.3);
-}
-
-/* Smooth animation when dragging */
-@keyframes slideIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.zoom-slider {
-  animation: slideIn 0.3s ease-out;
-}
-
-/* Zoom value text field ("remove the nudge button from that input field"): a plain
-   <input type="number"> shows native up/down spin buttons by default -- removed since the
-   +/- Zoom buttons already cover that role and the arrows added visual clutter with no
-   distinct purpose here. */
+/* ==========================================================================
+   RESTLICHE ZOOM-WERT OVERLAY LOGIK (Beibehalten aus deinem Original)
+   ========================================================================== */
 .zoom-value-input::-webkit-outer-spin-button,
 .zoom-value-input::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
+/* BUG FIX (direct catch: "the zoom slider still get this white shade on the background - which
+   the other input fields should receive but not this one"): this had no background rule of its
+   own at all, so it showed the browser's default opaque-white text-input box -- unlike the
+   `.glass-input` family (glass-forms.css), this readout sits directly on the toolbar/footer's own
+   glass chrome as an overlay label (see `.zoom-value-display`, positioned exactly on top of it),
+   not as a standalone boxed field, so it should have no visible box of its own at all. */
 .zoom-value-input {
   -moz-appearance: textfield;
+  background: transparent;
+  border: none;
 }
-
-/* Zoom value display overlay ("show three digits, make the decimal digits a lighter grey") --
-   sits on top of the real (transparent-text) <input> while it's not focused, since a native
-   number input can't style part of its own text. pointer-events:none lets a click pass through
-   to the real input underneath so focusing still works normally. */
 .zoom-value-display {
   position: absolute;
   inset: 0;
@@ -147,5 +30,188 @@
   overflow: hidden;
 }
 .zoom-value-decimals {
-  color: #adb5bd;
+  color: #7d8185;
+}
+
+
+
+
+/* ==========================================================================
+   OPTIMIERTER JOYSTICK-FADER (SCHMALER STRICH & DURCHGEHENDE RIFFEL)
+   ========================================================================= */
+
+.zoom-slider-container {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 42px;
+  padding: 0 6px;
+  isolation: isolate;
+}
+/* ROADMAP (direct ask: "design a version of the zoom slider thats a bit smaller (in the vertical
+   dimension) than our main zoom slider" -- for use anywhere the full-size 42px control is too
+   tall, e.g. a compact param row): scales the container/thumb/track down together, keeping the
+   same relative proportions rather than just shrinking the outer box around an unchanged thumb.
+   Opt in via `size="sm"` on `JoystickSlider`/`ZoomInput`. */
+.zoom-slider-container.zoom-slider-sm {
+  height: 26px;
+}
+.zoom-slider-sm .zoom-slider-track {
+  height: 4px;
+}
+.zoom-slider-sm .zoom-slider::-webkit-slider-thumb {
+  width: 22px;
+  height: 14px;
+}
+.zoom-slider-sm .zoom-slider::-moz-range-thumb {
+  width: 22px;
+  height: 14px;
+}
+
+.zoom-slider {
+  position: relative;
+  width: 100%;
+  height: 32px;
+  background: transparent;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  z-index: 5; 
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+}
+.zoom-slider:focus {
+  outline: none;
+}
+
+/* Entfernt den nativen, grauen Standard-Fortschrittsbalken der Browser */
+.zoom-slider::-webkit-slider-runnable-track {
+  background: transparent;
+  border: none;
+}
+
+/* ==========================================================================
+   THE TRACK (Die mechanische Schiene / Kerbe)
+   ========================================================================== */
+.zoom-slider-track {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: 6px; 
+  border-radius: 3px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+  background: rgba(0, 0, 0, 0.55); 
+  box-shadow:
+    inset 1px 1px 2px rgba(0, 0, 0, 0.8),         
+    inset -0.5px -0.5px 0px rgba(255, 255, 255, 0.12);
+}
+
+/* ==========================================================================
+   THE THUMB (Der massive Fader-Knauf mit korrigierter Grafik)
+   ========================================================================== */
+
+/* --- WEBKIT (Chrome, Safari, Edge) --- */
+.zoom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  
+  width: 34px;
+  height: 22px;
+  border-radius: 4px;
+  cursor: grab;
+  
+  backdrop-filter: blur(var(--glass-chrome-blur)) saturate(var(--glass-chrome-saturate)) var(--glass-btn-filter-up, none);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur)) saturate(var(--glass-chrome-saturate)) var(--glass-btn-filter-up, none);
+  
+  /* REINE STATISCHE VERLÄUFE:
+     1. Der Center-Strich (Präzise auf 46% - 54% verkleinert für edle Schärfe)
+     2. Vertikale Griffrillen (Nutzt repeating-linear-gradient für lückenlose Abdeckung bis ganz nach rechts)
+     3. 3D-Sattelwölbung
+     4. System-Glasbasis */
+  /* BUG FIX (direct catch: "the zoom sliders on the panels have white see through extra
+     background shading that i want removed"): dropped layer 4 ("System-Glasbasis") -- a flat
+     white-ish `rgba(--glass-tint-rgb, --glass-btn-bg-opacity)` wash sitting under everything else,
+     the actual source of the unwanted haze. The other 3 layers (center stripe, ribbing, 3D saddle
+     bevel) already give the thumb its own visible surface without needing a separate tint wash
+     underneath. */
+  background-image:
+    /* 1. Schmalerer Center-Strich (Inaktives System-Grau) */
+    linear-gradient(90deg, transparent 46%, var(--glass-icon-grey) 46%, var(--glass-icon-grey) 54%, transparent 54%),
+    /* 2. Riffelung korrigiert: Läuft jetzt unendlich über die vollen 34px Fader-Breite durch */
+    repeating-linear-gradient(90deg, transparent, transparent 4px, rgba(0, 0, 0, 0.15) 4px, rgba(0, 0, 0, 0.15) 5px),
+    /* 3. 3D-Sattelwölbung */
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.02) 25%, rgba(0, 0, 0, 0.05) 50%, rgba(255, 255, 255, 0.02) 75%, rgba(255, 255, 255, 0.22) 100%);
+
+  box-shadow:
+    inset 0.5px 1px 0px rgba(255, 255, 255, 0.55),
+    inset -0.5px -1px 0px rgba(0, 0, 0, 0.32),
+    0px 4px 8px rgba(0, 0, 0, 0.25);
+
+  transition: backdrop-filter 0.08s ease, box-shadow 0.08s ease;
+}
+
+/* --- LEUCHT-STATE: WENN GEZOGEN ODER FOKUSSIERT (`:focus` / `:active`) --- */
+.zoom-slider:focus::-webkit-slider-thumb,
+.zoom-slider:active::-webkit-slider-thumb,
+.zoom-slider::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  
+  backdrop-filter: blur(var(--glass-chrome-blur)) saturate(var(--glass-chrome-saturate)) var(--glass-btn-filter-down, none);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur)) saturate(var(--glass-chrome-saturate)) var(--glass-btn-filter-down, none);
+
+  /* KORREKTUR: Der aktive Strich leuchtet jetzt in Türkis (#a3e7fc), behält aber exakt 
+     die gleiche filigrane Breite wie im Ruhezustand (45% - 55%). 
+     Dadurch bleiben alle Riffel links und rechts perfekt sichtbar! */
+  /* Same white-tint layer 4 removal as the idle state above. */
+  background-image:
+    /* 1. Präziser, schmaler leuchtender Center-Strich */
+    linear-gradient(90deg, transparent 45%, #a3e7fc 45%, #a3e7fc 55%, transparent 55%),
+    /* 2. Durchgehende Riffelung auch im aktiven Zustand */
+    repeating-linear-gradient(90deg, transparent, transparent 4px, rgba(0, 0, 0, 0.18) 4px, rgba(0, 0, 0, 0.18) 5px),
+    /* 3. 3D-Sattelwölbung */
+    linear-gradient(180deg, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.05) 25%, rgba(0, 0, 0, 0.05) 50%, rgba(255, 255, 255, 0.05) 75%, rgba(255, 255, 255, 0.25) 100%);
+
+  box-shadow:
+    inset 0.5px 1px 0px rgba(255, 255, 255, 0.55),
+    inset -0.5px -1px 0px rgba(0, 0, 0, 0.32),
+    0px 4px 8px rgba(0, 0, 0, 0.25);
+}
+
+/* --- FIREFOX COMPATIBILITY --- */
+.zoom-slider::-moz-range-thumb {
+  width: 34px;
+  height: 22px;
+  border-radius: 4px;
+  cursor: grab;
+  border: none;
+  backdrop-filter: blur(var(--glass-chrome-blur)) saturate(var(--glass-chrome-saturate)) var(--glass-btn-filter-up, none);
+  background-image:
+    linear-gradient(90deg, transparent 46%, var(--glass-icon-grey) 46%, var(--glass-icon-grey) 54%, transparent 54%),
+    repeating-linear-gradient(90deg, transparent, transparent 4px, rgba(0, 0, 0, 0.15) 4px, rgba(0, 0, 0, 0.15) 5px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.02) 25%, rgba(0, 0, 0, 0.05) 50%, rgba(255, 255, 255, 0.02) 75%, rgba(255, 255, 255, 0.22) 100%);
+  box-shadow: inset 0.5px 1px 0px rgba(255, 255, 255, 0.55), inset -0.5px -1px 0px rgba(0, 0, 0, 0.32), 0px 4px 8px rgba(0, 0, 0, 0.25);
+}
+
+.zoom-slider:focus::-moz-range-thumb,
+.zoom-slider:active::-moz-range-thumb {
+  backdrop-filter: blur(var(--glass-chrome-blur)) saturate(var(--glass-chrome-saturate)) var(--glass-btn-filter-down, none);
+  background-image:
+    linear-gradient(90deg, transparent 45%, #a3e7fc 45%, #a3e7fc 55%, transparent 55%),
+    repeating-linear-gradient(90deg, transparent, transparent 4px, rgba(0, 0, 0, 0.18) 4px, rgba(0, 0, 0, 0.18) 5px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.05) 25%, rgba(0, 0, 0, 0.05) 50%, rgba(255, 255, 255, 0.05) 75%, rgba(255, 255, 255, 0.25) 100%);
+  box-shadow: inset 0.5px 1px 0px rgba(255, 255, 255, 0.55), inset -0.5px -1px 0px rgba(0, 0, 0, 0.32), 0px 4px 8px rgba(0, 0, 0, 0.25);
+}
+
+.zoom-slider::-moz-range-track {
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }

@@ -43,7 +43,7 @@ export function useShapeStyling(args: UseShapeStylingArgs) {
                 const hasAnyOverride = Object.keys(mergedOverride).length > 0;
                 const newRecord: ShapeRecord = { ...prev[id], styleOverride: hasAnyOverride ? mergedOverride : undefined, updatedAt: new Date().toISOString() };
                 next[id] = newRecord;
-                applyShapeStyleOverride(newRecord.shapeInstance.node as SVGElement, newRecord.styleOverride);
+                applyShapeStyleOverride(newRecord.shapeInstance.node as SVGElement, newRecord.styleOverride, false, newRecord.shapeInstance.isLine);
                 shapeUpdateArr.push({
                     id, shapeInstance: newRecord.shapeInstance, shapeClass: newRecord.shapeClass,
                     label: newRecord.label, styleOverride: newRecord.styleOverride,

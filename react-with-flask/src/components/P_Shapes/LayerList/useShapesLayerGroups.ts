@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import type { RefObject } from 'react';
 import type { Svg } from '@svgdotjs/svg.js';
-import { DEFAULT_COLOR_PRIORITY, type UnifiedLayer } from './useUnifiedLayers';
+import type { UnifiedLayer } from './useUnifiedLayers';
+import { markBackdropAppearanceDirty } from '../FloatingPanels/drawFineTrigger';
 
 // ROADMAP 45: how big to make a shapes-layer's background rect -- matches CanvasGrid/svg_grid.tsx's
 // own `svg_units` constant (the largest zoomed-out grid-background rect), so the layer background
@@ -30,6 +31,28 @@ export function useShapesLayerGroups(
     useEffect(() => {
         if (!drawInstance.current || !svgIsReady) return;
         const groups = shapeLayerGroupsRef.current;
+        const svgRoot = drawInstance.current.node;
+        // BUG FIX (ROADMAP: "the shapes layer background color is rendered over the brush
+        // preview. the background color should be in the very background of that layer"): a
+        // background rect used to be the first child of its OWN layer group -- correct RELATIVE
+        // to that one layer's own shapes, but each layer's group is created via SVG.js's
+        // `.group()`, which appends at the END of the whole SVG by default. Any transient overlay
+        // (the brush cursor preview, created earlier and appended the same way) that already
+        // existed before a layer group got created/re-created ends up BEHIND that new group in
+        // the DOM -- painting the background rect on top of it, a real, if timing-dependent, bug.
+        // Fixed structurally: every layer's background rect now lives in ONE shared group that's
+        // always kept as the SVG's true first child (`insertBefore(..., svgRoot.firstChild)`
+        // below, re-asserted every time this effect runs) -- guaranteed behind every layer group
+        // AND every overlay, regardless of creation order or timing.
+        let bgGroup = svgRoot.querySelector(':scope > g.layer-backgrounds-group') as SVGGElement | null;
+        if (!bgGroup) {
+            bgGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            bgGroup.classList.add('layer-backgrounds-group');
+            bgGroup.style.pointerEvents = 'none';
+            svgRoot.insertBefore(bgGroup, svgRoot.firstChild);
+        } else if (svgRoot.firstChild !== bgGroup) {
+            svgRoot.insertBefore(bgGroup, svgRoot.firstChild);
+        }
         // Create groups for shapes layers that don't have one yet
         for (const layer of uniLayers) {
             if (layer.kind === 'shapes' && !groups.has(layer.id)) {
@@ -38,9 +61,8 @@ export function useShapesLayerGroups(
                 g.attr('id', `shapes-layer-${layer.id}`);
                 g.node.classList.add('shapes-layer');
                 g.node.style.setProperty('--layer-opacity', '1');
-                // ROADMAP 45: layer background rect -- inserted as the FIRST child so every real
-                // shape (added afterward via this same group) paints on top of it. Created hidden
-                // (fill 'none'); the color-sync effect below turns it on/off.
+                // Created hidden (fill 'none'); the color-sync effect below turns it on/off.
+                // Lives in the shared `bgGroup` (see above), not this layer's own group.
                 const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
                 bgRect.setAttribute('x', String(-LAYER_BG_SIZE / 2));
                 bgRect.setAttribute('y', String(-LAYER_BG_SIZE / 2));
@@ -48,62 +70,79 @@ export function useShapesLayerGroups(
                 bgRect.setAttribute('height', String(LAYER_BG_SIZE));
                 bgRect.setAttribute('fill', 'none');
                 bgRect.classList.add('layer-background-rect');
+                bgRect.dataset.layerId = layer.id;
                 bgRect.style.pointerEvents = 'none';
-                g.node.insertBefore(bgRect, g.node.firstChild);
+                bgGroup.appendChild(bgRect);
                 groups.set(layer.id, g);
             }
         }
-        // Remove groups for deleted layers
+        // Remove groups for deleted layers (+ their now-orphaned shared background rect)
         const toDelete = [...groups.keys()].filter(id => !uniLayers.some(l => l.id === id));
         for (const id of toDelete) {
             groups.get(id).remove();
             groups.delete(id);
+            bgGroup.querySelector(`:scope > rect.layer-background-rect[data-layer-id="${id}"]`)?.remove();
         }
     }, [uniLayers, svgIsReady, drawInstance, shapeLayerGroupsRef]);
 
     // Sync layer color CSS variables to each shapes-layer SVG group
     useEffect(() => {
+        // ROADMAP (direct ask: "the layer opacity change and any layer color change needs to
+        // trigger the background image update"): this effect is the one place every layer-level
+        // appearance change (opacity/fill/edge/background color/border-visibility) actually lands
+        // -- `GlassBackdropSync.tsx`'s existing `shapesDirty` trigger only watches the Zustand
+        // store's `shapesPerLayer` (per-shape geometry commits), which this never touches, so
+        // without this call a layer-wide appearance change was invisible to the backdrop entirely.
+        // Called once per effect run (not per-field-diffed) -- this only re-runs when `uniLayers`
+        // itself changes (not a hot/per-frame path), so an occasional extra rasterize from an
+        // unrelated layer-prop change (e.g. a rename) is an acceptable trade for staying correct.
+        markBackdropAppearanceDirty();
         const groups = shapeLayerGroupsRef.current;
         for (const layer of uniLayers) {
             if (layer.kind !== 'shapes') continue;
             const g = groups.get(layer.id);
             if (!g) continue;
-            // ROADMAP 45: 'type' priority means the shape-type default (index.css's own
-            // --default-*-color) must always win, even though this layer's own color is still
-            // stored/remembered for whenever priority switches back -- so the CSS var itself must
-            // not be set in that mode, not just left for some other mechanism to override.
-            const colorPriority = layer.colorPriority ?? DEFAULT_COLOR_PRIORITY;
-            // 'layer' still wins the CSS-var cascade as long as it isn't ranked strictly below
-            // 'type' in the ordered list (a layer color that comes after 'type' would never be
-            // reached, since 'type' always has a value and stops the fallback chain first).
-            const layerIdx = colorPriority.indexOf('layer');
-            const typeIdx = colorPriority.indexOf('type');
-            const layerBeatsType = layerIdx === -1 || typeIdx === -1 || layerIdx < typeIdx;
-            if (layer.color && layerBeatsType) {
-                g.node.style.setProperty('--layer-color-dumb', layer.color);
-                g.node.style.setProperty('--layer-color-smart', layer.color);
-                g.node.style.setProperty('--layer-color-chain', layer.color);
-            } else {
-                g.node.style.removeProperty('--layer-color-dumb');
-                g.node.style.removeProperty('--layer-color-smart');
-                g.node.style.removeProperty('--layer-color-chain');
-            }
+            // ROADMAP (direct ask: "the border toggle: lets implement that in the layers list" --
+            // the laser-cutting discussion: a shape's own default black border can misrepresent
+            // precision for laser-cutting workflows, but removing it globally would hurt general
+            // graphic-design use -- settled on a per-layer toggle rather than a fixed default
+            // either way). `.hide-borders` class on the layer's own group; `index.css` hides every
+            // descendant shape's default stroke while it's present. Unset means borders visible
+            // (today's existing behavior for any layer saved before this feature existed).
+            g.node.classList.toggle('hide-borders', layer.showBorders === false);
+            // ROADMAP (direct ask, fill/edge color redesign): the old `--layer-color-*` CSS-var
+            // cascade used to be how a layer's color could win over the shape-type default -- now
+            // REDUNDANT and removed: `useLayerColorPriorityResolution.ts` applies an explicit
+            // INLINE style directly on every affected shape (which always wins over any CSS class
+            // rule regardless of these vars), covering every case the old var-based approach did
+            // and more (independent fill/edge modes, not just one shared priority order).
             // --layer-opacity was hardcoded to '1' at group-creation time above with nothing
             // ever updating it afterward -- index.css already reads it everywhere
             // (fill-opacity: calc(0.5 * var(--layer-opacity, 1))), it just had no real control.
             g.node.style.setProperty('--layer-opacity', String(layer.opacity ?? 1));
 
-            // ROADMAP 45: layer background rect fill.
-            const bgRect = g.node.querySelector(':scope > rect.layer-background-rect') as SVGRectElement | null;
+            // ROADMAP 45: layer background rect fill -- lives in the shared backgrounds group
+            // now (see the group-lifecycle effect above), looked up by its `data-layer-id`.
+            // ROADMAP (direct follow-up: "for background color that means whether its active at
+            // all"): `backgroundColorEnabled` is a SEPARATE boolean from the stored color itself
+            // -- toggling it off hides the rect but keeps `backgroundColor` remembered for next
+            // time, rather than discarding it (unset defaults to `backgroundColor != null`,
+            // replicating the pre-this-ask behavior where null was the only "off" signal).
+            const bgRect = drawInstance.current?.node.querySelector(
+                `:scope > g.layer-backgrounds-group > rect.layer-background-rect[data-layer-id="${layer.id}"]`
+            ) as SVGRectElement | null;
             if (bgRect) {
-                if (layer.backgroundColor) {
+                const bgEnabled = layer.backgroundColorEnabled ?? (layer.backgroundColor != null);
+                if (layer.backgroundColor && bgEnabled) {
                     bgRect.setAttribute('fill', `rgb(${layer.backgroundColor.trim().split(/\s+/).join(',')})`);
                 } else {
                     bgRect.setAttribute('fill', 'none');
                 }
             }
         }
-    }, [uniLayers, shapeLayerGroupsRef]);
+    // `svgIsReady`: the groups this syncs are created by the effect above once the SVG exists, so it
+    // must run again then, or every layer keeps its creation defaults (opacity 1) until a prop changes.
+    }, [uniLayers, svgIsReady, shapeLayerGroupsRef, drawInstance]);
 
     // Sync visibility: add/remove 'hidden' class on shapes-layer SVG groups.
     // BUG FIX (ROADMAP: "the font layer can currently not be hidden"): this used to skip

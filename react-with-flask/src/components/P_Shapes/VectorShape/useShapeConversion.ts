@@ -3,7 +3,26 @@ import { createSvgShape, cloneRings } from './svg_shape';
 import { nextShapeLabel } from '../../../utils/shapeLabels';
 import { extractApiErrorMessage } from '../../../utils/apiError';
 import { useEditorStore } from '../../../stores/editorStore';
-import type { ShapeId, ShapeRecord, ShapesDict, SelectedShapeEntry, SvgShape, ShapeObjItem, OriginType, Point } from '../../../types';
+import type { ShapeId, ShapeRecord, ShapesDict, SelectedShapeEntry, SvgShape, ShapeObjItem, OriginType, Point, ShapeRings } from '../../../types';
+
+/** The exact ring-transform half of "convert a closed polygon -> open line-shape representation"
+ *  (BUG FIX this pulls out of `convertPathPolygon` below: "converting a polygon to vector path is
+ *  missing one closing edge" -- a closed ring's exterior never repeats its first point at the
+ *  end; the SVG `Z` command draws that last-vertex-to-first-vertex edge implicitly. Dropping `Z`
+ *  for the open-path representation loses that edge entirely unless it's made explicit by
+ *  duplicating the first point onto the end, which is exactly what this does). Extracted as its
+ *  own pure, SVG-instance-free function so BOTH `convertPathPolygon` (below) and the Eraser's
+ *  `edges`-mode auto-convert-then-edge-delete path (`useEraserTool.ts`) apply the IDENTICAL fix
+ *  rather than each re-deriving it and risking re-introducing the bug in one of the two places. */
+export function closeLinePolygonRing(rings: ShapeRings): ShapeRings {
+    const cloned = cloneRings(rings);
+    const ext = cloned[0].exterior;
+    if (ext.length >= 2) {
+        const [fx, fy] = ext[0], [lx, ly] = ext[ext.length - 1];
+        if (fx !== lx || fy !== ly) ext.push([fx, fy]);
+    }
+    return cloned;
+}
 
 export interface UseShapeConversionArgs {
     shapes: ShapesDict;
@@ -148,7 +167,12 @@ export function useShapeConversion(args: UseShapeConversionArgs) {
         const conversions = ids.map(id => {
             const oldRecord = shapes[id];
             const toLine = !oldRecord.shapeInstance.isLine;
-            const instance = createSvgShape(getActiveContainer(), cloneRings(oldRecord.shapeInstance.rings), toLine);
+            // Reuse the exact same closing-edge fix `closeLinePolygonRing` provides (see its own
+            // doc comment) -- toDumb's own reverse direction has no equivalent fixup needed (a
+            // line-shape's `isLine` flag toggling off just means the SVG `Z` command starts
+            // implicitly closing it again, no missing-edge risk).
+            const newRings = toLine ? closeLinePolygonRing(oldRecord.shapeInstance.rings) : cloneRings(oldRecord.shapeInstance.rings);
+            const instance = createSvgShape(getActiveContainer(), newRings, toLine);
             (instance.node as SVGElement).classList.add(toLine ? 'line-shape' : 'dumb-shape');
             const newRecord: ShapeRecord = { id, shapeClass: toLine ? 'line-shape' : 'dumb-shape', shapeInstance: instance, label: oldRecord.label, layerId: oldRecord.layerId, styleOverride: oldRecord.styleOverride };
             oldRecord.shapeInstance.hide();
@@ -246,15 +270,17 @@ export function useShapeConversion(args: UseShapeConversionArgs) {
         }
 
         // ROADMAP: a regular (all-equal-interior-angles) polygon with >=16 sides reads as a near-
-        // circle to the eye -- interpret it as a Circle Segments smart shape instead of an
-        // N-Sided Polygon with 16+ explicit side_lengths/angles entries.
+        // circle to the eye -- interpret it as a Circle Sectors (n=1, full-disc) smart shape
+        // instead of an N-Sided Polygon with 16+ explicit side_lengths/angles entries.
+        // (Circle Segments used to be the shape used here; it was deleted as a redundant special
+        // case of circle_sectors(n=1, ...) and this call site was updated accordingly.)
         const angleSpread = Math.max(...angles) - Math.min(...angles);
         if (n >= 16 && angleSpread < 0.5) {
             let cx = 0, cy = 0;
             for (const [x, y] of pts) { cx += x; cy += y; }
             cx /= n; cy /= n;
             const radius = pts.reduce((s, [x, y]) => s + Math.hypot(x - cx, y - cy), 0) / n;
-            // circle_segments.py builds vertex 0 at local (0, radius) (angles=linspace(0,2pi,...),
+            // circle_sectors.py (n=1) builds vertex 0 at local (0, radius) (angles=linspace(0,2pi,...),
             // sin(0)=0, cos(0)=1) BEFORE cut_axis's shapely `rotate` (standard CCW-positive
             // convention) is applied around (concentric_offset*radius) -- concentric_offset is
             // explicitly zeroed below so that pivot is the true center, matching anchor_x/anchor_y.
@@ -263,7 +289,7 @@ export function useShapeConversion(args: UseShapeConversionArgs) {
             const dx = pts[0][0] - cx, dy = pts[0][1] - cy;
             const sliceAngleDeg = Math.atan2(-dx, dy) * 180 / Math.PI;
             const circleArgs = {
-                radius, n_segments: n + 1, cut_axis: sliceAngleDeg,
+                n: 1, radius, n_segments: n + 1, cut_axis: sliceAngleDeg,
                 anchor_x: cx, anchor_y: cy, concentric_offset_x: 0, concentric_offset_y: 0,
                 rings: [], cuts: [], clip: true,
             };
@@ -271,12 +297,12 @@ export function useShapeConversion(args: UseShapeConversionArgs) {
                 const response = await fetch('/api/load-interface/smart-shapes/generate', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ shape_name: 'Circle Segments', args: circleArgs }),
+                    body: JSON.stringify({ shape_name: 'Circle Sectors', args: circleArgs }),
                 });
                 if (!response.ok) { useEditorStore.getState().setApiError(`Convert to Smart Ngon failed: ${await extractApiErrorMessage(response)}`); return; }
                 const data = await response.json();
                 if (data.error || !data.polygons) { useEditorStore.getState().setApiError(`Convert to Smart Ngon failed: ${data.error ?? 'no polygons returned'}`); return; }
-                updateSmartShape(data.polygons as number[][][][], false, 'Circle Segments', circleArgs);
+                updateSmartShape(data.polygons as number[][][][], false, 'Circle Sectors', circleArgs);
             } catch (err) {
                 useEditorStore.getState().setApiError(`Convert to Smart Ngon failed: ${err}`);
             }

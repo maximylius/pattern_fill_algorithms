@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Form, Modal } from 'react-bootstrap';
+import { Form, Modal } from 'react-bootstrap';
+import { GlassButton } from '../GlassForm/GlassButton';
 import type { DetectCandidate } from './ImageServicesPanel';
 import type { ImageLayer } from './useImageLayers';
 
@@ -359,28 +360,28 @@ export default function DetectPatternAdjustModal({
       <Modal.Body>
         {rankedCandidates.length > 0 && (
           <div className="d-flex align-items-center gap-2 mb-2">
-            <Button size="sm" variant="outline-secondary" disabled={rankedCandidates.length < 2}
+            <GlassButton id="detect-pattern-prev-candidate" data-testid="detect-pattern-prev-candidate" size="sm" variant="outline-secondary" disabled={rankedCandidates.length < 2}
               onClick={() => setCandidateIdx(i => {
                 const next = (i - 1 + rankedCandidates.length) % rankedCandidates.length;
                 applyCandidate(rankedCandidates[next]);
                 return next;
               })}
-              style={{ fontSize: '0.7rem', padding: '2px 8px' }} title="Previous candidate">‹</Button>
-            <span style={{ fontSize: '0.68rem', color: '#666' }}>
+              style={{ fontSize: '0.7rem', padding: '2px 8px' }} title="Previous candidate">‹</GlassButton>
+            <span style={{ fontSize: '0.68rem', color: 'rgba(0,0,0,0.6)' }}>
               Candidate {candidateIdx + 1}/{rankedCandidates.length}
               {typeof rankedCandidates[candidateIdx]?.confidence_score === 'number' &&
                 ` — confidence ${(rankedCandidates[candidateIdx].confidence_score! * 100).toFixed(0)}%`}
             </span>
-            <Button size="sm" variant="outline-secondary" disabled={rankedCandidates.length < 2}
+            <GlassButton id="detect-pattern-next-candidate" data-testid="detect-pattern-next-candidate" size="sm" variant="outline-secondary" disabled={rankedCandidates.length < 2}
               onClick={() => setCandidateIdx(i => {
                 const next = (i + 1) % rankedCandidates.length;
                 applyCandidate(rankedCandidates[next]);
                 return next;
               })}
-              style={{ fontSize: '0.7rem', padding: '2px 8px' }} title="Next candidate">›</Button>
+              style={{ fontSize: '0.7rem', padding: '2px 8px' }} title="Next candidate">›</GlassButton>
           </div>
         )}
-        <div style={{ fontSize: '0.68rem', color: '#888', marginBottom: '8px' }}>
+        <div style={{ fontSize: '0.68rem', color: 'rgba(0,0,0,0.47)', marginBottom: '8px' }}>
           Every vector the detector found is listed below, bucketed onto the X axis (more
           horizontal) or Y axis (more vertical). Pick one from each list, edit length/angle
           directly if none of them are quite right, drag the red marker to reposition the cell,
@@ -397,11 +398,11 @@ export default function DetectPatternAdjustModal({
               onPointerCancel={endDrag}
             />
             <div className="d-flex align-items-center gap-1 mt-1">
-              <span style={{ fontSize: '0.65rem', color: '#666' }}>Cell x</span>
-              <Form.Control size="sm" type="number" value={cellX} step={1}
+              <span style={{ fontSize: '0.65rem', color: 'rgba(0,0,0,0.6)' }}>Cell x</span>
+              <Form.Control size="sm" type="number" id="detect-pattern-cell-x" data-testid="detect-pattern-cell-x" value={cellX} step={1}
                 onChange={e => setCellX(Number(e.target.value) || 0)} style={{ fontSize: '0.65rem', width: '5rem' }} />
-              <span style={{ fontSize: '0.65rem', color: '#666' }}>y</span>
-              <Form.Control size="sm" type="number" value={cellY} step={1}
+              <span style={{ fontSize: '0.65rem', color: 'rgba(0,0,0,0.6)' }}>y</span>
+              <Form.Control size="sm" type="number" id="detect-pattern-cell-y" data-testid="detect-pattern-cell-y" value={cellY} step={1}
                 onChange={e => setCellY(Number(e.target.value) || 0)} style={{ fontSize: '0.65rem', width: '5rem' }} />
             </div>
           </div>
@@ -414,17 +415,17 @@ export default function DetectPatternAdjustModal({
               onPointerCancel={endPreviewDrag}
             />
             <div className="d-flex align-items-center gap-1 mt-1">
-              <span style={{ fontSize: '0.62rem', color: '#888' }}>zoom {previewZoom.toFixed(1)}×</span>
-              <Button size="sm" variant="link" style={{ fontSize: '0.62rem', padding: '0 4px' }} onClick={resetPreviewView}>reset view</Button>
+              <span style={{ fontSize: '0.62rem', color: 'rgba(0,0,0,0.47)' }}>zoom {previewZoom.toFixed(1)}×</span>
+              <GlassButton id="detect-pattern-reset-view" data-testid="detect-pattern-reset-view" size="sm" variant="link" style={{ fontSize: '0.62rem', padding: '0 4px' }} onClick={resetPreviewView}>reset view</GlassButton>
             </div>
           </div>
         </div>
 
         <div className="d-flex mt-2" style={{ gap: '10px' }}>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#666', marginBottom: '2px' }}>X-axis vectors ({xPool.length})</div>
+            <div style={{ fontSize: '0.65rem', fontWeight: 700, color: 'rgba(0,0,0,0.6)', marginBottom: '2px' }}>X-axis vectors ({xPool.length})</div>
             <div style={listStyle}>
-              {xPool.length === 0 && <div style={{ padding: '4px', color: '#999' }}>none</div>}
+              {xPool.length === 0 && <div style={{ padding: '4px', color: 'rgba(0,0,0,0.4)' }}>none</div>}
               {xPool.map((e, i) => (
                 <div key={i} style={rowStyle(i === xListIdx)} onClick={() => setCurX(e.v)}>
                   ({e.v[0].toFixed(1)}, {e.v[1].toFixed(1)}) — {e.len.toFixed(1)}px, {e.angle.toFixed(0)}°
@@ -432,20 +433,20 @@ export default function DetectPatternAdjustModal({
               ))}
             </div>
             <div className="d-flex align-items-center gap-1 mt-1">
-              <span style={{ fontSize: '0.62rem', color: '#666' }}>len</span>
-              <Form.Control size="sm" type="number" value={Math.round(xLen * 10) / 10} step={0.5} min={0.1}
+              <span style={{ fontSize: '0.62rem', color: 'rgba(0,0,0,0.6)' }}>len</span>
+              <Form.Control size="sm" type="number" id="detect-pattern-x-len" data-testid="detect-pattern-x-len" value={Math.round(xLen * 10) / 10} step={0.5} min={0.1}
                 onChange={e => { const l = Math.max(0.1, Number(e.target.value) || 0.1); setCurX(vecFromLenAngle(l, xAngle)); }}
                 style={{ fontSize: '0.62rem', width: '4.4rem' }} />
-              <span style={{ fontSize: '0.62rem', color: '#666' }}>angle</span>
-              <Form.Control size="sm" type="number" value={Math.round(xAngle * 10) / 10} step={1}
+              <span style={{ fontSize: '0.62rem', color: 'rgba(0,0,0,0.6)' }}>angle</span>
+              <Form.Control size="sm" type="number" id="detect-pattern-x-angle" data-testid="detect-pattern-x-angle" value={Math.round(xAngle * 10) / 10} step={1}
                 onChange={e => setCurX(vecFromLenAngle(xLen, Number(e.target.value) || 0))}
                 style={{ fontSize: '0.62rem', width: '4.4rem' }} />
             </div>
           </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#666', marginBottom: '2px' }}>Y-axis vectors ({yPool.length})</div>
+            <div style={{ fontSize: '0.65rem', fontWeight: 700, color: 'rgba(0,0,0,0.6)', marginBottom: '2px' }}>Y-axis vectors ({yPool.length})</div>
             <div style={listStyle}>
-              {yPool.length === 0 && <div style={{ padding: '4px', color: '#999' }}>none</div>}
+              {yPool.length === 0 && <div style={{ padding: '4px', color: 'rgba(0,0,0,0.4)' }}>none</div>}
               {yPool.map((e, i) => (
                 <div key={i} style={rowStyle(i === yListIdx)} onClick={() => setCurY(e.v)}>
                   ({e.v[0].toFixed(1)}, {e.v[1].toFixed(1)}) — {e.len.toFixed(1)}px, {e.angle.toFixed(0)}°
@@ -453,35 +454,35 @@ export default function DetectPatternAdjustModal({
               ))}
             </div>
             <div className="d-flex align-items-center gap-1 mt-1">
-              <span style={{ fontSize: '0.62rem', color: '#666' }}>len</span>
-              <Form.Control size="sm" type="number" value={Math.round(yLen * 10) / 10} step={0.5} min={0.1}
+              <span style={{ fontSize: '0.62rem', color: 'rgba(0,0,0,0.6)' }}>len</span>
+              <Form.Control size="sm" type="number" id="detect-pattern-y-len" data-testid="detect-pattern-y-len" value={Math.round(yLen * 10) / 10} step={0.5} min={0.1}
                 onChange={e => { const l = Math.max(0.1, Number(e.target.value) || 0.1); setCurY(vecFromLenAngle(l, yAngle)); }}
                 style={{ fontSize: '0.62rem', width: '4.4rem' }} />
-              <span style={{ fontSize: '0.62rem', color: '#666' }}>angle</span>
-              <Form.Control size="sm" type="number" value={Math.round(yAngle * 10) / 10} step={1}
+              <span style={{ fontSize: '0.62rem', color: 'rgba(0,0,0,0.6)' }}>angle</span>
+              <Form.Control size="sm" type="number" id="detect-pattern-y-angle" data-testid="detect-pattern-y-angle" value={Math.round(yAngle * 10) / 10} step={1}
                 onChange={e => setCurY(vecFromLenAngle(yLen, Number(e.target.value) || 0))}
                 style={{ fontSize: '0.62rem', width: '4.4rem' }} />
             </div>
           </div>
         </div>
         {pairScore != null && (
-          <div style={{ fontSize: '0.65rem', color: '#666', marginTop: '4px' }}>
+          <div style={{ fontSize: '0.65rem', color: 'rgba(0,0,0,0.6)', marginTop: '4px' }}>
             This exact pairing was detected together, relative confidence {(pairScore * 100).toFixed(0)}%.
           </div>
         )}
       </Modal.Body>
       <Modal.Footer>
         <div className="d-flex align-items-center gap-1 me-auto">
-          <span style={{ fontSize: '0.7rem', color: '#666' }}>Insert into</span>
-          <Form.Select size="sm" value={targetLayerId} onChange={e => setTargetLayerId(e.target.value)} style={{ fontSize: '0.7rem', width: 'auto' }}>
+          <span style={{ fontSize: '0.7rem', color: 'rgba(0,0,0,0.6)' }}>Insert into</span>
+          <Form.Select size="sm" id="detect-pattern-target-layer" data-testid="detect-pattern-target-layer" value={targetLayerId} onChange={e => setTargetLayerId(e.target.value)} style={{ fontSize: '0.7rem', width: 'auto' }}>
             {shapesLayers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
             <option value={NEW_LAYER_SENTINEL}>+ New Layer</option>
           </Form.Select>
         </div>
-        <Button variant="secondary" size="sm" onClick={onHide}>Close</Button>
-        <Button variant="primary" size="sm" disabled={!canUse} onClick={handleUse}>
+        <GlassButton id="detect-pattern-close" data-testid="detect-pattern-close" variant="secondary" size="sm" onClick={onHide}>Close</GlassButton>
+        <GlassButton id="detect-pattern-use" data-testid="detect-pattern-use" variant="primary" size="sm" disabled={!canUse} onClick={handleUse}>
           Use this — open Lattice tab prefilled
-        </Button>
+        </GlassButton>
       </Modal.Footer>
     </Modal>
   );

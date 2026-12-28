@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { createSvgShape } from './svg_shape';
 import { useEditorStore } from '../../../stores/editorStore';
+import { applyJitterFilter, type JitterFilterState } from '../utils/line-polygon';
 import type { Point, ShapeId, ShapesDict, ShapeRecord, SvgShape } from '../../../types';
 
 export interface JoinPathPick {
@@ -10,7 +11,12 @@ export interface JoinPathPick {
 }
 
 export interface UseJoinPathToolArgs {
-    shapeType: string;
+    /** Whether the join/auto-close interaction should be live right now -- ROADMAP ("the closing
+     *  tool should actually be part of the normal vector path tool... if you activate the combine
+     *  shapes tool while using the vector path then it connects the lines"): the standalone
+     *  "join-path" tool/shapeType is retired; the caller (`P_Shapes.tsx`) now computes this from
+     *  "Vector Path tool active AND the auto-merge toggle is on (AND Subtract is off)". */
+    active: boolean;
     isPanning: boolean;
     drawingAreaRef: RefObject<HTMLDivElement | null>;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- matches this codebase's own
@@ -42,34 +48,32 @@ const JOIN_SNAP_PX = 14;
  *  segment between the two clicked points, it does not try to guess/snap them together, so a real
  *  visible gap becomes one straight bridging edge, matching "close gaps" literally. */
 export function useJoinPathTool({
-    shapeType, isPanning, drawingAreaRef, drawInstance, getActiveContainer, shapesRef,
+    active, isPanning, drawingAreaRef, drawInstance, getActiveContainer, shapesRef,
     elementToShapeIdRef, setShapes, addHoverListeners,
 }: UseJoinPathToolArgs) {
     const [firstPick, setFirstPick] = useState<JoinPathPick | null>(null);
     const [hoverPick, setHoverPick] = useState<JoinPathPick | null>(null);
 
-    // Reset the in-progress pick whenever the tool is deactivated, so re-selecting it later
-    // always starts fresh rather than resuming a stale first click from a previous session.
+    // Reset the in-progress pick whenever the interaction is deactivated, so re-activating it
+    // later always starts fresh rather than resuming a stale first click from a previous session.
     useEffect(() => {
-        if (shapeType !== 'join-path') { setFirstPick(null); setHoverPick(null); }
-    }, [shapeType]);
+        if (!active) { setFirstPick(null); setHoverPick(null); }
+    }, [active]);
 
     useEffect(() => {
-        if (shapeType !== 'join-path') return;
+        if (!active) return;
         const drawingArea = drawingAreaRef.current;
         if (!drawingArea || !drawInstance.current) return;
 
-        const findNearestEndpoint = (e: MouseEvent): JoinPathPick | null => {
-            const svgEl = drawInstance.current!.node as SVGSVGElement;
-            const ctm = svgEl.getScreenCTM();
-            if (!ctm) return null;
-            const scale = Math.hypot(ctm.a, ctm.b) || 1;
-            const thresholdSvg = JOIN_SNAP_PX / scale;
-            const pt = svgEl.createSVGPoint();
-            pt.x = e.clientX; pt.y = e.clientY;
-            const svgP = pt.matrixTransform(ctm.inverse());
-            const cursor: Point = [svgP.x, svgP.y];
+        // ROADMAP ("the join path tool: it shall also have a jitter attribute"): reuses the exact
+        // same live time-based low-pass Brush/Vector-Path drawing already applies to captured
+        // points (`applyJitterFilter`/`linePenOptions.jitterFilterMs`) -- here smoothing the
+        // hover-tracking cursor itself so the endpoint-snap hover circle doesn't jump around on a
+        // shaky mouse right before a click, rather than a separate new mechanism.
+        const jitterState: JitterFilterState = { filteredPt: null, lastFilterTime: 0 };
 
+        const findNearestEndpoint = (cursor: Point): JoinPathPick | null => {
+            const thresholdSvg = JOIN_SNAP_PX / (svgScale() || 1);
             let best: JoinPathPick | null = null;
             let bestDist = thresholdSvg;
             for (const [id, rec] of Object.entries(shapesRef.current)) {
@@ -85,14 +89,35 @@ export function useJoinPathTool({
             return best;
         };
 
+        const svgScale = (): number => {
+            const svgEl = drawInstance.current!.node as SVGSVGElement;
+            const ctm = svgEl.getScreenCTM();
+            return ctm ? Math.hypot(ctm.a, ctm.b) : 1;
+        };
+
+        const toSvgPoint = (e: MouseEvent): Point => {
+            const svgEl = drawInstance.current!.node as SVGSVGElement;
+            const pt = svgEl.createSVGPoint();
+            pt.x = e.clientX; pt.y = e.clientY;
+            const svgP = pt.matrixTransform(svgEl.getScreenCTM()!.inverse());
+            return [svgP.x, svgP.y];
+        };
+
         const handleMouseMove = (e: MouseEvent) => {
             if (isPanning) return;
-            setHoverPick(findNearestEndpoint(e));
+            const svgEl = drawInstance.current!.node as SVGSVGElement;
+            if (!svgEl.getScreenCTM()) return;
+            const raw = toSvgPoint(e);
+            const jitterMs = useEditorStore.getState().vectorPathLinePenOptions.jitterFilterMs;
+            const cursor = applyJitterFilter(raw, jitterState, jitterMs);
+            setHoverPick(findNearestEndpoint(cursor));
         };
 
         const handleClick = (e: MouseEvent) => {
             if (isPanning) return;
-            const pick = findNearestEndpoint(e);
+            const svgEl = drawInstance.current!.node as SVGSVGElement;
+            if (!svgEl.getScreenCTM()) return;
+            const pick = findNearestEndpoint(toSvgPoint(e));
             if (!pick) return;
 
             if (!firstPick) {
@@ -208,7 +233,7 @@ export function useJoinPathTool({
             drawingArea.removeEventListener('click', handleClick);
             drawingArea.removeEventListener('mousemove', handleMouseMove);
         };
-    }, [shapeType, isPanning, drawInstance, drawingAreaRef, getActiveContainer, shapesRef, elementToShapeIdRef, setShapes, addHoverListeners, firstPick]);
+    }, [active, isPanning, drawInstance, drawingAreaRef, getActiveContainer, shapesRef, elementToShapeIdRef, setShapes, addHoverListeners, firstPick]);
 
     return { firstPick, hoverPick };
 }

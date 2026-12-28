@@ -1,4 +1,4 @@
-import { Form } from 'react-bootstrap';
+import { FormControl } from '../../ui/FormControl';
 
 interface Props {
   label: string;
@@ -20,13 +20,13 @@ interface Props {
  *  `ImageLayerPanel.tsx` (its first caller) wherever a plain slider-plus-readout row shows up. */
 export function SliderWithInput({ label, value, min, max, step = 1, unit = '', onChange, labelWidth = '3.5rem' }: Props) {
   return (
-    <div className="d-flex align-items-center gap-1 mb-1">
+    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginBottom: '0.25rem' }}>
       <span style={{ fontSize: '0.68rem', color: '#666', width: labelWidth, flexShrink: 0 }}>{label}</span>
-      <Form.Range min={min} max={max} step={step}
+      <input type="range" min={min} max={max} step={step}
         value={value}
         onChange={e => onChange(Number(e.target.value))}
         style={{ flex: 1 }} />
-      <Form.Control size="sm" type="number" min={min} max={max} step={step}
+      <FormControl size="sm" type="number" min={min} max={max} step={step}
         value={value}
         onChange={e => {
           const raw = e.target.value;

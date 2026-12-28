@@ -1,4 +1,5 @@
-import { Form, Row, Col, ButtonGroup, Button } from 'react-bootstrap';
+import { Form, Row, Col } from 'react-bootstrap';
+import { PanelButton } from '../../P_Shapes/GlassForm/PanelButton';
 import { useScene3DStore } from '../store/scene3DStore';
 import type { Vec3 } from '../types';
 
@@ -85,11 +86,12 @@ export default function TransformNumericPanel() {
 
   return (
     <div className="px-1">
-      <ButtonGroup size="sm" className="mb-2">
-        <Button variant={transformMode === 'translate' ? 'primary' : 'outline-secondary'} onClick={() => setTransformMode('translate')}>Move</Button>
-        <Button variant={transformMode === 'rotate' ? 'primary' : 'outline-secondary'} onClick={() => setTransformMode('rotate')}>Rotate</Button>
-        <Button variant={transformMode === 'scale' ? 'primary' : 'outline-secondary'} onClick={() => setTransformMode('scale')}>Scale</Button>
-      </ButtonGroup>
+      {/* one connected button group (the floating panels' key group): the gizmo mode */}
+      <div className="panel-key-group mb-2" role="group" aria-label="Transform mode" style={{ display: 'flex' }}>
+        {([['translate', 'Move'], ['rotate', 'Rotate'], ['scale', 'Scale']] as const).map(([mode, label]) => (
+          <PanelButton key={mode} pressed={transformMode === mode} onClick={() => setTransformMode(mode)} data-testid={`transform-mode-${mode}`} style={{ flex: '1 1 0' }}>{label}</PanelButton>
+        ))}
+      </div>
       <Vec3Row
         label="Position"
         value={transform.position}
