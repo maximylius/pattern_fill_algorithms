@@ -10,14 +10,32 @@ from typing import Annotated, Any, Union, List, Tuple, Iterable
 
 from py_patterns.smart_shapes.circle_rays import create_circle_rays
 from py_patterns.smart_shapes.circle_sectors import create_circle_sectors
-from py_patterns.smart_shapes.circle_segments import create_circle_segments
+from py_patterns.smart_shapes.smart_shape_helpers import apply_geom_transforms
+from py_patterns.models.randomizer import resolveRandomizer
+from py_patterns.param_preparation import apply_on_params
 from py_patterns.smart_shapes.ngon import create_ngon
+from py_patterns.smart_shapes.arrow import create_arrow
+from py_patterns.smart_shapes.chevron import create_chevron
+from py_patterns.smart_shapes.circle_cluster import create_circle_cluster
+from py_patterns.smart_shapes.vein_network import create_vein_network
+from py_patterns.smart_shapes.voronoi_pattern import create_voronoi_pattern
+from py_patterns.smart_shapes import vein_network as _vein_module
+from py_patterns.smart_shapes.curves import (
+    create_heart, create_teardrop, create_egg, create_superellipse, create_lemniscate, create_limacon,
+    create_hypocycloid, create_epicycloid, create_rose, create_superformula, create_spiral,
+)
+from py_patterns.smart_shapes.star import create_star
+from py_patterns.smart_shapes.gear import create_gear
+from py_patterns.smart_shapes.tunnel import create_tunnel
+from py_patterns.smart_shapes.striped import create_striped_ngon
 from py_patterns.lattices.quad_lattice import create_quad_lattice
 from py_patterns.lattices.hex_lattice import create_hex_lattice
 from py_patterns.lattices.trgl_lattice import create_trgl_lattice
 from py_patterns.lattices.cairo_lattice import create_cairo_lattice
 from py_patterns.lattices.octa_sq_lattice import create_octa_sq_lattice
 from py_patterns.lattices.spiral_quad_lattice import create_spiral_lattice
+from py_patterns.lattices.voronoi_lattice import create_voronoi_lattice
+from py_patterns.lattices import voronoi_lattice as _voronoi_module
 from py_patterns.lattices.einstein_tile import create_einstein_tile_lattice
 from py_patterns.geom_helpers.curve_modifications import make_artistic_curve, make_artistic_curve_param_variants
 
@@ -384,10 +402,80 @@ def get_randomizers():
     }
 
 
+@apply_on_params(resolveRandomizer)
+@apply_geom_transforms
+def _create_circle_segments_compat(
+    radius: Annotated[float, "Absolute external radius"] = 650.0,
+    rings: Annotated[Any, "Radial steps (0.0 to 1.0)"] = [],
+    cuts: Annotated[Any, "Linear cut positions (0.0 to 1.0)"] = [],
+    cut_angles: Annotated[Any, "Rotation angle for each linear cut"] = [0.0],
+    cut_axis: Annotated[float, "Global rotation around the calculated center"] = 0.0,
+    n_segments: Annotated[int, "Resolution of arcs/circles"] = 360,
+    concentric_offset_x: Annotated[float, "Funnel offset x (factor of radius)"] = 0.5,
+    concentric_offset_y: Annotated[float, "Funnel offset y (factor of radius)"] = 0.5,
+    anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius)"] = 0.,
+    anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of radius)"] = 0.,
+    clip: Annotated[bool, "Clip the result to the true circle of radius"] = True,
+    ring_wiggle: Annotated[dict, "Parameters for wiggly concentric rings"] = {},
+    cut_wiggle: Annotated[dict, "Parameters for wiggly linear cuts"] = {},
+    avoid_touch: Annotated[bool, "Prevents overlapping during wiggle/taming"] = True,
+    meld: Annotated[bool, "Whether to merge overlapping geometries into one"] = True,
+    seed: Annotated[Any, "Random seed for reproducibility"] = None,
+    plot: Annotated[bool, "If True, renders a preview plot immediately"] = False,
+    return_groups: Annotated[bool, "Deprecated / no-op"] = False,
+):
+    """Backward-compat shim for old persisted shapes saved with shape_name='Circle Segments'
+    (real rows confirmed in api/db/app.sqlite's smart_shapes table -- 3 at the time
+    circle_segments.py was deleted, all carrying `rotation`/`scale_x`/`scale_y`/`skew_x`/`skew_y`/
+    `buffer`/`*_origin` args from the OLD create_circle_segments' own `@apply_geom_transforms`
+    decorator, which is why this function is decorated with the SAME two decorators
+    (`@apply_on_params(resolveRandomizer)`, `@apply_geom_transforms`) the old create_circle_segments
+    used -- without them, those persisted args would hit this shim as unexpected kwargs and
+    crash instead of transforming the geometry as they always did). create_circle_sectors(n=1,
+    ...) is a strict superset of the deleted create_circle_segments (its own rings plus the shared
+    apply_linear_cuts decorator's cuts/cut_angles/cut_axis/cut_wiggle -- the same logic
+    circle_segments used to hand-roll itself -- plus edge_wiggle circle_segments never had), so
+    this rewrites an old-format call into that instead of 404ing.
+
+    Deliberately declares circle_segments' OWN original parameter names/order/defaults (rather
+    than `**kwargs` or `functools.wraps(create_circle_sectors)`) so this stays a drop-in
+    replacement for exactly the old signature: `smart_shape.py`'s `build()` resolves each old
+    persisted arg by name via `self.args.items()`, but also calls `get_nth_arg_key(func, i)` to
+    label any positional Randomizer/Reactive input by the i-th PARAMETER NAME of `func`'s own
+    signature -- if this shim's signature were circle_sectors' (which starts with `n`, `radius`,
+    ...) instead of circle_segments' (`radius`, `rings`, ...), any old shape with a
+    positionally-indexed reactive/randomizer input would silently get mislabeled/misrouted.
+    Both circle_segments' own `n_segments` param and circle_sectors' now-renamed `n_segments`
+    param share the same name, so this is now a plain passthrough. Sector-only params circle_segments never had
+    (n, every_nth/keep_nth/regularity/vanishing_point_x/y/center_sector/edge_wiggle) are left at
+    circle_sectors' own defaults -- moot anyway once n is forced to 1.
+    """
+    return create_circle_sectors(
+        n=1,
+        radius=radius,
+        rings=rings,
+        cuts=cuts,
+        cut_angles=cut_angles,
+        cut_axis=cut_axis,
+        n_segments=n_segments,
+        concentric_offset_x=concentric_offset_x,
+        concentric_offset_y=concentric_offset_y,
+        anchor_x=anchor_x,
+        anchor_y=anchor_y,
+        clip=clip,
+        ring_wiggle=ring_wiggle,
+        cut_wiggle=cut_wiggle,
+        avoid_touch=avoid_touch,
+        meld=meld,
+        seed=seed,
+        plot=plot,
+        return_groups=return_groups,
+    )
+
+
 _SMART_SHAPE_DISPLAY_NAMES = {
     'create_circle_rays': 'Circle Rays',
     'create_circle_sectors': 'Circle Sectors',
-    'create_circle_segments': 'Circle Segments',
     'create_ngon': 'N-Sided Polygon',
     'create_quad_lattice': 'Quadrilateral Lattice',
     'create_hex_lattice': 'Hexagon Lattice',
@@ -395,20 +483,67 @@ _SMART_SHAPE_DISPLAY_NAMES = {
     'create_cairo_lattice': 'Cairo-Pentagon Lattice',
     'create_octa_sq_lattice': 'Octagon Square Lattice',
     'create_spiral_lattice': 'Spiral Lattice',
+    'create_voronoi_lattice': 'Voronoi Lattice',
     'create_einstein_tile_lattice': 'Hat Tile Lattice (periodic approximation)',
+    'create_arrow': 'Arrow',
+    'create_chevron': 'Chevron',
+    'create_circle_cluster': 'Circle Cluster',
+    'create_heart': 'Heart',
+    'create_teardrop': 'Teardrop',
+    'create_egg': 'Egg',
+    'create_superellipse': 'Superellipse',
+    'create_lemniscate': 'Lemniscate',
+    'create_limacon': 'Limacon',
+    'create_hypocycloid': 'Hypocycloid',
+    'create_epicycloid': 'Epicycloid',
+    'create_rose': 'Rose',
+    'create_superformula': 'Superformula',
+    'create_spiral': 'Spiral',
+    'create_star': 'Star',
+    'create_gear': 'Gear',
+    'create_tunnel': 'Tunnel',
+    'create_striped_ngon': 'Striped Polygon',
+    'create_vein_network': 'Vein Network',
+    'create_voronoi_pattern': 'Voronoi Pattern',
 }
 
 _SMART_SHAPE_FUNCS = [
-    create_circle_rays, create_circle_sectors, create_circle_segments, create_ngon,
+    create_circle_rays, create_circle_sectors, create_ngon,
+    create_arrow, create_chevron, create_circle_cluster, create_heart, create_teardrop, create_egg, create_superellipse, create_lemniscate,
+    create_limacon, create_hypocycloid, create_epicycloid, create_rose, create_superformula, create_spiral, create_star, create_gear, create_tunnel,
+    create_striped_ngon, create_vein_network,
     create_quad_lattice, create_hex_lattice, create_trgl_lattice,
-    create_cairo_lattice, create_octa_sq_lattice,
+    create_cairo_lattice, create_octa_sq_lattice, create_voronoi_pattern,
 ]
 
 _LATTICE_FUNCS = [
     create_quad_lattice, create_hex_lattice, create_cairo_lattice,
-    create_octa_sq_lattice, create_trgl_lattice, create_spiral_lattice,
-    create_einstein_tile_lattice,
+    create_octa_sq_lattice, create_trgl_lattice, create_spiral_lattice, create_voronoi_lattice,
+    # ROADMAP ("remove the Hat Tile Lattice from the dropdown for now as its still under
+    # development"): removed from this list (which drives `get_lattice_interface()`, the
+    # frontend's lattice dropdown) rather than deleting the generator/import/display-name entry
+    # above -- re-adding it later is a one-line change once it's ready.
+    # create_einstein_tile_lattice,
 ]
+
+
+def _resolve_image_layer(layer_id):
+    """The Voronoi lattice reads the image layer it is told to follow from the current request (see routes/_shared.py's input layer registry)."""
+    from api.routes._shared import get_input_layer
+    return get_input_layer(layer_id)
+
+
+_voronoi_module.IMAGE_RESOLVER = _resolve_image_layer
+
+
+def _warn_request(code, message, **extra):
+    from api.routes._shared import add_request_warning
+    add_request_warning(code, message, **extra)
+
+
+_voronoi_module.WARN = _warn_request
+_vein_module.IMAGE_RESOLVER = _resolve_image_layer
+_vein_module.WARN = _warn_request
 
 
 def get_smart_shapes():
@@ -435,11 +570,38 @@ def get_lattice_interface():
 
 
 def get_smart_shapes_function_map():
+    # A saved pattern from the library, as a shape (not listed by get_smart_shapes: the Insert Shape panel offers it under Browse > Patterns).
+    from api.routes.saved_pattern_shape import create_saved_pattern
     return {
+        'Saved Pattern': create_saved_pattern,
         'Circle Rays': create_circle_rays,
         'Circle Sectors': create_circle_sectors,
-        'Circle Segments': create_circle_segments,
+        # Compat shim: old persisted shapes named 'Circle Segments' still resolve (see
+        # _create_circle_segments_compat above) instead of 404ing -- real rows exist in
+        # api/db/app.sqlite. Not listed in _SMART_SHAPE_FUNCS/_SMART_SHAPE_DISPLAY_NAMES, so it
+        # no longer appears as a choosable shape in get_smart_shapes()'s picker listing.
+        'Circle Segments': _create_circle_segments_compat,
         'N-Sided Polygon': create_ngon,
+        'Arrow': create_arrow,
+        'Chevron': create_chevron,
+        'Circle Cluster': create_circle_cluster,
+        'Heart': create_heart,
+        'Teardrop': create_teardrop,
+        'Egg': create_egg,
+        'Superellipse': create_superellipse,
+        'Lemniscate': create_lemniscate,
+        'Limacon': create_limacon,
+        'Hypocycloid': create_hypocycloid,
+        'Epicycloid': create_epicycloid,
+        'Rose': create_rose,
+        'Superformula': create_superformula,
+        'Spiral': create_spiral,
+        'Star': create_star,
+        'Gear': create_gear,
+        'Tunnel': create_tunnel,
+        'Striped Polygon': create_striped_ngon,
+        'Vein Network': create_vein_network,
+        'Voronoi Pattern': create_voronoi_pattern,
         'Quadrilateral Lattice': create_quad_lattice,
         'Hexagon Lattice': create_hex_lattice,
         'Triangle Lattice': create_trgl_lattice,

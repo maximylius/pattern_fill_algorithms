@@ -66,10 +66,23 @@ def apply_on_params(func_to_apply):
     """
     Decorator that applies 'func_to_apply' to every single 
     input argument of the decorated function.
+
+    A plain numeric `seed` keyword seeds numpy's global stream first, so randomizers that carry no seed of their own
+    (resolved by `func_to_apply` before the function body runs) draw from a stream derived from the shape's seed
+    instead of whatever state the previous call left behind: same seed, same shape.
     """
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
+            shape_seed = kwargs.get('seed')
+            if isinstance(shape_seed, (int, float)) and not isinstance(shape_seed, bool):
+                import numpy as _np
+                _np.random.seed(int(shape_seed) % (2 ** 32))
+            elif shape_seed is None and 'seed' in kwargs:
+                # No seed set: a truly random one (fresh OS entropy), not a continuation of whatever the previous call left in numpy's global stream
+                # (which cycled through just a few outcomes).
+                import numpy as _np
+                _np.random.seed(None)
             # Apply logic to positional arguments
             new_args = [func_to_apply(arg) for arg in args]
             

@@ -49,6 +49,150 @@ def hex_to_lab(h):
     rgb = np.array([int(h[i:i+2], 16) for i in (1, 3, 5)]) / 255.0
     return rgb_to_lab(rgb.reshape(1, 1, 3)).reshape(3)
 
+_BW_LAB_DIST_CACHE = None
+
+
+def black_white_lab_distance() -> float:
+    """Fixed reference scale for "Color Distance": the LAB distance between pure black and pure white (~100). A real colour distance is normalised against
+    this constant, so the same colour difference always maps to the same number whatever else is in the picture. Cached (the gamma/matrix work is wasteful to redo)."""
+    global _BW_LAB_DIST_CACHE
+    if _BW_LAB_DIST_CACHE is None:
+        _BW_LAB_DIST_CACHE = float(np.sqrt(np.sum((rgb_to_lab(np.zeros((1, 1, 3))) - rgb_to_lab(np.ones((1, 1, 3)))) ** 2)))
+    return _BW_LAB_DIST_CACHE
+
+
+def pixel_channel(pixels, subtype: str = 'unit', color=None, exponent: float = 1.0):
+    """The single (H, W) channel in [0, 1] an image is read as, shared by everything that samples an image layer (reactive pixel inputs, the Voronoi lattice).
+
+    'unit' / brightness: perceptual (ITU BT.601) luminance. 'rgb' / colour distance: LAB distance to `color` (0-255 RGB, default white) over the black<->white
+    distance, so 0 = same colour and 1 = as far as black is from white; `exponent` > 1 dampens it, < 1 sharpens it."""
+    rgb = np.asarray(pixels)[..., :3]
+    if subtype == 'rgb':
+        target = np.asarray(color if color is not None else [255, 255, 255], dtype=np.float64) / 255.0
+        target_lab = rgb_to_lab(target.reshape(1, 1, 3)).reshape(3)
+        dist = np.sqrt(np.sum((rgb_to_lab(rgb.astype(np.float64)) - target_lab) ** 2, axis=-1))
+        out = np.clip(dist / black_white_lab_distance(), 0.0, 1.0)
+        return out ** exponent if exponent != 1.0 else out
+    return 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+
+
+def hex_to_rgb255(h, default=(0, 0, 0)):
+    """'#rrggbb' -> [r, g, b] (0-255); `default` for anything unreadable."""
+    h = (h or '').lstrip('#')
+    try:
+        return [int(h[i:i + 2], 16) for i in (0, 2, 4)] if len(h) == 6 else list(default)
+    except ValueError:
+        return list(default)
+
+
+def _resample_to_domain(arr, grid_w, grid_h, width, height, fit, placement=None, layer=None):
+    """An (H, W) or (H, W, C) array laid over the domain [0, width] x [0, height] and read on a (grid_h, grid_w) grid. `fit`: 'cover' (fills the domain,
+    crops the image), 'fit' (whole image inside; outside it the array's average), 'stretch'.
+
+    `placement` (with the image `layer`, which says where the image lies on the canvas): read the image where the domain really is instead. The domain is a box
+    centred on its own origin; `placement = {'x', 'y', 'scale', 'dx', 'dy'}` puts the point (lx, ly) of the box (relative to its centre) at canvas
+    (x + scale * (lx + dx), y + scale * (ly + dy)), and the layer's anchor / resolution (canvas position of its top-left pixel, canvas units per pixel) turn
+    that into image pixels -- the same comparison of positions the reactive pixel inputs make. Outside the image: the array's average."""
+    ih, iw = arr.shape[:2]
+    xs = (np.arange(grid_w) + 0.5) / grid_w * width
+    ys = (np.arange(grid_h) + 0.5) / grid_h * height
+    if placement is not None and layer is not None:
+        k = float(placement.get('scale') or 1.0)
+        ax, ay = getattr(layer, 'anchor', (0.0, 0.0))
+        rx, ry = getattr(layer, 'resolution', (1.0, 1.0))
+        u = (float(placement['x']) + k * (xs - width / 2 + float(placement.get('dx') or 0.0)) - ax) / max(rx, 1e-12)
+        v = (float(placement['y']) + k * (ys - height / 2 + float(placement.get('dy') or 0.0)) - ay) / max(ry, 1e-12)
+    elif fit == 'stretch':
+        u = xs / width * iw
+        v = ys / height * ih
+    else:
+        s = max(width / iw, height / ih) if fit == 'cover' else min(width / iw, height / ih)  # domain units per image pixel
+        u = (xs - width / 2) / s + iw / 2
+        v = (ys - height / 2) / s + ih / 2
+    inside_u = (u >= 0) & (u < iw)
+    inside_v = (v >= 0) & (v < ih)
+    out = arr[np.ix_(np.clip(v.astype(int), 0, ih - 1), np.clip(u.astype(int), 0, iw - 1))]
+    mask = inside_v[:, None] & inside_u[None, :]
+    if not mask.all():
+        mean = arr.reshape(-1, *arr.shape[2:]).mean(axis=0)
+        out = np.where(mask[..., None] if arr.ndim == 3 else mask, out, mean)
+    return out
+
+
+def placement_from(place_x, place_y, place_scale, anchor_dx, anchor_dy):
+    """The `placement` dict `image_prominence_map` takes, from the shape's `place_*` args (None while the app has not said where the shape lies)."""
+    if place_x is None or place_y is None:
+        return None
+    return {'x': float(place_x), 'y': float(place_y), 'scale': float(place_scale or 1.0), 'dx': float(anchor_dx), 'dy': float(anchor_dy)}
+
+
+def _usable_pixels(layer):
+    pix = getattr(layer, 'pixels', None)
+    return pix if (pix is not None and pix.ndim == 3 and pix.shape[0] >= 2 and pix.shape[1] >= 2) else None
+
+
+def sample_image_channel(layer, grid_w, grid_h, width, height, fit='cover', subtype='unit', color=None, placement=None):
+    """`pixel_channel` of an image layer (anything with `.pixels`, (H, W, 3) floats 0..1) resampled onto a (grid_h, grid_w) grid that covers the
+    domain [0, width] x [0, height] -- the way generators that follow an image (Voronoi lattice, vein network) read it. None when the layer has no usable pixels."""
+    pix = _usable_pixels(layer)
+    return None if pix is None else _resample_to_domain(pixel_channel(pix, subtype, color), grid_w, grid_h, width, height, fit, placement, layer)
+
+
+def sample_image_rgb(layer, grid_w, grid_h, width, height, fit='cover', placement=None):
+    """The layer's colours (H, W, 3 floats 0..1) on the same grid as `sample_image_channel`; None when it has no usable pixels."""
+    pix = _usable_pixels(layer)
+    return None if pix is None else _resample_to_domain(np.asarray(pix)[..., :3].astype(np.float32), grid_w, grid_h, width, height, fit, placement, layer)
+
+
+def _color_distance_grid(ref_rgb, source_rgb):
+    """LAB distance between two (h, w, 3) colour grids, over the black<->white distance (0 = same colour, 1 = black vs white; see `pixel_channel`)."""
+    d = np.linalg.norm(rgb_to_lab(np.asarray(ref_rgb, dtype=np.float64).copy()) - rgb_to_lab(np.asarray(source_rgb, dtype=np.float64).copy()), axis=-1)
+    return np.clip(d / black_white_lab_distance(), 0.0, 1.0)
+
+
+def color_source_grid(source, shape, grid_w, grid_h, width, height, fit, resolver, placement=None):
+    """A colour source on the grid: a '#rrggbb' string (that colour everywhere) or {'image_layer': id} (a colour IMAGE: its colours laid over the domain, via
+    `resolver(id)`). None when an image source is unavailable."""
+    if isinstance(source, dict):
+        layer = resolver(source.get('image_layer')) if resolver and source.get('image_layer') is not None else None
+        return None if layer is None else sample_image_rgb(layer, grid_w, grid_h, width, height, fit, placement)
+    return np.broadcast_to(np.array(hex_to_rgb255(source if isinstance(source, str) else '#000000'), dtype=np.float32) / 255.0, (*shape, 3))
+
+
+def image_prominence_map(layer, resolver, grid_w, grid_h, width, height, fit, source='brightness', color='#000000', palette=(), background='#ffffff', invert=False, placement=None):
+    """What an image-following generator responds to, on a (grid_h, grid_w) grid over the domain: (prominence, luminance), prominence in 0..1 with 1 = respond
+    most (small cells / thick veins), luminance for edge following. (None, None) without usable pixels.
+
+    source 'brightness': dark = prominent. 'color_distance': close to `color` = prominent. 'palette_fit': pixels nearer to ANY palette colour than to the
+    `background` colour are prominent (detail), pixels nearer the background are not -- the reading used when a pattern is made of some colours on a
+    background. A colour is a '#rrggbb' string or a colour image {'image_layer': id}. `invert` swaps prominent and not."""
+    ref = sample_image_rgb(layer, grid_w, grid_h, width, height, fit, placement)
+    if ref is None:
+        return None, None
+    lum = (0.299 * ref[..., 0] + 0.587 * ref[..., 1] + 0.114 * ref[..., 2])
+    shape = ref.shape[:2]
+
+    def dist(src):
+        grid = color_source_grid(src, shape, grid_w, grid_h, width, height, fit, resolver, placement)
+        return None if grid is None else _color_distance_grid(ref, grid)
+
+    if source == 'color_distance':
+        d = dist(color)
+        prominence = 1.0 - d if d is not None else 1.0 - lum
+    elif source == 'palette_fit':
+        d_pal = [m for m in (dist(c) for c in (palette or [])) if m is not None]
+        d_bg = dist(background)
+        if d_pal and d_bg is not None:
+            near = np.min(np.stack(d_pal), axis=0)
+            prominence = d_bg / (d_bg + near + 1e-6)
+        else:
+            prominence = 1.0 - lum
+    else:
+        prominence = 1.0 - lum
+    prominence = np.clip(prominence, 0.0, 1.0)
+    return (1.0 - prominence if invert else prominence), lum
+
+
 def rgb_to_luminance(r: float, g: float, b: float) -> float:
     """ITU BT.601 luminance from normalised (0–1) RGB. Mirrors frontend rgbToGray."""
     return 0.299 * r + 0.587 * g + 0.114 * b
@@ -296,6 +440,65 @@ def calculate_cell_color(polygons, colors):
         math.sqrt(sum_g_sq / total_area),
         math.sqrt(sum_b_sq / total_area)
     )
+
+
+def rgb_to_hex(rgb) -> str:
+    """(r, g, b) in 0..1 -> '#rrggbb'."""
+    r, g, b = (int(round(float(np.clip(c, 0.0, 1.0)) * 255)) for c in rgb[:3])
+    return f'#{r:02x}{g:02x}{b:02x}'
+
+
+def fit_polygon_colors_to_image(polygons, pixels_rgb, anchor, resolution, candidate_colors=None, default_color='#808080'):
+    """The colour of every polygon as the image under it says: the mean colour of the pixels it covers (`candidate_colors` empty), or -- when candidates are
+    given -- the candidate that is closest to that mean in LAB (`fit_colors_to_layers`, the same fitting the pattern's output layers use). A polygon with
+    no pixels under it (outside the image) takes the candidate closest to white, or `default_color` without candidates.
+
+    polygons: shapely polygons in the image's coordinate space; pixels_rgb: (H, W, 3) floats 0..1; anchor / resolution: where the image sits (svgX, svgY) and
+    its size per pixel. Returns one '#rrggbb' per polygon."""
+    pixels = np.asarray(pixels_rgb, dtype=np.float32)[..., :3]
+    if candidate_colors:
+        cand = [c for c in candidate_colors if isinstance(c, str) and len(c.lstrip('#')) == 6]
+        if cand:
+            lab = np.array([hex_to_lab(c) for c in cand])
+            idx = fit_colors_to_layers(polygons, lab, hex_to_lab('#ffffff'), pixels, anchor, resolution, tile_size=1)
+            return [cand[min(max(i, 0), len(cand) - 1)] for i in idx]
+    channels = [zonal_stats(list(polygons), pixels[..., c], anchor=anchor, resolution=resolution, statistic='mean', strategy='weighted') for c in range(3)]
+    out = []
+    for i, geom in enumerate(polygons):
+        covered = geom is not None and not getattr(geom, 'is_empty', True) and any(ch[i] != 0.0 for ch in channels)
+        out.append(rgb_to_hex([ch[i] for ch in channels]) if covered else default_color)
+    return out
+
+
+def fit_polygon_colors_to_palette(polygons, reference, entries, default_color='#808080'):
+    """Colour every polygon with the palette entry that fits the reference image under it best, where an entry is a fixed colour or a colour IMAGE.
+
+    reference: {'pixels', 'anchor', 'resolution'} of the image sampled under each polygon (its mean colour is what is fitted).
+    entries:   [{'color': '#rrggbb'} | {'pixels', 'anchor', 'resolution'}, ...]; an image entry's colour at a polygon is the mean colour of that image under it
+               (a gradient / texture: the entry then colours each polygon with what the image holds there). At least one entry.
+    Fixed colours only: this is `fit_polygon_colors_to_image` (and so `fit_colors_to_layers`); with image entries the candidates differ per polygon, so the
+    reference's mean colour is compared (LAB, the same distance) with each entry's colour at that polygon."""
+    polygons = list(polygons)
+    if not entries:
+        return [default_color] * len(polygons)
+    if all('color' in e for e in entries):
+        return fit_polygon_colors_to_image(polygons, reference['pixels'], reference['anchor'], reference['resolution'], [e['color'] for e in entries], default_color)
+
+    def mean_colors(pixels, anchor, resolution):
+        px = np.asarray(pixels, dtype=np.float32)[..., :3]
+        chans = [zonal_stats(polygons, px[..., c], anchor=anchor, resolution=resolution, statistic='mean', strategy='weighted') for c in range(3)]
+        return np.array(chans).T  # (n_polygons, 3), 0 where nothing is covered
+
+    ref = mean_colors(reference['pixels'], reference['anchor'], reference['resolution'])
+    per_entry = []
+    for e in entries:
+        per_entry.append(np.tile(np.array([int(e['color'].lstrip('#')[i:i + 2], 16) for i in (0, 2, 4)]) / 255.0, (len(polygons), 1)) if 'color' in e
+                         else mean_colors(e['pixels'], e['anchor'], e['resolution']))
+    cand = np.stack(per_entry, axis=1)  # (n_polygons, n_entries, 3)
+    ref_lab = rgb_to_lab(ref.reshape(-1, 1, 3).astype(np.float64)).reshape(-1, 3)
+    cand_lab = rgb_to_lab(cand.reshape(-1, 1, 3).astype(np.float64)).reshape(len(polygons), len(entries), 3)
+    best = np.argmin(np.linalg.norm(cand_lab - ref_lab[:, None, :], axis=2), axis=1)
+    return [rgb_to_hex(cand[i, best[i]]) for i in range(len(polygons))]
 
 
 def fit_colors_to_layers(

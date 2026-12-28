@@ -10,23 +10,35 @@ from ..interpolate_poly import (
     remove_collinear_points, densify_polygon, densify_smart, 
     interpolate_poly, generate_skeleton_guess
 )
-from py_patterns.geom_helpers.smooth import smooth_geom
+from py_patterns.geom_helpers.smooth import smooth_geom, open_geom
 from py_patterns.geom_helpers.meld import buffer_respecting_meld
 from ..param_preparation import apply_on_params
 from .randomizer import resolveRandomizer, Randomizer
-from typing import Union, List, Any, Callable, Literal, Annotated
+from .height_layer import get_height_layer_stack
+from .pattern_projection import warp_shapely_geometry
+from typing import Union, List, Any, Callable, Literal, Annotated, Optional
 
 def handle_origin(geom, origin) -> tuple[float, float]:
     if origin in ['bl', 'bottom-left']:
         return (geom.bounds[0], geom.bounds[1])
-    elif origin in ['br', 'bottom-right']: 
+    elif origin in ['br', 'bottom-right']:
         return (geom.bounds[2], geom.bounds[1])
     elif origin in ['tl', 'top-left']:
         return (geom.bounds[0], geom.bounds[3])
     elif origin in ['tr', 'top-right']:
         return (geom.bounds[2], geom.bounds[3])
-    else:
+    elif isinstance(origin, str):
+        # 'center'/'centroid' (shapely's own accepted strings) -- pass through unchanged.
         return origin
+    else:
+        # BUG FIX (live-diagnosed via Playwright: a chain-module rebuild 500'd with "can only
+        # concatenate list (not 'tuple') to list"): a custom [x, y] pivot arrives here as a JSON-
+        # deserialized Python LIST (frontend sends a plain array), which shapely's own
+        # `affinity.interpret_origin` chokes on -- it does `origin + (0.0,)`, concatenating a
+        # tuple onto whatever was passed, which only works if `origin` is ALSO already a tuple.
+        # Every named-corner branch above already returns a real tuple; this is the one remaining
+        # path that was returning the raw (list) value unchanged.
+        return tuple(origin)
 
 @apply_on_params(resolveRandomizer)
 def ext_rotate(geom, angle:float, origin:Union[str, tuple[float]]='center', use_radians:bool=False)->Union[Polygon, MultiPolygon]:
@@ -78,6 +90,59 @@ def ext_simplify(geom, tolerance:float, preserve_topology:bool=True)->Union[Poly
 @apply_on_params(resolveRandomizer)
 def ext_buffer(geom, distance, quad_segs:int=16, cap_style:Union[int,str]=1, join_style:Union[int,str]=1, mitre_limit:float=5.0, meld:Annotated[bool, "Whether the buffer may merge previously-separate (meld=False) parts that end up touching"]=True)->Union[Polygon, MultiPolygon]:
     return buffer_respecting_meld(geom, distance, meld=meld, quad_segs=quad_segs, cap_style=cap_style, join_style=join_style, mitre_limit=mitre_limit)
+
+@apply_on_params(resolveRandomizer)
+def ext_closing(geom, distance: float = 1.0, quad_segs: int = 16) -> Union[Polygon, MultiPolygon]:
+    """Morphological CLOSING: grow by `distance`, then shrink back by the same amount. Fills gaps, notches and holes narrower than
+    2 x `distance` and joins parts that are closer than that, while leaving the rest of the outline in place."""
+    d = abs(distance)
+    grown = buffer_respecting_meld(geom, d, meld=True, quad_segs=quad_segs)
+    return buffer_respecting_meld(grown, -d, meld=True, quad_segs=quad_segs)
+
+
+@apply_on_params(resolveRandomizer)
+def ext_opening(geom, distance: float = 1.0, quad_segs: int = 16) -> Union[Polygon, MultiPolygon]:
+    """Morphological OPENING: shrink by `distance`, then grow back by the same amount. Removes spikes, thin bridges and parts
+    narrower than 2 x `distance` and rounds convex corners; falls back to the input if nothing would be left."""
+    d = abs(distance)
+    shrunk = buffer_respecting_meld(geom, -d, meld=True, quad_segs=quad_segs)
+    if shrunk is None or shrunk.is_empty:
+        return geom
+    return buffer_respecting_meld(shrunk, d, meld=True, quad_segs=quad_segs)
+
+
+# "Warp by Height Map" chain op (direct ask: distort an arbitrary, non-pattern shape -- not just a
+# tiled pattern sheet -- using a Height Map layer's own composited surface, applied IN PLACE on the
+# shape's own chain, same "op reshapes this shape's rings, origin recipe remembers the op+params
+# for later re-edit" convention every other op here (buffer/rotate/skew/...) already follows --
+# see `pattern_projection.py`'s own doc comment for the actual math and why it's a real, positionable
+# perspective camera, not just a bare focal-distance scalar). `height_map_layer_id` names a real
+# Height Map layer, resolved through `get_height_layer_stack` (an ALREADY-RESOLVED, per-request
+# registry populated by `api.py` -- see that function's own doc comment for why this module can't
+# resolve masks itself). An unset/dangling id degrades to an empty stack -- height 0 everywhere,
+# i.e. the shape warps as if flat/unchanged, not an error.
+@apply_on_params(resolveRandomizer)
+def ext_warp_height_map(
+    geom, height_map_layer_id: str, focal_distance: float = 1000.0,
+    # Flat x/y/z scalars, not a `[x, y, z]` list -- matches the chain-op UI's own per-axis number
+    # fields (ChainModulesPanel.tsx's OPERATIONS entry for 'warp_height_map') directly, since
+    # `op.params` kwargs are passed straight through with no reshaping step. All-zero camera
+    # position is treated as "not specified" (derives the default straight-down camera from
+    # `focal_distance`, see `pattern_projection.py`'s own doc comment) -- documented in the UI's
+    # own param description, not a silent special case.
+    camera_x: float = 0.0, camera_y: float = 0.0, camera_z: float = 0.0,
+    camera_dir_x: float = 0.0, camera_dir_y: float = 0.0, camera_dir_z: float = 1.0,
+    reference_height: float = 0.0, max_segment_length: float = 0.0,
+    blend_mode: str = 'override',
+) -> Union[Polygon, MultiPolygon]:
+    layers = get_height_layer_stack(height_map_layer_id)
+    cam_pos = None if (camera_x == 0.0 and camera_y == 0.0 and camera_z == 0.0) else (camera_x, camera_y, camera_z)
+    cam_dir = (camera_dir_x, camera_dir_y, camera_dir_z)
+    seg_len = max_segment_length if max_segment_length and max_segment_length > 0 else None
+    return warp_shapely_geometry(
+        geom, layers, focal_distance, cam_pos, cam_dir,
+        blend_mode=blend_mode, max_segment_length=seg_len, reference_height=reference_height,
+    )
 
 @apply_on_params(resolveRandomizer)
 def ext_unary_union(geoms,grid_size=None, axis:int=None, **kwargs)->Union[Polygon, MultiPolygon]:
@@ -249,6 +314,23 @@ def resolve_group_selection(group_keys: list, group_by: list, selection: dict) -
     return result
 
 
+@apply_on_params(resolveRandomizer)
+def ext_round_corners(geom, radius: float = 20.0, simplify_tolerance: float = 0.0) -> Union[Polygon, MultiPolygon]:
+    """Round every convex vertex of an arbitrary upstream polygon by `radius` (absolute units, in
+    the geometry's own current coordinate space -- same convention as `ext_buffer`'s `distance`,
+    so a preset/frontend layer can translate a shape-relative ratio into this absolute value the
+    same way it would for buffer). Chain op, not a bespoke smart-shape generator -- deliberately:
+    a "round the corners of whatever's upstream" operation is strictly more general than baking
+    rounding into 3 separate Rounded-Rectangle/Square/Triangle generators, and this reuses the
+    EXACT existing morphological-opening implementation (`geom_helpers/smooth.py::open_geom`,
+    erode-then-dilate with a round join style, already used for brush-stroke cleanup) rather than
+    writing new corner-rounding geometry math from scratch. Same caveat as `open_geom` itself: a
+    feature narrower than 2x `radius` (e.g. a very thin rectangle side) can erode away entirely
+    under the hood -- `open_geom` already falls back to the pre-opening shape rather than
+    returning empty geometry in that case."""
+    return open_geom(geom, simplify_tolerance=simplify_tolerance, buffer_distance=radius)
+
+
 def ext_MultiPolygon(geoms) -> MultiPolygon:
     """Erstellt ein MultiPolygon aus einer Liste von Geometrien (Liste darf MultiPolygone enthalten)."""
     geom_list = []
@@ -265,6 +347,9 @@ def ext_MultiPolygon(geoms) -> MultiPolygon:
 SHAPE_OPERATIONS: dict[str, Callable] = {
     'simplify': ext_simplify,
     'buffer': ext_buffer,
+    'closing': ext_closing,
+    'opening': ext_opening,
+    'warp_height_map': ext_warp_height_map,
     'translate': ext_translate,
     'rotate': ext_rotate,
     'scale': ext_scale,
@@ -280,6 +365,7 @@ SHAPE_OPERATIONS: dict[str, Callable] = {
     'ext_MultiPolygon': ext_MultiPolygon,
     'select_by_index': ext_select_by_index,
     'select_group': ext_select_group,
+    'round_corners': ext_round_corners,
     
     'buffer_steps': ext_buffer_steps,
     'buffered_envelope_steps': ext_buffered_envelope_steps,

@@ -35,6 +35,8 @@ from api.db.persistence import (
     save_lattice, get_lattice, list_lattices,
     save_channel,
     get_project_snapshot, save_project_snapshot,
+    save_autosave, get_autosave_info, get_autosave_snapshot, delete_autosave,
+    save_library_item, get_library_item, list_library_items, delete_library_item,
 )
 
 
@@ -57,7 +59,7 @@ class TestMigrations(unittest.TestCase):
         self.assertIn(4, applied)
         self.assertIn(5, applied)
         self.assertIn(6, applied)
-        self.assertEqual(applied_versions(conn), {1, 2, 3, 4, 5, 6})
+        self.assertEqual(applied_versions(conn), {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
 
         tables = {
             r[0] for r in conn.execute(
@@ -74,7 +76,7 @@ class TestMigrations(unittest.TestCase):
         conn = get_connection(self.db_path)
         first = run_migrations(conn)
         second = run_migrations(conn)
-        self.assertEqual(first, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(first, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
         self.assertEqual(second, [])  # nothing new to apply
         conn.close()
 
@@ -83,7 +85,7 @@ class TestMigrations(unittest.TestCase):
         conn = get_connection(self.db_path)
         run_migrations(conn)
         count = conn.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0]
-        self.assertEqual(count, 6)  # 0001_init through 0006_shape_module_recipe.sql
+        self.assertEqual(count, len([f for f in os.listdir(os.path.join(os.path.dirname(__file__), '..', 'migrations')) if f.endswith('.sql')]))
         conn.close()
 
 
@@ -799,6 +801,51 @@ class TestLayersAndCanvasPersistence(unittest.TestCase):
         self.assertEqual(image_layer['kind'], 'image')
         self.assertEqual(image_layer['props']['svgW'], 200)
 
+    def test_save_project_snapshot_round_trips_shape_extras_and_project_props(self):
+        """Everything besides recipe/geometry (style, flags, timestamps, ...) and the project-level state survive a reopen."""
+        extras = {'styleOverride': {'edgecolor': 'transparent', 'opacity': 0.5}, 'isBackground': True,
+                  'createdAt': '2026-10-04T10:00:00.000Z', 'hidden': True}
+        payload = {
+            'project_id': 'proj-extras', 'name': 'Extras',
+            'props': {'view': {'zoom': 2.5, 'cx': 10, 'cy': -20}, 'activeLayerId': 'ex-layer', 'scene3d': {'objects': []}},
+            'layers': [{
+                'layer_id': 'ex-layer', 'kind': 'shapes', 'name': 'L', 'position': 0,
+                'dumb_shapes': [{'shape_id': 'ex-ds', 'rings': [{'exterior': [[0, 0], [5, 0], [5, 5]], 'holes': []}], 'extras': extras}],
+                'lattices': [{'lattice_id': 'ex-lat', 'func': 'create_hex_lattice', 'args': {}, 'extras': extras}],
+                'smart_shapes': [{'shape_id': 'ex-ss', 'func': 'create_ngon', 'args': {'n': 5}, 'extras': extras}],
+                'shape_modules': [{'module_id': 'ex-mod', 'chain_node': {'shapes': ['ex-ss'], 'ops': []}, 'extras': extras}],
+            }],
+        }
+        save_project_snapshot(self.conn, payload)
+        snap = get_project_snapshot(self.conn, 'proj-extras')
+        layer = snap['layers'][0]
+        for key in ('dumb_shapes', 'lattices', 'smart_shapes', 'shape_modules'):
+            self.assertEqual(layer[key][0]['extras'], extras, key)
+        self.assertEqual(snap['project']['props']['view']['zoom'], 2.5)
+        self.assertEqual(snap['project']['props']['activeLayerId'], 'ex-layer')
+
+    def test_autosave_is_separate_from_the_manual_version_and_dies_with_a_manual_save(self):
+        manual = {'project_id': 'proj-auto', 'name': 'Manual', 'props': {'v': 1},
+                  'layers': [{'layer_id': 'au-l', 'kind': 'shapes', 'name': 'L', 'position': 0,
+                              'dumb_shapes': [{'shape_id': 'au-d', 'rings': [{'exterior': [[0, 0], [1, 0], [1, 1]], 'holes': []}], 'label': 'manual'}]}]}
+        save_project_snapshot(self.conn, manual)
+        self.assertIsNone(get_autosave_info(self.conn, 'proj-auto'))
+        auto = {**manual, 'name': 'Auto', 'props': {'v': 2},
+                'layers': [{**manual['layers'][0], 'dumb_shapes': [{'shape_id': 'au-d', 'rings': [{'exterior': [[0, 0], [2, 0], [2, 2]], 'holes': []}], 'label': 'auto'}]}]}
+        saved_at = save_autosave(self.conn, 'proj-auto', auto)
+        self.assertEqual(get_autosave_info(self.conn, 'proj-auto')['saved_at'], saved_at)
+        # the autosave reads back in the shape of an Open, and the manual version is untouched
+        snap = get_autosave_snapshot(self.conn, 'proj-auto')
+        self.assertEqual(snap['layers'][0]['id'], 'au-l')
+        self.assertEqual(snap['layers'][0]['dumb_shapes'][0]['label'], 'auto')
+        self.assertEqual(snap['project']['props']['v'], 2)
+        self.assertEqual(get_project_snapshot(self.conn, 'proj-auto')['layers'][0]['dumb_shapes'][0]['label'], 'manual')
+        # a manual save deletes the autosave
+        save_project_snapshot(self.conn, manual)
+        self.assertIsNone(get_autosave_info(self.conn, 'proj-auto'))
+        self.assertIsNone(get_autosave_snapshot(self.conn, 'proj-auto'))
+        self.assertFalse(delete_autosave(self.conn, 'proj-auto'))
+
     def test_save_project_snapshot_is_idempotent_update(self):
         payload = {
             'project_id': 'proj-canvas', 'name': 'V1',
@@ -815,6 +862,91 @@ class TestLayersAndCanvasPersistence(unittest.TestCase):
         self.assertEqual(len(snapshot['layers']), 1)  # not duplicated
         self.assertEqual(snapshot['layers'][0]['dumb_shapes'][0]['label'], 'Now labeled')
 
+    def test_save_project_snapshot_shapes_survive_a_layer_id_change_across_saves(self):
+        """ROADMAP bug: "open a project with lots of shapes, draw an additional line, close and
+        reopen -- only the newly drawn line survives." Root cause: the frontend's
+        openProjectFromBackend minted a FRESH layer id on every reopen instead of reusing the
+        persisted one, so a save made right after a reopen sent only that fresh id as "kept" --
+        save_project_snapshot's stale-layer reconciliation (correctly, on its own terms) then
+        soft-deleted the ORIGINAL layer and its shapes. A second, compounding bug meant those rows
+        stayed soft-deleted forever even once re-saved under the new layer id: every save_* upsert
+        (save_dumb_shape/save_smart_shape/save_lattice/save_shape_module/save_layer) updates
+        `layer_id` on an ON CONFLICT(id) DO UPDATE but never reset `deleted_at`, so a shape that
+        got soft-deleted by the stale-layer cleanup and then legitimately re-saved under a new
+        layer_id in the SAME snapshot call stayed invisible to every future load. This test
+        reproduces exactly that two-step sequence at the persistence layer (independent of the
+        frontend's own layer-id-reuse fix) to guard the backend half specifically."""
+        first_save = {
+            'project_id': 'proj-reopen', 'name': 'Reopen Test',
+            'layers': [{
+                'layer_id': 'layer-original', 'kind': 'shapes', 'name': 'Shapes Layer 1', 'position': 0,
+                'dumb_shapes': [
+                    {'shape_id': 'ds-a', 'rings': [{'exterior': [[0, 0], [1, 0], [1, 1]], 'holes': []}]},
+                    {'shape_id': 'ds-b', 'rings': [{'exterior': [[2, 0], [3, 0], [3, 1]], 'holes': []}]},
+                    {'shape_id': 'ds-c', 'rings': [{'exterior': [[4, 0], [5, 0], [5, 1]], 'holes': []}]},
+                ],
+            }],
+        }
+        save_project_snapshot(self.conn, first_save)
+
+        # Simulate a reopen (new layer id, same 3 shape ids, all still there) + drawing one more
+        # shape, then saving again -- exactly the sequence that used to lose the first 3.
+        second_save = {
+            'project_id': 'proj-reopen', 'name': 'Reopen Test',
+            'layers': [{
+                'layer_id': 'layer-after-reopen', 'kind': 'shapes', 'name': 'Shapes Layer 1', 'position': 0,
+                'dumb_shapes': [
+                    {'shape_id': 'ds-a', 'rings': [{'exterior': [[0, 0], [1, 0], [1, 1]], 'holes': []}]},
+                    {'shape_id': 'ds-b', 'rings': [{'exterior': [[2, 0], [3, 0], [3, 1]], 'holes': []}]},
+                    {'shape_id': 'ds-c', 'rings': [{'exterior': [[4, 0], [5, 0], [5, 1]], 'holes': []}]},
+                    {'shape_id': 'ds-new', 'rings': [{'exterior': [[6, 0], [7, 0], [7, 1]], 'holes': []}]},
+                ],
+            }],
+        }
+        save_project_snapshot(self.conn, second_save)
+
+        snapshot = get_project_snapshot(self.conn, 'proj-reopen')
+        self.assertEqual(len(snapshot['layers']), 1)
+        shape_ids = {d['shape_id'] for d in snapshot['layers'][0]['dumb_shapes']}
+        self.assertEqual(shape_ids, {'ds-a', 'ds-b', 'ds-c', 'ds-new'})
+
+
+
+class TestLibraryItems(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile(suffix='.sqlite', delete=False)
+        self.tmp.close()
+        self.conn = get_connection(self.tmp.name)
+        run_migrations(self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+        os.unlink(self.tmp.name)
+
+    def test_save_get_roundtrip_and_replace(self):
+        save_library_item(self.conn, item_id='a', kind='shape', name='Stripes', payload={'generator': 'Striped Polygon', 'args': {'n': 5}})
+        item = get_library_item(self.conn, 'a')
+        self.assertEqual(item['name'], 'Stripes')
+        self.assertEqual(item['payload']['args']['n'], 5)
+        save_library_item(self.conn, item_id='a', kind='shape', name='Stripes 2', payload={'x': 1})
+        self.assertEqual(get_library_item(self.conn, 'a')['name'], 'Stripes 2')
+        self.assertEqual(len(list_library_items(self.conn)), 1)
+
+    def test_list_filters_by_kind(self):
+        save_library_item(self.conn, item_id='s', kind='shape', name='S', payload={})
+        save_library_item(self.conn, item_id='p', kind='pattern', name='P', payload={'channels': {}})
+        self.assertEqual([i['id'] for i in list_library_items(self.conn, kind='pattern')], ['p'])
+        self.assertEqual(len(list_library_items(self.conn)), 2)
+
+    def test_delete(self):
+        save_library_item(self.conn, item_id='a', kind='shape', name='A', payload={})
+        self.assertTrue(delete_library_item(self.conn, 'a'))
+        self.assertFalse(delete_library_item(self.conn, 'a'))
+        self.assertIsNone(get_library_item(self.conn, 'a'))
+
+    def test_unknown_kind_rejected(self):
+        with self.assertRaises(Exception):
+            save_library_item(self.conn, item_id='a', kind='nope', name='A', payload={})
 
 if __name__ == '__main__':
     unittest.main()

@@ -149,10 +149,22 @@ def create_octa_sq_lattice(
 
     # 4. CALCULATE SHADING METRICS IN BULK FOR ALL ROWS AND COLUMNS
     if shading_radial:
-        r_rel = (rv - shading_origin[0]) * shading_repeat_v
-        c_rel = (cv - shading_origin[1]) * shading_repeat_h
-        diag = np.sqrt(nrows**2 + ncols**2)
-        s_prog = (np.sqrt(r_rel**2 + c_rel**2) / diag) % 1.0
+        # ROADMAP fix: this used to (a) PRE-MULTIPLY r_rel/c_rel by repeat_v/repeat_h and then
+        # (b) divide the resulting distance by the lattice's own diagonal (sqrt(nrows^2+ncols^2))
+        # -- the opposite convention from the linear ('else') branch just below, which divides
+        # the raw projected distance BY repeat directly (via the shared get_shading_progress:
+        # proj/repeat) with no grid-size term at all. That meant a bigger shading_repeat sped
+        # radial shading up while it slows linear shading down, AND radial mode's visual period
+        # changed whenever nrows/ncols changed even with shading_repeat held fixed (reproduced:
+        # holding shading_repeat_h=shading_repeat_v=1.0, the shading value at the same (r=0,c=2)
+        # cell was 0.231/0.235/0.238 for a 10x10/20x20/40x40 grid -- purely a function of grid
+        # size, not position/repeat). Dividing by repeat (matching the linear branch's units and
+        # direction) instead of multiplying, and dropping the grid-diagonal term entirely, makes
+        # radial shading depend only on cell position relative to shading_origin and the repeat
+        # distance, exactly like linear shading already did.
+        r_rel = (rv - shading_origin[0]) / shading_repeat_v
+        c_rel = (cv - shading_origin[1]) / shading_repeat_h
+        s_prog = np.sqrt(r_rel**2 + c_rel**2) % 1.0
     else:
         # Fast vectorized broadcast evaluation for linear blend setups
         p_h = np.zeros((nrows, ncols))

@@ -2,19 +2,30 @@ import inspect
 import numpy as np
 from collections import namedtuple
 from functools import wraps
-from typing import Annotated, Union, Tuple, List
+from typing import Annotated, Union, Tuple, List, Literal
 from annotated_types import Interval
-from shapely.affinity import rotate, skew, scale
-from shapely.geometry import Polygon, MultiPolygon, LineString
+from math import radians, cos, sin
+from shapely.affinity import rotate, skew, scale, translate, affine_transform
+from shapely.geometry import Polygon, MultiPolygon, LineString, MultiPoint
 from shapely.ops import unary_union
 from shapely import make_valid
 from shapely import buffer as shapely_buffer
 from ..param_preparation import cycle_list
 from ..geom_helpers.curve_modifications import make_artistic_curve
 from ..geom_helpers.meld import buffer_respecting_meld
+from dataclasses import dataclass
 
-# Structural grouping (design correction, post-Phase-4): circle_sectors/circle_rays/
-# circle_segments now ALWAYS return one of these from their assembly loop -- `meld` is no longer
+
+@dataclass(frozen=True)
+class AppliesWhen:
+    """Annotated marker: the parameter only matters while another parameter holds one of `values`; the form hides it
+    otherwise (a generator with a `family`/`mode` switch has parameters that belong to one choice each)."""
+    param: str
+    values: tuple
+
+# Structural grouping (design correction, post-Phase-4): circle_sectors/circle_rays now ALWAYS
+# return one of these from their assembly loop (circle_segments was consolidated into
+# circle_sectors(n=1) and deleted) -- `meld` is no longer
 # a gate on whether grouping exists, only on whether touching/overlapping parts get fused (see
 # `assemble_grouped` below). `geom` is the MultiPolygon of final parts; `group_by` names the axes
 # the assembly loop iterated (e.g. ['ring', 'element']); `group_keys` is a list, index-aligned
@@ -39,8 +50,8 @@ def _gg_getattr(self, name):
     # what used to be a bare Polygon/MultiPolygon. This does NOT make `isinstance(result,
     # (Polygon, MultiPolygon))` checks pass elsewhere -- audited the only such checks in the repo
     # (api.py's split_result filter, geom_validate.py, lattice_projections.py) and none of them
-    # sit downstream of circle_sectors/circle_rays/circle_segments, so this is judged safe. Any
-    # NEW isinstance-based dispatch against these three shapes' results must handle GroupedGeom
+    # sit downstream of circle_sectors/circle_rays, so this is judged safe. Any
+    # NEW isinstance-based dispatch against these shapes' results must handle GroupedGeom
     # explicitly (or unwrap `.geom` first) instead of relying on this proxy.
     return getattr(self.geom, name)
 
@@ -58,6 +69,13 @@ def _shares_seam(a, b) -> bool:
     if inter.is_empty:
         return False
     return inter.geom_type not in ('Point', 'MultiPoint')
+
+
+def grouped_by_part(geom, axis: str = 'cell') -> GroupedGeom:
+    """A (multi)polygon as a GroupedGeom with one group per polygon, keyed `(index,)` along `axis`: what lets the shape form's group colour rule (colour
+    picker / channel gradient per group) colour the separate pieces of a shape whose pieces are not structural parts (cells of a Voronoi, pieces of a vein net)."""
+    polys = [g for g in (geom.geoms if hasattr(geom, 'geoms') else [geom]) if not g.is_empty]
+    return GroupedGeom(MultiPolygon(polys), [axis], [(i,) for i in range(len(polys))])
 
 
 def assemble_grouped(parts: list, group_by: list, group_keys: list, meld: bool) -> GroupedGeom:
@@ -187,6 +205,105 @@ def _buffer_grouped(g, distance, meld, **kwargs):
     return assemble_grouped(flat_parts, g.group_by, flat_keys, meld)
 
 
+def _resolve_pivot(pivot):
+    """Normalize a wire-format pivot ('center' | 'centroid' | [x, y]) into whatever
+    shapely.affinity's `origin` kwarg accepts natively -- shapely already understands the strings
+    'center'/'centroid' plus an (x, y) tuple, so this only needs to convert a JSON list into a
+    tuple (and fall back to 'center' for anything unrecognized)."""
+    if isinstance(pivot, (list, tuple)) and len(pivot) == 2:
+        return (pivot[0], pivot[1])
+    if pivot in ('center', 'centroid'):
+        return pivot
+    return 'center'
+
+
+def _mirror_geom(g, angle_deg: float, origin):
+    """Reflect `g` across the line through `origin` ('center' = bbox centre, 'centroid', or an (x, y)) at `angle_deg` from the x axis
+    (90 = vertical axis / left-right flip, 0 = horizontal axis / up-down flip): p' = o + M (p - o), M = [[cos 2a, sin 2a], [sin 2a, -cos 2a]]."""
+    if g.is_empty:
+        return g
+    if origin == 'centroid':
+        ox, oy = g.centroid.x, g.centroid.y
+    elif isinstance(origin, tuple):
+        ox, oy = origin
+    else:
+        minx, miny, maxx, maxy = g.bounds
+        ox, oy = (minx + maxx) / 2, (miny + maxy) / 2
+    t = radians(angle_deg)
+    a, b = cos(2 * t), sin(2 * t)
+    return affine_transform(g, [a, b, b, -a, ox - (a * ox + b * oy), oy - (b * ox - a * oy)])
+
+
+def apply_transform_steps(geom, steps: list):
+    """Procedural walk over an ordered list of transform-step dicts (the frontend's reorderable
+    Scale/BBoxFit/Rotate/Skew chain -- see SmartShapeForm.tsx's TransformChainEditor), replacing
+    apply_geom_transforms' fixed skew->scale->rotate pipeline when `transform_steps` is non-empty.
+    Reuses the exact same shapely.affinity calls (and `_grouped_map_geom` for GroupedGeom
+    alignment) the fixed pipeline already used -- no new affine math. `buffer` is NOT a step type
+    here (stays a separate, always-available param applied after this whole chain, same as
+    before) since it isn't affine and interacts specially with grouping via `_buffer_grouped`.
+
+    Each step:
+      {"type": "scale", "scale_x": float, "scale_y": float, "pivot": ...}
+      {"type": "bbox_fit", "width": float, "height": float, "lock_proportions": bool, "pivot": ...}
+      {"type": "rotate", "angle": float, "pivot": ...}
+      {"type": "skew", "skew_x": float, "skew_y": float, "pivot": ...}
+      {"type": "mirror", "angle": float (0-180, axis angle from the x axis), "pivot": ...}
+    where pivot is "center" | "centroid" | [x, y] (see `_resolve_pivot`).
+
+    BBoxFit solves the scale factor(s) needed to make the shape's bounding box, AT THAT POINT IN
+    THE CHAIN, become exactly width x height (unlocked -- independent scale_x/scale_y) or fit
+    within it preserving aspect ratio (locked -- "fit to longer axis": scale = min(W/bbox_w,
+    H/bbox_h), the same fit-to-longer-axis convention ngon.py's unit-square fit already uses).
+    """
+    result = geom
+    for step in steps or []:
+        if not isinstance(step, dict):
+            continue
+        stype = step.get('type')
+        pivot = _resolve_pivot(step.get('pivot', 'center'))
+        base = result.geom if isinstance(result, GroupedGeom) else result
+        if stype == 'scale':
+            sx = float(step.get('scale_x', 1.0))
+            sy = float(step.get('scale_y', 1.0))
+            if sx == 1.0 and sy == 1.0:
+                continue
+            result = _grouped_map_geom(result, lambda g, sx=sx, sy=sy, o=pivot: scale(g, xfact=sx, yfact=sy, origin=o))
+        elif stype == 'bbox_fit':
+            if base.is_empty:
+                continue
+            w = float(step.get('width', 1.0))
+            h = float(step.get('height', 1.0))
+            lock = bool(step.get('lock_proportions', False))
+            minx, miny, maxx, maxy = base.bounds
+            bbox_w = (maxx - minx) or 1.0
+            bbox_h = (maxy - miny) or 1.0
+            if lock:
+                f = min(w / bbox_w, h / bbox_h)
+                sx = sy = f
+            else:
+                sx = w / bbox_w
+                sy = h / bbox_h
+            result = _grouped_map_geom(result, lambda g, sx=sx, sy=sy, o=pivot: scale(g, xfact=sx, yfact=sy, origin=o))
+        elif stype == 'rotate':
+            angle = float(step.get('angle', 0.0))
+            if angle == 0.0:
+                continue
+            result = _grouped_map_geom(result, lambda g, a=angle, o=pivot: rotate(g, a, origin=o))
+        elif stype == 'skew':
+            skx = float(step.get('skew_x', 0.0))
+            sky = float(step.get('skew_y', 0.0))
+            if skx == 0.0 and sky == 0.0:
+                continue
+            result = _grouped_map_geom(result, lambda g, sx=skx, sy=sky, o=pivot: skew(g, xs=sx, ys=sy, origin=o))
+        elif stype == 'mirror':
+            angle = float(step.get('angle', 90.0))
+            result = _grouped_map_geom(result, lambda g, a=angle, o=pivot: _mirror_geom(g, a, o))
+        # Unknown step types are ignored rather than raising -- forward-compatible with a future
+        # step type the backend doesn't know about yet.
+    return result
+
+
 def apply_geom_transforms(func):
     # 1. Definiere die Standard-Transform-Parameter als Metadaten
     # Wir speichern sie hier, um sie später der Signatur hinzuzufügen
@@ -218,6 +335,29 @@ def apply_geom_transforms(func):
         inspect.Parameter('skew_origin', inspect.Parameter.POSITIONAL_OR_KEYWORD,
                          default='center',
                          annotation=Annotated[Union[str, Tuple[float, float]], "Pivot for skew ('center', 'centroid', or (x,y))"]),
+        inspect.Parameter('transform_steps', inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                         default=[],
+                         annotation=Annotated[list, "Optional ordered list of transform-step dicts "
+                            "(scale/bbox_fit/rotate/skew) that, when non-empty, REPLACES the fixed "
+                            "skew->scale->rotate pipeline below with a procedural walk over these "
+                            "steps (see apply_transform_steps). Untyped/bespoke -- not meaningfully "
+                            "introspectable, handled by SmartShapeForm.tsx's TransformChainEditor "
+                            "instead of the generic param renderer, same precedent as edge_wiggle/"
+                            "ring_wiggle/cut_wiggle."]),
+        inspect.Parameter('anchor_mode', inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                         default='centroid',
+                         annotation=Annotated[Literal[
+                             'centroid', 'bbox_center', 'top_left', 'top_center', 'top_right',
+                             'mid_left', 'mid_right', 'bottom_left', 'bottom_center', 'bottom_right',
+                         ], "Reference point that anchor_x/anchor_y offset FROM. 'centroid' (default) "
+                            "is the shape's existing built-in anchor behavior, unchanged. Every other "
+                            "mode re-references anchor_x/anchor_y against a corner/edge-midpoint of "
+                            "the shape's own (pre-anchor) bounding box instead -- e.g. 'top_left' "
+                            "means anchor_x/anchor_y now offset from the shape's top-left bbox corner "
+                            "rather than its centroid. Only has an effect on shapes that own an "
+                            "anchor_x/anchor_y param themselves; a no-op otherwise. Bbox 'top'/'bottom' "
+                            "follow screen convention (smaller y = top, larger y = bottom), matching "
+                            "this app's un-flipped y-down coordinate space."]),
     ]
 
     # Some smart shapes already declare their own param under one of these names for an unrelated
@@ -240,7 +380,7 @@ def apply_geom_transforms(func):
         sk_y = kwargs.pop('skew_y', 0.0) if 'skew_y' in added_names else 0.0
         buf = kwargs.pop('buffer', 0.0) if 'buffer' in added_names else 0.0
         # No separate buffer-only meld toggle: shapes that own a `meld` param (circle_sectors/
-        # circle_rays/circle_segments -- their own assembly-union switch) already collided it out
+        # circle_rays -- their own assembly-union switch) already collided it out
         # of extra_params above, so it's still sitting in kwargs for func() below. Peek (don't pop)
         # the same value here so the post-hoc buffer step inherits whatever assembly already
         # decided, instead of introducing a second, independently-settable meld concept.
@@ -248,9 +388,52 @@ def apply_geom_transforms(func):
         rot_origin = kwargs.pop('rotation_origin', 'center') if 'rotation_origin' in added_names else 'center'
         scale_origin_ = kwargs.pop('scale_origin', 'center') if 'scale_origin' in added_names else 'center'
         sk_origin = kwargs.pop('skew_origin', 'center') if 'skew_origin' in added_names else 'center'
+        anchor_mode = kwargs.pop('anchor_mode', 'centroid') if 'anchor_mode' in added_names else 'centroid'
+        transform_steps = kwargs.pop('transform_steps', []) if 'transform_steps' in added_names else []
 
         # Kern-Funktion aufrufen
         geom = func(*args, **kwargs)
+
+        # anchor_mode: re-reference anchor_x/anchor_y against a bbox corner/edge-midpoint instead
+        # of the shape's own built-in anchor reference ('centroid', the default, changes nothing).
+        # Every smart shape bakes anchor_x/anchor_y into its own generation math with its own
+        # shape-specific scale factor (radius/scale/width -- there's no single shared unit), so
+        # this can't just reinterpret anchor_x/anchor_y as a differently-scaled offset up front.
+        # Instead: re-run func with anchor_x/anchor_y forced to 0 to get the shape's un-anchored
+        # geometry (geom0, naturally built around its own local origin), diff geom0's centroid
+        # against the real (anchored) geom's centroid to recover the actual absolute pixel shift
+        # anchor_x/anchor_y produced (translation-invariant regardless of the shape's internal
+        # scale factor), then translate geom0 by (that shift minus the selected reference point's
+        # offset from geom0's local origin) -- landing the shape so anchor_x/anchor_y is now an
+        # offset from the requested bbox reference point instead of from centroid/local-origin.
+        if anchor_mode != 'centroid' and ('anchor_x' in own_names or 'anchor_y' in own_names):
+            kwargs0 = dict(kwargs)
+            if 'anchor_x' in own_names:
+                kwargs0['anchor_x'] = 0.0
+            if 'anchor_y' in own_names:
+                kwargs0['anchor_y'] = 0.0
+            geom0 = func(*args, **kwargs0)
+            base0 = geom0.geom if isinstance(geom0, GroupedGeom) else geom0
+            base_anchored = geom.geom if isinstance(geom, GroupedGeom) else geom
+            if not base0.is_empty and not base_anchored.is_empty:
+                ax = base_anchored.centroid.x - base0.centroid.x
+                ay = base_anchored.centroid.y - base0.centroid.y
+                minx, miny, maxx, maxy = base0.bounds
+                ref_points = {
+                    'bbox_center': ((minx + maxx) / 2, (miny + maxy) / 2),
+                    'top_left': (minx, miny),
+                    'top_center': ((minx + maxx) / 2, miny),
+                    'top_right': (maxx, miny),
+                    'mid_left': (minx, (miny + maxy) / 2),
+                    'mid_right': (maxx, (miny + maxy) / 2),
+                    'bottom_left': (minx, maxy),
+                    'bottom_center': ((minx + maxx) / 2, maxy),
+                    'bottom_right': (maxx, maxy),
+                }
+                ref = ref_points.get(anchor_mode)
+                if ref is not None:
+                    dx, dy = ax - ref[0], ay - ref[1]
+                    geom = _grouped_map_geom(geom0, lambda g: translate(g, xoff=dx, yoff=dy))
 
         # Transformationen anwenden. Order: skew -> scale -> rotate -> buffer. Translation is left
         # to each shape's own anchor_x/anchor_y (every shape here already has its own, expressed
@@ -263,14 +446,48 @@ def apply_geom_transforms(func):
         # applying it pre-scale would let scale_x/scale_y stretch that buffer unevenly into an
         # unintended elliptical offset. Buffer is rotation-invariant (distance-preserving) so its
         # position relative to `rotate` doesn't matter geometrically.
-        if sk_x != 0 or sk_y != 0:
-            geom = _grouped_map_geom(geom, lambda g: skew(g, xs=sk_x, ys=sk_y, origin=sk_origin))
-        if sc_x != 1 or sc_y != 1:
-            geom = _grouped_map_geom(geom, lambda g: scale(g, xfact=sc_x, yfact=sc_y, origin=scale_origin_))
-        if rot != 0:
-            geom = _grouped_map_geom(geom, lambda g: rotate(g, rot, origin=rot_origin))
+        # `transform_steps`, when non-empty, REPLACES the fixed skew->scale->rotate pipeline below
+        # with a procedural walk over the frontend's reorderable transform-step chain -- see
+        # apply_transform_steps' docstring. Byte-identical to the old behavior whenever
+        # transform_steps is absent/empty (the common/legacy case): falls straight through to the
+        # exact same three `if` blocks that existed before this feature.
+        def _transform(g):
+            if transform_steps:
+                return apply_transform_steps(g, transform_steps)
+            if sk_x != 0 or sk_y != 0:
+                g = _grouped_map_geom(g, lambda x: skew(x, xs=sk_x, ys=sk_y, origin=sk_origin))
+            if sc_x != 1 or sc_y != 1:
+                g = _grouped_map_geom(g, lambda x: scale(x, xfact=sc_x, yfact=sc_y, origin=scale_origin_))
+            if rot != 0:
+                g = _grouped_map_geom(g, lambda x: rotate(x, rot, origin=rot_origin))
+            return g
+
+        # The cut handles on the canvas live in the frame the shape was cut in; this pipeline then moves the whole result. Recover its affine
+        # matrix by running the same pipeline over probe points that share the geometry's bbox (so 'center' pivots come out the same).
+        _last_cut_transform.clear()
+        _pre = geom.geom if isinstance(geom, GroupedGeom) else geom
+        if (transform_steps or sk_x != 0 or sk_y != 0 or sc_x != 1 or sc_y != 1 or rot != 0) and _pre is not None and not _pre.is_empty:
+            _x0, _y0, _x1, _y1 = _pre.bounds
+            _cx, _cy, _w, _h = (_x0 + _x1) / 2, (_y0 + _y1) / 2, (_x1 - _x0), (_y1 - _y0)
+            if _w > 0 and _h > 0:
+                _probe = _transform(MultiPoint([(_x0, _y0), (_x1, _y0), (_x1, _y1), (_x0, _y1), (_cx, _cy), (_cx + _w / 4, _cy), (_cx, _cy + _h / 4)]))
+                _o = [(p.x, p.y) for p in _probe.geoms]
+                _a, _d = (_o[5][0] - _o[4][0]) / (_w / 4), (_o[5][1] - _o[4][1]) / (_w / 4)
+                _b, _e = (_o[6][0] - _o[4][0]) / (_h / 4), (_o[6][1] - _o[4][1]) / (_h / 4)
+                _last_cut_transform['affine'] = (_a, _b, _d, _e, _o[4][0] - _a * _cx - _b * _cy, _o[4][1] - _d * _cx - _e * _cy)
+        geom = _transform(geom)
         if buf != 0:
             geom = _buffer_grouped(geom, buf, meld=buf_meld)
+
+        _last_anchor_point.clear()
+        if anchor_mode == 'centroid':
+            ap = _anchor_point_of(func, args, kwargs)
+            if ap is not None:
+                aff = _last_cut_transform.get('affine')
+                if aff is not None:
+                    a, b, d, e, xo, yo = aff
+                    ap = (a * ap[0] + b * ap[1] + xo, d * ap[0] + e * ap[1] + yo)
+                _last_anchor_point['xy'] = ap
 
         return geom
 
@@ -285,16 +502,75 @@ def apply_geom_transforms(func):
     return wrapper
 
 
-def apply_linear_cuts(func):
-    """Ported from circle_segments' cuts/cut_angles/cut_axis logic so every smart shape can
-    use it, not just circle_segments. Adds `cuts` (alternating solid/gap stripe boundaries,
+# Where the last cut assembly sat (pre-cut bbox as a square of half-size r_ref around the pivot, and the pivot), so the canvas cut handles
+# can place themselves exactly (same side channel as ngon.py's `_last_cut_meta`; read by smart_shape.py for functions flagged `_uses_cut_meta`).
+_last_cut_meta: dict = {}
+
+
+def cut_chords(geom, pivot, lines):
+    """Where each cut line crosses the shape, for the canvas handles: `lines` is a list of (p, angle_deg), a line at offset `p` from `pivot`, rotated by
+    `angle_deg` around it (the frame the cuts are made in). Returns, per line, [x_start, x_end] along the line (in that frame) or the shape's full width where it misses it."""
+    out = []
+    if geom is None or geom.is_empty:
+        return [None] * len(lines)
+    local = translate(geom, -pivot[0], -pivot[1])
+    for p, ang in lines:
+        g = rotate(local, -ang, origin=(0, 0))
+        x0, y0, x1, y1 = g.bounds
+        big = max(x1 - x0, y1 - y0, abs(p)) * 4 + 1
+        hit = g.intersection(LineString([(-big, p), (big, p)]))
+        # A line that only touches or misses the shape (the outermost cuts at 0 and 1, or one pushed outside) spans the shape's width instead.
+        out.append([x0, x1] if hit.is_empty else [hit.bounds[0], hit.bounds[2]])
+    return out
+
+
+# The affine matrix (a, b, d, e, xoff, yoff: x' = a*x + b*y + xoff, y' = d*x + e*y + yoff) that apply_geom_transforms applied after the build, so the cut
+# handles (placed in the pre-transform frame) can be mapped onto what the canvas shows. Empty when the shape was not transformed.
+_last_cut_transform: dict = {}
+
+# Where the shape's own anchor sits in the final (transformed) frame: the point `anchor_x`/`anchor_y` place, i.e. the shape's logical centre. Unlike the bounding-box
+# centre it does not move when a parameter changes the shape's extent unevenly (circle rays n=4 -> n=3), so the editor pins it when a shape is edited. Only for
+# `anchor_mode='centroid'` on the generators listed below; empty otherwise (the editor then falls back to the bounding-box centre).
+_last_anchor_point: dict = {}
+
+# generator name -> (parameter that scales anchor_x, parameter that scales anchor_y)
+_ANCHOR_SCALE_PARAMS = {
+    'create_circle_rays': ('radius', 'radius'), 'create_circle_sectors': ('radius', 'radius'), 'create_gear': ('radius', 'radius'),
+    'create_star': ('radius', 'radius'), 'create_circle_cluster': ('radius', 'radius'), 'create_ngon': ('scale', 'scale'),
+    'create_arrow': ('width', 'height'), 'create_chevron': ('width', 'height'),
+}
+
+
+def _anchor_point_of(func, args, kwargs):
+    """(anchor_x * its scale, anchor_y * its scale) in the generator's own frame, `None` for a generator not listed in `_ANCHOR_SCALE_PARAMS`."""
+    names = _ANCHOR_SCALE_PARAMS.get(getattr(func, '__name__', ''))
+    if names is None:
+        return None
+    try:
+        bound = inspect.signature(func).bind_partial(*args, **kwargs)
+        bound.apply_defaults()
+        vals = bound.arguments
+        return float(vals['anchor_x']) * float(vals[names[0]]), float(vals['anchor_y']) * float(vals[names[1]])
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+def apply_linear_cuts(func=None, *, pivot='origin'):
+    if func is None:
+        return lambda f: apply_linear_cuts(f, pivot=pivot)
+    """Ported from the (now-deleted) circle_segments' cuts/cut_angles/cut_axis logic so every
+    smart shape can use it, not just that one. Adds `cuts` (alternating solid/gap stripe boundaries,
     0.0=center to 1.0=edge), `cut_angles` (rotation per cut), and `cut_axis` (ROADMAP: "the cut
     axis shall be adjustable for all smart shapes" — a single global rotation added on top of
     every individual `cut_angles` entry, giving the whole cut assembly an axis independent of
-    the shape's own `rotation`, matching circle_segments' own `cut_axis` param, formerly named
-    `slice_angle`, which already worked this way) — applied as a post-processing intersection
+    the shape's own `rotation`, matching the deleted circle_segments' own `cut_axis` param,
+    formerly named `slice_angle`, which already worked this way) — applied as a post-processing intersection
     against the wrapped function's own geometry, using its bounding-box half-extent as the
-    radius reference."""
+    radius reference.
+
+    `pivot='origin'` (circle shapes, which sit on the origin): the cut lines run around (0, 0). `pivot='bbox'` (curves, polygons, symbols: shapes
+    that are centred on the origin only before their anchor offset): around the centre of the shape's own bounding box, so the cuts follow the
+    shape; the pivot and extent are reported in `_last_cut_meta` for the canvas handles."""
     extra_params = [
         inspect.Parameter('cuts', inspect.Parameter.POSITIONAL_OR_KEYWORD,
                          default=[],
@@ -308,6 +584,9 @@ def apply_linear_cuts(func):
         inspect.Parameter('cut_wiggle', inspect.Parameter.POSITIONAL_OR_KEYWORD,
                          default={},
                          annotation=Annotated[dict, "Parameters for organic distortion of the cut boundary lines, passed to make_artistic_curve"]),
+        inspect.Parameter('keep_first', inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                         default=True,
+                         annotation=Annotated[bool, "Whether the cut sequence starts with a solid segment (True, default -- matches every pre-existing shape's behavior) or a gap (False)"]),
     ]
 
     @wraps(func)
@@ -316,6 +595,7 @@ def apply_linear_cuts(func):
         cut_angles = kwargs.pop('cut_angles', [0.0])
         cut_axis = kwargs.pop('cut_axis', 0.0)
         cut_wiggle = kwargs.pop('cut_wiggle', {})
+        keep_first = kwargs.pop('keep_first', True)
         # Frontend/legacy callers may still pass a stale non-dict (e.g. an old-schema list) --
         # normalize so `len(cut_wiggle) > 0` can't pass on a non-empty list and then crash on
         # `**cut_wiggle` below.
@@ -323,6 +603,7 @@ def apply_linear_cuts(func):
         # avoid_touch belongs to the wrapped shape's own signature (used for its edge/ring taming
         # too) -- peek without popping so the inner func still receives it.
         avoid_touch = kwargs.get('avoid_touch', True)
+        _last_cut_meta.clear()
 
         geom = func(*args, **kwargs)
 
@@ -333,13 +614,17 @@ def apply_linear_cuts(func):
         if len(cuts_list) > 1 and not base_geom.is_empty:
             minx, miny, maxx, maxy = base_geom.bounds
             r_ref = max(maxx - minx, maxy - miny) / 2 or 1.0
+            pcx, pcy = ((minx + maxx) / 2, (miny + maxy) / 2) if pivot == 'bbox' else (0.0, 0.0)
+            # The cuts are scaled by THIS pre-cut extent, not by the (smaller) cut result the canvas sees: the handles need the real numbers.
+            _last_cut_meta.update(bbox=(pcx - r_ref, pcy - r_ref, pcx + r_ref, pcy + r_ref), center=(pcx, pcy))
             c_sorted = sorted(cuts_list, reverse=True)
             angles_list = cycle_list(cut_angles, len(c_sorted))
+            _last_cut_meta['chords'] = cut_chords(base_geom, (pcx, pcy), [((c * 2 - 1) * r_ref, angles_list[k] + cut_axis) for k, c in enumerate(c_sorted)])
             bound_size = r_ref * 10
 
             slice_geoms = []
             for i in range(len(c_sorted) - 1):
-                if i % 2 == 0:
+                if (i % 2 == 0) == keep_first:
                     p1 = (c_sorted[i] * 2 - 1) * r_ref
                     p2 = (c_sorted[i + 1] * 2 - 1) * r_ref
 
@@ -387,6 +672,8 @@ def apply_linear_cuts(func):
 
             if slice_geoms:
                 slices_union = unary_union(slice_geoms)
+                if pcx or pcy:
+                    slices_union = translate(slices_union, pcx, pcy)
                 if grouped:
                     # Clip each structural part independently (never a whole-geometry union/
                     # intersection across parts) so group_keys stays index-aligned. If a cut
@@ -416,5 +703,6 @@ def apply_linear_cuts(func):
     new_params = list(sig.parameters.values()) + extra_params
     wrapper.__signature__ = sig.replace(parameters=new_params)
     wrapper.__annotations__.update({p.name: p.annotation for p in extra_params})
+    wrapper._uses_cut_meta = True
 
     return wrapper

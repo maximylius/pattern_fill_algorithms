@@ -149,7 +149,7 @@ class ShapeModule:
             return target
         raise ValueError(f"Path {path} resolves to a non-module kwarg")
 
-    @apply_on_params(resolveRandomizer)
+    # No `apply_on_params` here: it rebuilds dict arguments, so everything collected below this module landed in a throw-away copy.
     def exhibit_inputs(
             self, 
             collected_inputs: dict,
@@ -390,8 +390,10 @@ class ShapeModule:
         # Random elements must NOT be cached — their output depends on numpy
         # global random state which changes between PatternModule cells.
         # =====================================================
+        # Reactive modules are skipped too: `self_inputs` only holds this module's OWN inputs, so one with a reactive
+        # shape nested below it would otherwise reuse the first cell's geometry for every cell.
         cache_key = None
-        if not self.is_random:
+        if not self.is_random and not self.is_dependent:
             try:
                 cache_key = (self.path, tuple(self_inputs))
             except TypeError:

@@ -59,6 +59,9 @@ def apply_lattice_transforms(polys, scale_x=1.0, scale_y=1.0, skew_x=0.0, skew_y
 
 # --- 1. GLOBALE TRANSFORMATIONEN ---
 
+# The curvature `warp_points` was last applied with (a lattice with `auto_curvature` computes it inside): read by the lattice builder, which holds a lock.
+LAST_WARP_CURVATURE = [0.0]
+
 def warp_points(pts, curvature):
     """
     Biegt flache Punkte auf einen Kreisbogen (Vektorisiert).
@@ -67,6 +70,7 @@ def warp_points(pts, curvature):
     pts = np.atleast_2d(pts)
     if abs(curvature) < 1e-9: 
         return pts
+    LAST_WARP_CURVATURE[0] = float(curvature)
     
     x, y = pts[:, 0], pts[:, 1]
     r_inv = 1 / curvature
@@ -282,6 +286,41 @@ def map_uv_to_world_generic(uv:np.ndarray, vertices:np.ndarray):
     # Forward map: UV (0..1) -> World (min..max)
     return v_min + uv * size
 
+def map_uv_to_world_radial(uv: np.ndarray, vertices: np.ndarray):
+    """Exact inverse of `get_uv_radial` (vertices in the order given, as `geom_to_uv` calls it): the UV offset from (0.5, 0.5) is isotropic,
+    its length is half the distance from the cell centre relative to the cell's radius at that angle (interpolated between the two vertices
+    of the sector, exactly as the forward map does). Without this inverse the radial forward map was undone by a bounding-box stretch, which
+    is not isotropic for e.g. a hexagon (wider than high): the face element came out squashed, and a rotation in UV space (wallpaper groups
+    p3, p6, ...) was no rigid rotation in the cell."""
+    center = np.mean(vertices, axis=0)
+    d = uv - 0.5
+    ang = np.arctan2(d[:, 1], d[:, 0])
+    rho = np.linalg.norm(d, axis=1)
+
+    f_rel = vertices - center
+    f_angles = np.arctan2(f_rel[:, 1], f_rel[:, 0])
+    n = len(vertices)
+    out = np.empty_like(uv)
+    handled = np.zeros(len(uv), dtype=bool)
+    for i in range(n):
+        a_start, a_end = f_angles[i], f_angles[(i + 1) % n]
+        diff_total = (a_end - a_start + np.pi) % (2 * np.pi) - np.pi
+        diff_pts = (ang - a_start + np.pi) % (2 * np.pi) - np.pi
+        mask = ((diff_pts >= 0) & (diff_pts < diff_total + 1e-10)) if diff_total > 0 else ((diff_pts <= 0) & (diff_pts > diff_total - 1e-10))
+        mask &= ~handled
+        if not np.any(mask):
+            continue
+        rel_a = diff_pts[mask] / diff_total
+        r1, r2 = np.linalg.norm(vertices[i] - center), np.linalg.norm(vertices[(i + 1) % n] - center)
+        dist = 2.0 * rho[mask] * ((1 - rel_a) * r1 + rel_a * r2)
+        out[mask, 0] = center[0] + dist * np.cos(ang[mask])
+        out[mask, 1] = center[1] + dist * np.sin(ang[mask])
+        handled |= mask
+    if not np.all(handled):  # on a sector border by rounding: fall back to the centre
+        out[~handled] = center
+    return out
+
+
 def map_uv_to_world(uv:np.ndarray, vertices:np.ndarray, proj_meth:str='auto'):
     """
     Main Dispatcher for UV -> World transformation.
@@ -362,11 +401,27 @@ def transform_to_cell(points, target_params, origin_params=None, preserve_rot=Fa
     u, v = points_uv[:, 0], points_uv[:, 1]
 
     if L_target == 9:
-        # Hochpräzises Bilineares Mapping für Quads
-        f = f_target
-        p_bot = f[0] * (1-u)[:, None] + f[1] * u[:, None]
-        p_top = f[3] * (1-u)[:, None] + f[2] * u[:, None]
-        p_flat = p_bot * (1-v)[:, None] + p_top * v[:, None]
+        # BUG FIX (ROADMAP #25, "lattice reprojection mismatch"): this used to ALWAYS bilinear-
+        # decode a quad target regardless of `proj_meth`, while the ENCODE step above (World->UV,
+        # line ~334) already dispatches on `proj_meth` and defaults to the projective homography
+        # (`get_uv_homography`) for 'auto'/'homography'. Projective and bilinear parameterizations
+        # of a quad only agree at the four corners/edges, diverging in the interior for any
+        # non-parallelogram cell -- confirmed as the actual source of the reported reprojection
+        # mismatch. Fixed by making the decode side dispatch on `proj_meth` too, via the ALREADY-
+        # CORRECT `map_uv_to_world_homography` (the true algebraic inverse of `get_uv_homography`,
+        # already used elsewhere by `map_uv_to_world`/`transform_geom_cell_to_cell` for exactly
+        # this) whenever the encode side would have used homography -- i.e. 'auto'/'homography',
+        # which is also the default, so this is encode/decode-consistent for the common case with
+        # no caller changes needed. 'mvc' has no implemented decode inverse (`get_uv_mvc` has no
+        # counterpart) so it still falls back to bilinear here, same as before this fix -- not a
+        # regression, since bilinear was already the only decode path available for it.
+        if proj_meth in ('auto', 'homography'):
+            p_flat = map_uv_to_world_homography(points_uv, f_target)
+        else:
+            f = f_target
+            p_bot = f[0] * (1-u)[:, None] + f[1] * u[:, None]
+            p_top = f[3] * (1-u)[:, None] + f[2] * u[:, None]
+            p_flat = p_bot * (1-v)[:, None] + p_top * v[:, None]
     else:
         # Radiales Mapping für n-Ecke -- must mirror get_uv_radial's own per-vertex angular
         # segments exactly, not a uniform 2*pi/num_sides division. A uniform division silently
@@ -517,7 +572,7 @@ def _transform_pts(pts: np.ndarray, vertices: Polygon, *,
                    ) -> np.ndarray:
     # Map methods to functions
     mapping = {
-        'radial': get_uv_radial if direction == 'to_uv' else map_uv_to_world_generic,
+        'radial': get_uv_radial if direction == 'to_uv' else map_uv_to_world_radial,
         'mvc': get_uv_mvc if direction == 'to_uv' else map_uv_to_world_generic,
         'homography': get_uv_homography if direction == 'to_uv' else map_uv_to_world_homography,
         'auto': get_uv_homography if direction == 'to_uv' else map_uv_to_world_homography,
@@ -532,7 +587,7 @@ def _transform_pts(pts: np.ndarray, vertices: Polygon, *,
         if selected_method == get_uv_homography:
             selected_method = get_uv_radial
         elif selected_method == map_uv_to_world_homography:
-            selected_method = map_uv_to_world_generic
+            selected_method = map_uv_to_world_radial  # inverse of the radial forward map above
     else:
         selected_method = mapping.get(proj_meth, fallback)
     if direction == 'to_uv':

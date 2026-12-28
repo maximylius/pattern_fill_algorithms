@@ -23,7 +23,8 @@ def create_circle_rays(
     n: Annotated[int, Ge(1), "Number of circular rays"] = 16,
     radius: Annotated[float, Gt(0), "Radius of the circle"] = 650,
     rings: Annotated[Union[float, List[float]], Interval(ge=0, le=1), "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 twice to invert the outer ring (a single 1.0 is redundant with the implicit outer boundary and has no effect)"] = [],
-    width: Annotated[List[float], Ge(0), "Width of the rays"] = [30.0],
+    ring_keep_first: Annotated[bool, "Whether the ring sequence starts with a solid band (True, default) or a gap (False)"] = True,
+    width: Annotated[List[float], Ge(0), "Width of the rays, as a fraction of radius"] = [0.05],
     regularity: Annotated[List[float], Interval(ge=0, le=1), "Regularity of the rays"] = [1.0],
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the ray origin and outer boundary/rings together, always reaching the true outer edge"] = 0.,
     anchor_y: Annotated[float, "Rigid whole-shape offset y (factor of radius)"] = 0.,
@@ -34,8 +35,9 @@ def create_circle_rays(
     clip: Annotated[bool, "Clip rays to the true outer circle. When False, rays can extend beyond it (e.g. with a large vanishing_point offset)"] = True,
     edge_wiggle: Annotated[dict, "Parameters for organic edge distortion"] = {},
     ring_wiggle: Annotated[dict, "Wiggly-edge parameter overrides for the inner ring boundaries, passed to make_artistic_curve_param_variants"] = {},
+    flat_ends: Annotated[bool, "Rays are exactly one radius long with flat (square) ends instead of long rays clipped to the circle, so their tips are not circular arcs. Ignores clip at the outer edge"] = False,
     avoid_touch: Annotated[bool, "Shrink rays slightly so neighboring rays don't touch"] = True,
-    n_segements: Annotated[int, Ge(3), "Number of segments used to approximate each ray's curved edges"] = 360,
+    n_segments: Annotated[int, Ge(3), "Number of segments used to approximate each ray's curved edges"] = 360,
     meld: Annotated[bool, "Merge all rays into a single unioned shape instead of a MultiPolygon"] = True,
     seed: Annotated[int, "Random seed for wiggle/regularity randomization"] = None,
     plot: Annotated[bool, "Show a debug matplotlib plot of the result"] = False,
@@ -51,16 +53,18 @@ def create_circle_rays(
     # 1. Regularity & Steps
     step_sizes = cycle_list(regularity, n=n, t=np.array)
     absolute_steps = np.cumsum([0] + (step_sizes / np.sum(step_sizes) * 2 * pi).tolist())
-    n_segements = max(n, n_segements)
+    n_segments = max(n, n_segments)
 
-    # 2. Width Vectorization
-    width_arr = np.array(cycle_list(width, n=n))
+    # 2. Width Vectorization -- width is a fraction of radius, converted to absolute units here so
+    # every downstream use (ray corners, avoid_touch's r_min) stays in the same coordinate space as
+    # radius/apx/apy without needing to know about the fraction convention itself.
+    width_arr = np.array(cycle_list(width, n=n)) * radius
 
     # 3. Center Logic & Outer Boundary
     sx, sy = anchor_x * radius, anchor_y * radius
     apx, apy = vanishing_point_x * radius + sx, vanishing_point_y * radius + sy
     dx, dy = concentric_offset_x * radius, concentric_offset_y * radius
-    seg_angles = np.linspace(0, 2 * pi, n_segements, endpoint=False)
+    seg_angles = np.linspace(0, 2 * pi, n_segments, endpoint=False)
     sin_seg, cos_seg = np.sin(seg_angles), np.cos(seg_angles)
 
     def _ring_poly(s, current_level_idx=None):
@@ -70,7 +74,7 @@ def create_circle_rays(
         y = s * radius * cos_seg + (1 - s) * dy + sy
         coords = np.column_stack([x, y])
         
-        # Apply seamless ring wiggle matching the logic from create_circle_segments
+        # Apply seamless ring wiggle matching the logic from create_circle_sectors
         if len(ring_wiggle) > 0 and s < 1.0 and current_level_idx is not None:
             # Generate parameter variants based on the number of ring cuts
             w_params_rings = make_artistic_curve_param_variants(**ring_wiggle)(len(pts))
@@ -105,7 +109,7 @@ def create_circle_rays(
     crcl_outer = _ring_poly(1.0, current_level_idx=0)
 
     # 4. Raw Ray Corners — rays always originate at the apex point (apx, apy)
-    ext = 2 * radius # Extension beyond outer for clipping
+    ext = radius if flat_ends else 2 * radius # flat_ends: rays stop at the radius instead of being clipped later
     abs_steps_arr = np.array(absolute_steps[:n])
     sin_a, cos_a = np.sin(abs_steps_arr), np.cos(abs_steps_arr)
     sin_off, cos_off = cos_a, -sin_a
@@ -236,8 +240,9 @@ def create_circle_rays(
     # 6. Radial Levels (Centered Slicing with Seamless Wiggle applied to levels)
     rings_list = []
     for i in range(len(pts) - 1):
-        if i % 2 == 0: 
-            ring = _ring_poly(pts[i], current_level_idx=i)
+        if (i % 2 == 0) == ring_keep_first:
+            # flat_ends: widen the outermost ring so the square ray tips aren't re-clipped to the circle
+            ring = _ring_poly(1.5 if (flat_ends and i == 0) else pts[i], current_level_idx=i)
             if pts[i + 1] > 0:
                 ring = ring.difference(_ring_poly(pts[i + 1], current_level_idx=i+1))
             rings_list.append(ring)
@@ -246,7 +251,7 @@ def create_circle_rays(
     rays_arr = np.array(rays, dtype=object)
     
     # Fast bulk intersection with outer boundary if clip is True
-    if clip:
+    if clip and not flat_ends:
         rays_arr = shapely.intersection(rays_arr, crcl_outer)
         
     # Broadcast intersection of all rays against all rings down at the C++ GEOS layer

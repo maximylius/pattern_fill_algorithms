@@ -33,6 +33,17 @@ from typing import Any, Optional
 # project_id to scope its row to one of these.
 # ---------------------------------------------------------------------------
 
+def _extras_out(d: dict) -> dict:
+    """Turn a row's raw `extras_json` into the parsed `extras` key (None when never stored)."""
+    raw = d.pop('extras_json', None)
+    d['extras'] = json.loads(raw) if raw else None
+    return d
+
+
+def _extras_in(extras: Optional[dict]) -> Optional[str]:
+    return json.dumps(extras) if extras else None
+
+
 def save_project(conn: sqlite3.Connection, *, project_id: str, name: str, props: Optional[dict] = None) -> str:
     """Insert-or-replace a projects row. Returns project_id.
 
@@ -133,6 +144,7 @@ def delete_project(conn: sqlite3.Connection, project_id: str) -> bool:
     # layers above. This was the actual root cause of "FOREIGN KEY constraint failed" when
     # deleting a project that had any channels rows (e.g. a group_color_rule bound to a channel).
     conn.execute('DELETE FROM channels WHERE project_id = ?', (project_id,))
+    conn.execute('DELETE FROM project_autosaves WHERE project_id = ?', (project_id,))
     cur = conn.execute('DELETE FROM projects WHERE id = ?', (project_id,))
     conn.commit()
     return cur.rowcount > 0
@@ -354,6 +366,8 @@ def save_smart_shape(
     layer_id: Optional[str] = None,
     group_color_rule: Optional[dict] = None,
     resolved_colors: Optional[dict] = None,
+    bbox: Optional[dict] = None,
+    extras: Optional[dict] = None,
 ) -> str:
     """Insert-or-replace a smart_shapes row. Returns shape_id.
 
@@ -371,22 +385,28 @@ def save_smart_shape(
     per-polygon color/optimization architecture) ride the SAME save path as everything else here --
     None (the default) means "no color rule", stored as a real SQL NULL rather than the string
     "null", so a plain shape's row stays exactly as small as before this phase.
+
+    bbox (0009_shape_bbox.sql) -- same convention as `save_dumb_shape`'s own `bbox` param, see
+    that function's doc comment.
     """
     conn.execute(
         """
         INSERT INTO smart_shapes (id, label, func, path, seed, args_json, project_id, layer_id,
-                                   group_color_rule_json, resolved_colors_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                                   group_color_rule_json, resolved_colors_json, bbox_json, extras_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(id) DO UPDATE SET
             label=excluded.label, func=excluded.func, path=excluded.path,
             seed=excluded.seed, args_json=excluded.args_json, project_id=excluded.project_id,
             layer_id=excluded.layer_id, group_color_rule_json=excluded.group_color_rule_json,
-            resolved_colors_json=excluded.resolved_colors_json, updated_at=datetime('now')
+            resolved_colors_json=excluded.resolved_colors_json, bbox_json=excluded.bbox_json,
+            extras_json=excluded.extras_json, updated_at=datetime('now'), deleted_at=NULL
         """,
         (
             shape_id, label, func, path, seed, json.dumps(args), project_id, layer_id,
             json.dumps(group_color_rule) if group_color_rule is not None else None,
             json.dumps(resolved_colors) if resolved_colors is not None else None,
+            json.dumps(bbox) if bbox is not None else None,
+            _extras_in(extras),
         ),
     )
     conn.commit()
@@ -403,7 +423,8 @@ def get_smart_shape(conn: sqlite3.Connection, shape_id: str) -> Optional[dict]:
     d['args'] = json.loads(d.pop('args_json'))
     d['group_color_rule'] = json.loads(d.pop('group_color_rule_json')) if d.get('group_color_rule_json') else None
     d['resolved_colors'] = json.loads(d.pop('resolved_colors_json')) if d.get('resolved_colors_json') else None
-    return d
+    d['bbox'] = json.loads(d.pop('bbox_json')) if d.get('bbox_json') else None
+    return _extras_out(d)
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +447,8 @@ def save_shape_module(
     layer_id: Optional[str] = None,
     chain_node: Any = None,
     leaf_shapes: Optional[dict] = None,
+    bbox: Optional[dict] = None,
+    extras: Optional[dict] = None,
 ) -> str:
     """Insert-or-replace a shape_modules row. Returns module_id.
 
@@ -455,15 +478,16 @@ def save_shape_module(
         INSERT INTO shape_modules (
             id, label, operation, path, seed, args_json, kwargs_json,
             shape_ref_json, skeleton_ref_json, project_id, layer_id,
-            chain_node_json, leaf_shapes_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            chain_node_json, leaf_shapes_json, bbox_json, extras_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(id) DO UPDATE SET
             label=excluded.label, operation=excluded.operation, path=excluded.path,
             seed=excluded.seed, args_json=excluded.args_json, kwargs_json=excluded.kwargs_json,
             shape_ref_json=excluded.shape_ref_json, skeleton_ref_json=excluded.skeleton_ref_json,
             project_id=excluded.project_id, layer_id=excluded.layer_id,
             chain_node_json=excluded.chain_node_json, leaf_shapes_json=excluded.leaf_shapes_json,
-            updated_at=datetime('now')
+            bbox_json=excluded.bbox_json, extras_json=excluded.extras_json,
+            updated_at=datetime('now'), deleted_at=NULL
         """,
         (
             module_id, label, operation, path, seed,
@@ -474,6 +498,8 @@ def save_shape_module(
             project_id, layer_id,
             json.dumps(chain_node) if chain_node is not None else None,
             json.dumps(leaf_shapes) if leaf_shapes is not None else None,
+            json.dumps(bbox) if bbox is not None else None,
+            _extras_in(extras),
         ),
     )
     conn.commit()
@@ -497,7 +523,9 @@ def get_shape_module(conn: sqlite3.Connection, module_id: str) -> Optional[dict]
     leaf_shapes_raw = d.pop('leaf_shapes_json')
     d['chain_node'] = json.loads(chain_node_raw) if chain_node_raw is not None else None
     d['leaf_shapes'] = json.loads(leaf_shapes_raw) if leaf_shapes_raw is not None else None
-    return d
+    bbox_raw = d.pop('bbox_json')
+    d['bbox'] = json.loads(bbox_raw) if bbox_raw is not None else None
+    return _extras_out(d)
 
 
 def save_shape_module_dependencies(conn: sqlite3.Connection, module_id: str, refs: list):
@@ -643,7 +671,7 @@ def save_layer(
         ON CONFLICT(id) DO UPDATE SET
             project_id=excluded.project_id, kind=excluded.kind, name=excluded.name,
             position=excluded.position, visible=excluded.visible, opacity=excluded.opacity,
-            props_json=excluded.props_json, updated_at=datetime('now')
+            props_json=excluded.props_json, updated_at=datetime('now'), deleted_at=NULL
         """,
         (layer_id, project_id, kind, name, position, 1 if visible else 0, opacity, json.dumps(props or {})),
     )
@@ -699,22 +727,37 @@ def save_dumb_shape(
     rings: list,
     label: Optional[str] = None,
     style_override: Optional[dict] = None,
+    bbox: Optional[dict] = None,
+    extras: Optional[dict] = None,
 ) -> str:
     """Insert-or-replace a dumb_shapes row. Returns shape_id.
 
     rings is ShapeRings' own shape: [{"exterior": [[x,y],...], "holes": [[[x,y],...],...]}, ...] --
     stored as-received JSON, geometry is the only source of truth for a dumb shape (§1.1), no
     recipe to keep in sync with it.
+
+    bbox (0009_shape_bbox.sql, direct ask: "store for each shape what its bounds are... store it
+    to the database aswell") -- {"minX":.., "maxX":.., "minY":.., "maxY":..}, the frontend's own
+    already-computed value (`getShapeBoundingBox`), passed through as-received like every other
+    volatile JSON bag here rather than recomputed server-side. None (the default/older rows) means
+    "not stored" -- the frontend recomputes locally on load in that case, same as before this
+    migration existed.
     """
     conn.execute(
         """
-        INSERT INTO dumb_shapes (id, layer_id, label, rings_json, style_override_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, datetime('now'))
+        INSERT INTO dumb_shapes (id, layer_id, label, rings_json, style_override_json, bbox_json, extras_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(id) DO UPDATE SET
             layer_id=excluded.layer_id, label=excluded.label, rings_json=excluded.rings_json,
-            style_override_json=excluded.style_override_json, updated_at=datetime('now')
+            style_override_json=excluded.style_override_json, bbox_json=excluded.bbox_json,
+            extras_json=excluded.extras_json, updated_at=datetime('now'), deleted_at=NULL
         """,
-        (shape_id, layer_id, label, json.dumps(rings), json.dumps(style_override) if style_override is not None else None),
+        (
+            shape_id, layer_id, label, json.dumps(rings),
+            json.dumps(style_override) if style_override is not None else None,
+            json.dumps(bbox) if bbox is not None else None,
+            _extras_in(extras),
+        ),
     )
     conn.commit()
     return shape_id
@@ -728,7 +771,9 @@ def get_dumb_shape(conn: sqlite3.Connection, shape_id: str) -> Optional[dict]:
     d['rings'] = json.loads(d.pop('rings_json'))
     style_raw = d.pop('style_override_json')
     d['style_override'] = json.loads(style_raw) if style_raw is not None else None
-    return d
+    bbox_raw = d.pop('bbox_json')
+    d['bbox'] = json.loads(bbox_raw) if bbox_raw is not None else None
+    return _extras_out(d)
 
 
 def list_dumb_shapes(conn: sqlite3.Connection, layer_id: str) -> list:
@@ -742,7 +787,9 @@ def list_dumb_shapes(conn: sqlite3.Connection, layer_id: str) -> list:
         d['rings'] = json.loads(d.pop('rings_json'))
         style_raw = d.pop('style_override_json')
         d['style_override'] = json.loads(style_raw) if style_raw is not None else None
-        result.append(d)
+        bbox_raw = d.pop('bbox_json')
+        d['bbox'] = json.loads(bbox_raw) if bbox_raw is not None else None
+        result.append(_extras_out(d))
     return result
 
 
@@ -755,6 +802,7 @@ def save_lattice(
     args: dict,
     label: Optional[str] = None,
     center_only: bool = False,
+    extras: Optional[dict] = None,
 ) -> str:
     """Insert-or-replace a lattices row (a Lattice-tab insertion specifically
     -- see 0005_layers.sql's own comment for why this is a separate table
@@ -762,13 +810,14 @@ def save_lattice(
     lattice_id."""
     conn.execute(
         """
-        INSERT INTO lattices (id, layer_id, label, func, args_json, center_only, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        INSERT INTO lattices (id, layer_id, label, func, args_json, center_only, extras_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(id) DO UPDATE SET
             layer_id=excluded.layer_id, label=excluded.label, func=excluded.func,
-            args_json=excluded.args_json, center_only=excluded.center_only, updated_at=datetime('now')
+            args_json=excluded.args_json, center_only=excluded.center_only, extras_json=excluded.extras_json,
+            updated_at=datetime('now'), deleted_at=NULL
         """,
-        (lattice_id, layer_id, label, func, json.dumps(args), 1 if center_only else 0),
+        (lattice_id, layer_id, label, func, json.dumps(args), 1 if center_only else 0, _extras_in(extras)),
     )
     conn.commit()
     return lattice_id
@@ -781,7 +830,7 @@ def get_lattice(conn: sqlite3.Connection, lattice_id: str) -> Optional[dict]:
     d = dict(row)
     d['args'] = json.loads(d.pop('args_json'))
     d['center_only'] = bool(d['center_only'])
-    return d
+    return _extras_out(d)
 
 
 def list_lattices(conn: sqlite3.Connection, layer_id: str) -> list:
@@ -794,7 +843,7 @@ def list_lattices(conn: sqlite3.Connection, layer_id: str) -> list:
         d = dict(row)
         d['args'] = json.loads(d.pop('args_json'))
         d['center_only'] = bool(d['center_only'])
-        result.append(d)
+        result.append(_extras_out(d))
     return result
 
 
@@ -839,6 +888,48 @@ def list_channels_for_project(conn: sqlite3.Connection, project_id: str) -> list
         # exactly, so the frontend can use a loaded channel with zero translation.
         result.append({'id': d['id'], 'name': d['name'], 'kind': d['kind'], **data})
     return result
+
+
+def save_autosave(conn: sqlite3.Connection, project_id: str, snapshot: dict) -> str:
+    """Insert-or-replace the project's autosave (0011_project_autosaves.sql): the raw save payload as one JSON blob, saved_at = now
+    (UTC, same text format as projects.updated_at, so the two compare as strings). Returns saved_at."""
+    conn.execute(
+        """
+        INSERT INTO project_autosaves (project_id, snapshot_json, saved_at) VALUES (?, ?, datetime('now'))
+        ON CONFLICT(project_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, saved_at=datetime('now')
+        """,
+        (project_id, json.dumps(snapshot)),
+    )
+    conn.commit()
+    return conn.execute('SELECT saved_at FROM project_autosaves WHERE project_id = ?', (project_id,)).fetchone()['saved_at']
+
+
+def get_autosave_info(conn: sqlite3.Connection, project_id: str) -> Optional[dict]:
+    """{'saved_at'} of the project's autosave without loading the blob, or None."""
+    row = conn.execute('SELECT saved_at FROM project_autosaves WHERE project_id = ?', (project_id,)).fetchone()
+    return {'saved_at': row['saved_at']} if row else None
+
+
+def delete_autosave(conn: sqlite3.Connection, project_id: str) -> bool:
+    cur = conn.execute('DELETE FROM project_autosaves WHERE project_id = ?', (project_id,))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def get_autosave_snapshot(conn: sqlite3.Connection, project_id: str) -> Optional[dict]:
+    """The autosave in the SAME shape `get_project_snapshot` returns (what the frontend's Open reads): the stored save payload
+    re-keyed ({project, layers[{id, ...}], channels}), plus 'saved_at'. None when there is no autosave."""
+    row = conn.execute('SELECT snapshot_json, saved_at FROM project_autosaves WHERE project_id = ?', (project_id,)).fetchone()
+    if row is None:
+        return None
+    payload = json.loads(row['snapshot_json'])
+    layers = [{**layer, 'id': layer['layer_id']} for layer in payload.get('layers', [])]
+    return {
+        'project': {'id': project_id, 'name': payload.get('name', 'Untitled'), 'props': payload.get('props') or {}, 'updated_at': row['saved_at']},
+        'layers': layers,
+        'channels': payload.get('channels', {}) or {},
+        'saved_at': row['saved_at'],
+    }
 
 
 def get_project_snapshot(conn: sqlite3.Connection, project_id: str) -> dict:
@@ -892,11 +983,11 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
               "layer_id": str, "kind": "shapes"|"image", "name": str,
               "position": int, "visible": bool (optional), "opacity": float (optional),
               "props": dict (optional),
-              "dumb_shapes": [{"shape_id", "rings", "label"?, "style_override"?}, ...],
+              "dumb_shapes": [{"shape_id", "rings", "label"?, "style_override"?, "bbox"?}, ...],
               "lattices": [{"lattice_id", "func", "args", "label"?, "center_only"?}, ...],
-              "smart_shapes": [{"shape_id", "func", "args", "label"?, "path"?, "seed"?}, ...],
+              "smart_shapes": [{"shape_id", "func", "args", "label"?, "path"?, "seed"?, "bbox"?}, ...],
               "shape_modules": [{"module_id", "operation"?, "path"?, "seed"?, "args"?, "kwargs"?,
-                                  "shape_ref"?, "skeleton_ref"?}, ...]
+                                  "shape_ref"?, "skeleton_ref"?, "bbox"?}, ...]
             }, ...
           ]
         }
@@ -952,7 +1043,8 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
         for ds in layer.get('dumb_shapes', []):
             save_dumb_shape(
                 conn, shape_id=ds['shape_id'], layer_id=layer_id, rings=ds['rings'],
-                label=ds.get('label'), style_override=ds.get('style_override'),
+                label=ds.get('label'), style_override=ds.get('style_override'), bbox=ds.get('bbox'),
+                extras=ds.get('extras'),
             )
         _reconcile_deleted_rows(conn, 'dumb_shapes', layer_id, {ds['shape_id'] for ds in layer.get('dumb_shapes', [])})
 
@@ -960,6 +1052,7 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
             save_lattice(
                 conn, lattice_id=lat['lattice_id'], layer_id=layer_id, func=lat['func'],
                 args=lat.get('args', {}), label=lat.get('label'), center_only=lat.get('center_only', False),
+                extras=lat.get('extras'),
             )
         _reconcile_deleted_rows(conn, 'lattices', layer_id, {lat['lattice_id'] for lat in layer.get('lattices', [])})
 
@@ -969,6 +1062,7 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
                 label=ss.get('label'), path=ss.get('path'), seed=ss.get('seed'),
                 project_id=project_id, layer_id=layer_id,
                 group_color_rule=ss.get('group_color_rule'), resolved_colors=ss.get('resolved_colors'),
+                bbox=ss.get('bbox'), extras=ss.get('extras'),
             )
         _reconcile_deleted_rows(conn, 'smart_shapes', layer_id, {ss['shape_id'] for ss in layer.get('smart_shapes', [])})
 
@@ -980,9 +1074,12 @@ def save_project_snapshot(conn: sqlite3.Connection, snapshot: dict) -> str:
                 shape_ref=sm.get('shape_ref'), skeleton_ref=sm.get('skeleton_ref'),
                 project_id=project_id, layer_id=layer_id,
                 chain_node=sm.get('chain_node'), leaf_shapes=sm.get('leaf_shapes'),
+                bbox=sm.get('bbox'), extras=sm.get('extras'),
             )
         _reconcile_deleted_rows(conn, 'shape_modules', layer_id, {sm['module_id'] for sm in layer.get('shape_modules', [])})
 
+    # A manual save supersedes the autosave: it goes away (it would only be older than what was just saved).
+    delete_autosave(conn, project_id)
     return project_id
 
 
@@ -1023,3 +1120,50 @@ def _reconcile_deleted_rows(conn: sqlite3.Connection, table: str, layer_id: str,
             (layer_id,),
         )
     conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# global library (0012_library_items.sql): saved shapes and patterns, usable in any project
+# ---------------------------------------------------------------------------
+
+def save_library_item(conn: sqlite3.Connection, *, item_id: str, kind: str, name: str, payload: dict) -> str:
+    """Insert-or-replace a library item. `kind` is 'shape' or 'pattern'; `payload` is the frontend-owned JSON. Returns item_id."""
+    conn.execute(
+        """
+        INSERT INTO library_items (id, kind, name, payload_json, updated_at)
+        VALUES (?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(id) DO UPDATE SET
+            kind=excluded.kind, name=excluded.name, payload_json=excluded.payload_json, updated_at=datetime('now')
+        """,
+        (item_id, kind, name, json.dumps(payload)),
+    )
+    conn.commit()
+    return item_id
+
+
+def _library_row_to_dict(row, with_payload: bool = True) -> dict:
+    d = dict(row)
+    raw = d.pop('payload_json')
+    if with_payload:
+        d['payload'] = json.loads(raw)
+    return d
+
+
+def get_library_item(conn: sqlite3.Connection, item_id: str) -> Optional[dict]:
+    row = conn.execute('SELECT * FROM library_items WHERE id = ?', (item_id,)).fetchone()
+    return None if row is None else _library_row_to_dict(row)
+
+
+def list_library_items(conn: sqlite3.Connection, *, kind: Optional[str] = None) -> list:
+    """All items (newest first), optionally of one kind. The payload is included: items are small and the browse UIs need it."""
+    if kind is None:
+        rows = conn.execute('SELECT * FROM library_items ORDER BY updated_at DESC, rowid DESC').fetchall()
+    else:
+        rows = conn.execute('SELECT * FROM library_items WHERE kind = ? ORDER BY updated_at DESC, rowid DESC', (kind,)).fetchall()
+    return [_library_row_to_dict(r) for r in rows]
+
+
+def delete_library_item(conn: sqlite3.Connection, item_id: str) -> bool:
+    cur = conn.execute('DELETE FROM library_items WHERE id = ?', (item_id,))
+    conn.commit()
+    return cur.rowcount > 0

@@ -29,6 +29,7 @@ def create_ngon(
     n: Annotated[int, Ge(3), "Number of vertices"] = 4,
     scale: Annotated[float, Gt(0), "Global scaling factor"] = 1000.0,
     rings: Annotated[Union[float, List[float]], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 twice to invert the outer ring (a single 1.0 is redundant with the implicit outer boundary and has no effect)"] = [],
+    ring_keep_first: Annotated[bool, "Whether the ring sequence starts with a solid band (True, default) or a gap (False)"] = True,
     equiangular: Annotated[bool, "Force equal interior angles"] = False,
     angles: Annotated[List[float], "Custom interior angles"] = [],
     equilateral: Annotated[bool, "Force equal side lengths"] = False,
@@ -37,7 +38,7 @@ def create_ngon(
     # Slicing logic (New)
     cuts: Annotated[Union[float, List[float]], "Linear cuts from 1.0 to 0.0 along the slicing axis"] = [],
     cut_angles: Annotated[Union[float, List[float]], "Individual angles for each cut axis"] = [0.0],
-    cut_axis: Annotated[float, "Global rotation added on top of every cut_angles entry -- an independent axis for the whole cut assembly (ROADMAP: parity with circle_segments' own cut_axis, formerly slice_angle)"] = 0.0,
+    cut_axis: Annotated[float, "Global rotation added on top of every cut_angles entry -- an independent axis for the whole cut assembly (ROADMAP: parity with circle_sectors' cut_axis, formerly circle_segments' slice_angle before that shape was consolidated into circle_sectors(n=1))"] = 0.0,
     keep_first: Annotated[bool, "Start with solid segment"] = True,
     # Geometry variations
     edge_wiggle: Annotated[dict, "Parameters for organic edge distortion"] = {},
@@ -61,6 +62,11 @@ def create_ngon(
     edge_wiggle = edge_wiggle if isinstance(edge_wiggle, dict) else {}
     ring_wiggle = ring_wiggle if isinstance(ring_wiggle, dict) else {}
     cut_wiggle = cut_wiggle if isinstance(cut_wiggle, dict) else {}
+    # Captured before side_lengths gets padded with Nones below -- drives the unit-square fit
+    # further down (see "3. Generate Vertices" section): only the fully-default, no-explicit-size
+    # case (equiangular + nothing in side_lengths) gets auto-fit to a 1x1 bbox; an explicit
+    # side_lengths (even partially specified) always keeps the user's own literal size intent.
+    _fit_unit_square = equiangular and len(side_lengths) == 0
     center = (anchor_x * scale, anchor_y * scale)
     # ROADMAP (ngon cut-line UI mismatch, "recommended path (a)"): SmartShapeForm.tsx's cut-handle
     # overlay used to assume the cut axis spans a symmetric [-rTrue, rTrue] range around center, but
@@ -143,6 +149,22 @@ def create_ngon(
             side_lengths[i] = max(0.1, float(solved[j]))
         
     # 3. Generate Vertices & Wiggle Logic (Vectorized Vertex Creation)
+    if _fit_unit_square:
+        # equiangular with no explicit side_lengths: rather than the old flat 0.1-of-scale
+        # fallback (which made an octagon come out visibly bigger than a square at the same
+        # `scale` -- bbox grew with n purely by accident), solve for the uniform side length that
+        # makes the *actual* bbox (not just the circumradius, which only approximates it and drifts
+        # with n/orientation) exactly 1x1 before the `scale` multiply. Two passes: build once at
+        # side_length=1 to measure the real bbox, then rescale.
+        w_rad_probe = np.radians(world_dirs)
+        dx_probe = np.cos(w_rad_probe) * 1.0
+        dy_probe = np.sin(w_rad_probe) * 1.0
+        probe = np.zeros((n, 2))
+        probe[1:, 0] = np.cumsum(dx_probe[:-1])
+        probe[1:, 1] = np.cumsum(dy_probe[:-1])
+        probe_span = probe.max(axis=0) - probe.min(axis=0)
+        fit_side = 1.0 / max(float(probe_span[0]), float(probe_span[1]))
+        side_lengths = [fit_side] * n
     s_arr = np.array(side_lengths) * scale
     w_rad = np.radians(world_dirs)
     
@@ -233,7 +255,7 @@ def create_ngon(
         
         # Precompute wild (fully wiggled) + straight (amplitude=0) vertex sets for every
         # radial level, then tame inner levels toward their straight form if they escape or
-        # touch their outer neighbor -- same reactive taming loop circle_segments.py uses for
+        # touch their outer neighbor -- same reactive taming loop circle_sectors.py uses for
         # its own ring_wiggle, generalized from circular arcs to n-gon edges.
         if len(ring_wiggle) > 0:
             w_params_rings = make_artistic_curve_param_variants(**ring_wiggle)(n)
@@ -277,7 +299,7 @@ def create_ngon(
 
         ring_geoms = []
         for i in range(len(r_points) - 1):
-            if i % 2 == 0:
+            if (i % 2 == 0) == ring_keep_first:
                 band = make_valid(Polygon(wild_level_coords[i]))
                 if r_points[i + 1] > 0:
                     band = band.difference(make_valid(Polygon(wild_level_coords[i + 1])))
@@ -296,6 +318,8 @@ def create_ngon(
         minx, miny, maxx, maxy = poly.bounds
         diag = math.sqrt((maxx-minx)**2 + (maxy-miny)**2) * 2
         _last_cut_meta.update(bbox=(minx, miny, maxx, maxy), center=center)
+        from .smart_shape_helpers import cut_chords
+        _last_cut_meta['chords'] = cut_chords(poly, center, [((miny + c * (maxy - miny)) - center[1], angles_list[k] + cut_axis) for k, c in enumerate(cuts_list)])
         
         if cuts_list[0] < 1.0: cuts_list.insert(0, 1.0)
         if cuts_list[-1] > 0.0: cuts_list.append(0.0)
@@ -338,7 +362,7 @@ def create_ngon(
                     current_bot = bot_w.copy()
 
                     # Reactive taming: prevent the top/bottom cut lines from crossing each other
-                    # -- same pattern as circle_segments.py's cut taming loop.
+                    # -- same pattern as circle_sectors.py's cut taming loop (apply_linear_cuts).
                     cut_max_iter = 20 if avoid_touch else 0
                     for cut_it in range(cut_max_iter):
                         if LineString(current_top).intersects(LineString(current_bot)):

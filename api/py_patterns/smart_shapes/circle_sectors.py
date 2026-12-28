@@ -23,6 +23,7 @@ def create_circle_sectors(
         Annotated[float, Interval(ge=0, le=1)],
         List[Annotated[float, Interval(ge=0, le=1)]]
         ], "Radial steps (0.0 to 1.0). Alternates between solid and gap from radius downwards. Add 1.0 twice to invert the outer ring (a single 1.0 is redundant with the implicit outer boundary and has no effect)"] = [],
+    ring_keep_first: Annotated[bool, "Whether the ring sequence starts with a solid band (True, default) or a gap (False)"] = True,
     every_nth: Annotated[List[Annotated[int, Ge(1)]], "Step size for filtering sectors"] = [2],
     keep_nth: Annotated[bool, "Whether to keep or discard every nth sector"] = False,regularity: Annotated[List[Annotated[float, Interval(ge=0, le=1)]], "Relative segment size (cycling)"] = [1.0],
     anchor_x: Annotated[float, "Rigid whole-shape offset x (factor of radius) — moves the sector apex and every ring together, always reaching the true outer edge"] = 0.,
@@ -35,7 +36,7 @@ def create_circle_sectors(
     edge_wiggle: Annotated[dict, "Parameters for organic edge distortion"] = {},
     ring_wiggle: Annotated[dict, "Parameters for wiggly concentric rings"] = {},
     avoid_touch: Annotated[bool, "Prevents overlapping during wiggle/taming"] = True,
-    n_segements: Annotated[int, Ge(3), "Resolution of arcs"] = 360,
+    n_segments: Annotated[int, Ge(3), "Resolution of arcs"] = 360,
     center_sector: Annotated[bool, "Centers geometry on angular steps"] = True,
     meld: Annotated[bool, "Whether to merge geometries"] = True,
     seed: Annotated[int, "Set seed to always realize the same geometry"] = None,
@@ -152,7 +153,7 @@ def create_circle_sectors(
                     (apx + ext, apy + ext), (apx - ext, apy + ext)
                 ]))
             else:
-                n_arc = max(3, ceil(abs(e - s) / (2 * pi) * n_segements))
+                n_arc = max(3, ceil(abs(e - s) / (2 * pi) * n_segments))
                 arc_angles = np.linspace(s, e, n_arc + 1)
                 outer_arc = np.column_stack([apx + ext * np.sin(arc_angles), apy + ext * np.cos(arc_angles)])
                 
@@ -170,7 +171,7 @@ def create_circle_sectors(
             # Bulk vectorized polygon engine
             s_angles, e_angles = active_steps[:, 0], active_steps[:, 1]
             span = np.abs(e_angles - s_angles)
-            n_arc = max(2, ceil(float(span.max()) / (2 * pi) * n_segements))
+            n_arc = max(2, ceil(float(span.max()) / (2 * pi) * n_segments))
             arc_t = np.linspace(0.0, 1.0, n_arc + 1)
             arc_angles = s_angles[:, None] + (e_angles - s_angles)[:, None] * arc_t[None, :]
             arc_pts = np.stack([apx + ext * np.sin(arc_angles), apy + ext * np.cos(arc_angles)], axis=-1)
@@ -181,7 +182,7 @@ def create_circle_sectors(
     # 4. Final Clipping (The "Ring-Shredder" logic with Seamless Wiggle)
     total_result = []
     group_keys = []  # parallel to total_result: (ring_idx, element_idx)
-    boundary_angles = np.linspace(0, 2 * pi, n_segements)
+    boundary_angles = np.linspace(0, 2 * pi, n_segments)
     sin_b, cos_b = np.sin(boundary_angles), np.cos(boundary_angles)
 
     if len(ring_wiggle) > 0:
@@ -233,7 +234,7 @@ def create_circle_sectors(
     for element_idx, seg in enumerate(geoms):
         seg_clipped = shapely.intersection(seg, outer_boundary) if clip else seg
         for i in range(len(pts) - 1):
-            if i % 2 == 0: # Solid rings processing
+            if (i % 2 == 0) == ring_keep_first: # Solid rings processing
                 ring_idx = i // 2
                 ring = _ring_poly(i)
                 if pts[i + 1] > 0:

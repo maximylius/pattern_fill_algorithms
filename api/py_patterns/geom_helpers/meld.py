@@ -14,7 +14,8 @@ def buffer_respecting_meld(geom, distance, meld: bool = True, **kwargs):
 
     Design correction (post-Phase-4, structural grouping always-on): this function is still used
     verbatim for plain (non-grouped) geometry -- e.g. any smart shape's `buffer` param that isn't
-    one of circle_sectors/circle_rays/circle_segments. For a GroupedGeom, though, this function is
+    one of circle_sectors/circle_rays (circle_segments was consolidated into circle_sectors(n=1)
+    and deleted). For a GroupedGeom, though, this function is
     NOT used directly any more: `smart_shape_helpers._buffer_grouped` handles that case instead,
     because a plain "one buffer() call, keep group_keys as-is" would silently desync group_keys
     the moment a meld=True buffer actually merges >1 part (which the whole-geometry buffer() call

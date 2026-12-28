@@ -170,6 +170,46 @@ def set_current_penalty_funs_registry(penalty_funs: dict) -> None:
     _current_penalty_funs_registry = penalty_funs or {}
 
 
+# ROADMAP ("Optimizing channel's reference-shape comparison is fully stubbed, not just missing
+# UI"): mirrors `_current_penalty_funs_registry` above -- `OptimizingChannel.reference_shape_ids`
+# names real canvas shapes by id, but nothing populated their actual geometry anywhere for
+# `resolve_optimizing_channel` to measure against. Populated once per request (api.py's
+# `set_current_reference_geoms_registry_from_request`, called at the same route call sites as the
+# channels/penalty-funs registries), keyed by raw shape id, values are already-built Shapely
+# geometries (api.py converts the wire rings before storing here, so this module never needs to
+# know about the frontend's ShapeRings format).
+_current_reference_geoms_registry: dict = {}
+
+
+def set_current_reference_geoms_registry(geoms: dict) -> None:
+    global _current_reference_geoms_registry
+    _current_reference_geoms_registry = geoms or {}
+
+
+def _sanitize_ref_label(shape_id: str) -> str:
+    """A shape id (e.g. "1788511002533_1") isn't a valid Python identifier on its own (often
+    starts with a digit) -- `_measure_quantities`'s quantity names (`{label}_centroid_dist`, ...)
+    need to be real `eval`-parseable names inside an objective expression. Deterministic, no
+    frontend/backend naming-convention duplication needed: prefix + replace every non-alnum
+    character with `_`."""
+    safe = ''.join(c if c.isalnum() else '_' for c in str(shape_id))
+    return f'ref_{safe}'
+
+
+def _build_reference_geoms(channel: 'OptimizerRange') -> dict:
+    """Resolves `channel.reference_shape_ids` against `_current_reference_geoms_registry` into the
+    `{label: geom}` dict `_measure_quantities` expects -- a dangling id (not in the registry, e.g.
+    the request simply didn't send that shape's geometry) is silently skipped, same "degrade
+    gracefully, never error" convention every other channel-registry lookup in this app already
+    follows (see `resolve_group_color_rule`'s own dangling-reference handling)."""
+    geoms = {}
+    for shape_id in channel.reference_shape_ids:
+        geom = _current_reference_geoms_registry.get(shape_id)
+        if geom is not None:
+            geoms[_sanitize_ref_label(shape_id)] = geom
+    return geoms
+
+
 def evaluate_penalty_fun(fun: PenaltyFun, quantities: dict, penalty_funs_by_id: dict,
                           _visited: Optional[frozenset] = None) -> float:
     """Evaluate one PenaltyFun's own (UNweighted) expression value, resolving any sibling
@@ -215,15 +255,37 @@ def resolve_discrete_assignment(cost_matrix) -> list[int]:
 
 
 class ManualChannel(Channel):
-    def __init__(self, id: str, name: str, value: float, min: float, max: float, default: Optional[float] = None):
+    """A value the user sets by hand. What it may be is one of: any number in [min, max] (default); multiples of `step` from `min` (up to
+    `max`); one of an explicit list of numbers (`values`); or one of a list of texts (`choices`: `value` is then the index of the chosen
+    text and the channel yields the text itself, for text parameters)."""
+    def __init__(self, id: str, name: str, value: float, min: float, max: float, default: Optional[float] = None,
+                 step: Optional[float] = None, values: Optional[list] = None, choices: Optional[list] = None):
         super().__init__(id, name, 'manual')
         self.value = value
         self.min = min
         self.max = max
+        self.step = step if step and step > 0 else None
+        self.values = [float(v) for v in values] if values else None
+        self.choices = [str(c) for c in choices] if choices else None
         # Tracked separately from `value` (live, whatever the slider currently shows) so a future
         # "reset" action has a real baseline to return to -- not wired to any UI action yet
-        # (explicitly deferred per user request), just stored for now.
+        # (deferred), just stored for now.
         self.default = default if default is not None else value
+
+    def admissible_value(self) -> float:
+        """`value` brought to what the channel allows: the nearest listed value, the nearest multiple of `step`, or just clamped to the range."""
+        v = float(self.value)
+        if self.choices:
+            return float(min(max(int(round(v)), 0), len(self.choices) - 1))
+        if self.values:
+            return min(self.values, key=lambda x: abs(x - v))
+        lo, hi = float(self.min), float(self.max)
+        if self.step:
+            v = lo + round((v - lo) / self.step) * self.step
+        return min(max(v, lo), hi)
+
+    def choice(self) -> Optional[str]:
+        return self.choices[int(self.admissible_value())] if self.choices else None
 
 
 class ManualColorChannel(Channel):
@@ -272,7 +334,8 @@ def channel_from_dict(d: dict) -> Channel:
             penalty_fun_id=d.get('penaltyFunId'),
         )
     if kind == 'manual':
-        return ManualChannel(d['id'], d['name'], d['value'], d['min'], d['max'], default=d.get('default'))
+        return ManualChannel(d['id'], d['name'], d['value'], d['min'], d['max'], default=d.get('default'),
+                             step=d.get('step'), values=d.get('values'), choices=d.get('choices'))
     if kind == 'manual_color':
         return ManualColorChannel(d['id'], d['name'], d['value'])
     if kind == 'calc':
@@ -424,7 +487,10 @@ class ChannelBinding:
             value = _decode_value(channel.distribution, transformed)
 
         elif channel.kind == 'manual':
-            value = self._apply_transform(channel.value, natural_bounds=(channel.min, channel.max))
+            if channel.choices:
+                # A text choice: the text itself (no numeric transform applies to it).
+                return channel.choice()
+            value = self._apply_transform(channel.admissible_value(), natural_bounds=(channel.min, channel.max))
 
         elif channel.kind == 'manual_color':
             # No numeric transform pipeline for a color literal -- just the raw hex string.
@@ -551,7 +617,12 @@ def resolve_optimizing_channel(channel: OptimizingChannel, pattern=None, full_ke
     today (the list-of-tuples joint-search form is accepted by the schema for a future caller, and
     handled below via DE's native N-dimensional support, but nothing yet builds a multi-param
     `build_candidate`)."""
-    reference_geoms = reference_geoms or {}
+    # ROADMAP ("Optimizing channel's reference-shape comparison is fully stubbed"): an explicit
+    # `reference_geoms` arg still wins (keeps this function's own external contract/testability
+    # unchanged), but when the caller doesn't pass one at all, resolve it from the request-scoped
+    # registry against `channel.reference_shape_ids` -- this is what makes a real, UI-configured
+    # reference shape picker actually reach the objective expression end to end.
+    reference_geoms = reference_geoms if reference_geoms is not None else _build_reference_geoms(channel)
     scalar = not (channel.bounds and isinstance(channel.bounds[0], (tuple, list)))
     de_bounds = [tuple(channel.bounds)] if scalar else [tuple(b) for b in channel.bounds]
     dim = len(de_bounds)
@@ -586,6 +657,8 @@ def resolve_optimizing_channel(channel: OptimizingChannel, pattern=None, full_ke
         form -- differential_evolution always minimizes, so `maximize` gets a sign flip and
         `min_abs_diff` gets the abs-diff-from-target, exactly the same transform the old inline
         blind-loop applied per candidate, just now the function DE itself calls."""
+        if pattern is not None and hasattr(pattern, '_check_abort'):
+            pattern._check_abort()  # a superseded preview stops searching at the next trial
         candidate_value = float(x[0]) if scalar else [float(v) for v in x]
         geom = build_candidate(candidate_value)
         if geom is None or geom.is_empty:

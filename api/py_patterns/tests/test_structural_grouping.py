@@ -1,6 +1,8 @@
 """Tests for Phase 3 (structural grouping): grouped meld=False output from circle_sectors /
-circle_rays / circle_segments, the new `select_group` chain op, and the multi-shape-input default
-switching from an implicit union to `group` (unmelded MultiPolygon).
+circle_rays (circle_sectors(n=1, ...) also covers what circle_segments used to, before that
+shape was deleted as a redundant special case -- see TestCircleSegmentsGrouping below), the new
+`select_group` chain op, and the multi-shape-input default switching from an implicit union to
+`group` (unmelded MultiPolygon).
 
 Run with the project venv, from repo root:
     api/patterns/Scripts/python.exe -m pytest api/py_patterns/tests/test_structural_grouping.py -v
@@ -23,7 +25,6 @@ from shapely.geometry import MultiPolygon, Polygon
 
 from api.py_patterns.smart_shapes.circle_sectors import create_circle_sectors
 from api.py_patterns.smart_shapes.circle_rays import create_circle_rays
-from api.py_patterns.smart_shapes.circle_segments import create_circle_segments
 from api.py_patterns.smart_shapes.smart_shape_helpers import GroupedGeom
 from api.py_patterns.models.shape_operations import ext_select_group, resolve_group_selection, SHAPE_OPERATIONS
 from api.api import _chain_node_to_module_data
@@ -120,19 +121,41 @@ class TestCircleRaysGrouping(unittest.TestCase):
 
 
 class TestCircleSegmentsGrouping(unittest.TestCase):
+    """circle_segments.py was deleted -- functionally redundant with create_circle_sectors(n=1,
+    ...) (a single sector spanning the full 360 degrees, making circle_sectors' sector-specific
+    params moot and leaving it a strict superset of what circle_segments used to provide: its own
+    rings plus the shared apply_linear_cuts decorator's cuts/cut_angles/cut_axis/cut_wiggle).
+    These tests now exercise that equivalent call directly. Note circle_sectors' own group_by is
+    ALWAYS ['ring', 'element'] (never ['ring'] alone or ['ring', 'cut'] the way the old
+    circle_segments used to report) -- apply_linear_cuts does not add a 'cut' axis to group_by,
+    it just splits/duplicates existing ring/element keys across whatever pieces a cut divides
+    them into (see apply_linear_cuts' docstring in smart_shape_helpers.py). Verified empirically
+    against the real circle_sectors(n=1, ...) output rather than assumed."""
+
     def test_grouped_output_single_axis_no_cuts(self):
-        result = create_circle_segments(radius=100, rings=[0.5], meld=False, return_groups=True)
+        result = create_circle_sectors(n=1, radius=100, rings=[0.5], meld=False, return_groups=True)
         self.assertIsInstance(result, GroupedGeom)
-        self.assertEqual(result.group_by, ['ring'])
+        self.assertEqual(result.group_by, ['ring', 'element'])
         self.assertEqual(len(result.group_keys), len(result.geom.geoms))
+        # n=1 -> a single sector/element, so the only real structural axis in play is 'ring'.
+        ring_indices = {k[0] for k in result.group_keys}
+        element_indices = {k[1] for k in result.group_keys}
+        self.assertEqual(ring_indices, {0})
+        self.assertEqual(element_indices, {0})
 
     def test_grouped_output_ring_and_cut_axes(self):
-        result = create_circle_segments(
-            radius=100, rings=[0.5], cuts=[1.0, 0.5, 0.0], meld=False, return_groups=True
+        # Two active cut stripes (four boundaries) so the single ring is actually split into
+        # more than one piece -- preserves the original test's intent (grouping stays coherent
+        # once cuts are involved) even though circle_sectors doesn't add a distinct 'cut' axis.
+        result = create_circle_sectors(
+            n=1, radius=100, rings=[0.5], cuts=[1.0, 0.75, 0.25, 0.0], meld=False, return_groups=True
         )
         self.assertIsInstance(result, GroupedGeom)
-        self.assertEqual(result.group_by, ['ring', 'cut'])
+        self.assertEqual(result.group_by, ['ring', 'element'])
         self.assertEqual(len(result.group_keys), len(result.geom.geoms))
+        self.assertGreater(len(result.geom.geoms), 1)
+        ring_indices = {k[0] for k in result.group_keys}
+        self.assertEqual(ring_indices, {0})
 
 
 class TestSelectGroup(unittest.TestCase):

@@ -8,31 +8,41 @@ from .inputs import InputLayer, ReactiveInput, OptimizingInput
 from .smart_shape import SmartShape, SelectShape
 from .shape_module import ShapeModule
 from .shape_operations import ext_rotate, ext_mirror, ext_translate
-from ..pixel_transformer import zonal_stats, get_pixel_color_score, save_score_as_image, rgb_to_lab, rgb_to_luminance, fit_colors_to_layers
+from .height_layer import get_height_layer_stack
+from .pattern_projection import warp_shapely_geometry
+from ..pixel_transformer import zonal_stats, get_pixel_color_score, save_score_as_image, rgb_to_lab, rgb_to_luminance, fit_colors_to_layers, pixel_channel
 from typing import Union, List, Any, Callable, Literal
 from py_patterns.lattices.lattice_projections import geom_to_uv, uv_to_geom
 import numpy as np
 import json
 import traceback as _tb
 
-_BW_LAB_DIST_CACHE: float = None  # lazily computed, see _black_white_lab_distance()
+import threading as _threading
+import hashlib as _hashlib
+from collections import OrderedDict as _OrderedDict
+
+# Where a static motif lands in a cell depends only on the motif, the cell's SHAPE and the group's transform for that cell, never on where the cell
+# is: so the placed geometry is kept once per distinct (motif, cell shape, transform) and moved into place for every other cell that looks the same.
+# A regular lattice has a handful of such classes however many cells it has, and a lattice that grows (more rows / columns) finds all of its new cells
+# already here. Content-addressed and shared across requests; nothing about a lattice's size or the order of its cells is part of a key.
+_PLACEMENT_CACHE: '_OrderedDict' = _OrderedDict()
+_PLACEMENT_CACHE_MAX = 40000
+_PLACEMENT_LOCK = _threading.Lock()
 
 
-def _black_white_lab_distance() -> float:
-    """Fixed reference scale for `_resolve_pixel_input`'s "Color Distance" subtype: the LAB
-    distance between pure black and pure white (~100, since both map to a=b=0 and L differs by
-    100 under this module's D65 `rgb_to_lab`). Used to normalize a real color distance into [0,1]
-    against a constant, image-independent scale -- cached since `rgb_to_lab` involves a gamma
-    correction + matrix multiply that's wasteful to redo on every single resolve call."""
-    global _BW_LAB_DIST_CACHE
-    if _BW_LAB_DIST_CACHE is None:
-        black_lab = rgb_to_lab(np.zeros((1, 1, 3), dtype=np.float64))
-        white_lab = rgb_to_lab(np.ones((1, 1, 3), dtype=np.float64))
-        _BW_LAB_DIST_CACHE = float(np.sqrt(np.sum((black_lab - white_lab) ** 2)))
-    return _BW_LAB_DIST_CACHE
+def _unit_index(i, count) -> float:
+    """An index 0..count-1 as a progress 0..1 (0 when there is just one)."""
+    return float(i) / (count - 1) if count and count > 1 else 0.0
+
+
+class BuildAborted(Exception):
+    """Raised inside a build when the request that started it has been superseded (see PatternModule.abort_check)."""
 
 
 class PatternModule:
+    # The placement cache can be switched off (tests compare both).
+    _USE_PLACEMENT_CACHE = True
+
     """
     Builds a tiled pattern by projecting face-element shapes into lattice cells.
 
@@ -69,10 +79,17 @@ class PatternModule:
             cell_positions: Union[List[tuple], None] = None,
             repetition_group: str = 'p1',
             custom_transforms: Union[dict, None] = None,
+            target_cell_index: Union[int, None] = None,
             ):
         import uuid
 
         self.id = id or str(uuid.uuid4())
+        # Flat index of the lattice's target (centre) cell, set by the caller when it knows it: the home cell of a face element whose position cannot be
+        # read from its geometry, and the fallback home cell of the repetition groups. It is given here (not only assigned afterwards) because the home
+        # cells are chosen below, in this constructor.
+        self.target_cell_index = target_cell_index
+        # Optional zero-argument callable: returns True once this build's result will be thrown away (a newer preview request replaced it).
+        self.abort_check = None
         self.label = label or "_Pattern_"
         self.seed = seed
         layers_raw = output_layer_assignment.get('layers', [])
@@ -157,6 +174,8 @@ class PatternModule:
         # by cell index (as a string), or by "row,col", mapping to
         # {"rotation": degrees, "reflect_angle": degrees | None} overrides for that cell.
         self.repetition_group = repetition_group or 'p1'
+        # Broken inputs met while building (a missing image layer, ...): reported by the route, see _warn.
+        self.warnings: list = []
         self.custom_transforms = custom_transforms or {}
         self.uv_to_geom = uv_to_geom
         self.geom_to_uv  = geom_to_uv
@@ -172,6 +191,7 @@ class PatternModule:
 
         # Static-element UV cache: fe_id → UV geometry (None for random/reactive)
         self._prebuild_uv: dict = {}
+        self._prebuild_world: dict = {}
         self._ref_cells:   dict = {}
         # fe_id -> flat cell index (n) that self._ref_cells[fe_id] actually corresponds to.
         # Needed to fix the "n == 0" bug: a face element's "home"/reference cell (where its
@@ -223,9 +243,12 @@ class PatternModule:
                     self._ref_cells[fe_id]    = geom.cell
                     self._ref_cell_index[fe_id] = self._flat_index_for_cell(geom.cell)
                     self._prebuild_uv[fe_id]  = geom_to_uv(geom_resolved, geom.cell, proj_meth=self.proj_meth)
+                    self._prebuild_world[fe_id] = geom_resolved
                 else:
                     if geom.cell is None:
-                        ref_cell = self._find_ref_cell(geom)
+                        # A reactive / random face element has no geometry yet: take the position of its build with every input at its default (its
+                        # first cell otherwise, which put the content of every cell off by the distance of the real home cell from the top-left one).
+                        ref_cell = self._find_ref_cell(self._default_build_of(geom))
                         geom.bind_to_cell(ref_cell)
                     self._ref_cells[fe_id] = geom.cell
                     self._ref_cell_index[fe_id] = self._flat_index_for_cell(geom.cell)
@@ -238,6 +261,7 @@ class PatternModule:
                 self._ref_cells[fe_id]   = ref_cell
                 self._ref_cell_index[fe_id] = self._flat_index_for_cell(ref_cell)
                 self._prebuild_uv[fe_id] = geom_to_uv(geom, ref_cell, proj_meth=self.proj_meth)
+                self._prebuild_world[fe_id] = geom
             
             _fe = face_elements.get(fe_id)
             if isinstance(_fe, (ShapeModule, SmartShape)):
@@ -250,6 +274,11 @@ class PatternModule:
 
     # ── Face-element path assignment ─────────────────────────────────────────
 
+    def _check_abort(self):
+        check = getattr(self, 'abort_check', None)
+        if check is not None and check():
+            raise BuildAborted()
+
     def _assign_face_element_paths(self):
         """Write a unique root path into each face element so exhibit_inputs works."""
         for fe_idx, (fe_id, fe) in enumerate(self.face_elements.items()):
@@ -257,6 +286,18 @@ class PatternModule:
                 fe.write_path(path=(), door=fe_idx)
 
     # ── Helpers ──────────────────────────────────────────────────────────────
+
+    def _default_build_of(self, fe):
+        """The geometry of a lazy (reactive / random) face element built with every input at its default, or None when that does not work."""
+        try:
+            geom = fe.build(Context())
+        except Exception:
+            return None
+        return geom if (hasattr(geom, 'centroid') and not getattr(geom, 'is_empty', True)) else None
+
+    def _target_cell(self):
+        t = getattr(self, 'target_cell_index', None)
+        return self._cells_flat[t] if (t is not None and 0 <= t < len(self._cells_flat)) else None
 
     def _find_ref_cell(self, geom) -> Polygon:
         """Return the lattice cell that best matches geom's "home" position, via a tie-break
@@ -266,8 +307,9 @@ class PatternModule:
         order (deterministic, no cleverness needed)."""
         if not self._cells_flat:
             return None
-        if not hasattr(geom, 'centroid'):
-            return self._cells_flat[0]
+        if geom is None or not hasattr(geom, 'centroid') or getattr(geom, 'is_empty', False):
+            # No position to go by: the lattice's own target (centre) cell, which is where the face elements were made, and only then the first cell.
+            return self._target_cell() or self._cells_flat[0]
         pt = geom.centroid
 
         containing = [c for c in self._cells_flat if c.contains(pt)]
@@ -320,6 +362,41 @@ class PatternModule:
                 continue
         return None
 
+    def _group_home_index(self, fe_id, home_cell):
+        """Flat index of the lattice cell the repetition group treats as the motif's home: the cell it is drawn in when that is one of the lattice's own
+        cells, otherwise (a cell bound from the canvas, at any position and size) the lattice cell that looks most like it: same number of corners, same
+        directions of the corners from the centre. Positions and sizes never decide it, so where the lattice sits, how big it is and which cell happens
+        to be its centre cell do not matter."""
+        cache = self.__dict__.setdefault('_group_home_cache', {})
+        if fe_id in cache:
+            return cache[fe_id]
+        idx = self._ref_cell_index.get(fe_id)
+        if idx is None and home_cell is not None:
+            try:
+                hv = self._cell_vertices(home_cell)
+                def signature(v):
+                    c = v.mean(axis=0)
+                    return np.sort(np.degrees(np.arctan2(v[:, 1] - c[1], v[:, 0] - c[0])))
+                hs = signature(hv)
+                best, best_cost = None, None
+                for i, cell in enumerate(self._cells_flat):
+                    tv = self._cell_vertices(cell)
+                    if len(tv) != len(hv):
+                        continue
+                    ts = signature(tv)
+                    cost = float(np.sum(np.abs((ts - hs + 180.0) % 360.0 - 180.0)))
+                    if best_cost is None or cost < best_cost - 1e-6:
+                        best, best_cost = i, cost
+                idx = best
+                # No cell looks like the bound one (a warped lattice: curvature): the lattice's own centre cell is the home.
+                target = getattr(self, 'target_cell_index', None)
+                if (best_cost is None or best_cost > 40.0) and target is not None and 0 <= target < len(self._cells_flat):
+                    idx = target
+            except Exception:
+                idx = None
+        cache[fe_id] = idx
+        return idx
+
     def _ensure_seed_plan(self) -> dict:
         """Lazily compute (and cache) the deterministic per-cell seed plan (seed_plan.py) if it
         hasn't been computed yet -- needed because an optimizing channel/input can resolve
@@ -339,6 +416,22 @@ class PatternModule:
         plan = self._ensure_seed_plan()
         seed = plan.get(n)
         return seed if seed is not None else 0
+
+    def _index_extents(self):
+        """(rows, columns, cells) of the lattice, for normalising the index inputs: from the frontend's `cell_positions` when there are some, else from the pattern's
+        own (row, column-group) bookkeeping."""
+        cached = self.__dict__.get('_index_extents_cache')
+        if cached is not None:
+            return cached
+        positions = getattr(self, 'cell_positions', None)
+        if not positions:
+            positions = getattr(self, '_cell_positions', None) or []
+        rows = [p[0] for p in positions if p is not None and p[0] is not None]
+        cols = [p[1] for p in positions if p is not None and p[1] is not None]
+        size = getattr(self, 'size', None) or len(positions)
+        extents = ((max(rows) + 1) if rows else 1, (max(cols) + 1) if cols else 1, size or 1)
+        self.__dict__['_index_extents_cache'] = extents
+        return extents
 
     def _cell_position_for_index(self, idx: int):
         return self._cell_positions[idx] if 0 <= idx < len(self._cell_positions) else (None, None, None)
@@ -361,8 +454,9 @@ class PatternModule:
         """Best-effort (row, col) for cell n — prefers the frontend-supplied
         cell_positions (see _alternate_flip's docstring for why)."""
         row = col = None
-        if self.cell_positions is not None and 0 <= n < len(self.cell_positions):
-            pos = self.cell_positions[n]
+        positions = getattr(self, 'cell_positions', None)  # a module built without __init__ (tests) has none
+        if positions is not None and 0 <= n < len(positions):
+            pos = positions[n]
             if pos is not None:
                 row, col = pos[0], pos[1]
         if row is None:
@@ -524,10 +618,393 @@ class PatternModule:
         # 'p1' and any unknown group name — no-op.
         return (0.0, None, None)
 
+    def _cv(self, cell):
+        """`_cell_vertices` of a cell of this module, kept (the same cells are asked for over and over)."""
+        cache = self.__dict__.setdefault('_cell_vertices_cache', {})
+        hit = cache.get(id(cell))
+        if hit is not None and hit[0] is cell:
+            return hit[1]
+        v = self._cell_vertices(cell)
+        cache[id(cell)] = (cell, v)
+        return v
+
+    @staticmethod
+    def _cell_vertices(cell):
+        """The cell's corner points in the order uv_to_geom / geom_to_uv use them."""
+        from py_patterns.lattices.lattice_projections import _exterior_coords, _remove_duplicate_coords
+        from py_patterns.interpolate_poly import remove_collinear_points_np
+        return _remove_duplicate_coords(remove_collinear_points_np(_exterior_coords(cell)))
+
+    def _triangle_fit_geom(self, world_geom, home_cell, cell, rot_deg, mirror_axis=None):
+        """The motif (world geometry, drawn in `home_cell`) moved into triangular `cell` by the exact affine map that sends the home triangle's corners
+        onto the cell's corners, corner for corner, so that the motif is turned by `rot_deg` about the cell centre AND fits the cell. Rotating the motif
+        inside the UV frame instead (what other cell shapes get) is no fit for a triangle: the radial projection keeps every point's direction, so a
+        motif that fills its triangle, turned 180 degrees, no longer fills the down triangle next to it. Which corner goes where: each home corner to
+        the cell corner whose direction from the cell centre is closest to (its direction in the home cell + rot_deg, then mirrored across the line at
+        `mirror_axis` degrees through the centre when one is given: 90 = left-right flip, 0 = up-down flip). None when either cell is not a triangle
+        (the UV transform then applies)."""
+        if world_geom is None or home_cell is None:
+            return None
+        try:
+            hv, tv = self._cell_vertices(home_cell), self._cell_vertices(cell)
+        except Exception:
+            return None
+        if len(hv) != 3 or len(tv) != 3:
+            return None
+        import itertools
+        def angles(v):
+            c = v.mean(axis=0)
+            return np.degrees(np.arctan2(v[:, 1] - c[1], v[:, 0] - c[0]))
+        ha, ta = angles(hv), angles(tv)
+        def err(a, b):
+            return abs((a - b + 180.0) % 360.0 - 180.0)
+        best, best_cost = None, None
+        for perm in itertools.permutations(range(3)):
+            cost = sum(err(ta[perm[i]], (ha[i] + rot_deg) if mirror_axis is None else (2.0 * mirror_axis - (ha[i] + rot_deg))) for i in range(3))
+            if best_cost is None or cost < best_cost - 1e-9:
+                best, best_cost = perm, cost
+        src = np.column_stack([hv, np.ones(3)])
+        dst = tv[list(best)]
+        try:
+            m = np.linalg.solve(src, dst)  # [x, y, 1] @ m = [x', y']
+        except np.linalg.LinAlgError:
+            return None
+        from shapely.affinity import affine_transform
+        return affine_transform(world_geom, [m[0, 0], m[1, 0], m[0, 1], m[1, 1], m[2, 0], m[2, 1]])
+
+    def _triangle_cmm_transform(self, n: int, fe_id, cell, home_cell):
+        """cmm on a triangle lattice, as (turn, mirror axis) relative to the motif's home cell, or None when it does not apply.
+
+        The parity table of `_group_transform_for_cell` is made for a square grid: there a column parity picks the vertical mirror and a row parity the
+        horizontal one. On triangles the column parity is the up/down kind of the cell, and a vertical mirror maps an up triangle onto an up triangle,
+        a horizontal one onto a down triangle: the neighbours across an edge then do not fit. The seamless arrangement follows the tiling instead:
+        inside a row, up and down triangles share a slanted edge and are a half turn about that edge's midpoint apart (as in p2); between two rows they
+        share a horizontal edge and are mirror images across it. So: an even row (counted from the home cell's row) holds the motif as drawn in cells of
+        the home's kind and turned 180 degrees in the other kind; an odd row holds it mirrored across the horizontal line in the other kind and
+        mirrored across the vertical line in the home's kind (a half turn of the mirrored one)."""
+        if self.repetition_group != 'cmm' or home_cell is None:
+            return None
+        try:
+            hv, tv = self._cell_vertices(home_cell), self._cell_vertices(cell)
+        except Exception:
+            return None
+        if len(hv) != 3 or len(tv) != 3:
+            return None
+        def signature(v):
+            c = v.mean(axis=0)
+            return np.sort(np.degrees(np.arctan2(v[:, 1] - c[1], v[:, 0] - c[0])))
+        other_kind = float(np.sum(np.abs((signature(tv) - signature(hv) + 180.0) % 360.0 - 180.0))) > 30.0
+        home_idx = self._group_home_index(fe_id, home_cell)
+        row, _ = self._group_cell_position(n)
+        home_row = self._group_cell_position(home_idx)[0] if home_idx is not None else 0
+        if row is None or home_row is None:
+            return None
+        if (int(row) - int(home_row)) % 2 == 0:
+            return (180.0 if other_kind else 0.0, None)
+        return (0.0, 0.0 if other_kind else 90.0)
+
+    # ── Triangle lattices ────────────────────────────────────────────────────
+    # A triangle can only be filled seamlessly when each neighbour is a symmetry image of the cell it touches. So on a triangle lattice the groups below
+    # are built from the tiling's own symmetries (never from a row / column parity table): every cell gets an exact corner-to-corner affine image of the
+    # motif, found by walking from the motif's home cell across shared edges.
+    #   p3    each cell holds the motif turned about its own centre by 0 / 120 / 240 degrees (a 3-fold centre in every cell);
+    #   p3m1  a neighbour is the mirror image across the shared edge (3-fold centres only where mirrors meet);
+    #   p31m  the same, with the 3-fold content of p3 (3-fold centres off the mirrors, too);
+    #   p6    a neighbour is the half turn about the shared edge's midpoint, with the 3-fold content;
+    #   p6m   mirror images across edges, the content mirrored as well (all six mirror lines);
+    #   cm    the other kind of triangle (up / down) holds the motif mirrored across the horizontal line, the same kind holds it as drawn;
+    #   cmm   see `_triangle_cmm_transform`.
+    # (p2 is a half turn about the shared edge's midpoint too, handled by the rotation branch of `_place_uv`.)
+    _TRIANGLE_SYMMETRISED = {'p3': 'c3', 'p31m': 'c3', 'p6': 'c3', 'p6m': 'd3'}
+    _TRIANGLE_EDGE_RULE = {'p3m1': 'mirror', 'p31m': 'mirror', 'p6m': 'mirror', 'p6': 'half'}
+
+    def _symmetrised_motif(self, fe_id, world_geom, home_cell, kind):
+        """The motif repeated by 120 and 240 degrees about the home triangle's centre ('c3'), plus mirrored across the altitude through its first
+        corner ('d3'), merged into one geometry: the content of a cell in the groups with 3-fold centres in every cell."""
+        cache = self.__dict__.setdefault('_symmetrised_cache', {})
+        hit = cache.get((fe_id, kind))
+        if hit is not None and hit[0] is world_geom:
+            return hit[1]
+        from shapely import affinity
+        from shapely.ops import unary_union
+        c = home_cell.centroid
+        pieces = [world_geom] + [affinity.rotate(world_geom, ang, origin=(c.x, c.y)) for ang in (120.0, 240.0)]
+        if kind == 'd3':
+            hv = self._cell_vertices(home_cell)
+            axis = float(np.degrees(np.arctan2(hv[0][1] - c.y, hv[0][0] - c.x)))
+            pieces += [ext_mirror(g, mode='axis', angle=axis, origin=(c.x, c.y)) for g in list(pieces)]
+        merged = unary_union(pieces)
+        cache[(fe_id, kind)] = (world_geom, merged)
+        return merged
+
+    @staticmethod
+    def _affine_onto(world_geom, hv, target):
+        """The geometry moved by the affine map that sends the corners `hv` (3, 2) onto `target` (3, 2), corner for corner."""
+        from shapely.affinity import affine_transform
+        m = np.linalg.solve(np.column_stack([hv, np.ones(3)]), np.asarray(target, dtype=float))  # [x, y, 1] @ m = [x', y']
+        return affine_transform(world_geom, [m[0, 0], m[1, 0], m[0, 1], m[1, 1], m[2, 0], m[2, 1]])
+
+    def _triangle_edge_labels(self, fe_id, home_cell, rule):
+        """For every lattice triangle, where each corner of the motif's home triangle goes: {cell index: (3, 2) array of positions}, found by walking
+        from the home cell across shared edges. `rule` 'mirror': the shared corners keep their labels (the neighbour is the mirror image across the
+        edge); 'half': they swap (the half turn about the edge's midpoint). None if the lattice is not made of connected triangles."""
+        cache = self.__dict__.setdefault('_triangle_label_cache', {})
+        key = (fe_id, rule)
+        if key in cache:
+            return cache[key]
+        result = None
+        try:
+            hv = self._cell_vertices(home_cell)
+            home_idx = self._group_home_index(fe_id, home_cell)
+            verts = [self._cell_vertices(c) for c in self._cells_flat]
+            if home_idx is not None and len(hv) == 3 and all(len(v) == 3 for v in verts):
+                q = lambda pt: (int(round(float(pt[0]) / 0.01)), int(round(float(pt[1]) / 0.01)))
+                edges: dict = {}
+                for ci, v in enumerate(verts):
+                    for a, b in ((0, 1), (1, 2), (2, 0)):
+                        edges.setdefault(frozenset((q(v[a]), q(v[b]))), []).append(ci)
+                neighbours: dict = {ci: [] for ci in range(len(verts))}
+                for ek, cs in edges.items():
+                    if len(cs) == 2:
+                        neighbours[cs[0]].append((cs[1], ek)); neighbours[cs[1]].append((cs[0], ek))
+                import itertools
+                def angles(pts):
+                    c = np.asarray(pts).mean(axis=0)
+                    return np.degrees(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0]))
+                def err(a, b):
+                    return abs((a - b + 180.0) % 360.0 - 180.0)
+                ha, ta = angles(hv), angles(verts[home_idx])
+                best = min(itertools.permutations(range(3)), key=lambda pm: sum(err(ta[pm[i]], ha[i]) for i in range(3)))
+                positions = {home_idx: np.array([verts[home_idx][best[i]] for i in range(3)], dtype=float)}
+                queue = [home_idx]
+                while queue:
+                    ci = queue.pop(0)
+                    pos = positions[ci]
+                    for cj, ek in neighbours[ci]:
+                        if cj in positions:
+                            continue
+                        shared = [lab for lab in range(3) if q(pos[lab]) in ek]
+                        third = next(lab for lab in range(3) if lab not in shared)
+                        l1, l2 = shared
+                        new_corner = next(pt for pt in verts[cj] if q(pt) not in ek)
+                        out = np.zeros((3, 2))
+                        if rule == 'mirror':
+                            out[l1], out[l2] = pos[l1], pos[l2]
+                        else:
+                            out[l1], out[l2] = pos[l2], pos[l1]
+                        out[third] = new_corner
+                        positions[cj] = out
+                        queue.append(cj)
+                result = positions
+        except Exception:
+            result = None
+        cache[key] = result
+        return result
+
+    def _triangle_group_plan(self, n: int, fe_id, cell, world_geom, home_cell):
+        """How the motif is placed into triangular cell n by the triangle-lattice rules above, as ('tri', symmetrisation, the 3 corners the home triangle's corners go to); None when the group / lattice / cell is not one of them."""
+        group = self.repetition_group
+        if world_geom is None or home_cell is None or group not in ('p2', 'p3', 'p3m1', 'p31m', 'p6', 'p6m', 'cm', 'cmm'):
+            return None
+        try:
+            hv, tv = self._cv(home_cell), self._cv(cell)
+        except Exception:
+            return None
+        if len(hv) != 3 or len(tv) != 3:
+            return None
+        sym = self._TRIANGLE_SYMMETRISED.get(group)
+        rule = self._TRIANGLE_EDGE_RULE.get(group)
+        if rule:
+            positions = self._triangle_edge_labels(fe_id, home_cell, rule)
+            if positions is None or n not in positions:
+                return None
+            return ('tri', sym, np.asarray(positions[n], dtype=float))
+        # p2 / p3 / cm / cmm: by the corners' INDEX (the generator lists every triangle's corners in the same order: left base corner, right base
+        # corner, apex for the up kind; the matching corners of the down kind) and the row / column parity, never by directions or orientation, so a
+        # warped lattice (curvature) keeps the same tiling. Taking the cell's corners in their listed order is the mirror image across the horizontal
+        # for the other kind and the plain copy for the same kind; swapping the first two corners turns that around (half turn / vertical mirror).
+        #   p2    other kind: half turn           p3    the same, with the 3-fold content
+        #   cm    always the listed order          cmm   swapped when (other kind) XOR (odd row from the home's row)
+        alignment = self._triangle_home_alignment(fe_id, home_cell)
+        if alignment is None:
+            return None
+        home_idx, best = alignment
+        row, col = self._group_cell_position(n)
+        h_row, h_col = self._group_cell_position(home_idx)
+        if None in (row, col, h_row, h_col):
+            return None
+        other_kind = (int(row) + int(col) - int(h_row) - int(h_col)) % 2 == 1
+        odd_row = (int(row) - int(h_row)) % 2 == 1
+        swap = other_kind if group in ('p2', 'p3') else (False if group == 'cm' else (other_kind != odd_row))
+        order = tv[[1, 0, 2]] if swap else tv
+        return ('tri', sym, np.array([order[best[i]] for i in range(3)], dtype=float))
+
+    def _triangle_home_alignment(self, fe_id, home_cell):
+        """(index of the lattice cell that is the motif's home, for each corner of the bound home polygon the index of the matching corner of that cell),
+        or None. The match is by direction from the centre (the home polygon is a copy of that cell)."""
+        cache = self.__dict__.setdefault('_triangle_alignment_cache', {})
+        if fe_id in cache:
+            return cache[fe_id]
+        result = None
+        try:
+            home_idx = self._group_home_index(fe_id, home_cell)
+            hv = self._cell_vertices(home_cell)
+            if home_idx is not None and len(hv) == 3:
+                tv = self._cell_vertices(self._cells_flat[home_idx])
+                if len(tv) == 3:
+                    import itertools
+                    def angles(pts):
+                        c = np.asarray(pts).mean(axis=0)
+                        return np.degrees(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0]))
+                    err = lambda a, b: abs((a - b + 180.0) % 360.0 - 180.0)
+                    ha, ta = angles(hv), angles(tv)
+                    best = min(itertools.permutations(range(3)), key=lambda pm: sum(err(ta[pm[i]], ha[i]) for i in range(3)))
+                    result = (home_idx, best)
+        except Exception:
+            result = None
+        cache[fe_id] = result
+        return result
+
+    @staticmethod
+    def _triangle_other_kind(hv, tv):
+        """True when triangle `tv` points the other way than `hv` (an up and a down triangle)."""
+        def signature(v):
+            c = v.mean(axis=0)
+            return np.sort(np.degrees(np.arctan2(v[:, 1] - c[1], v[:, 0] - c[0])))
+        return float(np.sum(np.abs((signature(tv) - signature(hv) + 180.0) % 360.0 - 180.0))) > 30.0
+
+    @staticmethod
+    def _group_matrix(rot, mirror_axis, glide_offset):
+        """A group transform as (2x2 linear part, offset): turn by `rot` degrees about the cell centre, then mirror across the line through it at
+        `mirror_axis` degrees, then slide by `glide_offset` (UV units)."""
+        th = np.radians(rot or 0.0)
+        lin = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+        if mirror_axis is not None:
+            a = np.radians(mirror_axis)
+            lin = np.array([[np.cos(2 * a), np.sin(2 * a)], [np.sin(2 * a), -np.cos(2 * a)]]) @ lin
+        return lin, np.array(glide_offset if glide_offset is not None else (0.0, 0.0), dtype=float)
+
+    def _place_plan(self, n: int, fe_id, cell, world_geom, home_cell):
+        """Which transform puts the motif into cell n: ('alt', rot, mirror, glide) | ('tri', sym, corners) | ('plain',) | ('turn', degrees) | ('affine', lin, off).
+
+        Every group transform is applied RELATIVE to the cell the motif was drawn in: that cell, and every cell the group treats like it, keeps the motif
+        exactly as drawn (the tables are absolute, so before, the home cell was also turned / mirrored whenever it happened to sit on an odd-parity cell).
+        On triangle lattices the groups use the tiling's own symmetries instead (see above)."""
+        if self._alternate_flip(n):
+            return ('alt',) + tuple(self._group_transform_for_cell(n))
+        tri = self._triangle_group_plan(n, fe_id, cell, world_geom, home_cell)
+        if tri is not None:
+            return tri
+        rot, mirror_axis, glide_offset = self._group_transform_for_cell(n)
+        home_idx = self._group_home_index(fe_id, home_cell)
+        lin_h, off_h = np.eye(2), np.zeros(2)
+        if home_idx is not None:
+            lin_h, off_h = self._group_matrix(*self._group_transform_for_cell(home_idx))
+        lin_n, off_n = self._group_matrix(rot, mirror_axis, glide_offset)
+        lin = lin_n @ np.linalg.inv(lin_h)
+        off = off_n - lin @ off_h
+        if np.allclose(lin, np.eye(2), atol=1e-9) and np.allclose(off, 0.0, atol=1e-9):
+            return ('plain',)
+        if np.allclose(off, 0.0, atol=1e-9) and abs(np.linalg.det(lin) - 1.0) < 1e-9:
+            # A pure turn relative to the home cell: a triangle fits it corner to corner, any other cell is turned in the UV frame.
+            return ('turn', float(np.degrees(np.arctan2(lin[1, 0], lin[0, 0]))) % 360.0)
+        return ('affine', lin, off)
+
+    def _run_plan(self, plan, uv_geom, cell, world_geom, home_cell, fe_id):
+        kind = plan[0]
+        if kind == 'alt':
+            return uv_to_geom(self._apply_group_params(uv_geom, plan[1], plan[2], plan[3]), cell, proj_meth=self.proj_meth)
+        if kind == 'tri':
+            motif = world_geom if not plan[1] else self._symmetrised_motif(fe_id, world_geom, home_cell, plan[1])
+            return self._affine_onto(motif, self._cell_vertices(home_cell), plan[2])
+        if kind == 'plain':
+            return uv_to_geom(uv_geom, cell, proj_meth=self.proj_meth)
+        if kind == 'turn':
+            fitted = self._triangle_fit_geom(world_geom, home_cell, cell, plan[1])
+            if fitted is not None:
+                return fitted
+            return uv_to_geom(ext_rotate(uv_geom, plan[1], origin=(0.5, 0.5)), cell, proj_meth=self.proj_meth)
+        from shapely.affinity import affine_transform
+        lin, off = plan[1], plan[2]
+        centre = np.array([0.5, 0.5])
+        shift = centre - lin @ centre + off
+        moved = affine_transform(uv_geom, [lin[0, 0], lin[0, 1], lin[1, 0], lin[1, 1], shift[0], shift[1]])
+        return uv_to_geom(moved, cell, proj_meth=self.proj_meth)
+
+    def _motif_fingerprint(self, fe_id, uv_geom, world_geom, home_cell):
+        """A digest of everything about a static motif that decides how it is placed: its UV and plain geometry, the home cell, projection and group."""
+        cache = self.__dict__.setdefault('_fingerprint_cache', {})
+        key = (fe_id, id(uv_geom))
+        hit = cache.get(key)
+        if hit is not None and hit[0] is uv_geom:
+            return hit[1]
+        import shapely
+        h = _hashlib.blake2b(digest_size=16)
+        h.update(shapely.to_wkb(uv_geom))
+        if world_geom is not None:
+            h.update(shapely.to_wkb(world_geom))
+        if home_cell is not None:
+            try:
+                h.update(np.round(self._cell_vertices(home_cell), 4).tobytes())
+            except Exception:
+                h.update(shapely.to_wkb(home_cell))
+        h.update(repr((self.proj_meth, self.repetition_group)).encode())
+        digest = h.digest()
+        cache[key] = (uv_geom, digest)
+        return digest
+
+    @staticmethod
+    def _plan_descriptor(plan, v0):
+        kind = plan[0]
+        if kind == 'tri':
+            return ('tri', plan[1], tuple(np.round(plan[2] - v0, 3).ravel().tolist()))
+        if kind == 'alt':
+            rot, mirror, glide = plan[1], plan[2], plan[3]
+            return ('alt', None if rot is None else round(float(rot), 6), None if mirror is None else round(float(mirror), 6),
+                    None if glide is None else tuple(round(float(g), 6) for g in glide))
+        if kind == 'turn':
+            return ('turn', round(float(plan[1]), 6))
+        if kind == 'affine':
+            return ('affine', tuple(np.round(plan[1], 9).ravel().tolist()), tuple(np.round(plan[2], 9).tolist()))
+        return ('plain',)
+
+    def _place_uv(self, uv_geom, cell, n: int, fe_id, world_geom=None, home_cell=None, cacheable: bool = False):
+        """Group transform + projection of a motif into cell n (see `_place_plan`). `world_geom` / `home_cell`: the same motif as plain geometry and the
+        cell it was drawn in. `cacheable`: the motif is the same in every cell (a static one), so the placed result can be shared between cells that
+        look alike (see _PLACEMENT_CACHE)."""
+        plan = self._place_plan(n, fe_id, cell, world_geom, home_cell)
+        if not cacheable or uv_geom is None or not self._USE_PLACEMENT_CACHE:
+            return self._run_plan(plan, uv_geom, cell, world_geom, home_cell, fe_id)
+        try:
+            coords = np.asarray(cell.exterior.coords)[:-1]
+            v0 = coords[0]
+            key = (self._motif_fingerprint(fe_id, uv_geom, world_geom, home_cell), self._plan_descriptor(plan, v0),
+                   np.round(coords - v0, 3).tobytes(), bool(self._alternate_flip(n)))
+        except Exception:
+            return self._run_plan(plan, uv_geom, cell, world_geom, home_cell, fe_id)
+        from shapely.affinity import translate
+        with _PLACEMENT_LOCK:
+            hit = _PLACEMENT_CACHE.get(key)
+            if hit is not None:
+                _PLACEMENT_CACHE.move_to_end(key)
+        if hit is not None:
+            self.place_hits = getattr(self, 'place_hits', 0) + 1
+            return translate(hit, float(v0[0]), float(v0[1]))
+        self.place_misses = getattr(self, 'place_misses', 0) + 1
+        geom = self._run_plan(plan, uv_geom, cell, world_geom, home_cell, fe_id)
+        stored = translate(geom, -float(v0[0]), -float(v0[1]))
+        with _PLACEMENT_LOCK:
+            _PLACEMENT_CACHE[key] = stored
+            while len(_PLACEMENT_CACHE) > _PLACEMENT_CACHE_MAX:
+                _PLACEMENT_CACHE.popitem(last=False)
+        return geom
+
     def _apply_group_transform(self, uv_geom, n: int):
+        return self._apply_group_params(uv_geom, *self._group_transform_for_cell(n))
+
+    def _apply_group_params(self, uv_geom, rot, mirror_axis, glide_offset):
         if uv_geom is None:
             return uv_geom
-        rot, mirror_axis, glide_offset = self._group_transform_for_cell(n)
         if rot:
             uv_geom = ext_rotate(uv_geom, rot, origin=(0.5, 0.5))
         if mirror_axis is not None:
@@ -642,6 +1119,38 @@ class PatternModule:
 
     # ── Input resolution ─────────────────────────────────────────────────────
 
+    def _warp_geom_for_reactive_input(self, warp_spec: dict, geom):
+        """Resolves a `ReactiveInput.warp` dict into the SAME `warp_shapely_geometry` call
+        `ext_warp_height_map` uses, so a reactive/optimizing input measures the location the
+        element will actually end up at post-warp, not its rigid pre-warp lattice position. An
+        unset/dangling `layer_id` degrades to an empty height-layer stack (height 0 everywhere,
+        i.e. `geom` warps as if flat/unchanged) -- same "degrade gracefully" convention every
+        other dangling-reference lookup in this codebase already follows, not an error. Malformed
+        `warp` dicts (unlikely, since the frontend always writes this shape) fall back to the
+        original, unwarped `geom` rather than raising mid-pattern-build."""
+        try:
+            layers = get_height_layer_stack(warp_spec.get('layer_id'))
+            camera_x = warp_spec.get('camera_x', 0.0)
+            camera_y = warp_spec.get('camera_y', 0.0)
+            camera_z = warp_spec.get('camera_z', 0.0)
+            camera_position = None if (camera_x == 0.0 and camera_y == 0.0 and camera_z == 0.0) \
+                else (camera_x, camera_y, camera_z)
+            camera_direction = (
+                warp_spec.get('camera_dir_x', 0.0), warp_spec.get('camera_dir_y', 0.0),
+                warp_spec.get('camera_dir_z', 1.0),
+            )
+            max_segment_length = warp_spec.get('max_segment_length', 0.0) or None
+            return warp_shapely_geometry(
+                geom, layers,
+                focal_distance=warp_spec.get('focal_distance', 1000.0),
+                camera_position=camera_position, camera_direction=camera_direction,
+                blend_mode=warp_spec.get('blend_mode', 'override'),
+                max_segment_length=max_segment_length,
+                reference_height=warp_spec.get('reference_height', 0.0),
+            )
+        except Exception:
+            return geom
+
     def _resolve_pixel_input(
             self,
             react_input: ReactiveInput, #todo
@@ -661,39 +1170,14 @@ class PatternModule:
         # image and always uses `color` as the comparison target.
         layer = self.input_layers.get(react_input.layer_id)
         if layer is None or layer.pixels is None:
+            # The channel's source is not in this project (e.g. a pattern loaded elsewhere): the channel's own default stands in.
+            self._warn('missing_image_layer', f"A reactive input reads the image layer '{react_input.layer_id}', which is not available; its default ({react_input.default}) is used.",
+                       layer_id=react_input.layer_id)
             return react_input.default
         try:
-            subtype = getattr(react_input, 'subtype', 'unit')
-            if subtype == 'rgb':
-                # "Color Distance": LAB-space Euclidean distance between the sampled area's actual
-                # color and a target `color` (default white -- pairs with "Brightness"/'unit'
-                # rather than duplicating it, since brightness alone already measures closeness to
-                # white/black on the luminance axis). Normalized against the FIXED black<->white
-                # LAB distance (not the image's own min/max) so the same real color difference
-                # always maps to the same normalized number regardless of what else is in the
-                # picture. 0 = identical color, 1 = the largest distance this scale recognizes --
-                # "distance" reads as "0 = no distance, 1 = maximum distance", the opposite
-                # convention from a similarity/match score, which is why this isn't just
-                # `1 - get_pixel_color_score(...)`.
-                target_rgb = np.asarray(getattr(react_input, 'color', None) or [255, 255, 255], dtype=np.float64) / 255.0
-                target_lab = rgb_to_lab(target_rgb.reshape(1, 1, 3)).reshape(3)
-                pixels_lab = rgb_to_lab(layer.pixels[..., :3].copy().astype(np.float64))
-                dist_map = np.sqrt(np.sum((pixels_lab - target_lab) ** 2, axis=-1))
-                normalized = np.clip(dist_map / _black_white_lab_distance(), 0.0, 1.0)
-                # Optional dampening/sharpening exponent (react_input.kwargs['exponent'], default
-                # 1.0 = unmodified linear distance) -- the raw LAB distance saturates toward the
-                # max quickly for even moderately different colors, so an exponent > 1 compresses
-                # the curve back down (needs a bigger real difference before the normalized value
-                # climbs very far -- "dampens"); < 1 does the opposite (reaches near-1 sooner --
-                # "sharpens"/accelerates). Applied post-normalization so it always maps [0,1] -> [0,1].
-                exponent = float((getattr(react_input, 'kwargs', None) or {}).get('exponent', 1.0))
-                channel = normalized ** exponent if exponent != 1.0 else normalized
-            else:
-                # "Brightness": perceptual (ITU BT.601) luminance -- no `color` input, matching the
-                # human-eye-weighted average of R/G/B this shape's own manual-color-override formula
-                # already used (`rgb_to_luminance`), just applied elementwise across the image.
-                channel = (0.299 * layer.pixels[..., 0] + 0.587 * layer.pixels[..., 1]
-                           + 0.114 * layer.pixels[..., 2])
+            # "Brightness" ('unit') or "Color Distance" ('rgb'): see pixel_transformer.pixel_channel
+            channel = pixel_channel(layer.pixels, getattr(react_input, 'subtype', 'unit'), getattr(react_input, 'color', None),
+                                    float((getattr(react_input, 'kwargs', None) or {}).get('exponent', 1.0)))
             stats = zonal_stats(
                 geometries=[geom],
                 pixels=channel,
@@ -720,13 +1204,26 @@ class PatternModule:
         # functions, feed a pre-scaled rather than raw value into the easing curve). This function
         # returns the raw geometric fact only; realize() is the single place start_val/factor apply.
         rel = react_input.rel
+        # Direct ask: sample at the WARPED position, not the rigid lattice one. One hook point,
+        # BEFORE any of the rel-specific branches below run, so pixel/coords/shape/self all
+        # transparently measure the same (possibly-warped) geometry -- "index" is the one
+        # exception, since row/col index isn't a position at all, nothing for a warp to move.
+        if react_input.warp and rel != "index":
+            geom = self._warp_geom_for_reactive_input(react_input.warp, geom)
         if rel == "pixel":
             return self._resolve_pixel_input(react_input, geom)
         if rel == "index":
-            row, col, _ = self._cell_position_for_index(cell_index)
+            # The frontend's real (row, col) of the cell (`cell_positions`) when there is one: the lattice reaches the pattern flattened into a single group, so
+            # its own bookkeeping says (0, 0) for every cell and a row / column input would read the same number everywhere.
+            row, col = self._group_cell_position(cell_index)
             sub = react_input.subtype
             anchor = react_input.anchor or (0, 0)
-            row_a, col_a, cell_a = row - anchor[0], col - anchor[1], cell_index - anchor[0]
+            n_rows, n_cols, n_cells = self._index_extents()
+            # Normalised like the image relation: 0 at the first row / column / cell, 1 at the last (0 for a lattice with a single one), after the anchor (the
+            # index counted as 0) is taken off. So every easing function gets the 0..1 progress it expects and a binding means the same on any lattice size.
+            row_a = _unit_index(row - anchor[0], n_rows)
+            col_a = _unit_index(col - anchor[1], n_cols)
+            cell_a = _unit_index(cell_index - anchor[0], n_cells)
             if sub == "row_col_index": return (row_a, col_a) # TODO this does not allow for differences among rows and cols yet.
             if sub == "row_index":     return row_a
             if sub == "col_index":     return col_a
@@ -758,6 +1255,7 @@ class PatternModule:
 
         if isinstance(react_input, OptimizingInput):
             for full_key in keys:
+                self._check_abort()
                 results[full_key] = react_input.optimize(full_key, self, context)
             return results
 
@@ -769,6 +1267,7 @@ class PatternModule:
         from .channels import ChannelBinding
         if isinstance(react_input, ChannelBinding) and react_input.channel.kind == 'optimizing':
             for full_key in keys:
+                self._check_abort()
                 results[full_key] = react_input.resolve(context=context, pattern=self, full_key=full_key)
             return results
 
@@ -796,10 +1295,19 @@ class PatternModule:
                 rel=src.rel, subtype=src.subtype, geo_ref=src.geo_ref, layer_id=src.layer_id,
                 color=src.color, progress=src.progress, geo_mod=src.geo_mod, anchor=src.anchor,
                 default=binding_default, res_order=src.res_order, kwargs=src.kwargs,
+                # BUG FIX-adjacent: `warp` (position-at-warped-location sampling) has to be carried
+                # through this reconstruction the same as every other field, or a channel-bound
+                # reactive input would silently lose its warp config the moment a binding default
+                # override applies -- the same class of bug this function's own surrounding
+                # comment already documents for easing/start_val/factor (though those are
+                # deliberately NOT carried, for reasons specific to them; `warp` has no such
+                # reason -- it's a plain geometric input to resolution, not a post-hoc scaling step).
+                warp=src.warp,
             )
 
         geom_cache: dict = {}
         for full_key in keys:
+            self._check_abort()
             n, fe_id, path, input_index = full_key
             cell = self._cells_flat[n]
 
@@ -822,8 +1330,17 @@ class PatternModule:
 
         return results
 
+    def _warn(self, code: str, message: str, **extra):
+        entry = {'code': code, 'message': message, **extra}
+        warnings = self.__dict__.setdefault('warnings', [])  # a module built without __init__ (tests) has none yet
+        if entry not in warnings:
+            warnings.append(entry)
+
     def _evaluate_color_score(self, cell, geom, react_input):
-        layer = self.input_layers[react_input.layer_id]
+        layer = self.input_layers.get(react_input.layer_id)
+        if layer is None or layer.pixels is None:
+            self._warn('missing_image_layer', f"A reactive input reads the image layer '{react_input.layer_id}', which is not available; its default is used.", layer_id=react_input.layer_id)
+            return react_input.default
         return get_pixel_color_score(
             geom,
             pixels=layer.pixels,
@@ -835,6 +1352,7 @@ class PatternModule:
         """Populate context.input_lookup for every ReactiveInput."""
         for hierarchy_level in self.input_hierarchy:
             for group in hierarchy_level:
+                self._check_abort()
                 results = self._resolve_input_group(
                     group["input_layer"], group["keys"], context
                 )
@@ -883,6 +1401,7 @@ class PatternModule:
                 for k, cell in enumerate(cellgroup):
                     if k==0: print("type(cell)",type(cell), flush=True)
                     n += 1
+                    self._check_abort()
                     cell_uuid = str(_uuid_mod.uuid4())
                     fe_id = self.face_element_repetition[n]
                     # Seed actually used to realize this cell's geometry, if any (None for
@@ -924,15 +1443,21 @@ class PatternModule:
                             # face_element template reads whichever cell's value was written last.
                             self.context.current_cell_index = n
                             build_element = face_element.build(self.context, return_type=ShapeModule)
+                            # A bare SmartShape wraps its result in a fresh ShapeModule that knows no cell: hand it the face element's
+                            # reference cell (bound in __init__), or to_uv() below has no cell to project from.
+                            if getattr(build_element, 'cell', None) is None and getattr(face_element, 'cell', None) is not None:
+                                build_element.bind_to_cell(face_element.cell)
                             if n<1: print("build_element",type(build_element),flush=True)
-                            if n<1: print("build_element.build().area",build_element.build().area,flush=True)
                             if n<1: print("build_element.cell",type(build_element.cell),flush=True)
                             uv_element = build_element.to_uv(context=self.context)
+                            try:
+                                _world_for_fit = build_element.build()
+                            except Exception:
+                                _world_for_fit = None
                             if n<1: print("uv_element",type(uv_element),flush=True)
                             if n<1: print("uv_element.uv.area",uv_element.uv.area,flush=True)
                             uv_src = self._mirror_uv(uv_element.uv) if self._alternate_flip(n) else uv_element.uv
-                            uv_src = self._apply_group_transform(uv_src, n)
-                            finalbuild[n] = (None, cell_uuid, uv_to_geom(uv_src, cell, proj_meth=self.proj_meth), fe_id, cell_seed_used)
+                            finalbuild[n] = (None, cell_uuid, self._place_uv(uv_src, cell, n, fe_id, _world_for_fit, getattr(build_element, 'cell', None) or self._ref_cells.get(fe_id)), fe_id, cell_seed_used)
                             if n<1: print("finalbuild[n]",type(finalbuild[n]),flush=True)
                             if n<1: print("types",type(face_element),type(build_element),type(uv_element),flush=True)
                         else:
@@ -940,11 +1465,9 @@ class PatternModule:
                             static_uv = self._prebuild_uv[fe_id]
                             if self._alternate_flip(n):
                                 static_uv = self._cached_mirrored_uv(fe_id, static_uv)
-                            static_uv = self._apply_group_transform(static_uv, n)
-                            finalbuild[n] = (None, cell_uuid, uv_to_geom(static_uv, cell, proj_meth=self.proj_meth), fe_id, cell_seed_used)
+                            finalbuild[n] = (None, cell_uuid, self._place_uv(static_uv, cell, n, fe_id, self._prebuild_world.get(fe_id), self._ref_cells.get(fe_id), cacheable=True), fe_id, cell_seed_used)
                             if n<1: print("cell.area",cell.area,flush=True)
                             if n<1: print("self._prebuild_uv[fe_id].area",self._prebuild_uv[fe_id].area,flush=True)
-                            if n<1: print("uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area",uv_to_geom(self._prebuild_uv[fe_id], cell, proj_meth=self.proj_meth).area,flush=True)
 
                     except Exception as e:
                         if n<1: print(f"[PatternModule.build] cell {n} error: {e}",  _tb.format_exc(), fe_id not in self._prebuild_uv, flush=True)

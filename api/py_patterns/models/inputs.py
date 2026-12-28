@@ -63,7 +63,8 @@ class ReactiveInput:
             start_val:float=0,
             factor:float=1.0,
             easing_fun:str='linear',
-            easing_kwargs:dict={'lowerbound':0.0, 'upperbound':1.0}
+            easing_kwargs:dict={'lowerbound':0.0, 'upperbound':1.0},
+            warp:Union[dict,None]=None,
             ):
         self.geo_ref = geo_ref
         self.rel = rel
@@ -80,6 +81,18 @@ class ReactiveInput:
         self.easing_kwargs = easing_kwargs
         self.start_val = start_val
         self.factor = factor
+        # Direct ask: "the warped pattern elements to read out from the image layer the
+        # brightness... at the location where the Warped element is not where it would be in the
+        # rigid lattice" -- when set, `PatternModule._resolve_input_value` warps `geom` through
+        # THIS height map (`pattern_projection.py`'s `warp_shapely_geometry`, the exact same math
+        # `ext_warp_height_map` uses) BEFORE measuring anything against it, for EVERY `rel` kind
+        # (pixel/coords/shape all read the same, now-warped, geometry) -- not a separate feature
+        # per rel type. `None` (default) preserves the original rigid-position sampling exactly,
+        # so this is purely opt-in. Shape: {layer_id, focal_distance?, camera_x/y/z?,
+        # camera_dir_x/y/z?, reference_height?, max_segment_length?, blend_mode?} -- same field
+        # names as `ext_warp_height_map`'s own kwargs, deliberately, so both places document
+        # identically and a frontend UI can share one params sub-form for both.
+        self.warp = warp or None
 
     def _get_identity_tuple(self):
         """Erzeugt eine serialisierbare Repräsentation des Zustands."""
@@ -96,6 +109,7 @@ class ReactiveInput:
             "res_order": self.res_order,
             "progress": self.progress,
             "kwargs": self.kwargs,
+            "warp": self.warp,
             # "easing_fun": self.easing_fun,
             # "easing_kwargs": self.easing_kwargs,
         }
@@ -284,6 +298,17 @@ class Calculation:
 
         if mode == "reactive":
             return self.resolve_reactive(value, context)
+
+        if mode == "channel":
+            # value is a ChannelBinding by this point (apply_classes recurses into a token's own `value` field): the channel's value with
+            # the binding's own transform. A reactive channel needs a pattern cell, so outside one its default stands in.
+            if hasattr(value, 'resolve'):
+                try:
+                    return value.resolve(context=context)
+                except Exception:
+                    d = getattr(value, 'default', None)
+                    return 0.0 if d is None else d
+            return value
 
         if mode == "calc":
             # value is a nested Calculation instance by this point (api.py's apply_classes()

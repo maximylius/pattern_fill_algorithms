@@ -162,6 +162,9 @@ class SmartShape:
         # that actually have `cuts` set -- see that method's own comment.
         self.cut_bbox = None
         self.cut_center = None
+        self.cut_transform = None
+        self.cut_chords = None
+        self.anchor_point = None
         # BUG FIX: PatternModule (models/pattern_module.py) treats any face element as either
         # ShapeModule-or-SmartShape-or-SelectShape and unconditionally reads/writes `.cell` on it
         # (e.g. `if geom.cell is None: ...`) -- but only ShapeModule defined `.cell`/`bind_to_cell`
@@ -175,8 +178,9 @@ class SmartShape:
         # print("Smart shapes is_random", self.is_random, flush=True)
         self._seed_user_set = seed is not None
         if seed is None:
-            import numpy as _np_auto
-            self.seed = int(_np_auto.random.randint(10_000))
+            import random as _random_auto
+
+            self.seed = _random_auto.SystemRandom().randrange(1_000_000)
         else:
             self.seed = seed
             from numpy.random import seed as _np_seed
@@ -229,8 +233,8 @@ class SmartShape:
             callers like ``PatternModule.build()`` can call ``.to_uv()`` on it.
         return_groups : bool
             Deprecated / no-op, kept only for source-compat with older callers. Grouping metadata
-            is no longer gated behind this flag or behind `meld` -- circle_sectors/circle_rays/
-            circle_segments now ALWAYS return a `GroupedGeom` (see smart_shapes/
+            is no longer gated behind this flag or behind `meld` -- circle_sectors/circle_rays
+            now ALWAYS return a `GroupedGeom` (see smart_shapes/
             smart_shape_helpers.py's `assemble_grouped`), and `.build()` below unwraps it
             unconditionally: whenever the underlying generator returns one, `self.group_by`/
             `self.group_keys` get populated and the plain geometry is still what `.build()`
@@ -247,6 +251,9 @@ class SmartShape:
         self.group_keys = None
         self.cut_bbox = None
         self.cut_center = None
+        self.cut_transform = None
+        self.cut_chords = None
+        self.anchor_point = None
 
         func_map = get_smart_shapes_function_map()
         func = func_map.get(self.func)
@@ -297,11 +304,21 @@ class SmartShape:
         # ROADMAP (ngon cut-line UI mismatch, first draft): pick up the module-level side channel
         # `ngon.py` populates whenever it just built a shape with real `cuts` -- see that module's
         # own comment on `_last_cut_meta` for why this isn't a return value instead.
+        from py_patterns.smart_shapes import smart_shape_helpers as _transform_mod
+        self.cut_transform = _transform_mod._last_cut_transform.get('affine')
+        self.anchor_point = _transform_mod._last_anchor_point.get('xy')
         if getattr(func, '__name__', None) == 'create_ngon':
             from py_patterns.smart_shapes import ngon as _ngon_mod
             meta = _ngon_mod._last_cut_meta
             self.cut_bbox = meta.get('bbox')
             self.cut_center = meta.get('center')
+            self.cut_chords = meta.get('chords')
+        elif getattr(func, '_uses_cut_meta', False):
+            from py_patterns.smart_shapes import smart_shape_helpers as _helpers_mod
+            meta = _helpers_mod._last_cut_meta
+            self.cut_bbox = meta.get('bbox')
+            self.cut_center = meta.get('center')
+            self.cut_chords = meta.get('chords')
 
         if isinstance(result, list):
             flat = _flatten_lattice_result(result)
@@ -318,6 +335,8 @@ class SmartShape:
         if sx != 1 or sy != 1:
             from shapely.affinity import scale as _aff_scale
             result = _aff_scale(result, sx, sy)
+            if self.anchor_point is not None:
+                self.anchor_point = (self.anchor_point[0] * sx, self.anchor_point[1] * sy)
 
         # Same auto-buffer(0)-if-invalid fallback the simpler single-shot API routes already
         # apply (/api/shapes/union, /api/shapes/skeleton, ...) — extreme param combinations can
@@ -420,8 +439,9 @@ class SelectShape:
         self.cell = None
         self._seed_user_set = seed is not None
         if seed is None:
-            import numpy as _np_auto
-            self.seed = int(_np_auto.random.randint(10_000))
+            import random as _random_auto
+
+            self.seed = _random_auto.SystemRandom().randrange(1_000_000)
         else:
             self.seed = seed
 

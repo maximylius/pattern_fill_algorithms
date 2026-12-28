@@ -233,6 +233,14 @@ def make_artistic_curve(
     list of tuple
         A new list of (x, y) coordinate pairs forming the artistic, distorted curve.
     """
+    # A cleared/unset list element (None) reaching here (e.g. a wiggle list editor with an empty chip) used to crash with
+    # "unsupported operand NoneType * float": fall back to the parameter's own default instead.
+    amplitude = 0.05 if amplitude is None else amplitude
+    wavelength = 0.2 if wavelength is None else wavelength
+    noise_style = "organic" if noise_style is None else noise_style
+    smoothness = 0.1 if smoothness is None else smoothness
+    anchor_strictness = 0.5 if anchor_strictness is None else anchor_strictness
+    densify = 1.0 if densify is None else densify
     pts = np.array(coords, dtype=float)
     n_segments = len(pts) - 1
     if n_segments < 1:

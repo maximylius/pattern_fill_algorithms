@@ -32,7 +32,7 @@ def create_trgl_lattice(
     shading_type: Annotated[Union[float, Literal['radial']], "Shading orientation (angle or 'radial')"] = 0.0,
     shading_widths: Annotated[Tuple[float, float], Interval(ge=0, le=1), "Min/Max width ratio for shading"] = (0.2, 0.8),
     shading_origin: Annotated[Tuple[float, float], "Coordinate origin for the shading gradient"] = (0.0, 0.0),
-    shading_repeat: Annotated[float, Gt(0), "Number of cycles across the grid"] = 1.0,
+    shading_repeat: Annotated[float, Gt(0), "Number of cells per full shading cycle (grid-size-independent, not total cycles across the grid)"] = 1.0,
     shading_wiggle: Annotated[float, Ge(0), "Magnitude of random edge displacement for shading"] = 0.0,
     # Vertex Permutation
     vertex_permute_iters: Annotated[int, Ge(0), "Iterations of vertex displacement"] = 0,
